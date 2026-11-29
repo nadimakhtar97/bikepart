@@ -19,6 +19,13 @@ before building.
 
 ## Build the app
 
+Place the Firebase Android configuration for `com.nadim.bikepart` at
+`app/google-services.json` in each checkout. For Google sign-in, register the
+SHA-1 fingerprint of the signing certificate for the build in that Firebase
+project, enable the Google provider, and download the updated configuration.
+For an isolated test build with an application ID suffix, use a configuration
+for that package in the matching build-type source set.
+
 Use the checked-in Gradle wrapper from the repository root:
 
 ```sh
