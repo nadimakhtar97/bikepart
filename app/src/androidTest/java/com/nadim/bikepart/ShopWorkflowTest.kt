@@ -552,6 +552,7 @@ class ShopWorkflowTest {
         val sku = compose.onAllNodes(hasText("SKU:", substring = true)).fetchSemanticsNodes().single().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
         compose.onNodeWithText("Edit details").performScrollTo().performClick()
         compose.onNodeWithText("Description").performScrollTo().performTextInput("Zinc finish")
+        compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextReplacement("180")
         compose.onNodeWithText("Save product").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Zinc finish").fetchSemanticsNodes().isNotEmpty() }
         scenario.close()
@@ -563,6 +564,7 @@ class ShopWorkflowTest {
         compose.onNodeWithText(sku).assertExists()
         compose.onNodeWithText("Zinc finish").assertExists()
         compose.onNodeWithText("12 pieces").assertExists()
-        compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Selling price: ₹180").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Selling price pending sync").performScrollTo().assertIsDisplayed()
     }
 }

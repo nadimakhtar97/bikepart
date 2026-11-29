@@ -7,6 +7,11 @@ Schema 2 adds the device-local catalog sync outbox. The 1 → 2 migration create
 an empty outbox and preserves existing shop records and identity. Catalog
 operations store the before and after values at the committed local revision.
 
+Schema 3 adds the actor and settlement state for queued selling-price edits
+and the latest confirmed price revision for each matching local product. Existing
+outbox rows retain their content. They lack an authenticated actor and are
+excluded from automatic price upload. Both tables are device-local.
+
 Portable format 1 restores backups from the trusted baseline and current schema.
 Backups include sale and stock history. Restored databases start with empty
 offline allocation and sync queue tables so a replacement cannot reuse another

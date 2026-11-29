@@ -42,6 +42,7 @@ async function request(uid, path, data, expected = 200) {
   })
   const body = await response.text()
   assert.equal(response.status, expected, `${uid ?? 'seed'} ${path}: ${body}`)
+  return JSON.parse(body)
 }
 
 const read = (uid, path) => request(uid, path)
@@ -106,3 +107,45 @@ test('Admin grants and revokes rights while server checks reject stale or impers
   await denied('owner', 'operations/owner-stale-role', operation('owner', 'checkout'))
   await denied('owner', 'sales/owner-receipt')
 })
+
+test('a selling-price edit commits with its receipt and competing edits preserve the proposal', async () => {
+  await commitPriceEdit('admin', 'inactive-sync', 120, 403)
+  await write(null, 'sync/sellingPrices', { datasetId: 'test-dataset' })
+  const base = { title: 'Brake pads', sku: 'PART-1', priceRupees: 100, onHand: 2, locationNames: ['Shelf 1'] }
+  await denied('admin', 'catalog/part', { ...base, priceRupees: 120, priceVersion: 1, priceOperationId: 'first' })
+  await commitPriceEdit('staff', 'first', 120, 403)
+  await commitPriceEdit('admin', 'first', 120)
+  const receipt = await read('admin', 'priceEdits/first')
+  assert.equal(receipt.fields.outcome.stringValue, 'confirmed')
+  await commitPriceEdit('admin', 'first', 120, 403)
+  await commitPriceEdit('admin', 'stale', 110, 403)
+  await commitPriceEdit('admin', 'stale', 110, 200, true)
+  const conflict = await read('admin', 'priceEdits/stale')
+  assert.equal(conflict.fields.outcome.stringValue, 'conflict')
+  assert.equal(conflict.fields.priceRupees.integerValue, '110')
+  const confirmed = await read('staff', 'catalog/part')
+  assert.equal(confirmed.fields.priceRupees.integerValue, '120')
+  assert.equal(confirmed.fields.priceVersion.integerValue, '1')
+  assert.equal(confirmed.fields.onHand.integerValue, '2')
+})
+
+async function commitPriceEdit(uid, id, priceRupees, expected = 200, stale = false) {
+  const update = (path, data, mask) => ({
+    update: { name: new URL(`${database}/${shop}/${path}`).pathname.slice(4), fields: firestoreFields(data) },
+    ...(mask ? { updateMask: { fieldPaths: Object.keys(data) } } : {}),
+  })
+  const receipt = update(`priceEdits/${id}`, {
+    actorUid: uid, datasetId: 'test-dataset', productId: 'part', sku: 'PART-1', basePriceRupees: 100, baseOperationId: '',
+    priceRupees, outcome: stale ? 'conflict' : 'confirmed',
+  })
+  const writes = stale ? [receipt] : [
+    receipt,
+    update('catalog/part', { priceRupees, priceVersion: 1, priceOperationId: id }, true),
+  ]
+  const response = await fetch(`${database}:commit`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${emulatorUser(uid)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes }), signal: AbortSignal.timeout(10_000),
+  })
+  assert.equal(response.status, expected, await response.text())
+}

@@ -8,6 +8,7 @@ import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.shop.SellingPriceSyncStatus
 
 @Composable
 internal fun ProductDetailRoute(
@@ -16,6 +17,7 @@ internal fun ProductDetailRoute(
     busy: Boolean,
     error: ShopError?,
     loadPhoto: PhotoLoader,
+    sellingPriceStatus: SellingPriceSyncStatus?,
     onEdit: () -> Unit,
     onManageFields: () -> Unit,
     onCopy: () -> Unit,
@@ -36,6 +38,7 @@ internal fun ProductDetailRoute(
                 ProductDetails(
                     shop = shop,
                     product = product,
+                    sellingPriceStatus = sellingPriceStatus,
                     onEdit = onEdit,
                     onManage = onManageFields,
                     loadPhoto = loadPhoto,

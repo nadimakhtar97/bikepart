@@ -27,7 +27,7 @@ internal object SharedShop {
     private const val IMPORT_BATCH_SIZE = 8
     const val PAGE_SIZE = 50L
 
-    private fun shop() = FirebaseFirestore.getInstance().collection("shops").document(SHOP_ID)
+    fun shop() = FirebaseFirestore.getInstance().collection("shops").document(SHOP_ID)
 
     fun membershipDocument(uid: String) = shop().collection("members").document(uid)
 

@@ -4,7 +4,10 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.ConfirmedSellingPrice
+import com.nadim.bikepart.shop.SellingPriceResolution
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -14,6 +17,37 @@ import org.junit.Test
 import java.util.UUID
 
 class CatalogSyncOutboxTest {
+    @Test fun sellingPriceEditsSurviveRestartAndAConflictRestoresTheConfirmedPrice() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "price-sync-${UUID.randomUUID()}.db"
+        try {
+            lateinit var productId: String
+            lateinit var sku: String
+            Shop.open(context, name).use { shop ->
+                productId = shop.createProduct("Brake pad", shop.snapshot().categories.first().id, "", "4", "80")
+                sku = shop.snapshot().products.single().sku
+                shop.setSellingPrice(productId, "90", actorUid = "admin")
+            }
+
+            Shop.open(context, name).use { shop ->
+                val edit = shop.observeSellingPriceEdits("admin").first().single()
+                assertEquals(80L, edit.basePriceRupees)
+                assertEquals(90L, shop.snapshot().products.single().priceRupees)
+                assertTrue(shop.observeSellingPriceEdits("other-admin").first().isEmpty())
+                val confirmed = ConfirmedSellingPrice(productId, sku, 110, version = 1, operationId = "other-phone")
+                shop.applyConfirmedSellingPrice(confirmed)
+                assertEquals(90L, shop.snapshot().products.single().priceRupees)
+
+                shop.applyConfirmedSellingPrice(confirmed, SellingPriceResolution(edit.operationId, conflict = true))
+                assertEquals(110L, shop.snapshot().products.single().priceRupees)
+                assertTrue(shop.observeSellingPriceEdits("admin").first().isEmpty())
+                assertEquals(90L, JSONObject(shop.pendingCatalogSync().last().afterJson).getLong("priceRupees"))
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun versionOneUpgradesAndProductUpdatesCommitWithTheirQueue() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "catalog-sync-${UUID.randomUUID()}.db"
@@ -31,6 +65,7 @@ class CatalogSyncOutboxTest {
                 .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
             SQLiteDatabase.openDatabase(path, null, 0).use { db ->
                 db.execSQL("DROP TABLE catalog_sync_outbox")
+                db.execSQL("DROP TABLE catalog_confirmed_prices")
                 db.execSQL("UPDATE room_master_table SET identity_hash = ? WHERE id = 42",
                     arrayOf(versionOne.getString("identityHash")))
                 db.version = 1

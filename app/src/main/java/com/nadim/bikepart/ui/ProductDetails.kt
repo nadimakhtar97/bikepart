@@ -29,6 +29,7 @@ import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.shop.SellingPriceSyncStatus
 import com.nadim.bikepart.shop.appliesTo
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.shop.missingRequired
@@ -37,7 +38,7 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 @Composable
 internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> Unit, onManage: () -> Unit, loadPhoto: PhotoLoader,
     busy: Boolean, onCopy: () -> Unit, onTemplate: () -> Unit, onCorrection: (CorrectionKind) -> Unit, onArchive: () -> Unit,
-    onReceive: () -> Unit, onLabels: () -> Unit) {
+    onReceive: () -> Unit, onLabels: () -> Unit, sellingPriceStatus: SellingPriceSyncStatus?) {
     val access = LocalShopMembership.current
     val canEdit = access.allows(Screen.Edit)
     val canReceive = access.allows(Screen.Arrival)
@@ -54,6 +55,17 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         Text(stringResource(R.string.pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.headlineSmall)
         if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.selling_price, indianNumber(product.priceRupees)), style = MaterialTheme.typography.titleMedium)
+        val statusLabel = when (sellingPriceStatus) {
+            SellingPriceSyncStatus.Pending -> R.string.selling_price_sync_pending
+            SellingPriceSyncStatus.Conflict -> R.string.selling_price_sync_conflict
+            null -> null
+        }
+        if (statusLabel != null) Text(
+            stringResource(statusLabel),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
         Spacer(Modifier.height(2.dp))
         if (product.archived) Text(stringResource(R.string.product_archived_label), style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

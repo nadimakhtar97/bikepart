@@ -105,6 +105,22 @@ internal interface ShopDao {
     @Query("SELECT * FROM catalog_sync_outbox ORDER BY revision, operationId")
     suspend fun pendingCatalogSync(): List<CatalogSyncRow>
 
+    @Query("SELECT * FROM catalog_sync_outbox WHERE priceActorUid = :actorUid AND priceSyncState = 'pending' ORDER BY revision, operationId")
+    fun pendingSellingPrices(actorUid: String): kotlinx.coroutines.flow.Flow<List<CatalogSyncRow>>
+    @Query("SELECT * FROM catalog_sync_outbox WHERE productId = :productId AND priceSyncState = 'pending' ORDER BY revision DESC LIMIT 1")
+    suspend fun latestPendingSellingPrice(productId: String): CatalogSyncRow?
+    @Query("SELECT * FROM catalog_sync_outbox WHERE priceSyncState IN ('pending', 'conflict') AND (priceActorUid = :actorUid OR :admin)")
+    fun sellingPriceStatuses(actorUid: String, admin: Boolean): kotlinx.coroutines.flow.Flow<List<CatalogSyncRow>>
+    @Query("UPDATE catalog_sync_outbox SET priceSyncState = :state WHERE productId = :productId AND operationId = :operationId AND priceSyncState = 'pending'")
+    suspend fun resolveSellingPrice(productId: String, operationId: String, state: String): Int
+    @Query("SELECT * FROM catalog_confirmed_prices WHERE productId = :productId")
+    suspend fun confirmedSellingPrice(productId: String): ConfirmedSellingPrice?
+    @Query("SELECT * FROM catalog_confirmed_prices")
+    suspend fun confirmedSellingPrices(): List<ConfirmedSellingPrice>
+    @Query("SELECT * FROM catalog_sync_outbox WHERE priceSyncState = 'pending' ORDER BY revision, operationId")
+    suspend fun allPendingSellingPrices(): List<CatalogSyncRow>
+    @Upsert suspend fun putConfirmedSellingPrice(price: ConfirmedSellingPrice)
+
     @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
     @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -191,9 +207,9 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-internal const val SHOP_SCHEMA_VERSION = 2
+internal const val SHOP_SCHEMA_VERSION = 3
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

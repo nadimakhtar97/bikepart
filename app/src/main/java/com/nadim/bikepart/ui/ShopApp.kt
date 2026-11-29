@@ -481,9 +481,8 @@ private fun AuthorizedShopApp(
                                     } else {
                                         com.nadim.bikepart.shop.PhotoChange.Keep
                                     }
-                                    model.write(
-                                        ShopPermission.EditProducts,
-                                        {
+                                    model.writeProduct(
+                                        { actor ->
                                             when (mode) {
                                                 ProductFormMode.Template -> {
                                                     templateId = saveTemplate(
@@ -505,8 +504,11 @@ private fun AuthorizedShopApp(
                                                         input.catalog.modelIds,
                                                         input.locationIds,
                                                         photo,
-                                                        buyingPriceRupees = input.buyingPriceRupees.takeIf { membership.role == ShopRole.Admin },
+                                                        buyingPriceRupees = input.buyingPriceRupees.takeIf { actor.role == ShopRole.Admin },
                                                         sellingPriceRupees = input.priceRupees,
+                                                        actorUid = actor.uid,
+                                                        baseSellingPriceRupees = input.baseSellingPriceRupees,
+                                                        baseSellingPriceOperationId = input.baseSellingPriceOperationId,
                                                     )
                                                 }
 
@@ -519,7 +521,7 @@ private fun AuthorizedShopApp(
                                                         input.locationIds,
                                                         photo,
                                                         additionalPhotos = if (keepCatalogPhoto) selectedPhotos else selectedPhotos.drop(1),
-                                                        buyingPriceRupees = if (membership.role == ShopRole.Admin) input.buyingPriceRupees else "0",
+                                                        buyingPriceRupees = if (actor.role == ShopRole.Admin) input.buyingPriceRupees else "0",
                                                     )
                                                 }
                                             }
@@ -1045,12 +1047,14 @@ private fun AuthorizedShopApp(
                                             LabelsRoute(shop, product, busy, error, labelUsb, model)
                                         }
                                         is Screen.Detail -> {
+                                            val priceStatuses by model.sellingPriceStatuses.collectAsStateWithLifecycle()
                                             ProductDetailRoute(
                                                 shop = shop,
                                                 product = product,
                                                 busy = busy,
                                                 error = error,
                                                 loadPhoto = model::readPhoto,
+                                                sellingPriceStatus = priceStatuses[product?.id],
                                                 onEdit = { navigateTo(Screen.Edit) },
                                                 onManageFields = { navigateTo(Screen.Fields) },
                                                 onCopy = {

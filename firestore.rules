@@ -56,6 +56,60 @@ service cloud.firestore {
         && product.locationNames is list;
     }
 
+    function priceSyncPath(shopId) {
+      return /databases/$(database)/documents/shops/$(shopId)/sync/sellingPrices;
+    }
+
+    function catalogProductPath(shopId, productId) {
+      return /databases/$(database)/documents/shops/$(shopId)/catalog/$(productId);
+    }
+
+    function priceEditPath(shopId, operationId) {
+      return /databases/$(database)/documents/shops/$(shopId)/priceEdits/$(operationId);
+    }
+
+    function priceBaseMatches(edit, product) {
+      return edit.basePriceRupees == product.priceRupees
+        && edit.baseOperationId == product.get('priceOperationId', '');
+    }
+
+    function priceReceiptMatchesUpdate(edit, productId, before, after, operationId) {
+      return edit.outcome == 'confirmed'
+        && edit.productId == productId && edit.sku == before.sku
+        && priceBaseMatches(edit, before)
+        && after.priceRupees == edit.priceRupees
+        && after.priceVersion is int && after.priceVersion == before.get('priceVersion', 0) + 1
+        && after.priceOperationId == operationId
+        && after.diff(before).affectedKeys().hasOnly(['priceRupees', 'priceVersion', 'priceOperationId']);
+    }
+
+    function validPriceEdit(shopId, operationId) {
+      let edit = request.resource.data;
+      let product = catalogProductPath(shopId, edit.productId);
+      let before = get(product).data;
+      let after = getAfter(product).data;
+      return edit.keys().hasAll(['actorUid', 'datasetId', 'productId', 'sku',
+          'basePriceRupees', 'baseOperationId', 'priceRupees', 'outcome'])
+        && edit.keys().hasOnly(['actorUid', 'datasetId', 'productId', 'sku',
+          'basePriceRupees', 'baseOperationId', 'priceRupees', 'outcome'])
+        && edit.actorUid == request.auth.uid
+        && edit.datasetId == get(priceSyncPath(shopId)).data.datasetId
+        && edit.sku == before.sku
+        && edit.basePriceRupees is int && edit.basePriceRupees >= 0
+        && edit.baseOperationId is string
+        && edit.priceRupees is int && edit.priceRupees >= 0 && edit.priceRupees != edit.basePriceRupees
+        && (priceReceiptMatchesUpdate(edit, edit.productId, before, after, operationId)
+          || (edit.outcome == 'conflict' && !priceBaseMatches(edit, before) && before == after));
+    }
+
+    function updateSellingPrice(shopId, productId) {
+      let operationId = request.resource.data.priceOperationId;
+      let receipt = priceEditPath(shopId, operationId);
+      return !exists(receipt)
+        && getAfter(receipt).data.actorUid == request.auth.uid
+        && priceReceiptMatchesUpdate(getAfter(receipt).data, productId, resource.data, request.resource.data, operationId);
+    }
+
     match /shops/{shopId} {
       allow get: if activeMember(shopId);
 
@@ -77,6 +131,18 @@ service cloud.firestore {
         allow create: if admin(shopId)
           && get(catalogImportPath(shopId)).data.complete == false
           && validCatalogProduct();
+        allow update: if hasPermission(shopId, 'editProducts') && updateSellingPrice(shopId, productId);
+      }
+
+      match /sync/sellingPrices {
+        allow get: if activeMember(shopId);
+      }
+
+      match /priceEdits/{operationId} {
+        allow get: if admin(shopId) || (hasPermission(shopId, 'editProducts')
+          && (resource == null || resource.data.actorUid == request.auth.uid));
+        allow list: if admin(shopId);
+        allow create: if hasPermission(shopId, 'editProducts') && validPriceEdit(shopId, operationId);
       }
 
       match /imports/initialCatalog {

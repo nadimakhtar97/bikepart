@@ -3,8 +3,10 @@ package com.nadim.bikepart
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.sync.SellingPriceSync
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessObserver
+import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.visibleTo
@@ -15,6 +17,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
     val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false)
@@ -198,6 +204,8 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     private var driveJob: Job? = null
     private var captureJob: Job? = null
     private var exportJob: Job? = null
+    private val _sellingPriceStatuses = kotlinx.coroutines.flow.MutableStateFlow<Map<String, SellingPriceSyncStatus>>(emptyMap())
+    internal val sellingPriceStatuses = _sellingPriceStatuses.asStateFlow()
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
     internal fun refreshAccess() = accessObserver.refresh()
@@ -219,6 +227,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
             afterCartSave = null
             cartDraft.value = null
             _checkoutReceipt.value = null
+            _sellingPriceStatuses.value = emptyMap()
             error.value = null
             driveTransport = null
             driveAccount.value = null
@@ -328,7 +337,30 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     private val accessObserver = (application as? ShopApplication)?.observeShopAccess(::updateAccess)
         ?: ShopAccessObserver(application, ::updateAccess)
 
+    private fun observeSellingPriceSync() {
+        val shopSession = combine(readyShop, access.map { it.membership }.distinctUntilChanged()) { current, member -> current to member }
+        viewModelScope.launch {
+            shopSession.collectLatest { (current, member) ->
+                if (current != null && member != null) {
+                    try { SellingPriceSync().run(current, member) }
+                    catch (_: ShopReplaced) { /* The shop observer reopens the active dataset. */ }
+                }
+            }
+        }
+        viewModelScope.launch {
+            shopSession.collectLatest { (current, member) ->
+                _sellingPriceStatuses.value = emptyMap()
+                if (current != null && member != null) {
+                    current.sellingPriceStatuses(member.uid, member.role == ShopRole.Admin).collect {
+                        _sellingPriceStatuses.value = it
+                    }
+                }
+            }
+        }
+    }
+
     init { viewModelScope.launch {
+        observeSellingPriceSync()
         try {
             val opened = Shop.open(application)
             shop = opened
@@ -368,6 +400,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
                         }
                     }
                 } catch (_: ShopReplaced) {
+                    readyShop.value = null
                     current.close()
                     current = Shop.open(application)
                     shop = current
@@ -386,6 +419,11 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
 
     internal fun write(permission: ShopPermission, action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) =
         writeAuthorized(can(permission), action, done, failed)
+
+    internal fun writeProduct(action: suspend Shop.(ShopMembership) -> Unit, done: () -> Unit) {
+        val actor = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
+        writeAuthorized(true, { action(actor) }, done, {})
+    }
 
     internal fun changeAppearance(appearance: Appearance) =
         writeAuthorized(_access.value.membership != null, { setAppearance(appearance) }, {}, {})

@@ -1198,4 +1198,6 @@
     <string name="shop_grant_checkout">Complete sales</string>
     <string name="shop_grant_read_sales">View sales history</string>
     <string name="form_stock_note">Set the opening quantity and selling price.</string>
+    <string name="selling_price_sync_pending">Selling price pending sync</string>
+    <string name="selling_price_sync_conflict">Selling price proposal saved for review</string>
 </resources>
