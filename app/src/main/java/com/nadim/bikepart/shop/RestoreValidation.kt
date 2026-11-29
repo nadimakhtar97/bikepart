@@ -27,7 +27,7 @@ class ValidatedRestore internal constructor(internal val directory: File, val sn
 }
 
 internal object RestoreValidation {
-    suspend fun prepare(context: Context, archive: File, parent: File, beforeMigration: suspend () -> Unit = {}): ValidatedRestore = withContext(Dispatchers.IO) {
+    suspend fun prepare(context: Context, archive: File, parent: File, beforeOpen: suspend () -> Unit = {}): ValidatedRestore = withContext(Dispatchers.IO) {
         val directory = File(parent, UUID.randomUUID().toString())
         check(directory.mkdirs()) { context.getString(R.string.could_not_create_isolated_restore_staging) }
         try {
@@ -37,11 +37,11 @@ internal object RestoreValidation {
             val contents = LocalBackup.readForRestore(context, copy)
             val schema = ZipFile(copy).use { zip -> JSONObject(zip.getInputStream(zip.getEntry("schema.json")).bufferedReader(Charsets.UTF_8).readText()) }
             val version = schema.getInt("roomVersion")
-            require(version in 1..17) { context.getString(R.string.unsupported_shop_schema_version_update_the, version) }
+            require(version in 1..SHOP_SCHEMA_VERSION) { context.getString(R.string.unsupported_shop_schema_version_update_the, version) }
             val trusted = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/$version.json").bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
             require(schema.getString("roomIdentity") == trusted.getString("identityHash")) { context.getString(R.string.shop_schema_identity_does_not_match, version) }
             val entities = trusted.getJSONArray("entities")
-            val expectedNames = (0 until entities.length()).map { entities.getJSONObject(it).getString("tableName") }.toSet()
+            val expectedNames = (0 until entities.length()).map { entities.getJSONObject(it).getString("tableName") }.toSet() - LocalBackup.deviceTables
             require(contents.tables.keys == expectedNames) { context.getString(R.string.missing_or_unexpected_shop_tables) }
             val path = File(directory, "shop.db")
             SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
@@ -58,6 +58,7 @@ internal object RestoreValidation {
                     for (i in 0 until entities.length()) {
                         val entity = entities.getJSONObject(i)
                         val name = entity.getString("tableName")
+                        if (name in LocalBackup.deviceTables) continue
                         val table = contents.tables.getValue(name)
                         val fields = entity.getJSONArray("fields")
                         val columns = (0 until fields.length()).associate { j -> fields.getJSONObject(j).let { it.getString("columnName") to it } }
@@ -102,7 +103,7 @@ internal object RestoreValidation {
             val blobs = File(directory, "blobs").apply { mkdirs() }
             contents.blobs.forEach { (hash, bytes) -> File(blobs, hash).writeBytes(bytes) }
             // Only trusted application migrations run, and only against the isolated copy.
-            beforeMigration()
+            beforeOpen()
             val database = Shop.openDatabase(context, path.absolutePath)
             try {
                 database.openHelper.writableDatabase.query("PRAGMA integrity_check").use { require(it.moveToFirst() && it.getString(0) == "ok") { context.getString(R.string.staged_database_integrity_check_failed) } }

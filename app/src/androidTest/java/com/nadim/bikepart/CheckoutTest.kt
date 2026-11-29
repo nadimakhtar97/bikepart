@@ -10,6 +10,28 @@ import org.junit.Test
 import java.util.UUID
 
 class CheckoutTest {
+    @Test fun offlineCheckoutConsumesItsAllocationAndQueuesTheSaleOnce() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Bolt", shop.snapshot().categories.first().id, "", "3", "80")
+            shop.installOfflineAllocation("phone", mapOf(product to 1L))
+            val cart = shop.createCart()
+            shop.saveCart(cart, 0, "", mapOf(product to "1"))
+            rejects { shop.checkoutOffline(cart, 1, "80", "other-phone", "owner") }
+            val sale = shop.checkoutOffline(cart, 1, "80", "phone", "owner")
+            assertEquals(sale, shop.checkoutOffline(cart, 1, "80", "phone", "owner"))
+            Shop.open(context, name).use { reopened ->
+                assertEquals(sale.id, reopened.queuedOfflineSales().single().saleId)
+                val second = reopened.createCart()
+                reopened.saveCart(second, 0, "", mapOf(product to "1"))
+                rejects { reopened.checkoutOffline(second, 1, "80", "phone", "owner") }
+                assertEquals(2L, reopened.snapshot().products.single { it.id == product }.quantity)
+                assertEquals(sale.id, reopened.queuedOfflineSales().single().saleId)
+                reopened.acknowledgeOfflineSale(sale.id)
+                assertTrue(reopened.queuedOfflineSales().isEmpty())
+            }
+        }
+    }
+
     @Test fun invalidTenderStaleVersionAndEveryShortagePreserveTheWholeCart() = runBlocking {
         withShop { shop, context, name ->
             val category = shop.snapshot().categories.first().id

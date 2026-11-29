@@ -549,6 +549,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                     shop = shop,
                                                     busy = busy,
                                                     onOpenAppearance = { navigateTo(Screen.AppearanceSettings) },
+                                                    onGoogleAccount = { navigateTo(Screen.GoogleAccount) },
                                                     onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
                                                     onCategories = { navigateTo(Screen.Categories) },
                                                     onFindingLookups = { navigateTo(Screen.FindingLookups) },
@@ -598,6 +599,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 onAccent = model.themePreferences::setAccent,
                                             )
                                         }
+                                        is Screen.GoogleAccount -> GoogleAccountRoute(shop)
                                         is Screen.DeveloperOption -> {
                                             DeveloperOptionRoute(busy = busy) { onAdded ->
                                                 model.write(action = { addDummyData() }, done = onAdded)

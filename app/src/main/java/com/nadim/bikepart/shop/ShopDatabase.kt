@@ -75,8 +75,46 @@ internal data class SaleLineRow(val saleId: String, val productId: String, val s
     val category: String, val description: String, val fitment: String, val quantity: Long,
     val quotedPriceRupees: Long, val previousBalance: Long, val resultingBalance: Long, val movement: Long)
 
+@Entity(tableName = "offline_allocations")
+internal data class OfflineAllocationRow(
+    @PrimaryKey val productId: String,
+    val designationId: String,
+    val remaining: Long,
+)
+
+@Entity(tableName = "offline_sale_queue")
+internal data class OfflineSaleRow(
+    @PrimaryKey val saleId: String,
+    val designationId: String,
+    val actorUid: String,
+    val revision: Long,
+)
+
 @Dao
 internal interface ShopDao {
+    @Query("SELECT * FROM products WHERE id = :id") suspend fun product(id: String): ProductRow?
+    @Query("SELECT modelId FROM product_fitments WHERE productId = :id ORDER BY modelId")
+    suspend fun productModelIds(id: String): List<String>
+    @Query("SELECT locationId FROM product_locations WHERE productId = :id ORDER BY locationId")
+    suspend fun productLocationIds(id: String): List<String>
+    @Query("SELECT * FROM attribute_values WHERE productId = :id ORDER BY definitionId, historyId")
+    suspend fun catalogValues(id: String): List<AttributeValueRow>
+    @Query("SELECT SUM(quantity) FROM opening_stock WHERE productId = :id")
+    suspend fun catalogOpeningStock(id: String): Long?
+    @Upsert suspend fun putCatalogSyncRow(row: CatalogSyncRow)
+    @Query("SELECT * FROM catalog_sync_outbox ORDER BY revision, operationId")
+    suspend fun pendingCatalogSync(): List<CatalogSyncRow>
+
+    @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
+    @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putOfflineAllocations(rows: List<OfflineAllocationRow>)
+    @Insert suspend fun enqueueOfflineSale(row: OfflineSaleRow)
+    @Query("SELECT * FROM offline_sale_queue ORDER BY revision")
+    suspend fun queuedOfflineSales(): List<OfflineSaleRow>
+    @Query("DELETE FROM offline_sale_queue WHERE saleId = :saleId")
+    suspend fun acknowledgeOfflineSale(saleId: String)
+
     @Query("SELECT * FROM stock_arrivals ORDER BY revision") suspend fun arrivals(): List<ArrivalRow>
     @Query("SELECT * FROM stock_arrivals WHERE operationId = :id") suspend fun arrival(id: String): ArrivalRow?
     @Insert suspend fun insertArrival(row: ArrivalRow)
@@ -153,7 +191,9 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class], version = 17, exportSchema = true)
+internal const val SHOP_SCHEMA_VERSION = 2
+
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

@@ -1,0 +1,138 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function memberPath(shopId, uid) {
+      return /databases/$(database)/documents/shops/$(shopId)/members/$(uid);
+    }
+
+    function activeMember(shopId) {
+      return request.auth != null
+        && exists(memberPath(shopId, request.auth.uid))
+        && get(memberPath(shopId, request.auth.uid)).data.active == true;
+    }
+
+    function role(shopId) {
+      return get(memberPath(shopId, request.auth.uid)).data.role;
+    }
+
+    function admin(shopId) {
+      return activeMember(shopId) && role(shopId) == 'admin';
+    }
+
+    function hasPermission(shopId, permission) {
+      return activeMember(shopId)
+        && (role(shopId) == 'admin'
+          || (role(shopId) == 'owner' && permission == 'checkout')
+          || (role(shopId) in ['owner', 'staff']
+            && get(memberPath(shopId, request.auth.uid)).data.permissions.hasAny([permission])));
+    }
+
+    function validMembership() {
+      let member = request.resource.data;
+      return member.keys().hasAll(['active', 'role', 'permissions'])
+        && member.keys().hasOnly(['active', 'role', 'permissions'])
+        && member.active is bool
+        && member.role in ['admin', 'owner', 'staff']
+        && member.permissions is list
+        && member.permissions.size() <= 5
+        && member.permissions.hasOnly([
+          'editProducts', 'receiveStock', 'correctStock', 'checkout', 'readSales'
+        ]);
+    }
+
+    function catalogImportPath(shopId) {
+      return /databases/$(database)/documents/shops/$(shopId)/imports/initialCatalog;
+    }
+
+    function validCatalogProduct() {
+      let product = request.resource.data;
+      return product.keys().hasAll(['title', 'sku', 'priceRupees', 'onHand', 'locationNames'])
+        && product.keys().hasOnly(['title', 'sku', 'priceRupees', 'onHand', 'locationNames'])
+        && product.title is string && product.title.size() > 0
+        && product.sku is string && product.sku.size() > 0
+        && product.priceRupees is int && product.priceRupees >= 0
+        && product.onHand is int && product.onHand >= 0
+        && product.locationNames is list;
+    }
+
+    match /shops/{shopId} {
+      allow get: if activeMember(shopId);
+
+      match /members/{uid} {
+        allow get: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
+        allow list: if admin(shopId);
+        // Bootstrap the first Admin through Firebase IAM. Protect the acting
+        // membership from accidental self-demotion or self-revocation.
+        allow create, update: if admin(shopId)
+          && request.auth.uid != uid
+          && validMembership();
+      }
+
+      // These documents contain only fields that every shop member may see.
+      match /catalog/{productId} {
+        allow read: if activeMember(shopId) && (admin(shopId)
+          || !exists(catalogImportPath(shopId))
+          || get(catalogImportPath(shopId)).data.complete == true);
+        allow create: if admin(shopId)
+          && get(catalogImportPath(shopId)).data.complete == false
+          && validCatalogProduct();
+      }
+
+      match /imports/initialCatalog {
+        allow get: if admin(shopId);
+        allow create: if admin(shopId)
+          && request.resource.data.keys().hasAll(['datasetId', 'fingerprint', 'complete'])
+          && request.resource.data.keys().hasOnly(['datasetId', 'fingerprint', 'complete'])
+          && request.resource.data.datasetId is string
+          && request.resource.data.datasetId.size() > 0
+          && request.resource.data.fingerprint is string
+          && request.resource.data.fingerprint.matches('^[a-f0-9]{64}$')
+          && request.resource.data.complete == false;
+        allow update: if admin(shopId)
+          && resource.data.complete == false
+          && request.resource.data.complete == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['complete']);
+      }
+
+      match /locations/{locationId} {
+        allow read: if activeMember(shopId);
+      }
+
+      match /sales/{saleId} {
+        allow read: if hasPermission(shopId, 'readSales')
+          || (activeMember(shopId) && resource.data.actorUid == request.auth.uid);
+      }
+
+      match /privateProducts/{productId} {
+        allow read: if admin(shopId);
+      }
+
+      match /conflicts/{operationId} {
+        allow read: if admin(shopId);
+      }
+
+      // Admission records a request only. It never changes shared stock or sales.
+      match /operations/{operationId} {
+        allow get: if admin(shopId)
+          || (activeMember(shopId) && resource.data.actorUid == request.auth.uid);
+        allow list: if admin(shopId);
+        allow create: if activeMember(shopId) && validOperation();
+
+        function validOperation() {
+          let operation = request.resource.data;
+          return operation.keys().hasAll(['actorUid', 'deviceId', 'kind', 'payload'])
+            && operation.keys().hasOnly(['actorUid', 'deviceId', 'kind', 'payload'])
+            && operation.actorUid == request.auth.uid
+            && operation.deviceId is string
+            && operation.deviceId.size() > 0
+            && operation.deviceId.size() <= 128
+            && operation.payload is map
+            && ((operation.kind == 'editProduct' && hasPermission(shopId, 'editProducts'))
+              || (operation.kind == 'receiveStock' && hasPermission(shopId, 'receiveStock'))
+              || (operation.kind == 'correctStock' && hasPermission(shopId, 'correctStock'))
+              || (operation.kind == 'checkout' && hasPermission(shopId, 'checkout')));
+        }
+      }
+    }
+  }
+}

@@ -10,6 +10,7 @@ internal fun MoreScreen(
     shop: ShopSnapshot,
     busy: Boolean,
     onOpenAppearance: () -> Unit,
+    onGoogleAccount: () -> Unit,
     onDeveloperOption: () -> Unit,
     onCategories: () -> Unit,
     onFindingLookups: () -> Unit,
@@ -25,6 +26,15 @@ internal fun MoreScreen(
             icon = R.drawable.ic_palette,
             enabled = !busy,
             onClick = onOpenAppearance,
+            showChevron = true,
+        )
+    }
+    ShopListGroup {
+        ShopListRow(
+            title = stringResource(R.string.google_account),
+            icon = R.drawable.ic_settings,
+            enabled = !busy,
+            onClick = onGoogleAccount,
             showChevron = true,
         )
     }

@@ -24,7 +24,7 @@ class GoogleDriveTransport internal constructor(private val context: android.con
     }
     private var beforeRequest: suspend () -> Unit = {}
     companion object { private const val API = "https://www.googleapis.com/drive/v3" }
-    private suspend fun request(url: String, method: String = "GET", bytes: ByteArray? = null, headers: Map<String, String> = emptyMap()): DriveHttpResponse = withContext(Dispatchers.IO) {
+    private suspend fun request(url: String, method: String = "GET", bytes: ByteArray? = null, headers: Map<String, String> = emptyMap(), maxResponseBytes: Int? = null): DriveHttpResponse = withContext(Dispatchers.IO) {
         beforeRequest()
         val uri = java.net.URI(url)
         require(uri.scheme == "https" && uri.host == "www.googleapis.com") { context.getString(R.string.invalid_drive_upload_session) }
@@ -37,7 +37,12 @@ class GoogleDriveTransport internal constructor(private val context: android.con
             headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             if (bytes != null) { connection.doOutput = true; connection.setFixedLengthStreamingMode(bytes.size); connection.outputStream.use { it.write(bytes) } }
             val code = connection.responseCode
-            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)?.use { it.readBytes() } ?: byteArrayOf()
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)?.use {
+                if (maxResponseBytes == null) it.readBytes() else it.readNBytes(maxResponseBytes + 1)
+            } ?: byteArrayOf()
+            if (maxResponseBytes != null && body.size > maxResponseBytes) {
+                throw IOException(context.getString(R.string.choose_a_photo_no_larger_than))
+            }
             DriveHttpResponse(code, body, connection.getHeaderField("Location"), connection.getHeaderField("Range"))
         } finally { connection.disconnect() }
     }
@@ -49,6 +54,10 @@ class GoogleDriveTransport internal constructor(private val context: android.con
     override suspend fun newId(): String = JSONObject(request("$API/files/generateIds?count=1&space=drive&type=files").checked().bytes.toString(Charsets.UTF_8)).getJSONArray("ids").getString(0)
     override suspend fun download(id: String): ByteArray? {
         val response = request("$API/files/${encode(id)}?alt=media")
+        return if (response.code == 404) null else response.checked().bytes
+    }
+    override suspend fun downloadPhoto(id: String): ByteArray? {
+        val response = request("$API/files/${encode(id)}?alt=media", maxResponseBytes = MAX_PHOTO_BYTES.toInt())
         return if (response.code == 404) null else response.checked().bytes
     }
     override suspend fun replace(id: String, bytes: ByteArray) {

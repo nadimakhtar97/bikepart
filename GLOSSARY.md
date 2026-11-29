@@ -4,6 +4,10 @@ The shop's inventory and cash-sale vocabulary.
 
 ## Language
 
+**Catalog**:
+The shop's single collection of stocked product records. Archived products remain in its history.
+_Avoid_: Shared catalog, local catalog, when referring to the shop's product records
+
 **Stocked product**:
 A distinct kind of item whose quantity the shop tracks separately. Brake pads and loose nuts or bolts have separate stock records.
 
@@ -79,3 +83,15 @@ A complete shop backup representing one consistent shop state, available for rec
 
 **Active shop phone**:
 The single phone designated for current shop work and backups. Replacing it requires explicitly activating the replacement and retiring the old installation.
+
+**Offline stock allocation**:
+The quantity of a stocked product held for sales on the designated offline checkout phone. Other phones cannot sell the held units.
+
+**Admin**:
+The shop role with full access, including control over memberships, permissions, and offline stock allocations.
+
+**Owner**:
+The shop role that can complete sales and has any additional permissions granted by an Admin.
+
+**Staff**:
+The shop role that starts with read access to the catalog, selling prices, storage locations, and on-hand stock. An Admin can grant additional permissions.

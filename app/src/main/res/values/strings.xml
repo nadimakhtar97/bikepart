@@ -1139,4 +1139,46 @@
 
     <string name="drive_access_needs_repair_use_connect">Drive access needs repair. Use Connect or repair Drive, then Back up now.</string>
     <string name="formatted_values_3">%1$s: %2$s %3$s</string>
+    <string name="google_account">Google account</string>
+    <string name="google_account_sign_in">Sign in with Google</string>
+    <string name="google_account_signing_in">Signing in…</string>
+    <string name="google_account_sign_out">Sign out</string>
+    <string name="google_account_signing_out">Signing out…</string>
+    <string name="google_account_signed_in">Signed in</string>
+    <string name="google_account_sign_in_failed">Couldn’t sign in. Check your connection and try again.</string>
+    <string name="google_account_no_credential">No Google account was available. Add one in Android settings or try again.</string>
+    <string name="google_account_clear_failed">Signed out of BikePart. Android couldn’t reset the account picker.</string>
+    <string name="shop_membership_checking">Checking shop access…</string>
+    <string name="shop_membership_admin">Shop role: Admin</string>
+    <string name="shop_membership_owner">Shop role: Owner</string>
+    <string name="shop_membership_staff">Shop role: Staff</string>
+    <string name="shop_membership_missing">This Google account has no active shop membership.</string>
+    <string name="shop_membership_failed">Couldn’t check shop access. Check your connection and try again.</string>
+    <string name="shop_membership_refresh">Refresh shop access</string>
+    <string name="shared_catalog_open">Open shared catalog</string>
+    <string name="shared_catalog_title">Shared catalog</string>
+    <string name="stock_show_local">Show local stock</string>
+    <string name="stock_show_shared">Show shared stock</string>
+    <string name="shared_catalog_failed">Couldn’t load the shared catalog.</string>
+    <string name="shared_catalog_retry">Retry catalog</string>
+    <string name="shared_catalog_loading">Loading shared catalog…</string>
+    <string name="shared_catalog_waiting">Waiting for the shared catalog to connect…</string>
+    <string name="shared_catalog_stale">Showing the last confirmed shared stock while reconnecting.</string>
+    <string name="shared_catalog_empty">The shared catalog has no products yet.</string>
+    <string name="shared_catalog_end">No more shared products.</string>
+    <string name="shared_catalog_product">SKU %1$s · ₹%2$s · %3$s on hand</string>
+    <string name="shared_catalog_next">Next products</string>
+    <string name="shared_catalog_first">Back to first page</string>
+    <string name="catalog_publish_open">Publish local catalog</string>
+    <string name="catalog_publish_no_products">Add a local product before publishing the catalog.</string>
+    <string name="catalog_publish_confirm">Publish catalog</string>
+    <string name="catalog_publish_complete">Initial catalog published.</string>
+    <string name="catalog_publish_progress">Publishing catalog… %1$d of %2$d products checked.</string>
+    <string name="catalog_publish_conflict">This catalog differs from the upload already started. Resume from the original unchanged catalog.</string>
+    <string name="catalog_publish_denied">Catalog publishing was denied. Check your Admin access and the published Firestore rules.</string>
+    <string name="catalog_publish_failed">Couldn’t publish the catalog. Retry to resume.</string>
+    <plurals name="catalog_publish_preview">
+        <item quantity="one">Publish %d active product from this phone. Use the phone with the complete shop catalog.</item>
+        <item quantity="other">Publish %d active products from this phone. Use the phone with the complete shop catalog.</item>
+    </plurals>
 </resources>

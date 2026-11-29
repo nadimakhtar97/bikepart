@@ -165,6 +165,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.insertBalance(BalanceRow(id, quantity))
             if (quantity > 0) dao.insertOpening(OpeningRow(id, quantity, System.currentTimeMillis(), buyingPrice))
             advanceRevision()
+            dao.queueCatalogProduct(id, null)
             id
         }
     }
@@ -174,6 +175,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         activeTransaction {
             validateProduct(title, categoryId)
             val product = requireActiveProduct(id)
+            val before = dao.catalogProductState(id)
             val buyingPrice = buyingPriceRupees?.let { parseWhole(context, it, ProductField.PurchaseCost) } ?: product.buyingPriceRupees
             val sellingPrice = sellingPriceRupees?.let { parseWhole(context, it, ProductField.SellingPrice) } ?: product.priceRupees
             val previous = dao.values().filter { it.productId == id }
@@ -209,9 +211,17 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.updateProduct(product.copy(title = title.trim(), categoryId = categoryId, description = description.trim(),
                 priceRupees = sellingPrice, buyingPriceRupees = buyingPrice))
             advanceRevision()
+            dao.queueCatalogProduct(id, before)
         }
     }
+    internal suspend fun pendingCatalogSync() = activeTransaction { dao.pendingCatalogSync() }
+
     suspend fun readPhoto(reference: PhotoReference): ByteArray? = photos.read(reference)
+
+    internal suspend fun cacheSyncedPhoto(reference: PhotoReference, bytes: ByteArray) {
+        require(bytes.size.toLong() == reference.sizeBytes && LocalBackup.hash(bytes) == reference.sha256)
+        check(photos.import(PhotoChange.Import { bytes.inputStream() }) == reference)
+    }
 
     /** Recheck live stock and cart references in the same transaction as the archive write. */
     suspend fun archiveProduct(id: String) = activeTransaction {
@@ -223,16 +233,20 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         require(dao.cartLines().none { it.productId == id }) {
             context.getString(R.string.cannot_archive_while_an_unfinished_cart)
         }
+        val before = dao.catalogProductState(id)
         dao.updateProduct(product.copy(archived = true))
         advanceRevision()
+        dao.queueCatalogProduct(id, before)
     }
 
     suspend fun setLowStockThreshold(id: String, pieces: String) = activeTransaction {
         val threshold = pieces.takeIf { it.isNotBlank() }?.let { parseWhole(context, it, ProductField.LowStockThreshold) }
         val product = requireActiveProduct(id)
         if (product.lowStockThreshold != threshold) {
+            val before = dao.catalogProductState(id)
             dao.updateProduct(product.copy(lowStockThreshold = threshold))
             advanceRevision()
+            dao.queueCatalogProduct(id, before)
         }
     }
 
@@ -290,7 +304,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             (listOfNotNull(draft.photo) + importedAdditional).distinct().forEachIndexed { position, reference ->
                 dao.putPhoto(ProductPhotoRow(id, reference.sha256, reference.sizeBytes, position))
             }
-            // createProduct advanced the revision inside this same enclosing transaction.
+            // Replace the creation payload with the final product-owned values in the same transaction.
+            dao.queueCatalogProduct(id, null)
             id
         }
     }
@@ -603,7 +618,32 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     /** The cart is the retry identity. A committed sale wins even over stale/invalid retry inputs. */
-    suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String): Sale = activeTransaction {
+    suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String): Sale =
+        checkout(cartId, expectedVersion, cashReceived, null)
+
+    internal suspend fun checkoutOffline(cartId: String, expectedVersion: Long, cashReceived: String,
+        designationId: String, actorUid: String): Sale {
+        require(designationId.isNotBlank() && actorUid.isNotBlank())
+        return checkout(cartId, expectedVersion, cashReceived, designationId to actorUid)
+    }
+
+    internal suspend fun installOfflineAllocation(designationId: String, quantities: Map<String, Long>) =
+        activeTransaction {
+            require(designationId.isNotBlank() && quantities.values.all { it >= 0 })
+            check(dao.queuedOfflineSales().isEmpty())
+            dao.clearOfflineAllocations()
+            dao.putOfflineAllocations(quantities.map { (id, quantity) ->
+                OfflineAllocationRow(id, designationId, quantity)
+            })
+        }
+
+    internal suspend fun queuedOfflineSales() = activeTransaction { dao.queuedOfflineSales() }
+
+    internal suspend fun acknowledgeOfflineSale(saleId: String) =
+        activeTransaction { dao.acknowledgeOfflineSale(saleId) }
+
+    private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
+        offline: Pair<String, String>?): Sale = activeTransaction {
         receipt(cartId)?.let { return@activeTransaction it }
         val cart = requireCurrentCart(cartId, expectedVersion)
         val lines = dao.cartLines().filter { it.cartId == cartId }
@@ -613,8 +653,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (cash < total) throw ShopValidation(ProductField.CashReceived, context.getString(R.string.cash_received_must_cover_the_whole))
         val products = dao.products().associateBy { it.id }
         val balances = dao.balances().associateBy { it.productId }
+        val allocations = if (offline == null) emptyMap() else dao.offlineAllocations()
+            .filter { it.designationId == offline.first }.associateBy { it.productId }
         val shortages = lines.mapNotNull { line ->
-            val balance = balances.getValue(line.productId).quantity
+            val onHand = balances.getValue(line.productId).quantity
+            val balance = if (offline == null) onHand else minOf(onHand, allocations[line.productId]?.remaining ?: 0)
             if (line.quantity > balance) StockShortage(line.productId, products.getValue(line.productId).title, line.quantity, balance) else null
         }
         if (shortages.isNotEmpty()) {
@@ -640,6 +683,13 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         dao.insertSale(sale)
         dao.insertSaleLines(snapshots)
+        if (offline != null) {
+            dao.putOfflineAllocations(lines.map { line ->
+                val allocation = allocations.getValue(line.productId)
+                allocation.copy(remaining = allocation.remaining - line.quantity)
+            })
+            dao.enqueueOfflineSale(OfflineSaleRow(sale.id, offline.first, offline.second, sale.revision))
+        }
         snapshots.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
         // Removing the open cart is its completion; the unique sale retains its identity forever.
         dao.deleteCart(cartId)
@@ -747,9 +797,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val price = parseWhole(context, rupees, ProductField.SellingPrice)
         val product = requireActiveProduct(id)
         if (product.priceRupees != price) {
+            val before = dao.catalogProductState(id)
             repriceUnfinishedCarts(product, price)
             dao.updateProduct(product.copy(priceRupees = price))
             advanceRevision()
+            dao.queueCatalogProduct(id, before)
         }
     }
 
@@ -813,7 +865,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             }
         }
         internal fun openDatabase(context: Context, name: String): ShopDatabase =
-            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17).build()
+            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name).addMigrations(CATALOG_SYNC_MIGRATION).build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =
             Shop(database, ProductPhotos(java.io.File(directory, "blobs"), context), directory, directory, context)

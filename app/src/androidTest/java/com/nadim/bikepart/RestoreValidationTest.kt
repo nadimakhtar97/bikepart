@@ -137,34 +137,20 @@ class RestoreValidationTest {
         } finally { context.deleteDatabase(name); fixtures.deleteRecursively() }
     }
 
-    @Test fun supportedHistoricalSchemaMigratesOnlyInsideStaging() = runBlocking {
+    @Test fun preReleaseSchemaBackupsAreRejectedWithoutReplacingLiveState() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val name = "restore-migrate-${UUID.randomUUID()}.db"
+        val name = "restore-old-schema-${UUID.randomUUID()}.db"
         val fixture = File(context.cacheDir, "$name.zip")
         try {
             Shop.open(context, name).use { shop ->
-                shop.createProduct(
-                    "Preserved", shop.snapshot().categories.first().id, "", "4", "50",
-                    photo = PhotoChange.Import { "legacy photo".byteInputStream() },
-                )
+                shop.createProduct("Preserved", shop.snapshot().categories.first().id, "", "4", "50")
                 val before = shop.snapshot()
                 val capture = shop.captureLocalBackup()
-                val tables = LocalBackup.read(context, capture.file).tables
-                rewriteCapture(capture.file, fixture) { entries, manifest, schema ->
-                    removeBackupColumns(entries, schema, "shop_state", tables.getValue("shop_state"), setOf("labelMedia", "labelCopies"))
-                    removeBackupColumns(entries, schema, "product_photos", tables.getValue("product_photos"), setOf("position"))
-                    removeBackupColumns(entries, schema, "products", tables.getValue("products"), setOf("buyingPriceRupees"))
-                    removeBackupColumns(entries, schema, "opening_stock", tables.getValue("opening_stock"), setOf("buyingPriceRupees"))
-                    removeBackupColumns(entries, schema, "stock_arrivals", tables.getValue("stock_arrivals"), setOf("requestedSellingPriceRupees"))
-                    removeBackupColumns(entries, schema, "carts", tables.getValue("carts"), setOf("stockReductions"))
-                    val trusted = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/13.json").bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
-                    schema.put("roomVersion", 13).put("roomIdentity", trusted.getString("identityHash"))
-                    manifest.put("roomVersion", 13)
-                    // A category created before lookup-normalizer v1 retains its legacy key.
-                    val categories = LocalBackup.read(context, capture.file).tables.getValue("categories")
-                    entries["tables/categories.csv"] = LocalBackup.csv(listOf(categories.columns) + categories.records.mapIndexed { index, row -> categories.columns.map { if (index == 0 && it == "normalizedName") "legacy-category-key" else row[it] } })
+                rewriteCapture(capture.file, fixture) { _, manifest, schema ->
+                    schema.put("roomVersion", 17)
+                    manifest.put("roomVersion", 17)
                 }
-                shop.validateLocalRestore(fixture).use { assertEquals(before, it.snapshot) }
+                reject(shop, fixture, "pre-release schema")
                 assertEquals(before, shop.snapshot())
             }
         } finally { context.deleteDatabase(name); fixture.delete() }
@@ -210,26 +196,6 @@ class RestoreValidationTest {
 }
 
 /** Build deliberately hostile, internally checksummed archives rather than merely breaking a hash. */
-internal fun removeBackupColumns(
-    entries: MutableMap<String, ByteArray>,
-    schema: JSONObject,
-    name: String,
-    table: BackupTable,
-    removed: Set<String>,
-) {
-    val columns = table.columns - removed
-    entries["tables/$name.csv"] = LocalBackup.csv(listOf(columns) + table.records.map { row -> columns.map { row[it] } })
-    val tables = schema.getJSONArray("tables")
-    val metadata = (0 until tables.length()).map(tables::getJSONObject).single { it.getString("name") == name }
-    val previous = metadata.getJSONArray("columns")
-    metadata.put("columns", JSONArray().apply {
-        for (i in 0 until previous.length()) {
-            val column = previous.getJSONObject(i)
-            if (column.getString("name") in columns) put(column)
-        }
-    })
-}
-
 internal fun rewriteCapture(source: File, target: File, edit: (MutableMap<String, ByteArray>, JSONObject, JSONObject) -> Unit): File {
     val entries = ZipFile(source).use { zip -> zip.entries().asSequence().associate { it.name to zip.getInputStream(it).readBytes() }.toMutableMap() }
     val manifest = JSONObject(entries.getValue("manifest.json").toString(Charsets.UTF_8))
