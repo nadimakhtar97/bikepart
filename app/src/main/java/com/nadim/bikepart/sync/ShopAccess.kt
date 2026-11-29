@@ -1,6 +1,7 @@
 package com.nadim.bikepart.sync
 
 import android.content.Context
+import androidx.core.content.edit
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
@@ -102,10 +103,10 @@ internal class ShopAccessObserver(
     }
 
     private fun store(account: String, membership: ShopMembership?) {
-        val editor = cache.edit()
-        if (membership == null) editor.remove(account)
-        else editor.putStringSet(account, membership.permissions.map { it.wireName }.toSet() + "role:${membership.role.name}")
-        editor.apply()
+        cache.edit {
+            if (membership == null) remove(account)
+            else putStringSet(account, membership.permissions.map { it.wireName }.toSet() + "role:${membership.role.name}")
+        }
     }
 
     override fun close() {
