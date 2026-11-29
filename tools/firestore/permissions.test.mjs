@@ -1,87 +1,108 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { after, before, test } from 'node:test'
-import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing'
-import { collection, doc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore'
+import { before, test } from 'node:test'
 
-const projectId = 'demo-bikepart-permissions'
+const project = 'demo-bikepart-permissions'
 const shop = 'shops/test-shop'
-let environment
+const host = process.env.FIRESTORE_EMULATOR_HOST
+assert.match(host ?? '', /^(localhost|127\.0\.0\.1):\d+$/, 'Run against a local Firestore emulator')
+const database = `http://${host}/v1/projects/${project}/databases/(default)/documents`
 
+const base64Json = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const membership = (role, permissions = [], active = true) => ({ active, role, permissions })
-const access = (uid) => environment.authenticatedContext(uid).firestore()
-const member = (db, uid) => doc(db, shop, 'members', uid)
-const operation = (db, operationId, actorUid, kind) =>
-  setDoc(doc(db, shop, 'operations', operationId), { actorUid, deviceId: 'check-phone', kind, payload: {} })
+const member = (uid) => `members/${uid}`
+
+function emulatorUser(uid) {
+  const now = Math.floor(Date.now() / 1000)
+  return `${base64Json({ alg: 'none', typ: 'JWT' })}.${base64Json({
+    aud: project, iss: `https://securetoken.google.com/${project}`, sub: uid, user_id: uid,
+    iat: now, exp: now + 3600, auth_time: now, firebase: { sign_in_provider: 'custom' },
+  })}.`
+}
+
+function firestoreValue(value) {
+  if (typeof value === 'boolean') return { booleanValue: value }
+  if (typeof value === 'number') return { integerValue: value.toString() }
+  if (typeof value === 'string') return { stringValue: value }
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(firestoreValue) } }
+  return { mapValue: { fields: firestoreFields(value) } }
+}
+
+function firestoreFields(data) {
+  return Object.fromEntries(Object.entries(data).map(([field, value]) => [field, firestoreValue(value)]))
+}
+
+async function request(uid, path, data, expected = 200) {
+  // The emulator's administrative token seeds fixtures. Every assertion uses a test account.
+  const token = uid === null ? 'owner' : emulatorUser(uid)
+  const response = await fetch(`${database}/${shop}${path && '/'}${path}`, {
+    method: data === undefined ? 'GET' : 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: data === undefined ? undefined : JSON.stringify({ fields: firestoreFields(data) }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const body = await response.text()
+  assert.equal(response.status, expected, `${uid ?? 'seed'} ${path}: ${body}`)
+}
+
+const read = (uid, path) => request(uid, path)
+const denied = (uid, path, data) => request(uid, path, data, 403)
+const write = (uid, path, data) => request(uid, path, data)
+const operation = (actorUid, kind) => ({ actorUid, kind, deviceId: 'check-phone', payload: {} })
 
 before(async () => {
-  assert.ok(process.env.FIRESTORE_EMULATOR_HOST, 'Run against the Firestore emulator')
-  const rules = await readFile(new URL('../../firestore.rules', import.meta.url), 'utf8')
-  environment = await initializeTestEnvironment({ projectId, firestore: { rules } })
-  await environment.withSecurityRulesDisabled(async (context) => {
-    const db = context.firestore()
-    await Promise.all([
-      setDoc(doc(db, shop), {}),
-      setDoc(member(db, 'admin'), membership('admin')),
-      setDoc(member(db, 'owner'), membership('owner')),
-      setDoc(member(db, 'staff'), membership('staff')),
-      setDoc(member(db, 'inactive'), membership('staff', ['readSales', 'checkout'], false)),
-      setDoc(doc(db, shop, 'catalog', 'part'), {
-        title: 'Brake pads', sku: 'PART-1', priceRupees: 100, onHand: 2, locationNames: ['Shelf 1'],
-      }),
-      setDoc(doc(db, shop, 'privateProducts', 'part'), { buyingPriceRupees: 65 }),
-      setDoc(doc(db, shop, 'sales', 'admin-receipt'), { actorUid: 'admin', cashRupees: 100 }),
-      setDoc(doc(db, shop, 'sales', 'owner-receipt'), { actorUid: 'owner', cashRupees: 100 }),
-    ])
+  const response = await fetch(`http://${host}/emulator/v1/projects/${project}/databases/(default)/documents`, {
+    method: 'DELETE', signal: AbortSignal.timeout(10_000),
   })
-})
-
-after(async () => {
-  await environment?.cleanup()
+  assert.equal(response.status, 200)
+  await Promise.all([
+    write(null, '', {}),
+    write(null, member('admin'), membership('admin')),
+    write(null, member('owner'), membership('owner')),
+    write(null, member('staff'), membership('staff')),
+    write(null, member('inactive'), membership('staff', ['readSales', 'checkout'], false)),
+    write(null, 'catalog/part', { title: 'Brake pads', sku: 'PART-1', priceRupees: 100, onHand: 2, locationNames: ['Shelf 1'] }),
+    write(null, 'privateProducts/part', { buyingPriceRupees: 65 }),
+    write(null, 'sales/admin-receipt', { actorUid: 'admin', cashRupees: 100 }),
+    write(null, 'sales/owner-receipt', { actorUid: 'owner', cashRupees: 100 }),
+  ])
 })
 
 test('catalog and sensitive documents enforce the active role and specific read grants', async () => {
   for (const uid of ['admin', 'owner', 'staff']) {
-    await assertSucceeds(getDoc(doc(access(uid), shop, 'catalog', 'part')))
+    await read(uid, 'catalog/part')
   }
   for (const uid of ['inactive', 'non-member']) {
-    await assertFails(getDoc(doc(access(uid), shop, 'catalog', 'part')))
-    await assertFails(getDoc(doc(access(uid), shop, 'sales', 'admin-receipt')))
+    await denied(uid, 'catalog/part')
+    await denied(uid, 'sales/admin-receipt')
   }
-  const admin = access('admin')
-  const owner = access('owner')
-  const staff = access('staff')
-  await assertSucceeds(getDoc(doc(admin, shop, 'privateProducts', 'part')))
-  await assertFails(getDoc(doc(owner, shop, 'privateProducts', 'part')))
-  await assertFails(getDoc(doc(staff, shop, 'privateProducts', 'part')))
-  await assertSucceeds(getDoc(doc(owner, shop, 'sales', 'owner-receipt')))
-  await assertFails(getDoc(doc(owner, shop, 'sales', 'admin-receipt')))
-  await assertFails(getDoc(doc(staff, shop, 'sales', 'admin-receipt')))
-  await assertFails(getDocs(collection(staff, shop, 'members')))
-  await assertSucceeds(getDocs(collection(admin, shop, 'members')))
+  await read('admin', 'privateProducts/part')
+  await denied('owner', 'privateProducts/part')
+  await denied('staff', 'privateProducts/part')
+  await read('owner', 'sales/owner-receipt')
+  await denied('owner', 'sales/admin-receipt')
+  await denied('staff', 'sales/admin-receipt')
+  await denied('staff', 'members')
+  await read('admin', 'members')
 })
 
 test('Admin grants and revokes rights while server checks reject stale or impersonated writes', async () => {
-  const admin = access('admin')
-  const owner = access('owner')
-  const staff = access('staff')
-  await assertSucceeds(operation(owner, 'owner-checkout', 'owner', 'checkout'))
-  await assertFails(operation(owner, 'owner-edit', 'owner', 'editProduct'))
-  await assertFails(operation(staff, 'staff-before-grant', 'staff', 'checkout'))
-  await assertFails(updateDoc(member(staff, 'staff'), { permissions: ['checkout'] }))
-  await assertFails(updateDoc(member(admin, 'admin'), { active: false }))
+  await write('owner', 'operations/owner-checkout', operation('owner', 'checkout'))
+  await denied('owner', 'operations/owner-edit', operation('owner', 'editProduct'))
+  await denied('staff', 'operations/staff-before-grant', operation('staff', 'checkout'))
+  await denied('staff', member('staff'), membership('staff', ['checkout']))
+  await denied('admin', member('admin'), membership('admin', [], false))
 
-  await assertSucceeds(updateDoc(member(admin, 'staff'), { permissions: ['checkout', 'readSales'] }))
-  await assertSucceeds(operation(staff, 'staff-permitted', 'staff', 'checkout'))
-  await assertSucceeds(getDoc(doc(staff, shop, 'sales', 'admin-receipt')))
-  await assertFails(operation(staff, 'staff-impersonation', 'admin', 'checkout'))
+  await write('admin', member('staff'), membership('staff', ['checkout', 'readSales']))
+  await write('staff', 'operations/staff-permitted', operation('staff', 'checkout'))
+  await read('staff', 'sales/admin-receipt')
+  await denied('staff', 'operations/staff-impersonation', operation('admin', 'checkout'))
 
-  await assertSucceeds(updateDoc(member(admin, 'staff'), { permissions: [] }))
-  await assertFails(getDoc(doc(staff, shop, 'sales', 'admin-receipt')))
-  await assertFails(getDoc(doc(staff, shop, 'operations', 'staff-permitted')))
-  await assertFails(operation(staff, 'staff-stale-grant', 'staff', 'checkout'))
+  await write('admin', member('staff'), membership('staff'))
+  await denied('staff', 'sales/admin-receipt')
+  await denied('staff', 'operations/staff-permitted')
+  await denied('staff', 'operations/staff-stale-grant', operation('staff', 'checkout'))
 
-  await assertSucceeds(updateDoc(member(admin, 'owner'), { active: false }))
-  await assertFails(operation(owner, 'owner-stale-role', 'owner', 'checkout'))
-  await assertFails(getDoc(doc(owner, shop, 'sales', 'owner-receipt')))
+  await write('admin', member('owner'), membership('owner', [], false))
+  await denied('owner', 'operations/owner-stale-role', operation('owner', 'checkout'))
+  await denied('owner', 'sales/owner-receipt')
 })
