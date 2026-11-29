@@ -38,6 +38,11 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> Unit, onManage: () -> Unit, loadPhoto: PhotoLoader,
     busy: Boolean, onCopy: () -> Unit, onTemplate: () -> Unit, onCorrection: (CorrectionKind) -> Unit, onArchive: () -> Unit,
     onReceive: () -> Unit, onLabels: () -> Unit) {
+    val access = LocalShopMembership.current
+    val canEdit = access.allows(Screen.Edit)
+    val canReceive = access.allows(Screen.Arrival)
+    val canLabel = access.allows(Screen.Labels)
+    val canReadBuyingPrices = access?.role == com.nadim.bikepart.sync.ShopRole.Admin
     val colors = MaterialTheme.colorScheme
     // At large system text the photo would squeeze the title into a narrow column.
     val stackHeader = LocalDensity.current.fontScale >= 1.5f
@@ -47,7 +52,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             color = colors.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Text(stringResource(R.string.pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
+        if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.selling_price, indianNumber(product.priceRupees)), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(2.dp))
         if (product.archived) Text(stringResource(R.string.product_archived_label), style = MaterialTheme.typography.labelLarge,
@@ -77,9 +82,9 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             }
         }
     }
-    if (!product.archived) ShopPrimaryButton(stringResource(R.string.product_edit_details), enabled = !busy, onClick = onEdit)
+    if (!product.archived && canEdit) ShopPrimaryButton(stringResource(R.string.product_edit_details), enabled = !busy, onClick = onEdit)
     if (shop.missingRequired(product.id).isNotEmpty()) Text(stringResource(R.string.product_catalog_incomplete), style = MaterialTheme.typography.bodyMedium)
-    if (!product.archived) {
+    if (!product.archived && access.allows(Screen.Correction)) {
         ShopSectionHeader(stringResource(R.string.product_correct_stock))
         ShopListGroup {
             CorrectionKind.entries.forEach { kind ->
@@ -108,7 +113,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         Text(stringResource(R.string.sku, product.sku), style = MaterialTheme.typography.bodyMedium)
         val opening = shop.openings[product.id]
         Text(stringResource(R.string.opening_stock_pieces, indianNumber(opening?.quantity ?: 0L)), style = MaterialTheme.typography.bodyMedium)
-        if (opening != null) {
+        if (opening != null && canReadBuyingPrices) {
             Text(stringResource(R.string.opening_buying_price, indianNumber(opening.buyingPriceRupees)), style = MaterialTheme.typography.bodyMedium)
         }
     }
@@ -118,27 +123,27 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             Text(stringResource(R.string.formatted_values_3, definition.name, attributeDisplay(shop, value), definition.unit), style = MaterialTheme.typography.bodyMedium)
         }
     }
-    CorrectionHistory(shop.corrections.filter { it.productId == product.id })
+    if (canReadBuyingPrices) CorrectionHistory(shop.corrections.filter { it.productId == product.id })
     FindingSummary(shop, product)
-    if (product.archived) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
+    if (product.archived && canLabel) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
         icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels)
-    if (!product.archived) {
+    if (!product.archived && (canEdit || canReceive || canLabel)) {
         ShopSectionHeader(stringResource(R.string.product_actions))
         ShopListGroup {
-            ShopListRow(stringResource(R.string.product_receive_stock), supporting = stringResource(R.string.product_receive_stock_supporting),
+            if (canReceive) ShopListRow(stringResource(R.string.product_receive_stock), supporting = stringResource(R.string.product_receive_stock_supporting),
                 icon = R.drawable.ic_inventory, enabled = !busy, onClick = onReceive)
-            ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
+            if (canLabel) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
                 icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels)
-            ShopListRow(stringResource(R.string.scanner_copy_catalog), supporting = stringResource(R.string.product_copy_catalog_supporting),
+            if (canEdit) ShopListRow(stringResource(R.string.scanner_copy_catalog), supporting = stringResource(R.string.product_copy_catalog_supporting),
                 icon = R.drawable.ic_add, enabled = !busy, onClick = onCopy)
-            ShopListRow(stringResource(R.string.product_create_template), supporting = stringResource(R.string.product_create_template_supporting),
+            if (canEdit) ShopListRow(stringResource(R.string.product_create_template), supporting = stringResource(R.string.product_create_template_supporting),
                 icon = R.drawable.ic_template, enabled = !busy, onClick = onTemplate)
-            ShopListRow(
+            if (canEdit) ShopListRow(
                 stringResource(R.string.product_manage_fields),
                 supporting = stringResource(R.string.product_manage_fields_supporting),
                 icon = R.drawable.ic_settings, enabled = !busy, onClick = onManage)
         }
-        ShopSection(stringResource(R.string.product_archive_section)) {
+        if (canEdit) ShopSection(stringResource(R.string.product_archive_section)) {
             Text(stringResource(R.string.product_archive_desc), style = MaterialTheme.typography.bodyMedium)
             ShopSecondaryButton(onClick = onArchive, enabled = !busy, modifier = Modifier
                 .fillMaxWidth()

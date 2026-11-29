@@ -34,7 +34,7 @@ import androidx.compose.ui.window.DialogProperties
 
 
 @Composable
-internal fun SaleReceipt(sale: Sale, history: () -> Unit) {
+internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> Unit) {
     Surface(shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.primary.copy(alpha = .08f).compositeOver(MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -52,7 +52,7 @@ internal fun SaleReceipt(sale: Sale, history: () -> Unit) {
                 Text(stringResource(R.string.cash_received_2, indianNumber(sale.cashRupees)), style = MaterialTheme.typography.bodyMedium)
                 Text(stringResource(R.string.change, indianNumber(sale.changeRupees)), style = MaterialTheme.typography.bodyMedium)
             }
-            Text(stringResource(R.string.this_receipt_remains_available_offline_in_sales), style = MaterialTheme.typography.bodySmall,
+            if (showSales) Text(stringResource(R.string.this_receipt_remains_available_offline_in_sales), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -74,7 +74,7 @@ internal fun SaleReceipt(sale: Sale, history: () -> Unit) {
             }
         }
     }
-    TextButton(onClick = history, modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.more_sales_history)) }
+    if (showSales) TextButton(onClick = history, modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.more_sales_history)) }
 }
 
 @Composable

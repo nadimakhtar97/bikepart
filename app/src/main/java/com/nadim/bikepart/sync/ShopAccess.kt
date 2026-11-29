@@ -1,0 +1,120 @@
+package com.nadim.bikepart.sync
+
+import android.content.Context
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.ListenerRegistration
+import com.nadim.bikepart.shop.ShopSnapshot
+
+internal data class ShopMember(
+    val uid: String,
+    val active: Boolean,
+    val role: ShopRole,
+    val permissions: Set<ShopPermission>,
+) {
+    fun membership() = if (active) ShopMembership(uid, role, permissions) else null
+}
+
+internal data class ShopAccess(
+    val uid: String? = null,
+    val membership: ShopMembership? = null,
+    val status: Status = Status.Checking,
+) {
+    enum class Status { Checking, Verified, Offline, Missing, Failed }
+}
+
+internal fun ShopSnapshot.visibleTo(membership: ShopMembership?): ShopSnapshot? {
+    if (membership == null) return null
+    if (membership.role == ShopRole.Admin) return this
+    return copy(
+        products = products.map { it.copy(buyingPriceRupees = 0, photo = null, additionalPhotos = emptyList()) },
+        openings = openings.mapValues { (_, opening) -> opening.copy(buyingPriceRupees = 0) },
+        templates = templates.map { it.copy(catalog = it.catalog.copy(photo = null)) },
+        arrivals = emptyList(),
+        corrections = emptyList(),
+        carts = if (membership.allows(ShopPermission.Checkout)) carts else emptyList(),
+        sales = if (membership.allows(ShopPermission.ReadSales)) sales else emptyList(),
+    )
+}
+
+internal interface ShopAccessSubscription : AutoCloseable {
+    fun refresh()
+}
+
+/** Firestore cache events and local writes cannot establish an offline grant. */
+internal class ShopAccessObserver(
+    context: Context,
+    private val onAccess: (ShopAccess) -> Unit,
+) : ShopAccessSubscription {
+    private val cache = context.getSharedPreferences(OFFLINE_MEMBERSHIPS, Context.MODE_PRIVATE)
+    private val auth = FirebaseAuth.getInstance()
+    private var uid: String? = null
+    private var registration: ListenerRegistration? = null
+    private var generation = 0
+    private val authListener = FirebaseAuth.AuthStateListener { source ->
+        val account = source.currentUser?.uid
+        if (uid != account || registration == null) observe(account)
+    }
+
+    init {
+        auth.addAuthStateListener(authListener)
+    }
+
+    override fun refresh() = observe(auth.currentUser?.uid)
+
+    private fun observe(account: String?) {
+        registration?.remove()
+        registration = null
+        val attempt = ++generation
+        uid = account
+        if (account == null) {
+            onAccess(ShopAccess(status = ShopAccess.Status.Missing))
+            return
+        }
+        val cached = readCached(account)
+        onAccess(ShopAccess(account, cached, if (cached == null) ShopAccess.Status.Checking else ShopAccess.Status.Offline))
+        registration = SharedShop.membershipDocument(account).addSnapshotListener(MetadataChanges.INCLUDE) { document, error ->
+            if (attempt != generation || auth.currentUser?.uid != account) return@addSnapshotListener
+            if (error != null) {
+                val denied = error.code in setOf(
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED, FirebaseFirestoreException.Code.UNAUTHENTICATED,
+                )
+                if (denied) store(account, null)
+                val offline = if (denied) null else readCached(account)
+                onAccess(ShopAccess(account, offline, if (offline == null) ShopAccess.Status.Failed else ShopAccess.Status.Offline))
+            } else if (document != null && !document.metadata.isFromCache && !document.metadata.hasPendingWrites()) {
+                val membership = SharedShop.member(document)?.membership()
+                store(account, membership)
+                onAccess(ShopAccess(account, membership, if (membership == null) ShopAccess.Status.Missing else ShopAccess.Status.Verified))
+            } else if (document?.metadata?.isFromCache == true) {
+                val membership = readCached(account)
+                onAccess(ShopAccess(account, membership, if (membership == null) ShopAccess.Status.Failed else ShopAccess.Status.Offline))
+            }
+        }
+    }
+
+    private fun readCached(account: String): ShopMembership? {
+        val entries = cache.getStringSet(account, null) ?: return null
+        val role = ShopRole.entries.singleOrNull { "role:${it.name}" in entries } ?: return null
+        val grants = ShopPermission.entries.filterTo(mutableSetOf()) { it.wireName in entries }
+        return ShopMembership(account, role, grants)
+    }
+
+    private fun store(account: String, membership: ShopMembership?) {
+        val editor = cache.edit()
+        if (membership == null) editor.remove(account)
+        else editor.putStringSet(account, membership.permissions.map { it.wireName }.toSet() + "role:${membership.role.name}")
+        editor.apply()
+    }
+
+    override fun close() {
+        generation++
+        registration?.remove()
+        auth.removeAuthStateListener(authListener)
+    }
+
+    companion object {
+        private const val OFFLINE_MEMBERSHIPS = "bikepart_verified_memberships"
+    }
+}

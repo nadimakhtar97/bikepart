@@ -38,32 +38,37 @@ internal fun MoreScreen(
             showChevron = true,
         )
     }
+    val access = LocalShopMembership.current
     updates()
     ShopSectionHeader(stringResource(R.string.more_shop))
     ShopListGroup {
-        ShopListRow(stringResource(R.string.more_sales_history), supporting = stringResource(R.string.more_sales_history_supporting), icon = R.drawable.ic_receipt,
+        if (access.allows(Screen.Sales)) ShopListRow(stringResource(R.string.more_sales_history), supporting = stringResource(R.string.more_sales_history_supporting), icon = R.drawable.ic_receipt,
             enabled = !busy, onClick = onSales)
-        ShopListRow(stringResource(R.string.more_product_templates), supporting = stringResource(R.string.more_product_templates_supporting), icon = R.drawable.ic_template,
+        if (access.allows(Screen.Templates)) ShopListRow(stringResource(R.string.more_product_templates), supporting = stringResource(R.string.more_product_templates_supporting), icon = R.drawable.ic_template,
             enabled = !busy, onClick = onTemplates)
         ShopListRow(stringResource(R.string.more_archived_products), supporting = stringResource(R.string.more_archived_products_supporting), icon = R.drawable.ic_archive,
             enabled = !busy, onClick = onArchived)
     }
-    ShopSectionHeader(stringResource(R.string.more_backup_recovery))
-    ShopListGroup {
-        ShopListRow(stringResource(R.string.more_shop_backups), supporting = stringResource(R.string.more_shop_backups_supporting), icon = R.drawable.ic_cloud,
-            enabled = !busy, onClick = onBackups)
+    if (access.allows(Screen.Backups)) {
+        ShopSectionHeader(stringResource(R.string.more_backup_recovery))
+        ShopListGroup {
+            if (access.allows(Screen.Backups)) ShopListRow(stringResource(R.string.more_shop_backups), supporting = stringResource(R.string.more_shop_backups_supporting), icon = R.drawable.ic_cloud,
+                enabled = !busy, onClick = onBackups)
+        }
     }
-    ShopSectionHeader(stringResource(R.string.more_catalog))
-    ShopListGroup {
-        ShopListRow(
-            stringResource(R.string.more_edit_categories),
-            supporting = stringResource(R.string.categories_shared_fields_and_options, shop.categories.size),
-            icon = R.drawable.ic_category,
-            enabled = !busy, onClick = onCategories)
-        ShopListRow(stringResource(R.string.more_manage_fitment), supporting = stringResource(R.string.makes_locations, shop.makes.size, shop.locations.size),
-            icon = R.drawable.ic_two_wheeler, enabled = !busy, onClick = onFindingLookups)
+    if (access.allows(Screen.Categories)) {
+        ShopSectionHeader(stringResource(R.string.more_catalog))
+        ShopListGroup {
+            ShopListRow(
+                stringResource(R.string.more_edit_categories),
+                supporting = stringResource(R.string.categories_shared_fields_and_options, shop.categories.size),
+                icon = R.drawable.ic_category,
+                enabled = !busy, onClick = onCategories)
+            if (access.allows(Screen.FindingLookups)) ShopListRow(stringResource(R.string.more_manage_fitment), supporting = stringResource(R.string.makes_locations, shop.makes.size, shop.locations.size),
+                icon = R.drawable.ic_two_wheeler, enabled = !busy, onClick = onFindingLookups)
+        }
     }
-    ShopListGroup {
+    if (access.allows(Screen.DeveloperOption)) ShopListGroup {
         ShopListRow(
             title = stringResource(R.string.developer_option),
             icon = R.drawable.ic_settings,

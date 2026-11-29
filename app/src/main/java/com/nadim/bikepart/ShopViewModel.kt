@@ -3,12 +3,18 @@ package com.nadim.bikepart
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.sync.ShopAccess
+import com.nadim.bikepart.sync.ShopAccessObserver
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.visibleTo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.asStateFlow
 
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
     val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false)
@@ -86,7 +92,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     val recoveryCapture = kotlinx.coroutines.flow.MutableStateFlow<LocalCapture?>(null)
     private var stagedRestore: ValidatedRestore? = null
     private var driveTransport: GoogleDriveTransport? = null
-    fun driveAuthorizing() { driveBusy.value = true; driveError.value = null }
+    fun driveAuthorizing() { if (isAdmin) { driveBusy.value = true; driveError.value = null } }
     fun driveFailure(message: String) { driveBusy.value = false; driveError.value = message }
     fun authorizedDrive(account: String, token: String, action: DriveAction, fullMetadataAccess: Boolean = false) {
         val transport = GoogleDriveTransport(getApplication(), token, fullMetadataAccess)
@@ -110,7 +116,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
         }
     }
     fun selectRestorePoint(point: RestorePoint) {
-        if (driveBusy.value) return
+        if (!isAdmin || driveBusy.value) return
         clearStagedRestore()
         selectedRestore.value = point
         driveError.value = null
@@ -118,7 +124,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     fun loadRestorePoints(transport: DriveTransport) = driveOperation { discoverRestorePoints(transport) }
     fun validateSelectedRestore(transport: DriveTransport) = driveOperation { prepareSelectedRestore(transport) }
     fun activateSelectedRestore() {
-        if (driveBusy.value || busy.value || backupBusy.value || shop == null) return
+        if (!isAdmin || driveBusy.value || busy.value || backupBusy.value || shop == null) return
         busy.value = true
         driveOperation {
             try {
@@ -173,15 +179,69 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
         backupStorage.value = null; cleanupComplete.value = false
     }
     private fun driveOperation(block: suspend () -> Unit) {
+        if (!isAdmin) return
         driveBusy.value = true; driveError.value = null
-        viewModelScope.launch {
+        driveJob = viewModelScope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { driveError.value = error.message ?: getApplication<android.app.Application>().getString(R.string.drive_backup_failed_retry_or_repair) }
             finally { driveStatus.value = shop?.driveBackup?.status(); driveBusy.value = false }
         }
     }
-    val state = kotlinx.coroutines.flow.MutableStateFlow<ShopSnapshot?>(null)
+    private val _state = kotlinx.coroutines.flow.MutableStateFlow<ShopSnapshot?>(null)
+    val state = _state.asStateFlow()
+    private val _access = kotlinx.coroutines.flow.MutableStateFlow(ShopAccess())
+    internal val access = _access.asStateFlow()
+    private var latestSnapshot: ShopSnapshot? = null
+    private var accessRevision = 0L
+    private var writeJob: Job? = null
+    private var driveJob: Job? = null
+    private var captureJob: Job? = null
+    private var exportJob: Job? = null
+    private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
+    internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
+    internal fun refreshAccess() = accessObserver.refresh()
+
+    private val isAdmin get() = _access.value.membership?.role == ShopRole.Admin
+
+    internal fun can(permission: ShopPermission): Boolean =
+        _access.value.membership?.allows(permission) == true
+
+    private fun updateAccess(next: ShopAccess) {
+        val previous = _access.value
+        if (previous.uid != next.uid || previous.membership != next.membership) {
+            accessRevision++
+            writeJob?.cancel()
+            driveJob?.cancel()
+            captureJob?.cancel()
+            exportJob?.cancel()
+            cartAutosave?.cancel()
+            afterCartSave = null
+            cartDraft.value = null
+            _checkoutReceipt.value = null
+            error.value = null
+            driveTransport = null
+            driveAccount.value = null
+            driveFolders.value = emptyList()
+            backupStorage.value = null
+            cleanupComplete.value = false
+            phoneReplacement.value = null
+            restorePoints.value = null
+            selectedRestore.value = null
+            clearStagedRestore()
+            exportedCaptureId.value = null
+            backupSaved.value = false
+            backupError.value = null
+        }
+        _state.value = latestSnapshot?.visibleTo(next.membership)
+        _access.value = next
+    }
+
+    private fun publishSnapshot(snapshot: ShopSnapshot) {
+        latestSnapshot = snapshot
+        _state.value = snapshot.visibleTo(_access.value.membership)
+    }
+
     val error = kotlinx.coroutines.flow.MutableStateFlow<ShopError?>(null)
     val busy = kotlinx.coroutines.flow.MutableStateFlow(false)
     val backupBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -194,12 +254,14 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     private var afterCartSave: (() -> Unit)? = null
 
     fun openCart(id: String) {
+        if (!can(ShopPermission.Checkout)) return
         cartAutosave?.cancel()
         cartDraft.value = state.value?.carts?.find { it.id == id }?.let { CartDraft(it) }
         error.value = null
     }
 
     fun editCart(customer: String? = null, productId: String? = null, quantity: String? = null) {
+        if (!can(ShopPermission.Checkout)) return
         val draft = cartDraft.value ?: return
         cartDraft.value = draft.copy(customer = customer ?: draft.customer,
             quantities = if (productId != null && quantity != null) draft.quantities + (productId to quantity) else draft.quantities, dirty = true)
@@ -210,13 +272,14 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
 
     /** Navigation and checkout use this same save barrier; failed drafts stay visible. */
     fun flushCart(done: (() -> Unit)? = null) {
+        if (!can(ShopPermission.Checkout)) return
         if (done != null) afterCartSave = done
         cartAutosave?.cancel()
         if (busy.value) return
         val draft = cartDraft.value
         if (draft == null || !draft.dirty) { finishCartSave(); return }
         var committedVersion = draft.cart.editVersion
-        write({ committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities) }, {
+        write(ShopPermission.Checkout, { committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities) }, {
             val committed = state.value?.carts?.find { it.id == draft.cart.id } ?: throw StaleCart(getApplication<android.app.Application>().getString(R.string.this_cart_changed_reload_the_saved))
             // Never rebase a buffered draft over another writer's intervening edit.
             if (committed.editVersion != committedVersion) throw StaleCart(getApplication<android.app.Application>().getString(R.string.this_cart_changed_reload_the_saved))
@@ -260,8 +323,11 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     fun reloadCart() {
         val id = cartDraft.value?.cart?.id ?: return
         cartAutosave?.cancel()
-        write({ Unit }, { openCart(id) })
+        write(ShopPermission.Checkout, { Unit }, { openCart(id) })
     }
+    private val accessObserver = (application as? ShopApplication)?.observeShopAccess(::updateAccess)
+        ?: ShopAccessObserver(application, ::updateAccess)
+
     init { viewModelScope.launch {
         try {
             val opened = Shop.open(application)
@@ -292,8 +358,8 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
             while (true) {
                 try {
                     current.snapshots.collect {
-                        state.value = it
-                        if (!busy.value) refreshCartAfterStockChange(it)
+                        publishSnapshot(it)
+                        if (!busy.value) state.value?.let(::refreshCartAfterStockChange)
                         readyShop.value = current
                         viewModelScope.launch {
                             try { AutomaticBackup.reconcile(application, current) }
@@ -315,19 +381,40 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
             error.value = ShopError(getApplication<android.app.Application>().getString(R.string.could_not_open_shop_reopen_the))
         }
     } }
-    fun write(action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) {
-        if (busy.value || shop == null) return
+    internal fun write(action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) =
+        writeAuthorized(isAdmin, action, done, failed)
+
+    internal fun write(permission: ShopPermission, action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) =
+        writeAuthorized(can(permission), action, done, failed)
+
+    internal fun changeAppearance(appearance: Appearance) =
+        writeAuthorized(_access.value.membership != null, { setAppearance(appearance) }, {}, {})
+
+    internal fun completeCheckout(cart: Cart, version: Long, cash: String, done: () -> Unit) {
+        if (state.value?.carts?.none { it.id == cart.id } != false) return
+        var sale: Sale? = null
+        write(ShopPermission.Checkout, { sale = checkoutNew(cart.id, version, cash) }, {
+            _checkoutReceipt.value = sale
+            done()
+        })
+    }
+
+    private fun writeAuthorized(authorized: Boolean, action: suspend Shop.() -> Unit, done: () -> Unit, failed: () -> Unit) {
+        if (!authorized || busy.value || shop == null) return
+        val revision = accessRevision
         busy.value = true
         error.value = null
-        viewModelScope.launch {
+        writeJob = viewModelScope.launch {
             var successful = false
             try {
+                if (revision != accessRevision) return@launch
                 val current = requireNotNull(shop)
                 action(current)
                 val snapshot = current.snapshot()
-                state.value = snapshot
+                if (revision != accessRevision) return@launch
+                publishSnapshot(snapshot)
                 done()
-                refreshCartAfterStockChange(snapshot)
+                state.value?.let(::refreshCartAfterStockChange)
                 successful = true
             }
             catch (e: CancellationException) { throw e }
@@ -335,19 +422,24 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
             catch (e: ShopValidation) { error.value = ShopError(requireNotNull(e.message), field = e.field, definitionId = e.definitionId) }
             catch (e: IllegalArgumentException) { error.value = ShopError(e.message ?: getApplication<android.app.Application>().getString(R.string.check_the_entered_values)) }
             catch (e: Exception) { error.value = ShopError(getApplication<android.app.Application>().getString(R.string.could_not_save_try_again)) }
-            finally { busy.value = false; if (!successful) failed() }
+            finally { busy.value = false; if (!successful && revision == accessRevision) failed() }
         }
     }
-    suspend fun readPhoto(reference: PhotoReference): ByteArray? = shop?.readPhoto(reference)
+    suspend fun readPhoto(reference: PhotoReference): ByteArray? {
+        if (!isAdmin) return null
+        val revision = accessRevision
+        return shop?.readPhoto(reference)?.takeIf { revision == accessRevision && isAdmin }
+    }
 
     fun captureBackup() {
+        if (!isAdmin) return
         val opened = shop ?: return
         if (backupBusy.value) return
         backupBusy.value = true
         exportedCaptureId.value = null
         backupError.value = null
         backupSaved.value = false
-        viewModelScope.launch {
+        captureJob = viewModelScope.launch {
             try { localCapture.value = opened.captureLocalBackup() }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { backupError.value = getApplication<android.app.Application>().getString(R.string.could_not_capture_local_backup_check) }
@@ -356,12 +448,12 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     }
 
     fun saveBackupCopy(uri: android.net.Uri, capture: LocalCapture) {
-        if (backupBusy.value) return
+        if (!isAdmin || backupBusy.value) return
         backupBusy.value = true
         exportedCaptureId.value = capture.id
         backupError.value = null
         backupSaved.value = false
-        viewModelScope.launch {
+        exportJob = viewModelScope.launch {
             try {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     LocalBackup.inspect(getApplication<android.app.Application>(), capture.file)
@@ -375,5 +467,9 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
             finally { backupBusy.value = false }
         }
     }
-    override fun onCleared() { clearStagedRestore(); shop?.close() }
+    override fun onCleared() {
+        accessObserver.close()
+        clearStagedRestore()
+        shop?.close()
+    }
 }

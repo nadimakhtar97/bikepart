@@ -29,7 +29,31 @@ internal object SharedShop {
 
     private fun shop() = FirebaseFirestore.getInstance().collection("shops").document(SHOP_ID)
 
-    fun getMembership(uid: String) = shop().collection("members").document(uid).get(Source.SERVER)
+    fun membershipDocument(uid: String) = shop().collection("members").document(uid)
+
+    fun memberships() = shop().collection("members").get(Source.SERVER)
+
+    suspend fun updateMembership(actorUid: String, current: ShopMember, updated: ShopMember) {
+        require(current.uid != actorUid && updated.uid == current.uid && updated.role == current.role)
+        check(FirebaseAuth.getInstance().currentUser?.uid == actorUid)
+        val target = membershipDocument(current.uid)
+        FirebaseFirestore.getInstance().runTransaction { transaction ->
+            check(FirebaseAuth.getInstance().currentUser?.uid == actorUid)
+            check(member(transaction.get(target)) == current)
+            transaction.update(target, mapOf(
+                "active" to updated.active,
+                "permissions" to updated.permissions.map { it.wireName },
+            ))
+        }.awaitResult()
+    }
+
+    fun member(document: DocumentSnapshot): ShopMember? {
+        val active = document.get("active") as? Boolean ?: return null
+        val role = ShopRole.entries.firstOrNull { it.name.lowercase() == document.get("role") } ?: return null
+        val names = document.get("permissions") as? List<*> ?: return null
+        val grants = ShopPermission.entries.filterTo(mutableSetOf()) { it.wireName in names }
+        return ShopMember(document.id, active, role, grants)
+    }
 
     fun getCatalogImport() = catalogImport().get(Source.SERVER)
 
@@ -115,16 +139,6 @@ internal object SharedShop {
         }
     }
 
-    fun activeRole(document: DocumentSnapshot?): ShopRole? {
-        if (document?.get("active") != true) return null
-        return when (document.get("role")) {
-            "admin" -> ShopRole.Admin
-            "owner" -> ShopRole.Owner
-            "staff" -> ShopRole.Staff
-            else -> null
-        }
-    }
-
     fun catalogQuery(after: String?) = shop().collection("catalog")
         .orderBy(FieldPath.documentId())
         .let { query -> if (after == null) query else query.startAfter(after) }
@@ -144,7 +158,7 @@ internal object SharedShop {
 
 internal class CatalogImportConflict : IllegalStateException()
 
-private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { continuation ->
+internal suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { continuation ->
     addOnCompleteListener { task ->
         when {
             task.isCanceled -> continuation.cancel()

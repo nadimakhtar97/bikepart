@@ -8,7 +8,8 @@ service cloud.firestore {
     function activeMember(shopId) {
       return request.auth != null
         && exists(memberPath(shopId, request.auth.uid))
-        && get(memberPath(shopId, request.auth.uid)).data.active == true;
+        && get(memberPath(shopId, request.auth.uid)).data.active == true
+        && get(memberPath(shopId, request.auth.uid)).data.role in ['admin', 'owner', 'staff'];
     }
 
     function role(shopId) {
@@ -100,7 +101,7 @@ service cloud.firestore {
 
       match /sales/{saleId} {
         allow read: if hasPermission(shopId, 'readSales')
-          || (activeMember(shopId) && resource.data.actorUid == request.auth.uid);
+          || (hasPermission(shopId, 'checkout') && resource.data.actorUid == request.auth.uid);
       }
 
       match /privateProducts/{productId} {
@@ -114,9 +115,16 @@ service cloud.firestore {
       // Admission records a request only. It never changes shared stock or sales.
       match /operations/{operationId} {
         allow get: if admin(shopId)
-          || (activeMember(shopId) && resource.data.actorUid == request.auth.uid);
+          || (resource.data.actorUid == request.auth.uid && canSubmit(resource.data.kind));
         allow list: if admin(shopId);
-        allow create: if activeMember(shopId) && validOperation();
+        allow create: if request.auth != null && validOperation();
+
+        function canSubmit(kind) {
+          return (kind == 'editProduct' && hasPermission(shopId, 'editProducts'))
+            || (kind == 'receiveStock' && hasPermission(shopId, 'receiveStock'))
+            || (kind == 'correctStock' && hasPermission(shopId, 'correctStock'))
+            || (kind == 'checkout' && hasPermission(shopId, 'checkout'));
+        }
 
         function validOperation() {
           let operation = request.resource.data;
@@ -127,10 +135,7 @@ service cloud.firestore {
             && operation.deviceId.size() > 0
             && operation.deviceId.size() <= 128
             && operation.payload is map
-            && ((operation.kind == 'editProduct' && hasPermission(shopId, 'editProducts'))
-              || (operation.kind == 'receiveStock' && hasPermission(shopId, 'receiveStock'))
-              || (operation.kind == 'correctStock' && hasPermission(shopId, 'correctStock'))
-              || (operation.kind == 'checkout' && hasPermission(shopId, 'checkout')));
+            && canSubmit(operation.kind);
         }
       }
     }

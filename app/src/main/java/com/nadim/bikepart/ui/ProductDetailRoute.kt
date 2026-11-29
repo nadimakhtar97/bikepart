@@ -47,11 +47,11 @@ internal fun ProductDetailRoute(
                     onReceive = onReceive,
                     onLabels = onLabels,
                 )
-                if (!product.archived) {
+                if (!product.archived && LocalShopMembership.current.allows(Screen.Edit)) {
                     ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
                 }
-                SaleStockHistory(shop, product.id)
-                ArrivalHistory(shop.arrivals.filter { it.productId == product.id })
+                if (LocalShopMembership.current.allows(Screen.Sales)) SaleStockHistory(shop, product.id)
+                if (LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin) ArrivalHistory(shop.arrivals.filter { it.productId == product.id })
             }
         }
     }

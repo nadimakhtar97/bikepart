@@ -17,16 +17,20 @@ internal fun HomeScreen(shop: ShopSnapshot, onAdd: () -> Unit, onStock: (StockHe
     val outOfStock = activeProducts.count { it.stockHealth == StockHealth.OutOfStock }
     val recentSales = shop.sales.sortedByDescending { it.recordedAt }.take(3)
 //    ShopPageHeader(stringResource(R.string.home_header), "Work offline. Your stock stays on this phone.")
-    ShopSectionHeader(stringResource(R.string.home_quick_actions))
-    ShopTileGrid { tile ->
-        ShopActionTile(stringResource(R.string.home_new_sale), R.drawable.ic_cart, tile, enabled = !busy, primary = true, onClick = onNewSale)
-        ShopActionTile(stringResource(R.string.home_add_product), R.drawable.ic_add, tile, enabled = !busy, onClick = onAdd)
-        ShopActionTile(stringResource(R.string.product_receive_stock), R.drawable.ic_inventory, tile, enabled = !busy, onClick = onReceive)
-        ShopActionTile(stringResource(R.string.more_sales_history), R.drawable.ic_receipt, tile, enabled = !busy, onClick = onSales)
+    val access = LocalShopMembership.current
+    val quickRoutes = listOf(Screen.Carts, Screen.Create, Screen.ReceiveProducts, Screen.Sales)
+    if (quickRoutes.any { access.allows(it) }) {
+        ShopSectionHeader(stringResource(R.string.home_quick_actions))
+        ShopTileGrid { tile ->
+            if (access.allows(Screen.Carts)) ShopActionTile(stringResource(R.string.home_new_sale), R.drawable.ic_cart, tile, enabled = !busy, primary = true, onClick = onNewSale)
+            if (access.allows(Screen.Create)) ShopActionTile(stringResource(R.string.home_add_product), R.drawable.ic_add, tile, enabled = !busy, onClick = onAdd)
+            if (access.allows(Screen.ReceiveProducts)) ShopActionTile(stringResource(R.string.product_receive_stock), R.drawable.ic_inventory, tile, enabled = !busy, onClick = onReceive)
+            if (access.allows(Screen.Sales)) ShopActionTile(stringResource(R.string.more_sales_history), R.drawable.ic_receipt, tile, enabled = !busy, onClick = onSales)
+        }
     }
     ShopSectionHeader(stringResource(R.string.home_shop_overview))
     ShopTileGrid { tile ->
-        ShopStatCard(stringResource(R.string.cart_list_header), shop.carts.size.toString(), R.drawable.ic_pending,
+        if (access.allows(Screen.Carts)) ShopStatCard(stringResource(R.string.cart_list_header), shop.carts.size.toString(), R.drawable.ic_pending,
             modifier = tile, enabled = !busy, onClick = onCarts)
         ShopStatCard(stringResource(R.string.home_active_products), activeProducts.size.toString(), R.drawable.ic_inventory,
             modifier = tile, enabled = !busy, onClick = { onStock(null) })
@@ -50,6 +54,7 @@ internal fun HomeScreen(shop: ShopSnapshot, onAdd: () -> Unit, onStock: (StockHe
                 onClick = { onStock(StockHealth.OutOfStock) })
         }
     }
+    if (!access.allows(Screen.Sales)) return
     ShopSectionHeader(stringResource(R.string.home_recent_sales), actionLabel = if (shop.sales.isNotEmpty()) stringResource(R.string.home_view_all) else null, onAction = onSales)
     if (recentSales.isEmpty()) Text(stringResource(R.string.home_no_recent_sales), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)

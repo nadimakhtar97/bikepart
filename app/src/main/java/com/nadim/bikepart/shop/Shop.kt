@@ -621,6 +621,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String): Sale =
         checkout(cartId, expectedVersion, cashReceived, null)
 
+    /** A cashier checking out an open cart must not retrieve an earlier cashier's receipt. */
+    internal suspend fun checkoutNew(cartId: String, expectedVersion: Long, cashReceived: String): Sale =
+        checkout(cartId, expectedVersion, cashReceived, null, includeExistingReceipt = false)
+
     internal suspend fun checkoutOffline(cartId: String, expectedVersion: Long, cashReceived: String,
         designationId: String, actorUid: String): Sale {
         require(designationId.isNotBlank() && actorUid.isNotBlank())
@@ -643,8 +647,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         activeTransaction { dao.acknowledgeOfflineSale(saleId) }
 
     private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
-        offline: Pair<String, String>?): Sale = activeTransaction {
-        receipt(cartId)?.let { return@activeTransaction it }
+        offline: Pair<String, String>?, includeExistingReceipt: Boolean = true): Sale = activeTransaction {
+        if (includeExistingReceipt) receipt(cartId)?.let { return@activeTransaction it }
         val cart = requireCurrentCart(cartId, expectedVersion)
         val lines = dao.cartLines().filter { it.cartId == cartId }
         require(lines.isNotEmpty()) { context.getString(R.string.add_products_before_checkout) }

@@ -18,10 +18,10 @@ internal enum class ShopPermission(val wireName: String) {
     ReadSales("readSales"),
 }
 
-internal class ShopMembership(
+internal data class ShopMembership(
     val uid: String,
     val role: ShopRole,
-    private val permissions: Set<ShopPermission>,
+    val permissions: Set<ShopPermission>,
 ) {
     fun allows(permission: ShopPermission): Boolean =
         role == ShopRole.Admin || (role == ShopRole.Owner && permission == ShopPermission.Checkout) ||

@@ -8,14 +8,14 @@ import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.Sale
 
 @Composable
-internal fun ReceiptRoute(sale: Sale?, onOpenSales: () -> Unit) {
+internal fun ReceiptRoute(sale: Sale?, showSales: Boolean = true, onOpenSales: () -> Unit) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = { ShopRouteAppBar(title = stringResource(R.string.title_receipt), showBack = true) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             if (sale != null) {
-                SaleReceipt(sale, onOpenSales)
+                SaleReceipt(sale, showSales, onOpenSales)
             } else {
                 ErrorSnackbar(stringResource(R.string.receipt_unavailable), blocking = true)
             }

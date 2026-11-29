@@ -5,4 +5,5 @@
 <full-backup-content>
     <exclude domain="file" path="app-updates/" />
         <exclude domain="sharedpref" path="bikepart_update_reminders.xml" />
+        <exclude domain="sharedpref" path="bikepart_verified_memberships.xml" />
 </full-backup-content>

@@ -1181,4 +1181,21 @@
         <item quantity="one">Publish %d active product from this phone. Use the phone with the complete shop catalog.</item>
         <item quantity="other">Publish %d active products from this phone. Use the phone with the complete shop catalog.</item>
     </plurals>
+    <string name="shop_membership_offline">Using your last verified shop permissions while offline.</string>
+    <string name="shop_members">Shop members</string>
+    <string name="shop_members_load">Load shop members</string>
+    <string name="shop_members_working">Connecting to the shop…</string>
+    <string name="shop_members_failed">Couldn’t manage permissions. Reload the members and try again.</string>
+    <string name="shop_members_saved">Shop permissions saved.</string>
+    <string name="shop_members_empty">No Owner or Staff members are set up.</string>
+    <string name="shop_member_inactive">Inactive membership</string>
+    <string name="shop_member_edit">Permissions for %1$s</string>
+    <string name="shop_member_active">Active membership</string>
+    <string name="shop_member_save">Save permissions</string>
+    <string name="shop_grant_edit_products">Edit products</string>
+    <string name="shop_grant_receive_stock">Receive stock</string>
+    <string name="shop_grant_correct_stock">Correct stock</string>
+    <string name="shop_grant_checkout">Complete sales</string>
+    <string name="shop_grant_read_sales">View sales history</string>
+    <string name="form_stock_note">Set the opening quantity and selling price.</string>
 </resources>

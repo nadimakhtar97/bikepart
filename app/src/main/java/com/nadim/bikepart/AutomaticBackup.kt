@@ -8,6 +8,9 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.sync.ShopAccess
+import com.nadim.bikepart.sync.ShopAccessObserver
+import com.nadim.bikepart.sync.ShopAccessSubscription
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -42,7 +45,10 @@ object AutomaticBackup {
     }
 }
 
-class ShopApplication : Application() {
+open class ShopApplication : Application() {
+    internal open fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription =
+        ShopAccessObserver(this, update)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     override fun onCreate() {
         super.onCreate()

@@ -20,7 +20,7 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.nadim.bikepart.ShopTestRunner"
     }
 
     sourceSets.getByName("androidTest").assets.directories.add("$projectDir/schemas")

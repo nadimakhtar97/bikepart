@@ -58,6 +58,7 @@ internal fun ProductForm(
     templateMode: Boolean = false,
     save: (ProductFormInput) -> Unit
 ) {
+    val canReadBuyingPrices = LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin
     val context = androidx.compose.ui.platform.LocalContext.current
     var photoUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val multiplePhotos = product == null && !templateMode
@@ -83,7 +84,7 @@ internal fun ProductForm(
             stringResource(R.string.form_catalog_only_note),
             style = MaterialTheme.typography.bodyMedium
         )
-        PhotoField(
+        if (canReadBuyingPrices) PhotoField(
             product?.photo ?: initialCatalog?.photo,
             photoUris.firstOrNull(),
             photoRemoved,
@@ -186,7 +187,7 @@ internal fun ProductForm(
         )
     }
     if (product != null && !product.archived && !templateMode) ShopSection(stringResource(R.string.form_prices)) {
-        buyingPriceField()
+        if (canReadBuyingPrices) buyingPriceField()
         ProductTextField(
             price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
             error?.takeIf { it.field == ProductField.SellingPrice }, number = true
@@ -203,7 +204,7 @@ internal fun ProductForm(
         }
         val priceFields: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                buyingPriceField()
+                if (canReadBuyingPrices) buyingPriceField()
                 ProductTextField(price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
                     error?.takeIf { it.field == ProductField.SellingPrice }, number = true)
             }
@@ -218,7 +219,7 @@ internal fun ProductForm(
                 priceFields()
             }
         }
-        Text(stringResource(R.string.form_stock_price_note), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(if (canReadBuyingPrices) R.string.form_stock_price_note else R.string.form_stock_note), style = MaterialTheme.typography.bodyMedium)
     }
     if (error?.similar == true) Row(
         Modifier

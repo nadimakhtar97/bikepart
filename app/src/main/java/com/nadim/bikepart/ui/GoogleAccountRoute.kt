@@ -33,7 +33,7 @@ import com.microsoft.fluentui.compose.Scaffold
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.sync.ShopRole
-import com.nadim.bikepart.sync.SharedShop
+import com.nadim.bikepart.sync.ShopAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -41,7 +41,12 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 @Composable
-internal fun GoogleAccountRoute(shop: ShopSnapshot) {
+internal fun GoogleAccountRoute(
+    shop: ShopSnapshot?,
+    access: ShopAccess,
+    refresh: () -> Unit,
+    showBack: Boolean = true,
+) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
@@ -59,7 +64,7 @@ internal fun GoogleAccountRoute(shop: ShopSnapshot) {
 
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
-        topBar = { ShopRouteAppBar(title = stringResource(R.string.google_account), showBack = true, enabled = !busy) },
+        topBar = { ShopRouteAppBar(title = stringResource(R.string.google_account), showBack = showBack, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             val account = user
@@ -98,7 +103,7 @@ internal fun GoogleAccountRoute(shop: ShopSnapshot) {
                 SelectionContainer {
                     Text(account.email ?: account.displayName ?: account.uid)
                 }
-                ShopMembershipStatus(account.uid, shop, busy)
+                ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, refresh)
                 ShopSecondaryButton(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
@@ -132,38 +137,32 @@ internal fun GoogleAccountRoute(shop: ShopSnapshot) {
 }
 
 @Composable
-private fun ShopMembershipStatus(uid: String, shop: ShopSnapshot, accountBusy: Boolean) {
-    var attempt by remember(uid) { mutableStateOf(0) }
-    var status by remember(uid, attempt) { mutableStateOf(R.string.shop_membership_checking) }
-    var role by remember(uid, attempt) { mutableStateOf<ShopRole?>(null) }
-    DisposableEffect(uid, attempt) {
-        var active = true
-        SharedShop.getMembership(uid)
-            .addOnCompleteListener { task ->
-                if (active) {
-                    val member = if (task.isSuccessful) task.result else null
-                    role = SharedShop.activeRole(member)
-                    status = when (role) {
-                        ShopRole.Admin -> R.string.shop_membership_admin
-                        ShopRole.Owner -> R.string.shop_membership_owner
-                        ShopRole.Staff -> R.string.shop_membership_staff
-                        null -> if (task.isSuccessful) R.string.shop_membership_missing else R.string.shop_membership_failed
-                    }
-                }
-            }
-        onDispose { active = false }
+private fun ShopMembershipStatus(access: ShopAccess, shop: ShopSnapshot?, accountBusy: Boolean, refresh: () -> Unit) {
+    val member = access.membership
+    val status = when (member?.role) {
+        ShopRole.Admin -> R.string.shop_membership_admin
+        ShopRole.Owner -> R.string.shop_membership_owner
+        ShopRole.Staff -> R.string.shop_membership_staff
+        null -> when (access.status) {
+            ShopAccess.Status.Missing -> R.string.shop_membership_missing
+            ShopAccess.Status.Failed -> R.string.shop_membership_failed
+            else -> R.string.shop_membership_checking
+        }
     }
-    Text(
-        stringResource(status),
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-    )
-    if (status != R.string.shop_membership_checking) {
-        ShopSecondaryButton(onClick = { attempt++ }) {
+    Text(stringResource(status), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (access.status == ShopAccess.Status.Offline) {
+        Text(stringResource(R.string.shop_membership_offline))
+    }
+    if (access.status != ShopAccess.Status.Checking) {
+        ShopSecondaryButton(enabled = !accountBusy, onClick = refresh) {
             Text(stringResource(R.string.shop_membership_refresh))
         }
     }
-    if (role == ShopRole.Admin) CatalogPublish(uid, shop, accountBusy)
-    if (role != null) SharedCatalog(uid)
+    if (member?.role == ShopRole.Admin && shop != null) {
+        MemberGrants(member.uid, accountBusy)
+        CatalogPublish(member.uid, shop, accountBusy)
+    }
+    if (member != null) SharedCatalog(member.uid)
 }
 
 private suspend fun FirebaseAuth.signInWithGoogleToken(token: String) = suspendCancellableCoroutine<Unit> { continuation ->
