@@ -232,6 +232,7 @@ class RoomCatalogEmulatorTest {
                                 assertEquals(140L, edited.buyingPriceRupees)
 
                                 sourceStore.disableNetwork().awaitResult()
+                                targetJob.cancelAndJoin()
                                 targetStore.disableNetwork().awaitResult()
                                 val independentLocation = source.snapshot().locations.single().id
                                 source.writeCatalog(sourceAdmin.uid) {
@@ -245,6 +246,7 @@ class RoomCatalogEmulatorTest {
                                 sourceStore.enableNetwork().awaitResult()
                                 source.observeCatalogMutations().first { it.isEmpty() }
                                 targetStore.enableNetwork().awaitResult()
+                                targetJob = launch { targetSync.run(target, targetAdmin) { true } }
                                 for (phone in listOf(source, target)) {
                                     val combined = phone.snapshots.first {
                                         it.products.single().priceRupees == 290L && independentLocation !in it.products.single().locationIds
@@ -253,6 +255,7 @@ class RoomCatalogEmulatorTest {
                                 }
                                 target.observeCatalogMutations().first { it.isEmpty() }
 
+                                targetJob.cancelAndJoin()
                                 targetStore.disableNetwork().awaitResult()
                                 target.writeCatalog(targetAdmin.uid) {
                                     editProduct(productId, edited.title, edited.categoryId, edited.description,
@@ -265,6 +268,7 @@ class RoomCatalogEmulatorTest {
                                 source.observeCatalogMutations().first { it.isEmpty() }
                                 assertEquals(320L, target.snapshot().products.single().priceRupees)
                                 targetStore.enableNetwork().awaitResult()
+                                targetJob = launch { targetSync.run(target, targetAdmin) { true } }
                                 target.observeCatalogMutations().first { it.singleOrNull()?.conflict != null }
                                 assertEquals(310L, source.snapshot().products.single().priceRupees)
                                 assertEquals(310L, target.snapshot().products.single().priceRupees)
