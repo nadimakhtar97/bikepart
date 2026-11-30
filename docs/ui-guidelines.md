@@ -135,9 +135,13 @@ When adapting an external platform design:
 - Use Android navigation, app bars, switches, radio buttons, checkboxes, fields,
   pickers, dialogs and sheets. Keep primary navigation on parent destinations;
   use tabs for sibling content, Up for the parent and close for a modal.
-- Use sparse list dividers and avoid redundant disclosure indicators. Apply
-  the shared Fluent icon/type choices, touch feedback and Android transition patterns;
-  avoid lateral transitions between primary destinations.
+- Use sparse list dividers and avoid redundant disclosure indicators. When
+  adjacent items share a card or container and spacing alone does not clearly
+  separate them, add a thin, low-emphasis divider between items. Inset it to the
+  content edges, including any leading icon, as in the approved list reference;
+  do not add rules along the container's outer edges. Apply the shared Fluent
+  icon/type choices, touch feedback and Android transition patterns; avoid
+  lateral transitions between primary destinations.
 - Review margins, resizing, modal behavior and the rewired prototype before
   handoff. Keep a shared style guide and document platform adaptations.
 

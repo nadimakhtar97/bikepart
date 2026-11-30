@@ -2,7 +2,6 @@ package com.nadim.bikepart.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -143,7 +142,7 @@ internal fun CategoryFieldManagement(
                         stringResource(R.string.no_options_yet),
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    options.forEach { option ->
+                    options.forEachIndexed { index, option ->
                         ShopListRow(
                             option.name,
                             supporting = if (option.retired) stringResource(R.string.retired_kept_for_existing_product_values) else null,
@@ -156,6 +155,7 @@ internal fun CategoryFieldManagement(
                                 )
                             }),
                         )
+                        if (index < options.lastIndex) ShopListDivider()
                     }
                     if (!field.retired) {
                         var optionName by rememberSaveable(field.id) { mutableStateOf("") }
