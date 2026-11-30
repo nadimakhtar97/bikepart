@@ -149,3 +149,21 @@ async function commitPriceEdit(uid, id, priceRupees, expected = 200, stale = fal
   })
   assert.equal(response.status, expected, await response.text())
 }
+
+test('only active members can get public Room catalog generations and clients cannot publish', async () => {
+  await write(null, member('owner'), membership('owner'))
+  const manifest = 'roomCatalog/active'
+  const page = 'roomCatalogGenerations/demo-generation/pages/0'
+  await write(null, manifest, { wireVersion: 1 })
+  await write(null, page, { payload: 'fixture' })
+  for (const uid of ['admin', 'owner', 'staff']) {
+    await read(uid, manifest)
+    await read(uid, page)
+    await denied(uid, manifest, { wireVersion: 2 })
+    await denied(uid, page, { payload: 'altered' })
+  }
+  for (const uid of ['inactive', 'non-member']) {
+    await denied(uid, manifest)
+    await denied(uid, page)
+  }
+})

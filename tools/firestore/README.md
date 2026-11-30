@@ -29,3 +29,22 @@ tcp:PORT`. Pass their port numbers as instrumentation arguments
 `sellingPriceAuthPort` and `sellingPriceFirestorePort`. The test skips without
 the two arguments. It seeds its own unique shop on the emulator and exercises
 a lost upload response, inbound Room apply and a stale competing edit.
+
+## Complete Room catalog receipt
+
+An isolated shop's trusted fixture publisher writes each immutable generation
+under `shops/{shopId}/roomCatalogGenerations/{generation}/pages/{pageNumber}`.
+Page numbers start at zero. Each page has one `payload` byte field, at most
+512 KiB. After all pages exist, publish `shops/{shopId}/roomCatalog/active`
+with the wire version, dataset UUID, generation UUID, increasing sequence,
+page count, byte size, and SHA-256 of the concatenated bytes. The Android
+`RoomCatalogWire` codec defines the public format. Private fields remain
+in separately authorized documents. Client rules allow active members to
+read these documents. Publication uses trusted fixture tooling.
+
+Run `RoomCatalogSyncTest` and `RoomCatalogEmulatorTest` in an isolated debug
+package with the local Auth and Firestore emulators. Pass their forwarded
+loopback ports as `catalogAuthPort` and `catalogFirestorePort`. The emulator
+test uses a unique shop and verifies receipt after reopening offline, rejection
+of an incomplete generation, and receipt of a later complete generation in
+the regular Android screens. Live cutover is tracked separately in issue #71.

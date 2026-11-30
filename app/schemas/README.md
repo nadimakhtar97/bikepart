@@ -20,3 +20,9 @@ phone's allowance or queue.
 For schema changes after this baseline ships, increment the Room version,
 export its schema, and add an explicit migration. Verify preservation of
 business records, SQLite integrity, foreign keys, and backup and restore.
+
+Schema 4 adds a device-local catalog receive checkpoint, the last confirmed
+barcode targets, and portable confirmed stock baselines. A baseline records the shop's confirmed on-hand quantity at a
+local revision. It preserves the opening stock and movements before that revision
+and provides a starting balance for subsequent movements. Restore retains the
+baselines and clears the receive checkpoint.

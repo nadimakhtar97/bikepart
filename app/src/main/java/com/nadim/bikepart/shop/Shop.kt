@@ -6,7 +6,10 @@ import androidx.room.withTransaction
 import com.nadim.bikepart.R
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 data class Category(val id: String, val name: String)
@@ -116,6 +119,77 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.carts().map { cart -> Cart(cart.id, cart.number, cart.customer, cart.editVersion, cartLines[cart.id].orEmpty().map { CartLine(it.productId, it.quantity, it.quotedPriceRupees) },
                 cart.readStockReductions()) },
             dao.sales().map { it.toSale(saleLines[it.id].orEmpty()) }, dao.arrivals().map { it.toArrival() }, dao.barcodeAliases().map { it.toAlias() }, dao.barcodeAssignments().map { it.toAssignment() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies))
+    }
+
+    internal suspend fun appliedCatalogSequence(datasetId: String): Long? = activeTransaction {
+        if (dao.state()?.datasetId == datasetId) dao.appliedCatalogSequence() else null
+    }
+
+    internal suspend fun applyConfirmedCatalog(catalog: ConfirmedCatalog, adoptPristineDataset: Boolean,
+        sessionCurrent: () -> Boolean = { true },
+    ): Boolean {
+        withContext(Dispatchers.Default) { catalog.validate(context) }
+        return activeTransaction {
+            if (!sessionCurrent()) return@activeTransaction false
+            val state = requireNotNull(dao.state())
+            if (state.datasetId != catalog.datasetId) {
+                if (!adoptPristineDataset || state.revision != 0L || dao.appliedCatalogSequence() != null) {
+                    throw CatalogReceiveConflict("Catalog belongs to a different shop dataset")
+                }
+                dao.deletePristineOptions()
+                dao.deletePristineAttributes()
+                dao.deletePristineCategories()
+                dao.putState(state.copy(datasetId = catalog.datasetId))
+            }
+            val previousSequence = dao.appliedCatalogSequence()
+            if (catalog.sequence <= (previousSequence ?: 0L)) return@activeTransaction false
+            if (previousSequence != null) {
+                val ids = catalog.products.map { it.id }.toSet()
+                if (dao.confirmedSellingPrices().any { it.productId !in ids }) {
+                    throw CatalogReceiveConflict("A stocked product is missing from the complete catalog")
+                }
+            }
+
+            val previousBalances = dao.balances().associateBy { it.productId }
+            val prices = dao.applyCatalogRecords(catalog)
+            advanceRevision()
+            val stockRevision = requireNotNull(dao.state()).revision
+            for (product in catalog.products) {
+                val balance = BalanceRow(product.id, product.quantity)
+                val previous = previousBalances[product.id]
+                if (previous == null) dao.insertBalance(balance)
+                else if (previous != balance) dao.updateBalance(balance)
+                if (product.quantity != (previous?.quantity ?: 0L)) {
+                    dao.insertCatalogStockConfirmation(CatalogStockConfirmation(product.id, stockRevision, product.quantity))
+                }
+            }
+            if (reduceOverstockedCarts(catalog.products.associate { it.id to it.quantity })) advanceRevision()
+            if (repriceUnfinishedCarts(prices)) advanceRevision()
+
+            val localAliases = dao.barcodeAliases().associateBy { it.namespace to it.code }
+            val confirmedAliases = dao.confirmedCatalogAliases().associateBy { it.namespace to it.code }
+            for (alias in catalog.aliases) {
+                val key = alias.namespace to alias.code
+                val previous = localAliases[key]
+                val confirmed = confirmedAliases[key]
+                val target = ConfirmedCatalogAlias(alias.namespace, alias.code, alias.target.kind.name, alias.target.id)
+                if (previous?.toAlias()?.target != alias.target) {
+                    // Preserve an independently changed assignment for later reconciliation.
+                    if (previous != null && (confirmed?.kind != previous.kind || confirmed.targetId != previous.targetId)) {
+                        throw CatalogReceiveConflict("Barcode ownership differs for ${alias.code}")
+                    }
+                    val revision = Math.addExact(requireNotNull(dao.state()).revision, 1)
+                    dao.putBarcodeAlias(BarcodeAliasRow(alias.namespace, alias.code, target.kind, target.targetId, revision))
+                    dao.insertBarcodeAssignment(BarcodeAssignmentRow(revision, alias.namespace, alias.code,
+                        previous?.kind, previous?.targetId, target.kind, target.targetId, System.currentTimeMillis()))
+                    advanceRevision()
+                }
+                if (confirmed != target) dao.putConfirmedCatalogAlias(target)
+            }
+            dao.putCatalogCheckpoint(CatalogReceiveCheckpoint(sequence = catalog.sequence))
+            if (!sessionCurrent()) throw CancellationException("Shop membership changed during catalog receipt")
+            true
+        }
     }
 
     /** Add a visibly labeled demo batch through the normal stock and checkout paths. */
@@ -856,28 +930,31 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     private suspend fun repriceUnfinishedCarts(product: ProductRow, price: Long) {
-        if (product.priceRupees == price) return
-        val id = product.id
-        val lines = dao.cartLines()
-        val affected = lines.filter { it.productId == id }.groupBy { it.cartId }
+        if (product.priceRupees != price) repriceUnfinishedCarts(mapOf(product.id to price))
+    }
+
+    private suspend fun repriceUnfinishedCarts(prices: Map<String, Long>): Boolean {
+        if (prices.isEmpty()) return false
+        val lines = dao.cartLines().groupBy { it.cartId }
+        val affected = lines.filterValues { cart -> cart.any { it.productId in prices } }
         try {
-            affected.forEach { (cartId, _) ->
-                lines.asSequence().filter { it.cartId == cartId }.fold(0L) { total, line ->
-                    val linePrice = if (line.productId == id) price else line.quotedPriceRupees
+            affected.values.forEach { cart ->
+                cart.fold(0L) { total, line ->
+                    val linePrice = prices[line.productId] ?: line.quotedPriceRupees
                     Math.addExact(total, Math.multiplyExact(line.quantity, linePrice))
                 }
             }
         } catch (_: ArithmeticException) {
             throw ShopValidation(ProductField.SellingPrice, context.getString(R.string.selling_price_makes_an_unfinished_cart))
         }
-        if (affected.isNotEmpty()) {
-            dao.repriceCartLines(id, price)
-            val carts = dao.carts().associateBy { it.id }
-            affected.keys.forEach { cartId ->
-                val cart = requireNotNull(carts[cartId])
-                dao.updateCart(cart.copy(editVersion = Math.addExact(cart.editVersion, 1)))
-            }
+        if (affected.isEmpty()) return false
+        prices.forEach { (id, price) -> dao.repriceCartLines(id, price) }
+        val carts = dao.carts().associateBy { it.id }
+        affected.keys.forEach { cartId ->
+            val cart = carts.getValue(cartId)
+            dao.updateCart(cart.copy(editVersion = Math.addExact(cart.editVersion, 1)))
         }
+        return true
     }
 
     suspend fun correctionHistory(productId: String): List<StockCorrection> = dao.corrections().filter { it.productId == productId }.map { it.toCorrection() }
@@ -915,7 +992,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             }
         }
         internal fun openDatabase(context: Context, name: String): ShopDatabase =
-            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name).addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION).build()
+            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name).addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION).build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =
             Shop(database, ProductPhotos(java.io.File(directory, "blobs"), context), directory, directory, context)

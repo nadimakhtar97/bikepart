@@ -257,10 +257,20 @@ internal object RestoreValidation {
         }
         val openings = dao.allOpenings().associateBy { it.productId }
         openings.values.forEach { require(it.quantity > 0 && it.buyingPriceRupees >= 0) { context.getString(R.string.invalid_opening_stock) } }
+        val confirmations = dao.catalogStockConfirmations().groupBy { it.productId }
         products.values.forEach { product ->
+            val resets = confirmations[product.id].orEmpty().associateBy { it.revision }
+            require(resets.values.all { it.quantity >= 0 })
+            val events = movements[product.id].orEmpty().associateBy { it.revision }
+            require(resets.keys.intersect(events.keys).isEmpty())
             var balance = openings[product.id]?.quantity ?: 0L
-            movements[product.id].orEmpty().sortedBy { it.revision }.forEach { event ->
-                require(event.before == balance) { context.getString(R.string.stock_history_has_a_broken_balance) }; balance = event.after
+            (events.keys + resets.keys).sorted().forEach { revision ->
+                val event = events[revision]
+                if (event == null) balance = resets.getValue(revision).quantity
+                else {
+                    require(event.before == balance) { context.getString(R.string.stock_history_has_a_broken_balance) }
+                    balance = event.after
+                }
             }
             require(balance == balances.getValue(product.id) && (!product.archived || balance == 0L)) { context.getString(R.string.saved_stock_balance_differs_from_stock) }
         }

@@ -134,6 +134,15 @@ service cloud.firestore {
         allow update: if hasPermission(shopId, 'editProducts') && updateSellingPrice(shopId, productId);
       }
 
+      // Generations are published through trusted tooling. Public pages contain no private fields.
+      match /roomCatalog/active {
+        allow get: if activeMember(shopId);
+      }
+
+      match /roomCatalogGenerations/{generation}/pages/{page} {
+        allow get: if activeMember(shopId);
+      }
+
       match /sync/sellingPrices {
         allow get: if activeMember(shopId);
       }

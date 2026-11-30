@@ -66,6 +66,9 @@ class CatalogSyncOutboxTest {
             SQLiteDatabase.openDatabase(path, null, 0).use { db ->
                 db.execSQL("DROP TABLE catalog_sync_outbox")
                 db.execSQL("DROP TABLE catalog_confirmed_prices")
+                db.execSQL("DROP TABLE catalog_receive_checkpoint")
+                db.execSQL("DROP TABLE catalog_confirmed_aliases")
+                db.execSQL("DROP TABLE catalog_stock_confirmations")
                 db.execSQL("UPDATE room_master_table SET identity_hash = ? WHERE id = 42",
                     arrayOf(versionOne.getString("identityHash")))
                 db.version = 1

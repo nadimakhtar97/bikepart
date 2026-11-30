@@ -199,7 +199,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     private val _access = kotlinx.coroutines.flow.MutableStateFlow(ShopAccess())
     internal val access = _access.asStateFlow()
     private var latestSnapshot: ShopSnapshot? = null
-    private var accessRevision = 0L
+    @Volatile private var accessRevision = 0L
     private var writeJob: Job? = null
     private var driveJob: Job? = null
     private var captureJob: Job? = null
@@ -359,10 +359,36 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
         }
     }
 
+    private suspend fun openShop(application: android.app.Application): Shop =
+        (application as? ShopApplication)?.openShop() ?: Shop.open(application)
+
+    private fun observeRoomCatalogSync() {
+        val receiver = (getApplication<android.app.Application>() as? ShopApplication)?.roomCatalogSync() ?: return
+        val shopSession = combine(readyShop, access) { current, account -> current to account }
+        viewModelScope.launch {
+            shopSession.collectLatest { (current, account) ->
+                val member = account.membership
+                if (current != null && member != null && account.status == ShopAccess.Status.Verified) {
+                    try {
+                        val sessionRevision = accessRevision
+                        receiver.run(current, member) {
+                            readyShop.value === current && access.value == account && accessRevision == sessionRevision
+                        }
+                    } catch (_: ShopReplaced) {
+                        // The shop observer reopens the active dataset.
+                    } catch (failure: com.google.firebase.firestore.FirebaseFirestoreException) {
+                        android.util.Log.w("RoomCatalogSync", "Catalog listener closed", failure)
+                    }
+                }
+            }
+        }
+    }
+
     init { viewModelScope.launch {
         observeSellingPriceSync()
+        observeRoomCatalogSync()
         try {
-            val opened = Shop.open(application)
+            val opened = openShop(application)
             shop = opened
             viewModelScope.launch {
                 androidx.work.WorkManager.getInstance(application).getWorkInfosByTagFlow("com.nadim.bikepart.BackupWorker").collect { work ->
@@ -402,7 +428,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
                 } catch (_: ShopReplaced) {
                     readyShop.value = null
                     current.close()
-                    current = Shop.open(application)
+                    current = openShop(application)
                     shop = current
                     driveStatus.value = current.driveBackup.status()
                     recoveryCapture.value = current.restoreRecoveryCopy()

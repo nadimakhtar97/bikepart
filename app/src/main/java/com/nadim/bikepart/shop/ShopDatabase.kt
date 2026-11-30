@@ -92,6 +92,17 @@ internal data class OfflineSaleRow(
 
 @Dao
 internal interface ShopDao {
+    @Query("SELECT sequence FROM catalog_receive_checkpoint WHERE id = 1") suspend fun appliedCatalogSequence(): Long?
+    @Upsert suspend fun putCatalogCheckpoint(row: CatalogReceiveCheckpoint)
+    @Upsert suspend fun putConfirmedCatalogAlias(alias: ConfirmedCatalogAlias)
+    @Query("SELECT * FROM catalog_confirmed_aliases") suspend fun confirmedCatalogAliases(): List<ConfirmedCatalogAlias>
+    @Insert suspend fun insertCatalogStockConfirmation(row: CatalogStockConfirmation)
+    @Query("SELECT * FROM catalog_stock_confirmations ORDER BY revision") suspend fun catalogStockConfirmations(): List<CatalogStockConfirmation>
+    @Query("DELETE FROM attribute_options") suspend fun deletePristineOptions()
+    @Query("DELETE FROM category_attributes") suspend fun deletePristineAttributes()
+    @Query("DELETE FROM categories") suspend fun deletePristineCategories()
+
+
     @Query("SELECT * FROM products WHERE id = :id") suspend fun product(id: String): ProductRow?
     @Query("SELECT modelId FROM product_fitments WHERE productId = :id ORDER BY modelId")
     suspend fun productModelIds(id: String): List<String>
@@ -207,9 +218,9 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-internal const val SHOP_SCHEMA_VERSION = 3
+internal const val SHOP_SCHEMA_VERSION = 4
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])
