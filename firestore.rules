@@ -226,7 +226,7 @@ service cloud.firestore {
           && !exists(receiptPath(request.resource.data.operationId))
           && getAfter(receiptPath(request.resource.data.operationId)).data.actorUid == request.auth.uid
           && getAfter(receiptPath(request.resource.data.operationId)).data.revision == request.resource.data.revision
-          && getAfter(receiptPath(request.resource.data.operationId)).data.recordKeys.size() > 0;
+          && getAfter(receiptPath(request.resource.data.operationId)).data.recordKeys is list;
 
         match /records/{key} {
           function validChange() {
@@ -244,6 +244,25 @@ service cloud.firestore {
         }
 
         match /receipts/{operationId} {
+          function validPublishedReceipt(receipt, version) {
+            let next = getAfter(headPath()).data;
+            return receipt.revision == version + 1 && receipt.recordKeys is list
+              && next.operationId == operationId && next.revision == receipt.revision
+              && (receipt.recordKeys.size() == 0
+                || getAfter(rowPath(receipt.recordKeys[0])).data.revision == receipt.revision);
+          }
+
+          function reviewMatchesReceipt(receipt) {
+            let conflict = get(receiptPath(receipt.resolves)).data;
+            let review = getAfter(receiptPath(receipt.resolves)).data.resolution;
+            return conflict.conflict is string && !('resolution' in conflict)
+              && conflict.datasetId == receipt.datasetId && conflict.fingerprint == receipt.fingerprint
+              && review.actorUid == receipt.actorUid && review.operationId == operationId
+              && review.revision == receipt.revision
+              && ((review.decision == 'confirmed' && receipt.recordKeys.size() == 0)
+                || (review.decision == 'proposed' && receipt.recordKeys.size() > 0));
+          }
+
           function validReceipt() {
             let receipt = request.resource.data;
             let version = priorRevision();
@@ -253,17 +272,31 @@ service cloud.firestore {
               && receipt.fingerprint is string && receipt.fingerprint.matches('^[0-9a-f]{64}$')
               && (matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'conflict', 'changes', 'current'])
                 ? receipt.revision == version && receipt.conflict is string && receipt.changes is string && receipt.current is string
-                : matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'recordKeys'])
-                  && receipt.revision == version + 1 && receipt.recordKeys is list && receipt.recordKeys.size() > 0
-                  && getAfter(headPath()).data.operationId == operationId
-                  && getAfter(headPath()).data.revision == receipt.revision
-                  && getAfter(rowPath(receipt.recordKeys[0])).data.revision == receipt.revision);
+                : validPublishedReceipt(receipt, version)
+                  && ((matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'recordKeys'])
+                      && receipt.recordKeys.size() > 0)
+                    || (matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'recordKeys', 'resolves'])
+                      && admin(shopId) && uuid(receipt.resolves) && reviewMatchesReceipt(receipt))));
+          }
+
+          function validResolution() {
+            let row = request.resource.data;
+            let review = row.resolution;
+            let published = getAfter(receiptPath(review.operationId)).data;
+            return resource.data.conflict is string && !('resolution' in resource.data)
+              && row.diff(resource.data).affectedKeys().hasOnly(['resolution'])
+              && matchesShape(review, ['actorUid', 'operationId', 'decision', 'revision'])
+              && review.actorUid == request.auth.uid && review.decision in ['confirmed', 'proposed']
+              && uuid(review.operationId) && !exists(receiptPath(review.operationId))
+              && published.resolves == operationId && published.actorUid == review.actorUid
+              && published.revision == review.revision;
           }
 
           allow get: if admin(shopId) || (hasPermission(shopId, 'editProducts')
             && (resource == null || resource.data.actorUid == request.auth.uid));
           allow list: if admin(shopId);
           allow create: if memberCanEdit() && validReceipt();
+          allow update: if memberCanEdit() && admin(shopId) && validResolution();
         }
       }
 

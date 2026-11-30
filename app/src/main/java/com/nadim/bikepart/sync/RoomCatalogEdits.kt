@@ -2,6 +2,8 @@ package com.nadim.bikepart.sync
 
 import android.util.Log
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.Transaction
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
@@ -9,16 +11,15 @@ import com.nadim.bikepart.shop.CatalogMutation
 import com.nadim.bikepart.shop.CatalogRecordEdit
 import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.LocalBackup
-import com.nadim.bikepart.shop.LookupNames
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
-import com.nadim.bikepart.shop.decodeCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.UUID
 
 /** Each generation has a revisioned overlay. A transaction publishes all rows of one catalog edit. */
 internal class RoomCatalogEdits(
@@ -31,7 +32,12 @@ internal class RoomCatalogEdits(
     private val receipts = head.collection("receipts")
     private var confirmed = CatalogState(0, RoomCatalogWire.rows(seed))
 
-    suspend fun run(shop: Shop, member: ShopMembership, sessionCurrent: () -> Boolean): Unit = coroutineScope {
+    suspend fun run(
+        shop: Shop,
+        member: ShopMembership,
+        sessionCurrent: () -> Boolean,
+        onSync: (List<CatalogConflictReview>?, Long?) -> Unit,
+    ): Unit = coroutineScope {
         val changes = Channel<Unit>(Channel.CONFLATED)
         val listener = head.addSnapshotListener(MetadataChanges.INCLUDE) { observed, error ->
             if (error != null) changes.close(error)
@@ -39,12 +45,18 @@ internal class RoomCatalogEdits(
                 changes.trySend(Unit)
             }
         }
+        val reviews = if (member.role == ShopRole.Admin) {
+            receipts.orderBy("conflict").addSnapshotListener { _, error ->
+                if (error != null) changes.close(error)
+                else changes.trySend(Unit)
+            }
+        } else null
         launch { shop.observeCatalogMutations().collect { changes.trySend(Unit) } }
         try {
             for (signal in changes) {
                 while (sessionCurrent()) {
                     try {
-                        if (synchronize(shop, member, sessionCurrent)) break
+                        if (synchronize(shop, member, sessionCurrent, onSync)) break
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (replaced: ShopReplaced) {
@@ -60,12 +72,18 @@ internal class RoomCatalogEdits(
                 }
             }
         } finally {
+            reviews?.remove()
             listener.remove()
             changes.cancel()
         }
     }
 
-    private suspend fun synchronize(shop: Shop, member: ShopMembership, sessionCurrent: () -> Boolean): Boolean {
+    private suspend fun synchronize(
+        shop: Shop,
+        member: ShopMembership,
+        sessionCurrent: () -> Boolean,
+        onSync: (List<CatalogConflictReview>?, Long?) -> Unit,
+    ): Boolean {
         val revision = head.get(Source.SERVER).awaitResult().getLong("revision") ?: 0
         if (revision > confirmed.revision) {
             val updates = records.whereGreaterThan("revision", confirmed.revision).get(Source.SERVER).awaitResult()
@@ -90,12 +108,24 @@ internal class RoomCatalogEdits(
             for (mutation in shop.catalogMutations()) {
                 val edits = mutation.edits()
                 val keys = edits.map(CatalogRecordEdit::key).toSet()
+                if (mutation.actorUid == member.uid && mutation.conflict != LOCAL_ONLY_DUPLICATE &&
+                    mutation.conflict != null && sessionCurrent()
+                ) {
+                    val resolved = receipts.document(mutation.operationId).get(Source.SERVER).awaitResult().receipt()
+                    if (resolved?.decision != null && resolved.revision <= confirmed.revision) {
+                        if (resolved.keptDuplicateLocally()) {
+                            conflicts[mutation.operationId] = LOCAL_ONLY_DUPLICATE
+                            heldKeys += keys
+                        } else completed += mutation.operationId
+                        continue
+                    }
+                }
                 val eligible = mutation.actorUid == member.uid && mutation.conflict == null && sessionCurrent()
                 if (!eligible || edits.any { it.key in heldKeys || it.dependencies().any(heldKeys::contains) }) {
                     heldKeys += keys
                     continue
                 }
-                val proposal = propose(mutation, edits, shop)
+                val proposal = propose(edits, mutation.operationId, shop)
                 val result = try {
                     commit(mutation, proposal, sessionCurrent)
                 } catch (cancelled: CancellationException) {
@@ -108,13 +138,17 @@ internal class RoomCatalogEdits(
                         heldKeys += keys
                         retry = true
                     }
-                    result.conflict != null -> {
-                        conflicts[mutation.operationId] = result.conflict
-                        heldKeys += keys
-                    }
                     result.revision > confirmed.revision && !result.created -> {
                         heldKeys += keys
                         retry = true
+                    }
+                    result.keptDuplicateLocally() -> {
+                        conflicts[mutation.operationId] = LOCAL_ONLY_DUPLICATE
+                        heldKeys += keys
+                    }
+                    result.conflict != null && result.decision == null -> {
+                        conflicts[mutation.operationId] = result.conflict
+                        heldKeys += keys
                     }
                     else -> {
                         if (result.created) confirmed = CatalogState(result.revision, confirmed.rows + proposal.rows)
@@ -127,37 +161,115 @@ internal class RoomCatalogEdits(
         if (sessionCurrent()) {
             shop.applyConfirmedCatalog(RoomCatalogWire.assemble(seed, confirmed.rows), false, confirmed.revision,
                 completed, conflicts, sessionCurrent)
+            val reviews = if (member.role == ShopRole.Admin) openReviews() else null
+            if (sessionCurrent()) {
+                val lastSync = if (retry) null else shop.recordSuccessfulCatalogSync(seed.datasetId)
+                onSync(reviews, lastSync)
+            }
         }
         return !retry
     }
 
-    private fun propose(mutation: CatalogMutation, edits: List<CatalogRecordEdit>, shop: Shop): Proposal {
+    private suspend fun openReviews(): List<CatalogConflictReview> {
+        val state = confirmed
+        val open = receipts.orderBy("conflict").get(Source.SERVER).awaitResult()
+        return open.documents.mapNotNull { document ->
+            if (document.contains("resolution")) return@mapNotNull null
+            val mutation = requireNotNull(document.conflict())
+            val originals = JSONObject(requireNotNull(document.getString("current"))).toCatalogMap()
+            val reviewRows = state.rows.filterKeys { key -> mutation.edits().any { it.key == key } }
+            val duplicates = if (mutation.conflict == POSSIBLE_DUPLICATE) {
+                val edited = mutation.edits().single { it.before == null && it.key.startsWith("products-") }
+                val latest = matchingProducts(edited.key, edited.after, state.rows).toMap()
+                (originals.keys.filter { it.startsWith("products-") && it != edited.key }
+                    .mapNotNull { state.rows[it] } + latest.values).distinct()
+            } else emptyList()
+            CatalogConflictReview(mutation, state.revision, reviewRows, duplicates)
+        }
+    }
+
+    private fun propose(
+        edits: List<CatalogRecordEdit>,
+        operationId: String,
+        shop: Shop,
+        state: CatalogState = confirmed,
+        reviewed: Boolean = false,
+    ): Proposal {
         val rows = mutableMapOf<String, Map<String, Any?>>()
         for (edit in edits) {
-            val current = confirmed.rows[edit.key]
-            if (edit.before == null && edit.key.startsWith("products-")) {
-                val proposed = decodeCatalog(edit.after["details"] as String)
-                val duplicate = confirmed.rows.any { (key, row) ->
-                    key != edit.key && key.startsWith("products-") && row["archived"] == false &&
-                        decodeCatalog(row["details"] as String).let { existing ->
-                            existing.categoryId == proposed.categoryId &&
-                                LookupNames.key(existing.title) == LookupNames.key(proposed.title)
-                        }
-                }
-                if (duplicate) return Proposal(conflict = "possible duplicate product")
+            val current = state.rows[edit.key]
+            if (!reviewed && edit.before == null && edit.key.startsWith("products-")) {
+                val matches = matchingProducts(edit.key, edit.after, state.rows)
+                if (matches.isNotEmpty()) return Proposal(conflict = POSSIBLE_DUPLICATE, candidates = matches.toMap())
             }
-            val row = edit.merge(current, mutation.operationId)
+            val row = edit.merge(current, operationId, reviewed)
                 ?: return Proposal(conflict = "concurrent change to ${edit.key}")
             rows[edit.key] = row
         }
         return try {
-            shop.validateSyncCatalog(RoomCatalogWire.assemble(seed, confirmed.rows + rows))
+            shop.validateSyncCatalog(RoomCatalogWire.assemble(seed, state.rows + rows))
             Proposal(rows)
         } catch (_: IllegalArgumentException) {
             Proposal(conflict = "catalog relationships changed")
         } catch (_: NoSuchElementException) {
             Proposal(conflict = "catalog dependency is missing")
         }
+    }
+
+    suspend fun resolve(
+        shop: Shop,
+        member: ShopMembership,
+        review: CatalogConflictReview,
+        decision: CatalogDecision,
+        sessionCurrent: () -> Boolean,
+    ): Boolean {
+        if (member.role != ShopRole.Admin || !sessionCurrent()) return false
+        val state = confirmed
+        if (state.revision != review.revision) return false
+        val operationId = UUID.randomUUID().toString()
+        val proposal = if (decision == CatalogDecision.Confirmed) Proposal()
+            else propose(review.mutation.edits(), operationId, shop, state, reviewed = true)
+        if (proposal.conflict != null) return false
+        val reviewRef = receipts.document(review.operationId)
+        return head.firestore.runTransaction { transaction ->
+            if (!sessionCurrent()) return@runTransaction false
+            val existing = transaction.get(reviewRef)
+            if (existing.contains("resolution") || existing.conflict() != review.mutation) return@runTransaction false
+            val revision = transaction.get(head).getLong("revision") ?: 0
+            if (revision != state.revision) return@runTransaction false
+            val next = Math.addExact(revision, 1)
+            transaction.publish(operationId, next, proposal.rows)
+            transaction.set(receipts.document(operationId), mapOf(
+                "actorUid" to member.uid, "datasetId" to seed.datasetId, "revision" to next,
+                "fingerprint" to requireNotNull(existing.getString("fingerprint")),
+                "recordKeys" to proposal.rows.keys.toList(), "resolves" to review.operationId,
+            ))
+            transaction.update(reviewRef, "resolution", mapOf(
+                "actorUid" to member.uid, "operationId" to operationId, "revision" to next,
+                "decision" to decision.wireName,
+            ))
+            true
+        }.awaitResult()
+    }
+
+    private fun DocumentSnapshot.conflict(): CatalogMutation? {
+        val reason = getString("conflict") ?: return null
+        return CatalogMutation(id, requireNotNull(getLong("revision")), requireNotNull(getString("actorUid")),
+            requireNotNull(getString("changes")), reason)
+    }
+
+    private fun DocumentSnapshot.receipt(): Receipt? {
+        if (!exists()) return null
+        val resolution = getString("resolution.decision")
+        return Receipt(
+            getLong("resolution.revision") ?: requireNotNull(getLong("revision")),
+            getString("conflict"), false, resolution,
+        )
+    }
+
+    private fun Transaction.publish(operationId: String, revision: Long, rows: Map<String, Map<String, Any?>>) {
+        set(head, mapOf("revision" to revision, "operationId" to operationId))
+        for ((key, row) in rows) set(records.document(key), mapOf("revision" to revision, "row" to row))
     }
 
     private suspend fun commit(
@@ -172,7 +284,7 @@ internal class RoomCatalogEdits(
             val existing = transaction.get(reference)
             if (existing.exists()) {
                 require(existing.getString("actorUid") == mutation.actorUid && existing.getString("fingerprint") == fingerprint)
-                return@runTransaction Receipt(requireNotNull(existing.getLong("revision")), existing.getString("conflict"), false)
+                return@runTransaction existing.receipt()
             }
             val revision = transaction.get(head).getLong("revision") ?: 0
             if (revision != confirmed.revision) return@runTransaction null
@@ -183,16 +295,13 @@ internal class RoomCatalogEdits(
             )
             if (proposal.conflict == null) {
                 receipt["recordKeys"] = proposal.rows.keys.toList()
-                transaction.set(head, mapOf("revision" to next, "operationId" to mutation.operationId))
-                for ((key, row) in proposal.rows) {
-                    transaction.set(records.document(key), mapOf("revision" to next, "row" to row))
-                }
+                transaction.publish(mutation.operationId, next, proposal.rows)
             } else {
                 receipt["conflict"] = proposal.conflict
                 receipt["changes"] = mutation.changes
                 receipt["current"] = JSONObject(mutation.edits().mapNotNull { edit ->
                     confirmed.rows[edit.key]?.let { edit.key to it }
-                }.toMap()).toString()
+                }.toMap() + proposal.candidates).toString()
             }
             transaction.set(reference, receipt)
             Receipt(next, proposal.conflict, true)
@@ -200,15 +309,30 @@ internal class RoomCatalogEdits(
     }
 
     private data class CatalogState(val revision: Long, val rows: Map<String, Map<String, Any?>>)
-    private data class Proposal(val rows: Map<String, Map<String, Any?>> = emptyMap(), val conflict: String? = null)
-    private data class Receipt(val revision: Long, val conflict: String?, val created: Boolean)
+    private data class Proposal(
+        val rows: Map<String, Map<String, Any?>> = emptyMap(),
+        val conflict: String? = null,
+        val candidates: Map<String, Map<String, Any?>> = emptyMap(),
+    )
+    private data class Receipt(
+        val revision: Long,
+        val conflict: String?,
+        val created: Boolean,
+        val decision: String? = null,
+    ) {
+        fun keptDuplicateLocally() = conflict == POSSIBLE_DUPLICATE && decision == CatalogDecision.Confirmed.wireName
+    }
 
     private companion object {
         const val RETRY_DELAY = 2_000L
     }
 }
 
-private fun CatalogRecordEdit.merge(current: Map<String, Any?>?, operationId: String): Map<String, Any?>? {
+private fun CatalogRecordEdit.merge(
+    current: Map<String, Any?>?,
+    operationId: String,
+    reviewed: Boolean,
+): Map<String, Any?>? {
     if (before == null) {
         if (current != null) return null
         return if (key.startsWith("products-")) after + mapOf("priceVersion" to 1L, "priceOperationId" to operationId)
@@ -224,12 +348,12 @@ private fun CatalogRecordEdit.merge(current: Map<String, Any?>?, operationId: St
             val details = confirmed.toMutableMap()
             for ((field, next) in proposed) {
                 if (next == base[field]) continue
-                if (confirmed[field] != base[field] && confirmed[field] != next) return null
+                if (!reviewed && confirmed[field] != base[field] && confirmed[field] != next) return null
                 details[field] = next
             }
             merged[key] = JSONObject(details).toString()
         } else {
-            if (current[key] != before[key] && current[key] != value) return null
+            if (!reviewed && current[key] != before[key] && current[key] != value) return null
             merged[key] = value
         }
     }

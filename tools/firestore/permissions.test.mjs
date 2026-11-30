@@ -218,3 +218,39 @@ async function commitCatalog(uid, mutations, expected = 200) {
   })
   assert.equal(response.status, expected, await response.text())
 }
+
+test('an Admin can confirm a catalog conflict once and only as one atomic decision', async () => {
+  const generation = '66000000-0000-4000-8000-000000000001'
+  const datasetId = '66000000-0000-4000-8000-000000000002'
+  const conflictId = '66000000-0000-4000-8000-000000000003'
+  const operationId = '66000000-0000-4000-8000-000000000004'
+  const path = `roomCatalogEdits/${generation}`
+  const conflictPath = `${path}/receipts/${conflictId}`
+  const operationPath = `${path}/receipts/${operationId}`
+  const conflict = { actorUid: 'staff', datasetId, revision: 0, fingerprint: 'a'.repeat(64),
+    conflict: 'concurrent change', changes: '[]', current: '{}' }
+  const resolution = { actorUid: 'admin', operationId, decision: 'confirmed', revision: 1 }
+  const head = { revision: 1, operationId }
+  const decision = { actorUid: 'admin', datasetId, revision: 1, fingerprint: 'a'.repeat(64),
+    recordKeys: [], resolves: conflictId }
+  await write(null, 'roomCatalog/active', { datasetId, generation })
+  await write('admin', member('staff'), membership('staff', ['editProducts']))
+  await write('staff', conflictPath, conflict)
+  await read('admin', conflictPath)
+  await denied('owner', conflictPath)
+  await denied('admin', conflictPath, { ...conflict, resolution })
+  await commitCatalog('admin', [[path, head], [operationPath, decision]], 403)
+  await commitCatalog('admin', [[path, head], [operationPath, decision],
+    [conflictPath, { ...conflict, changes: '{}', resolution }]], 403)
+  await commitCatalog('staff', [[path, head], [operationPath, { ...decision, actorUid: 'staff' }],
+    [conflictPath, { ...conflict, resolution: { ...resolution, actorUid: 'staff' } }]], 403)
+  await commitCatalog('admin', [[path, head], [operationPath, decision], [conflictPath, { ...conflict, resolution }]])
+  assert.equal((await read('staff', conflictPath)).fields.resolution.mapValue.fields.decision.stringValue, 'confirmed')
+
+  const replayId = '66000000-0000-4000-8000-000000000005'
+  await commitCatalog('admin', [[path, { revision: 2, operationId: replayId }],
+    [`${path}/receipts/${replayId}`, { ...decision, revision: 2 }],
+    [conflictPath, { ...conflict, resolution: { ...resolution, revision: 2, operationId: replayId } }]], 403)
+  await write('admin', member('staff'), membership('staff'))
+  await denied('staff', conflictPath)
+})
