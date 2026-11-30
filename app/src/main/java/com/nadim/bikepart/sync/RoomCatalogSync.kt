@@ -22,12 +22,12 @@ import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 
 /**
- * Receives public immutable generations from an explicitly selected shop. The default application
- * leaves this source disabled until the live catalog cutover provisions it.
+ * Applies the trusted seed for a shop before uploading or receiving live edits.
+ * Shops without an active generation continue to use their existing local catalog.
  */
 internal class RoomCatalogSync(
-    private val remoteShop: DocumentReference,
-    private val auth: FirebaseAuth,
+    private val remoteShop: DocumentReference = SharedShop.shop(),
+    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val adoptPristineDataset: Boolean = false,
 ) {
     private val active = remoteShop.collection("roomCatalog").document("active")
@@ -42,14 +42,18 @@ internal class RoomCatalogSync(
             if (!authorized()) return@collectLatest
             try {
                 val manifest = Manifest.read(observed)
-                if (manifest.sequence <= (shop.appliedCatalogSequence(manifest.datasetId) ?: 0L)) return@collectLatest
                 val payload = withContext(Dispatchers.IO) { download(manifest) }
                 val catalog = withContext(Dispatchers.Default) {
                     RoomCatalogWire.decode(payload, manifest.datasetId, manifest.sequence)
                 }
                 val latest = active.get(Source.SERVER).awaitResult()
                 if (latest.isServerConfirmed() && Manifest.read(latest) == manifest && authorized()) {
-                    shop.applyConfirmedCatalog(catalog, adoptPristineDataset, ::authorized)
+                    if (shop.applyConfirmedCatalog(catalog, adoptPristineDataset, sessionCurrent = ::authorized) ||
+                        shop.appliedCatalogSequence(catalog.datasetId) == manifest.sequence
+                    ) {
+                        RoomCatalogEdits(remoteShop, manifest.generation, catalog)
+                            .run(shop, member, ::authorized)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

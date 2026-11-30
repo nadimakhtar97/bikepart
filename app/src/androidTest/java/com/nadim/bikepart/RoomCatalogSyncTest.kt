@@ -74,6 +74,30 @@ class RoomCatalogSyncTest {
     }
 
 
+    @Test fun editsAlreadyInTheTrustedSeedDoNotMaskLaterConfirmedChanges() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "catalog-seed-edit-${UUID.randomUUID()}.db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val id = shop.createProduct("Brake pads", category, "", "4", "80")
+                shop.editProduct(id, "Front brake pads", category, "", sellingPriceRupees = "90")
+                val seed = ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
+                assertTrue(shop.applyConfirmedCatalog(seed, false))
+                val product = seed.products.single()
+                val update = seed.copy(products = listOf(product.copy(
+                    details = product.details.copy(title = "Front brake pads, revised"),
+                    price = product.price.copy(priceRupees = 120, version = 1, operationId = "remote-edit"),
+                )))
+                assertTrue(shop.applyConfirmedCatalog(update, false, liveRevision = 1))
+                assertEquals("Front brake pads, revised", shop.snapshot().products.single().title)
+                assertEquals(120L, shop.snapshot().products.single().priceRupees)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun cartOverflowRollsBackThePublicationAndANewerPriceSurvivesAnOlderCatalog() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         Shop.open(context, "catalog-cart-${UUID.randomUUID()}.db").use { shop ->

@@ -342,8 +342,11 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
         viewModelScope.launch {
             shopSession.collectLatest { (current, member) ->
                 if (current != null && member != null) {
-                    try { SellingPriceSync().run(current, member) }
-                    catch (_: ShopReplaced) { /* The shop observer reopens the active dataset. */ }
+                    try {
+                        current.observeCatalogReady().distinctUntilChanged().collectLatest { ready ->
+                            if (!ready) SellingPriceSync().run(current, member)
+                        }
+                    } catch (_: ShopReplaced) { /* The shop observer reopens the active dataset. */ }
                 }
             }
         }
@@ -443,12 +446,17 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     internal fun write(action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) =
         writeAuthorized(isAdmin, action, done, failed)
 
-    internal fun write(permission: ShopPermission, action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) =
-        writeAuthorized(can(permission), action, done, failed)
+    internal fun write(permission: ShopPermission, action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) {
+        val actor = _access.value.membership
+        val commit: suspend Shop.() -> Unit = if (permission == ShopPermission.EditProducts && actor != null) {
+            { writeCatalog(actor.uid, action) }
+        } else action
+        writeAuthorized(can(permission), commit, done, failed)
+    }
 
     internal fun writeProduct(action: suspend Shop.(ShopMembership) -> Unit, done: () -> Unit) {
         val actor = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
-        writeAuthorized(true, { action(actor) }, done, {})
+        writeAuthorized(true, { writeCatalog(actor.uid) { action(actor) } }, done, {})
     }
 
     internal fun changeAppearance(appearance: Appearance) =

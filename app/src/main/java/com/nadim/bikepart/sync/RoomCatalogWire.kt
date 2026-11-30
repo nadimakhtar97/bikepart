@@ -14,6 +14,7 @@ import com.nadim.bikepart.shop.MotorcycleMake
 import com.nadim.bikepart.shop.MotorcycleModel
 import com.nadim.bikepart.shop.ProductTemplate
 import com.nadim.bikepart.shop.StorageLocation
+import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.decodeCatalog
 import com.nadim.bikepart.shop.encode
 import org.json.JSONArray
@@ -23,7 +24,10 @@ import org.json.JSONObject
 internal object RoomCatalogWire {
     const val VERSION = 1L
 
-    fun encode(catalog: ConfirmedCatalog): ByteArray = record(
+    fun encode(catalog: ConfirmedCatalog): ByteArray =
+        publication(catalog).toString().toByteArray(Charsets.UTF_8)
+
+    private fun publication(catalog: ConfirmedCatalog) = record(
         "categories" to catalog.categories.rows { record("id" to it.id, "name" to it.name) },
         "products" to catalog.products.rows {
             record("id" to it.id, "sku" to it.price.sku, "price" to it.price.priceRupees,
@@ -49,10 +53,13 @@ internal object RoomCatalogWire {
         "aliases" to catalog.aliases.rows {
             record("namespace" to it.namespace, "code" to it.code, "kind" to it.target.kind.name, "target" to it.target.id)
         },
-    ).toString().toByteArray(Charsets.UTF_8)
+    )
 
     fun decode(bytes: ByteArray, datasetId: String, sequence: Long): ConfirmedCatalog {
-        val source = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
+        return decode(JSONObject(bytes.decodeToString(throwOnInvalidSequence = true)), datasetId, sequence)
+    }
+
+    private fun decode(source: JSONObject, datasetId: String, sequence: Long): ConfirmedCatalog {
         source.requireFields("categories", "products", "attributes", "options", "makes", "models", "locations", "templates", "aliases")
         return ConfirmedCatalog(
             datasetId, sequence,
@@ -100,6 +107,37 @@ internal object RoomCatalogWire {
         )
     }
 
+    private val kinds = listOf("categories", "products", "attributes", "options", "makes",
+        "models", "locations", "templates", "aliases")
+
+    fun rows(catalog: ConfirmedCatalog): Map<String, Map<String, Any?>> {
+        val source = publication(catalog)
+        return buildMap {
+            for (kind in kinds) {
+                val array = source.getJSONArray(kind)
+                for (index in 0 until array.length()) {
+                    val row = array.getJSONObject(index)
+                    val id = if (kind == "aliases") {
+                        aliasId(row.getString("namespace"), row.getString("code"))
+                    } else row.getString("id")
+                    put("$kind-$id", row.toCatalogMap())
+                }
+            }
+        }
+    }
+
+    fun assemble(seed: ConfirmedCatalog, rows: Map<String, Map<String, Any?>>): ConfirmedCatalog {
+        val result = JSONObject()
+        for (kind in kinds) {
+            val values = rows.filterKeys { it.startsWith("$kind-") }.values
+            result.put(kind, JSONArray(values.map(::JSONObject)))
+        }
+        return decode(result, seed.datasetId, seed.sequence)
+    }
+
+    fun aliasId(namespace: String, code: String) =
+        LocalBackup.hash(JSONArray(listOf(namespace, code)).toString().toByteArray(Charsets.UTF_8))
+
     private fun record(vararg fields: Pair<String, Any?>) =
         JSONObject().apply { fields.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) } }
 
@@ -126,4 +164,16 @@ internal object RoomCatalogWire {
     private fun JSONObject.requireFields(vararg fields: String) {
         require(keys().asSequence().toSet() == fields.toSet()) { "Invalid public catalog fields" }
     }
+}
+
+
+internal fun JSONObject.toCatalogMap(): Map<String, Any?> =
+    keys().asSequence().associateWith { key -> get(key).catalogValue() }
+
+private fun Any?.catalogValue(): Any? = when {
+    this == null || this == JSONObject.NULL -> null
+    this is JSONObject -> toCatalogMap()
+    this is JSONArray -> List(length()) { index -> get(index).catalogValue() }
+    this is Int -> toLong()
+    else -> this
 }

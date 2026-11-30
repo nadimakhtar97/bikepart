@@ -167,3 +167,54 @@ test('only active members can get public Room catalog generations and clients ca
     await denied(uid, page)
   }
 })
+
+test('catalog changes require a current grant and an atomic revision, row and receipt', async () => {
+  const generation = '66285319-cd9a-47b0-a847-2701c0f396e7'
+  const datasetId = '8c746eb0-c3d4-4596-9437-ccc00f411199'
+  const operationId = '416ca6e1-467b-4b8f-807f-f58e199c4908'
+  const id = '85e67b76-379d-436a-afeb-7ba55f10c70c'
+  const path = `roomCatalogEdits/${generation}`
+  const key = `categories-${id}`
+  const rowPath = `${path}/records/${key}`
+  const receiptPath = `${path}/receipts/${operationId}`
+  const head = { revision: 1, operationId }
+  const row = { revision: 1, row: { id, name: 'Electrical' } }
+  const receipt = { actorUid: 'admin', datasetId, revision: 1,
+    fingerprint: 'f'.repeat(64), recordKeys: [key] }
+  const mutations = [[path, head], [rowPath, row], [receiptPath, receipt]]
+
+  await write(null, 'roomCatalog/active', { datasetId, generation })
+  await denied('admin', path, head)
+  await denied('admin', rowPath, row)
+  await denied('admin', receiptPath, receipt)
+  await commitCatalog('staff', mutations, 403)
+  await commitCatalog('admin', [[path, head], [receiptPath, receipt]], 403)
+  await commitCatalog('admin', [[path, head], [rowPath, { ...row, row: { ...row.row, buyingPriceRupees: 10 } }],
+    [receiptPath, receipt]], 403)
+  await commitCatalog('admin', mutations)
+  await commitCatalog('admin', mutations, 403)
+  for (const uid of ['admin', 'owner', 'staff']) await read(uid, rowPath)
+  for (const uid of ['inactive', 'non-member']) await denied(uid, rowPath)
+  await denied('staff', receiptPath)
+
+  const revokedId = '58a4c77b-f7e1-4dff-9bd3-bec139b73afe'
+  const revoked = [[path, { revision: 2, operationId: revokedId }],
+    [rowPath, { revision: 2, row: { id, name: 'Ignition' } }],
+    [`${path}/receipts/${revokedId}`, { ...receipt, actorUid: 'staff', revision: 2 }]]
+  await write('admin', member('staff'), membership('staff', ['editProducts']))
+  await write('admin', member('staff'), membership('staff'))
+  await commitCatalog('staff', revoked, 403)
+  assert.equal((await read('staff', rowPath)).fields.row.mapValue.fields.name.stringValue, 'Electrical')
+})
+
+async function commitCatalog(uid, mutations, expected = 200) {
+  const writes = mutations.map(([path, data]) => ({
+    update: { name: new URL(`${database}/${shop}/${path}`).pathname.slice(4), fields: firestoreFields(data) },
+  }))
+  const response = await fetch(`${database}:commit`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${emulatorUser(uid)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes }), signal: AbortSignal.timeout(10_000),
+  })
+  assert.equal(response.status, expected, await response.text())
+}

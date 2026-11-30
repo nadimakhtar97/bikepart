@@ -48,7 +48,8 @@ object AutomaticBackup {
 open class ShopApplication : Application() {
     internal open suspend fun openShop() = Shop.open(this)
 
-    internal open fun roomCatalogSync(): com.nadim.bikepart.sync.RoomCatalogSync? = null
+    internal open fun roomCatalogSync(): com.nadim.bikepart.sync.RoomCatalogSync? =
+        com.nadim.bikepart.sync.RoomCatalogSync(adoptPristineDataset = true)
 
     internal open fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription =
         ShopAccessObserver(this, update)

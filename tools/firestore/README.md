@@ -48,3 +48,24 @@ loopback ports as `catalogAuthPort` and `catalogFirestorePort`. The emulator
 test uses a unique shop and verifies receipt after reopening offline, rejection
 of an incomplete generation, and receipt of a later complete generation in
 the regular Android screens. Live cutover is tracked separately in issue #71.
+
+## Offline catalog changes
+
+A verified active Room catalog generation enables the offline catalog queue.
+The regular catalog screens save local changes and queue entries in the same
+Room transaction. Firestore applies confirmed edits under
+`shops/{shopId}/roomCatalogEdits/{generation}`. The revision document and its
+`records` and `receipts` subcollections commit together. A receipt belongs to
+one actor and operation ID. Retrying after a lost response reuses the receipt,
+while an operation that depends on a conflicting change stays queued.
+Conflicts retain their base, proposed, and confirmed public records for review.
+
+Only the public catalog projection is uploaded here. Buying prices and product
+photo files remain separate from the public Firestore records. A later trusted
+seed for an active shop must include its confirmed edits.
+
+Run both cases in `RoomCatalogEmulatorTest` with the receiver’s emulator ports.
+The offline case uses two signed-in Firebase clients and two Room files,
+interrupts local acknowledgment after upload, and verifies the ordinary Stock
+and scanner screens. The rules suite also verifies atomic receipts and
+revoked edit grants.

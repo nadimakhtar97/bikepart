@@ -26,3 +26,9 @@ barcode targets, and portable confirmed stock baselines. A baseline records the 
 local revision. It preserves the opening stock and movements before that revision
 and provides a starting balance for subsequent movements. Restore retains the
 baselines and clears the receive checkpoint.
+
+Schema 5 records offline catalog mutations by operation ID and author, with
+the before and proposed public records. It adds the latest applied live
+revision to the receive checkpoint. Existing catalog data and the previous
+queue are preserved. Restore clears the live catalog queue and receive
+checkpoint with the other device-local sync state.
