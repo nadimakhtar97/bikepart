@@ -47,6 +47,17 @@ internal fun CatalogSyncRoute(
                     ))
                 }
             }
+            val unmatched = shop.products.filter { it.id in sync.cutoverProductIds }
+            if (unmatched.isNotEmpty()) ShopListGroup {
+                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    ShopSectionHeader(stringResource(R.string.catalog_cutover_review))
+                    Text(stringResource(R.string.catalog_cutover_review_help))
+                    unmatched.forEach { product ->
+                        Text(product.title, style = MaterialTheme.typography.titleSmall)
+                        Text(product.sku)
+                    }
+                }
+            }
             when {
                 sync.reviews == null -> Text(stringResource(R.string.catalog_review_connect))
                 sync.reviews.isEmpty() -> Text(stringResource(R.string.catalog_no_conflicts))

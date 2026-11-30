@@ -8,6 +8,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.CatalogCutoverReceipt
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.shop.requireStableId
 import kotlinx.coroutines.CancellationException
@@ -71,7 +72,8 @@ internal class RoomCatalogSync(
                 }
                 val latest = active.get(Source.SERVER).awaitResult()
                 if (latest.isServerConfirmed() && Manifest.read(latest) == manifest && authorized()) {
-                    if (shop.applyConfirmedCatalog(catalog, adoptPristineDataset, sessionCurrent = ::authorized) ||
+                    val cutover = cutoverReceipt(manifest)
+                    if (shop.applyConfirmedCatalog(catalog, adoptPristineDataset, cutover = cutover, sessionCurrent = ::authorized) ||
                         shop.appliedCatalogSequence(catalog.datasetId) == manifest.sequence
                     ) {
                         val edits = RoomCatalogEdits(remoteShop, manifest.generation, catalog)
@@ -100,6 +102,16 @@ internal class RoomCatalogSync(
                 Log.w("RoomCatalogSync", "The confirmed catalog download could not be applied", failure)
             }
         }
+    }
+
+    private suspend fun cutoverReceipt(manifest: Manifest): CatalogCutoverReceipt? {
+        val receipt = remoteShop.collection("roomCatalog").document("cutover").get(Source.SERVER).awaitResult()
+        if (!receipt.exists() || receipt.getString("generation") != manifest.generation ||
+            receipt.getString("phase") !in setOf("activated", "retired")
+        ) return null
+        val datasetId = requireNotNull(receipt.getString("secondaryDatasetId")).also(::requireStableId)
+        val revision = requireNotNull(receipt.getString("secondaryRevision")?.toLongOrNull())
+        return CatalogCutoverReceipt(datasetId, revision)
     }
 
     private fun publications() = callbackFlow {

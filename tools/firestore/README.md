@@ -47,7 +47,7 @@ package with the local Auth and Firestore emulators. Pass their forwarded
 loopback ports as `catalogAuthPort` and `catalogFirestorePort`. The emulator
 test uses a unique shop and verifies receipt after reopening offline, rejection
 of an incomplete generation, and receipt of a later complete generation in
-the regular Android screens. Live cutover is tracked separately in issue #71.
+the regular Android screens.
 
 ## Offline catalog changes
 
@@ -97,3 +97,69 @@ a duplicate proposal local preserves the original phone's product and holds
 dependent uploads. Firestore keeps the original review receipt and a linked
 decision. The rules allow a single decision as part of the same transaction as
 the catalog revision and any published records.
+
+## Pre-release catalog cutover
+
+Use the trusted operator command alongside a shop Admin. The source is the
+first Room export on the command line. Keep both phones' current shop backups
+and validate both as restore points before freezing shop work. Keep live writes
+paused until both phones have verified the seed. The Firestore rules must
+include the cutover lock before preparing a reset. Do not use the old
+publication control during the cutover.
+
+1. In **More → Google Account**, sign in as a verified Admin and choose
+   **Export catalog for cutover** on each phone. Retain the generated JSON
+   files and the complete shop backup from each phone. Each catalog export
+   contains a single committed Room revision and its public catalog.
+2. Start dedicated Auth and Firestore emulators for a `demo-` project. Set
+   `FIRESTORE_EMULATOR_HOST` to the local Firestore endpoint. The operator
+   command uses the emulator's administrative boundary or an authorized
+   Google Cloud OAuth token in `BIKEPART_CUTOVER_TOKEN`. A live run requires
+   `--live-cutover`. A live reset additionally requires
+   `--recovery-verified` after the isolated rehearsal.
+3. Use the following command on the same shop and with the same exports and
+   archive path for each phase.
+
+   ```sh
+   node tools/firestore/catalog-cutover.mjs PHASE PROJECT SHOP ADMIN_UID \
+     selected-phone.json other-phone.json legacy-archive.json
+   ```
+
+   - `prepare` freezes legacy catalog writes, records the confirmed source
+     identity, archives every legacy catalog document and the initial import
+     marker, and stages and verifies immutable seed pages. Review the listed
+     secondary-phone products by ID and SKU. A barcode assigned to different
+     records must be reconciled by the Admin before proceeding.
+   - `reset` verifies the archive and staged seed before deleting only the
+     documents immediately under `catalog` and `imports/initialCatalog`.
+     Accounts, memberships, the shop document and unrelated collections stay
+     in place. Rerun after an interruption.
+   - `recover` verifies and restores the archived legacy fields before
+     releasing the legacy write lock. Rehearse it after `reset` and before
+     `activate`, confirm the legacy fields and memberships, and repeat
+     `prepare` and `reset` using the same exports. After activation, use the
+     validated shop backups and ordinary shop recovery process. The pre-release
+     tool does not roll back a catalog after clients can write to it.
+   - `activate` exposes the verified seed to signed-in phones through the
+     normal Room sync path. The phones keep their product IDs, SKUs, local
+     history and existing shared labels. An independently seeded phone must
+     still be at its exported Room revision when it receives the seed.
+     **More → Catalog sync** shows the products that were kept on that phone
+     for Admin review. Matching is by ID. Independently created products are
+     held locally with their dependencies, including when they have the same
+     name as a product seeded by the selected phone.
+   - On both phones, use Stock search, a printed QR and product details
+     to verify the same seeded product, SKU and quantity. Verify the other
+     phone still has its originally unmatched products before resuming work.
+   - `retire` requires `--screens-verified` after checking both phones. The temporary
+     Shared catalog control is hidden once retirement is recorded.
+
+Keep the original export files, verified recovery file and both complete shop
+backups until cutover verification is complete. The files may contain shop
+records and belong in the shop's recovery storage.
+
+To rehearse the trusted reset and recovery boundary, run
+`FIRESTORE_EMULATOR_HOST=127.0.0.1:PORT node --test tools/firestore/catalog-cutover.test.mjs`
+with a local Firestore emulator. Run the cutover scenario in
+`RoomCatalogEmulatorTest` and the file-backed checks in `RoomCatalogSyncTest`
+with the local Auth and Firestore ports configured as described above.

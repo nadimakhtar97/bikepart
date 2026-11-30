@@ -36,6 +36,7 @@ internal data class CatalogSyncOverview(
     val localOnlyProducts: Int = 0,
     val reviews: List<CatalogConflictReview>? = null,
     val lastSuccessfulSync: Long? = null,
+    val cutoverProductIds: Set<String> = emptySet(),
 )
 
 class ShopError(val message: String, val field: ProductField? = null, val similar: Boolean = false, val definitionId: String? = null)
@@ -414,10 +415,13 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
                         ?: CatalogSyncStatus()
                     CatalogSyncOverview(
                         mutations.count { it.conflict == null },
-                        mutations.count { it.conflict != null && it.conflict != LOCAL_ONLY_DUPLICATE },
+                        mutations.count { it.conflict != null && it.conflict != LOCAL_ONLY_DUPLICATE && it.conflict != CUTOVER_LOCAL_RECORDS },
                         mutations.count { it.conflict == LOCAL_ONLY_DUPLICATE },
                         status.reviews,
                         status.lastSuccessfulSync ?: current.lastSuccessfulCatalogSync(snapshot.datasetId),
+                        mutations.filter { it.conflict == CUTOVER_LOCAL_RECORDS }.flatMap { it.edits() }
+                            .mapNotNull { it.key.takeIf { key -> key.startsWith("products-") }?.removePrefix("products-") }
+                            .toSet(),
                     )
                 }.collect { _catalogSync.value = it }
             }

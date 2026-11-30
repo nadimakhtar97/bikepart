@@ -45,6 +45,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/shops/$(shopId)/imports/initialCatalog;
     }
 
+    function legacyCatalogOpen(shopId) {
+      return !exists(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/cutover);
+    }
+
     function validCatalogProduct() {
       let product = request.resource.data;
       return product.keys().hasAll(['title', 'sku', 'priceRupees', 'onHand', 'locationNames'])
@@ -128,13 +132,18 @@ service cloud.firestore {
         allow read: if activeMember(shopId) && (admin(shopId)
           || !exists(catalogImportPath(shopId))
           || get(catalogImportPath(shopId)).data.complete == true);
-        allow create: if admin(shopId)
+        allow create: if admin(shopId) && legacyCatalogOpen(shopId)
           && get(catalogImportPath(shopId)).data.complete == false
           && validCatalogProduct();
-        allow update: if hasPermission(shopId, 'editProducts') && updateSellingPrice(shopId, productId);
+        allow update: if legacyCatalogOpen(shopId)
+          && hasPermission(shopId, 'editProducts') && updateSellingPrice(shopId, productId);
       }
 
       // Generations are published through trusted tooling. Public pages contain no private fields.
+      match /roomCatalog/cutover {
+        allow get: if activeMember(shopId);
+      }
+
       match /roomCatalog/active {
         allow get: if activeMember(shopId);
       }
@@ -308,12 +317,12 @@ service cloud.firestore {
         allow get: if admin(shopId) || (hasPermission(shopId, 'editProducts')
           && (resource == null || resource.data.actorUid == request.auth.uid));
         allow list: if admin(shopId);
-        allow create: if hasPermission(shopId, 'editProducts') && validPriceEdit(shopId, operationId);
+        allow create: if legacyCatalogOpen(shopId) && hasPermission(shopId, 'editProducts') && validPriceEdit(shopId, operationId);
       }
 
       match /imports/initialCatalog {
         allow get: if admin(shopId);
-        allow create: if admin(shopId)
+        allow create: if admin(shopId) && legacyCatalogOpen(shopId)
           && request.resource.data.keys().hasAll(['datasetId', 'fingerprint', 'complete'])
           && request.resource.data.keys().hasOnly(['datasetId', 'fingerprint', 'complete'])
           && request.resource.data.datasetId is string
@@ -321,7 +330,7 @@ service cloud.firestore {
           && request.resource.data.fingerprint is string
           && request.resource.data.fingerprint.matches('^[a-f0-9]{64}$')
           && request.resource.data.complete == false;
-        allow update: if admin(shopId)
+        allow update: if admin(shopId) && legacyCatalogOpen(shopId)
           && resource.data.complete == false
           && request.resource.data.complete == true
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['complete']);

@@ -2,6 +2,7 @@ package com.nadim.bikepart
 
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nadim.bikepart.shop.AttributeValue
+import com.nadim.bikepart.shop.CatalogCutoverReceipt
 import com.nadim.bikepart.shop.CatalogDraft
 import com.nadim.bikepart.shop.ConfirmedSellingPrice
 import com.nadim.bikepart.shop.BarcodeTarget
@@ -73,6 +74,48 @@ class RoomCatalogSyncTest {
         }
     }
 
+
+    @Test fun cutoverPreservesIndependentRoomRecordsAndBothPrintedLabelsAfterReopen() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val names = List(2) { "catalog-cutover-${UUID.randomUUID()}.db" }
+        try {
+            val seed = Shop.open(context, names[0]).use { source ->
+                val category = source.snapshot().categories.first().id
+                source.createProduct("Shared pads", category, "", "7", "120")
+                ConfirmedCatalog.fromSnapshot(source.snapshot(), 1)
+            }
+            val original = Shop.open(context, names[1]).use { target ->
+                val category = target.snapshot().categories.first().id
+                target.createProduct("Unmatched pads", category, "", "3", "90", buyingPriceRupees = "55")
+                target.snapshot()
+            }
+            Shop.open(context, names[1]).use { target ->
+                assertTrue(target.applyConfirmedCatalog(seed, false, cutover =
+                    CatalogCutoverReceipt(original.datasetId, original.revision)))
+            }
+            Shop.open(context, names[1]).use { target ->
+                val applied = target.snapshot()
+                val local = original.products.single()
+                val shared = seed.products.single()
+                assertEquals(seed.datasetId, applied.datasetId)
+                assertEquals(local, applied.products.single { it.id == local.id })
+                assertEquals(local, (applied.resolveScan(ItemQr.product(original.datasetId, local.id))
+                    as ScanTarget.StockedProduct).product)
+                val downloaded = (applied.resolveScan(ItemQr.product(seed.datasetId, shared.id))
+                    as ScanTarget.StockedProduct).product
+                assertEquals(shared.price.sku, downloaded.sku)
+                assertEquals(7L, downloaded.quantity)
+                assertEquals(setOf(local.id), target.catalogMutations().single().edits()
+                    .filter { it.key.startsWith("products-") }.map { it.key.removePrefix("products-") }.toSet())
+                target.validateLocalRestore(target.captureLocalBackup().file).use { recovery ->
+                    assertEquals(applied.products, recovery.snapshot.products)
+                    assertEquals(applied.openings, recovery.snapshot.openings)
+                }
+            }
+        } finally {
+            names.forEach(context::deleteDatabase)
+        }
+    }
 
     @Test fun editsAlreadyInTheTrustedSeedDoNotMaskLaterConfirmedChanges() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

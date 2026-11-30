@@ -25,14 +25,19 @@ sealed interface ScanTarget {
     data class Template(val template: ProductTemplate) : ScanTarget
 }
 
-/** Resolution is read-only and never falls back to titles, SKUs or another dataset. */
+/** A prior dataset label requires an exact identity retained during catalog cutover. */
 fun ShopSnapshot.resolveScan(payload: String, namespace: String = "external"): ScanTarget {
     val identity = if (payload.startsWith("bikepart:", ignoreCase = true)) ItemQr.parse(payload) else {
         val alias = barcodeAliases.singleOrNull { it.namespace == namespace && it.code == payload }
             ?: throw ScanFailure(R.string.unknown_barcode_use_manual_search_or)
         ItemQr.Identity(datasetId, if (alias.target.kind == BarcodeTargetKind.Product) "product" else "template", alias.target.id)
     }
-    if (identity.datasetId != datasetId) throw ScanFailure(R.string.this_qr_belongs_to_another_shop)
+    if (identity.datasetId != datasetId) {
+        val kind = if (identity.kind == "product") BarcodeTargetKind.Product else BarcodeTargetKind.Template
+        val retained = barcodeAliases.any { it.namespace == CUTOVER_LABEL_NAMESPACE &&
+            it.code == identity.cutoverBarcode() && it.target == BarcodeTarget(kind, identity.id) }
+        if (!retained) throw ScanFailure(R.string.this_qr_belongs_to_another_shop)
+    }
     return when (identity.kind) {
         "product" -> ScanTarget.StockedProduct(products.singleOrNull { it.id == identity.id && !it.archived }
             ?: throw ScanFailure(R.string.product_is_unknown_or_archived_use))

@@ -12,6 +12,7 @@ import com.nadim.bikepart.shop.CatalogRecordEdit
 import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.CUTOVER_LOCAL_RECORDS
 import com.nadim.bikepart.shop.ShopReplaced
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -110,6 +111,7 @@ internal class RoomCatalogEdits(
                 val keys = edits.map(CatalogRecordEdit::key).toSet()
                 val canReadReceipt = mutation.actorUid == member.uid || member.role == ShopRole.Admin
                 if (canReadReceipt && mutation.conflict != null && mutation.conflict != LOCAL_ONLY_DUPLICATE &&
+                    mutation.conflict != CUTOVER_LOCAL_RECORDS &&
                     sessionCurrent()
                 ) {
                     val resolved = receipts.document(mutation.operationId).get(Source.SERVER).awaitResult().receipt()
@@ -161,7 +163,7 @@ internal class RoomCatalogEdits(
 
         if (sessionCurrent()) {
             shop.applyConfirmedCatalog(RoomCatalogWire.assemble(seed, confirmed.rows), false, confirmed.revision,
-                completed, conflicts, sessionCurrent)
+                completed, conflicts, sessionCurrent = sessionCurrent)
             val reviews = if (member.role == ShopRole.Admin) openReviews() else null
             if (sessionCurrent()) {
                 val lastSync = if (retry) null else shop.recordSuccessfulCatalogSync(seed.datasetId)

@@ -124,6 +124,84 @@ class RoomCatalogEmulatorTest {
         }
     }
 
+    @Test fun scopedCutoverSeedDownloadsIntoBothAdminPhonesAndKeepsUnmatchedProductForReview() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val arguments = InstrumentationRegistry.getArguments()
+        val authPort = arguments.getString("catalogAuthPort")?.toIntOrNull()
+        val storePort = arguments.getString("catalogFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires loopback Auth and Firestore emulators", authPort != null && storePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-cutover"
+        val fixture = UUID.randomUUID().toString()
+        val root = "http://$host:$storePort/v1/projects/$project/databases/(default)/documents/shops/$fixture"
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+            .setProjectId(project).setApplicationId("1:123456789:android:123456789").build()
+        val apps = List(2) { FirebaseApp.initializeApp(context, options, "cutover-$fixture-$it") }
+        val names = List(2) { "cutover-$fixture-$it.db" }
+        try {
+            withTimeout(75_000) {
+                val initial = Shop.open(context, names[0]).use { source ->
+                    val category = source.snapshot().categories.first().id
+                    source.createProduct("Selected seed pad", category, "", "7", "120")
+                    ConfirmedCatalog.fromSnapshot(source.snapshot(), 1)
+                }
+                val independent = Shop.open(context, names[1]).use { target ->
+                    val category = target.snapshot().categories.first().id
+                    target.createProduct("Independent pad", category, "", "3", "80")
+                    target.snapshot()
+                }
+                val generation = UUID.randomUUID()
+                // The trusted cutover command activates exactly these documents atomically.
+                seed("$root/roomCatalog/cutover", """
+                    {"phase":{"stringValue":"activated"},"generation":{"stringValue":"$generation"},
+                    "secondaryDatasetId":{"stringValue":"${independent.datasetId}"},
+                    "secondaryRevision":{"stringValue":"${independent.revision}"}}
+                """.trimIndent())
+                publish(root, initial, generation = generation)
+                val application = context.applicationContext as TestShopApplication
+                for ((index, app) in apps.withIndex()) {
+                    val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                    val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                    val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(storePort)) }
+                    val remote = store.collection("shops").document(fixture)
+                    seed("$root/members/$uid", """{"active":{"booleanValue":true},"role":{"stringValue":"admin"},"permissions":{"arrayValue":{}}}""")
+                    val receiver = RoomCatalogSync(remote, auth)
+                    val member = ShopMembership(uid, ShopRole.Admin, emptySet())
+                    Shop.open(context, names[index]).use { phone ->
+                        val job = launch { receiver.run(phone, member) { true } }
+                        try {
+                            phone.snapshots.first { it.datasetId == initial.datasetId &&
+                                phone.appliedCatalogSequence(initial.datasetId) == 1L }
+                        } finally {
+                            job.cancelAndJoin()
+                        }
+                    }
+                    verifyNativeScreens(application, names[index], receiver, member, initial)
+                    if (index == 1) {
+                        application.testShopName = names[index]
+                        application.catalogReceiver = receiver
+                        application.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
+                        ActivityScenario.launch(MainActivity::class.java).use {
+                            compose.onNodeWithText("More").performClick()
+                            compose.onNodeWithText("Catalog sync").performScrollTo().performClick()
+                            compose.waitUntil(15_000) {
+                                compose.onAllNodesWithText("Independent pad").fetchSemanticsNodes().isNotEmpty()
+                            }
+                            compose.onNodeWithText(independent.products.single().sku).performScrollTo().assertIsDisplayed()
+                        }
+                    }
+                }
+            }
+        } finally {
+            val application = context.applicationContext as TestShopApplication
+            application.setTestAccess()
+            application.catalogReceiver = null
+            application.testShopName = "shop.db"
+            apps.forEach(FirebaseApp::delete)
+            names.forEach(context::deleteDatabase)
+        }
+    }
+
     @Test fun eitherAdminCanSyncOfflineCatalogEditsAfterReopening() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val arguments = InstrumentationRegistry.getArguments()
@@ -448,9 +526,8 @@ class RoomCatalogEmulatorTest {
     }
 
     private fun publish(root: String, catalog: ConfirmedCatalog, missingLastPage: Boolean = false,
-        corruptFingerprint: Boolean = false,
+        corruptFingerprint: Boolean = false, generation: UUID = UUID.randomUUID(),
     ) {
-        val generation = UUID.randomUUID()
         val bytes = RoomCatalogWire.encode(catalog)
         val fingerprint = if (corruptFingerprint) "0".repeat(64) else {
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

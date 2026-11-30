@@ -161,13 +161,23 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         liveRevision: Long = 0,
         confirmedOperations: List<String> = emptyList(),
         conflictedOperations: Map<String, String> = emptyMap(),
+        cutover: CatalogCutoverReceipt? = null,
         sessionCurrent: () -> Boolean = { true },
     ): Boolean {
         withContext(Dispatchers.Default) { catalog.validate(context) }
         return activeTransaction {
             if (!sessionCurrent()) return@activeTransaction false
             val state = requireNotNull(dao.state())
-            if (state.datasetId != catalog.datasetId) {
+            val initialCutover = cutover?.takeIf { dao.appliedCatalogSequence() == null }
+            if (initialCutover != null && (state.datasetId == catalog.datasetId ||
+                    state.datasetId == initialCutover.secondaryDatasetId && state.revision == initialCutover.secondaryRevision)) {
+                dao.preserveCutoverLookups(snapshot(), catalog)
+                val retained = retainedCutoverEdits(snapshot(), catalog)
+                if (retained.isNotEmpty()) {
+                    dao.insertCatalogMutation(CatalogMutation(UUID.randomUUID().toString(), state.revision,
+                        "", retained.encodeCatalogEdits(), CUTOVER_LOCAL_RECORDS))
+                }
+            } else if (state.datasetId != catalog.datasetId) {
                 if (!adoptPristineDataset || state.revision != 0L || dao.appliedCatalogSequence() != null) {
                     throw CatalogReceiveConflict("Catalog belongs to a different shop dataset")
                 }

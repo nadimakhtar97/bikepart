@@ -166,9 +166,10 @@ private fun ShopMembershipStatus(access: ShopAccess, shop: ShopSnapshot?, accoun
     }
     if (member?.role == ShopRole.Admin && shop != null) {
         MemberGrants(member.uid, accountBusy)
-        CatalogPublish(member.uid, shop, accountBusy)
     }
-    if (member != null) SharedCatalog(member.uid)
+    if (member != null) LegacyCatalogControls(
+        member.uid, shop, access.status == ShopAccess.Status.Verified && member.role == ShopRole.Admin, accountBusy,
+    )
 }
 
 private suspend fun FirebaseAuth.signInWithGoogleToken(token: String) = suspendCancellableCoroutine<Unit> { continuation ->

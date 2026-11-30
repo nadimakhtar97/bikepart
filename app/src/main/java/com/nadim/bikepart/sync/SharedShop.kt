@@ -55,6 +55,8 @@ internal object SharedShop {
         return ShopMember(document.id, active, role, grants)
     }
 
+    fun cutoverDocument() = shop().collection("roomCatalog").document("cutover")
+
     fun getCatalogImport() = catalogImport().get(Source.SERVER)
 
     private fun catalogImport() = shop().collection("imports").document("initialCatalog")
