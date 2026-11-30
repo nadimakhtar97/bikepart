@@ -26,3 +26,8 @@ barcode targets, and portable confirmed stock baselines. A baseline records the 
 local revision. It preserves the opening stock and movements before that revision
 and provides a starting balance for subsequent movements. Restore retains the
 baselines and clears the receive checkpoint.
+
+The private product photo sync migration adds a device-local table for Admin
+photo edits, Drive upload checkpoints and the last applied photo version.
+It preserves the ordered product photo references and excludes the sync table
+from backup exports and restores.

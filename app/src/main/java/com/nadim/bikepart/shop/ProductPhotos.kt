@@ -32,7 +32,7 @@ internal const val MAX_PHOTO_BYTES = 20L * 1024 * 1024
  * Unreferenced blobs are retained: deletion needs the future backup pin registry.
  */
 internal class ProductPhotos(private val directory: File, private val context: android.content.Context) {
-    suspend fun import(source: PhotoChange.Import): PhotoReference = withContext(Dispatchers.IO) {
+    suspend fun import(source: PhotoChange.Import, repairCorrupt: Boolean = false): PhotoReference = withContext(Dispatchers.IO) {
         check(directory.isDirectory || directory.mkdirs()) { context.getString(R.string.could_not_create_photo_storage) }
         val temporary = File.createTempFile("import-", ".tmp", directory)
         try {
@@ -61,7 +61,9 @@ internal class ProductPhotos(private val directory: File, private val context: a
             synchronized(publicationLock) {
                 RandomAccessFile(File(directory, ".publication.lock"), "rw").use { lockFile ->
                     lockFile.channel.lock().use {
-                        if (!target.exists()) Os.rename(temporary.path, target.path)
+                        if (!target.exists() || repairCorrupt && verifiedBytes(target, reference) == null) {
+                            Os.rename(temporary.path, target.path)
+                        }
                     }
                 }
             }
@@ -76,11 +78,14 @@ internal class ProductPhotos(private val directory: File, private val context: a
     }
 
     suspend fun read(reference: PhotoReference): ByteArray? = withContext(Dispatchers.IO) {
-        val file = File(directory, reference.sha256)
-        if (!file.isFile || file.length() != reference.sizeBytes) return@withContext null
-        val bytes = file.inputStream().use { it.readBytes() }
+        verifiedBytes(File(directory, reference.sha256), reference)
+    }
+
+    private fun verifiedBytes(file: File, reference: PhotoReference): ByteArray? {
+        if (!file.isFile || file.length() != reference.sizeBytes) return null
+        val bytes = file.inputStream().use { it.readNBytes(reference.sizeBytes.toInt() + 1) }
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        bytes.takeIf { it.size.toLong() == reference.sizeBytes && hash == reference.sha256 }
+        return bytes.takeIf { it.size.toLong() == reference.sizeBytes && hash == reference.sha256 }
     }
 
     private companion object { val publicationLock = Any() }

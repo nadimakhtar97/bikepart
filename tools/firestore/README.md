@@ -48,3 +48,21 @@ loopback ports as `catalogAuthPort` and `catalogFirestorePort`. The emulator
 test uses a unique shop and verifies receipt after reopening offline, rejection
 of an incomplete generation, and receipt of a later complete generation in
 the regular Android screens. Live cutover is tracked separately in issue #71.
+
+## Private product photos
+
+Use the same Admin Google account and the same Room dataset on both phones.
+In **More → Google Account → Private product photos**, choose **Connect photo
+sync** and grant access. BikePart creates a dedicated private My Drive folder
+using the `drive.file` scope. Firestore keeps only the folder ID, ordered file
+references, hashes, sizes, versions and upload receipts. Do not share this
+folder or its files. The connection is independent of Drive backup and the
+backup phone designation.
+
+`PrivateProductPhotoSyncTest` uses an isolated debug package, loopback Auth and
+Firestore emulators, two Admin Firebase clients and an in-memory Drive boundary.
+Forward the local ports to the physical phone and pass them as `photoAuthPort`
+and `photoFirestorePort`. The test verifies Drive resume across a Room reopen,
+retention of a usable photo when the next file cannot be verified, and the
+regular Stock product details. `permissions.test.mjs` also checks Staff and
+Owner denial, the designated Admin’s access and atomic photo receipt writes.

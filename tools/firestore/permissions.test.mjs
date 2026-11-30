@@ -167,3 +167,47 @@ test('only active members can get public Room catalog generations and clients ca
     await denied(uid, page)
   }
 })
+
+test('private photo folder and references require the active Admin who owns the folder', async () => {
+  const root = 'photoSync/shop-dataset'
+  const folder = { ownerUid: 'admin', folderId: 'driveFolder_1' }
+  await denied('staff', root, { ...folder, ownerUid: 'staff' })
+  await denied('admin', root, { ...folder, ownerUid: 'staff' })
+  await write('admin', root, folder)
+  await read('admin', root)
+  await denied('admin', root, { ...folder, folderId: 'otherFolder' })
+  await write(null, member('other-admin'), membership('admin'))
+  for (const uid of ['owner', 'staff', 'inactive', 'other-admin', 'non-member']) {
+    await denied(uid, root)
+    await denied(uid, `${root}/products/part`)
+    await denied(uid, `${root}/products`)
+    await denied(uid, `${root}/receipts/operation1`)
+  }
+  await commitPhotoEdit('staff', root, 'operation1', 1, [], 403)
+  await commitPhotoEdit('admin', root, 'operation1', 2, [], 403)
+  await denied('admin', `${root}/products/part`, { version: 1, operationId: 'operation1', photos: [] })
+  await commitPhotoEdit('admin', root, 'operation1', 1,
+    [{ fileId: 'file-one', sha256: 'a'.repeat(64), sizeBytes: 300 }])
+  assert.equal((await read('admin', `${root}/products/part`)).fields.version.integerValue, '1')
+  await commitPhotoEdit('admin', root, 'operation1', 2, [], 403)
+  await commitPhotoEdit('admin', root, 'operation2', 2, [])
+  await write(null, member('admin'), membership('staff'))
+  try { await denied('admin', `${root}/products/part`) }
+  finally { await write(null, member('admin'), membership('admin')) }
+})
+
+async function commitPhotoEdit(uid, root, operationId, version, photos, expected = 200) {
+  const productId = 'part'
+  const update = (path, data) => ({
+    update: { name: new URL(`${database}/${shop}/${root}/${path}`).pathname.slice(4), fields: firestoreFields(data) },
+  })
+  const response = await fetch(`${database}:commit`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${emulatorUser(uid)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes: [
+      update(`products/${productId}`, { operationId, version, photos }),
+      update(`receipts/${operationId}`, { productId, version }),
+    ] }), signal: AbortSignal.timeout(10_000),
+  })
+  assert.equal(response.status, expected, await response.text())
+}

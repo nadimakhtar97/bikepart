@@ -224,7 +224,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         checkout(completedCart, version, "1500")
     }
 
-    suspend fun createProduct(title: String, categoryId: String, description: String, openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(), locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String = "0"): String {
+    suspend fun createProduct(title: String, categoryId: String, description: String, openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(), locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         return activeTransaction {
             validateProduct(title, categoryId)
@@ -237,7 +237,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.insertProduct(ProductRow(id, "BP-${id.uppercase(Locale.ROOT)}", title.trim(), categoryId, description.trim(), price, buyingPriceRupees = buyingPrice))
             dao.insertValues(values.map { it.copy(productId = id) })
             saveFindingDetails(id, modelIds, locationIds)
-            if (imported != null) dao.putPhoto(ProductPhotoRow(id, imported.sha256, imported.sizeBytes))
+            if (imported != null) {
+                dao.putPhoto(ProductPhotoRow(id, imported.sha256, imported.sizeBytes))
+                if (photoActorUid != null) dao.queueProductPhotos(id, photoActorUid)
+            }
             dao.insertBalance(BalanceRow(id, quantity))
             if (quantity > 0) dao.insertOpening(OpeningRow(id, quantity, System.currentTimeMillis(), buyingPrice))
             advanceRevision()
@@ -246,7 +249,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
-    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, actorUid: String? = null, baseSellingPriceRupees: Long? = null, baseSellingPriceOperationId: String? = null) {
+    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, actorUid: String? = null, baseSellingPriceRupees: Long? = null, baseSellingPriceOperationId: String? = null, photoActorUid: String? = null) {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         activeTransaction {
             validateProduct(title, categoryId)
@@ -288,6 +291,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     dao.putPhoto(ProductPhotoRow(id, requireNotNull(imported).sha256, imported.sizeBytes))
                 }
             }
+            if (photoActorUid != null && photo != PhotoChange.Keep) dao.queueProductPhotos(id, photoActorUid)
             repriceUnfinishedCarts(product, sellingPrice)
             dao.updateProduct(product.copy(title = title.trim(), categoryId = categoryId, description = description.trim(),
                 priceRupees = sellingPrice, buyingPriceRupees = buyingPrice))
@@ -339,7 +343,56 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     internal suspend fun cacheSyncedPhoto(reference: PhotoReference, bytes: ByteArray) {
         require(bytes.size.toLong() == reference.sizeBytes && LocalBackup.hash(bytes) == reference.sha256)
-        check(photos.import(PhotoChange.Import { bytes.inputStream() }) == reference)
+        check(photos.import(PhotoChange.Import { bytes.inputStream() }, repairCorrupt = true) == reference)
+    }
+
+    internal suspend fun photoSyncRows(datasetId: String) = activeTransaction {
+        if (dao.state()?.datasetId == datasetId) dao.photoSyncRows().associateBy { it.productId } else emptyMap()
+    }
+
+    internal suspend fun pendingProductPhotos(datasetId: String, id: String, actorUid: String) = activeTransaction {
+        if (dao.state()?.datasetId != datasetId) return@activeTransaction null
+        val row = dao.photoSyncRow(id)?.takeIf { it.pendingId != null && it.actorUid == actorUid && it.conflictVersion == null }
+        row?.let { PendingProductPhotos(it, dao.photosForProduct(id).map { photo -> PhotoReference(photo.sha256, photo.sizeBytes) }) }
+    }
+
+    internal suspend fun recordPhotoUpload(id: String, operationId: String, reference: PhotoReference, upload: PhotoUpload,
+        sessionCurrent: () -> Boolean,
+    ) = activeTransaction {
+        val row = dao.photoSyncRow(id)
+        if (!sessionCurrent() || row?.pendingId != operationId) return@activeTransaction false
+        dao.putPhotoSyncRow(row.withUpload(reference, upload))
+        true
+    }
+
+    internal suspend fun settleProductPhotos(id: String, operationId: String, version: Long, conflict: Boolean,
+        sessionCurrent: () -> Boolean,
+    ) = activeTransaction {
+        val row = dao.photoSyncRow(id) ?: return@activeTransaction
+        if (!sessionCurrent() || version <= row.version) return@activeTransaction
+        if (row.pendingId == operationId) {
+            dao.putPhotoSyncRow(if (conflict) row.copy(conflictVersion = version) else
+                ProductPhotoSyncRow(id, version))
+        } else if (!conflict) {
+            // A newer local edit may have committed while this edit was being published.
+            dao.putPhotoSyncRow(row.copy(version = version))
+        }
+        advanceRevision()
+    }
+
+    internal suspend fun applyProductPhotos(datasetId: String, id: String, version: Long,
+        references: List<PhotoReference>, sessionCurrent: () -> Boolean,
+    ) = activeTransaction {
+        if (!sessionCurrent() || dao.state()?.datasetId != datasetId || dao.product(id) == null) return@activeTransaction
+        val row = dao.photoSyncRow(id)
+        if (row?.pendingId != null || version <= (row?.version ?: 0)) return@activeTransaction
+        val before = dao.photosForProduct(id).map { PhotoReference(it.sha256, it.sizeBytes) }
+        if (before != references) {
+            dao.deleteAllProductPhotos(id)
+            references.forEachIndexed { position, photo -> dao.putPhoto(ProductPhotoRow(id, photo.sha256, photo.sizeBytes, position)) }
+        }
+        dao.putPhotoSyncRow(ProductPhotoSyncRow(id, version))
+        advanceRevision()
     }
 
     /** Recheck live stock and cart references in the same transaction as the archive write. */
@@ -399,7 +452,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     suspend fun createFromCatalog(catalog: CatalogDraft, openingPieces: String, priceRupees: String,
         allowSimilar: Boolean = false, locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep,
-        additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0"): String {
+        additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         val importedAdditional = additionalPhotos.map { photos.import(it) }
         return activeTransaction {
@@ -420,9 +473,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val values = validateAttributes(draft.categoryId, draft.attributes, id)
             dao.deleteValues(id)
             dao.insertValues(values.map { it.copy(productId = id) })
-            (listOfNotNull(draft.photo) + importedAdditional).distinct().forEachIndexed { position, reference ->
+            val references = (listOfNotNull(draft.photo) + importedAdditional).distinct()
+            references.forEachIndexed { position, reference ->
                 dao.putPhoto(ProductPhotoRow(id, reference.sha256, reference.sizeBytes, position))
             }
+            if (photoActorUid != null && references.isNotEmpty()) dao.queueProductPhotos(id, photoActorUid)
             // Replace the creation payload with the final product-owned values in the same transaction.
             dao.queueCatalogProduct(id, null)
             id
@@ -992,7 +1047,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             }
         }
         internal fun openDatabase(context: Context, name: String): ShopDatabase =
-            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name).addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION).build()
+            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name).addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION).build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =
             Shop(database, ProductPhotos(java.io.File(directory, "blobs"), context), directory, directory, context)

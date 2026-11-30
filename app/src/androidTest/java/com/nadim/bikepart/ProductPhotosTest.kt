@@ -93,6 +93,22 @@ class ProductPhotosTest {
         } finally { context.deleteDatabase(name) }
     }
 
+    @Test fun verifiedDriveBytesRepairAnExistingCorruptContentFile() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "photo-drive-repair-${java.util.UUID.randomUUID()}.db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                shop.createProduct("Pad", category, "", "2", "80", photo = PhotoChange.Import { "abc".byteInputStream() })
+                val reference = requireNotNull(shop.snapshot().products.single().photo)
+                val databaseKey = java.security.MessageDigest.getInstance("SHA-256").digest(name.toByteArray()).joinToString("") { "%02x".format(it) }
+                File(context.filesDir, "product-photos/$databaseKey/${reference.sha256}").writeText("xyz")
+                shop.cacheSyncedPhoto(reference, "abc".toByteArray())
+                assertArrayEquals("abc".toByteArray(), shop.readPhoto(reference))
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun ownedPhotosSurviveSourceDeletionReplacementRemovalAndReopening() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "photos-${java.util.UUID.randomUUID()}.db"

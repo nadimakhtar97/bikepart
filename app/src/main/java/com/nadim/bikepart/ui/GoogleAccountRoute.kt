@@ -46,6 +46,7 @@ internal fun GoogleAccountRoute(
     access: ShopAccess,
     refresh: () -> Unit,
     showBack: Boolean = true,
+    photoControls: (@Composable (uid: String, email: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -104,6 +105,11 @@ internal fun GoogleAccountRoute(
                     Text(account.email ?: account.displayName ?: account.uid)
                 }
                 ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, refresh)
+                val email = account.email
+                if (email != null && access.uid == account.uid && access.status == ShopAccess.Status.Verified &&
+                    access.membership?.role == ShopRole.Admin) {
+                    photoControls?.invoke(account.uid, email)
+                }
                 ShopSecondaryButton(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),

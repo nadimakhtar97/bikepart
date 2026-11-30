@@ -36,7 +36,7 @@ object LocalBackup {
         }
     }
     // Explicit coverage: a future entity must be classified before this codec can capture it.
-    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "catalog_sync_outbox", "catalog_confirmed_prices", "catalog_receive_checkpoint", "catalog_confirmed_aliases")
+    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "catalog_sync_outbox", "catalog_confirmed_prices", "catalog_receive_checkpoint", "catalog_confirmed_aliases", "product_photo_sync")
     internal val businessTables = setOf("categories", "products", "balances", "opening_stock", "shop_state",
         "category_attributes", "attribute_options", "attribute_values", "motorcycle_makes", "motorcycle_models",
         "storage_locations", "product_fitments", "product_locations", "product_photos", "product_templates",
