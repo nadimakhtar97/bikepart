@@ -28,10 +28,9 @@ internal fun ScanManualPicker(shop: ShopSnapshot, catalog: Boolean, busy: Boolea
         scanLabel = if (catalog) stringResource(R.string.btn_scan_catalog_details) else stringResource(R.string.manual_scan_receiving), onScan = onScan)
     if (catalog) ShopSecondaryButton(modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget), onClick = create, enabled = !busy) { Text(stringResource(R.string.manual_continue_product)) }
     if (results.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.manual_no_matching_desc), com.nadim.bikepart.R.drawable.ic_stock)
-    else ShopListGroup {
-        results.take(limit).forEachIndexed { index, product ->
+    else ShopListGroup(showDividers = true) {
+        results.take(limit).forEach { product ->
             StockProductRow(shop, product, loadPhoto, enabled = !busy) { select(product.id) }
-            if (index < minOf(results.size, limit) - 1) ShopListDivider()
         }
     }
     if (templates.take(limit).isNotEmpty()) ShopListGroup(showDividers = true) {

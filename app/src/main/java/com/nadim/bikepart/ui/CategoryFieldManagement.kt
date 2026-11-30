@@ -138,25 +138,25 @@ internal fun CategoryFieldManagement(
                         supporting = stringResource(R.string.options_belong_to, field.name),
                     )
                     val options = shop.options.filter { it.definitionId == field.id }
-                    if (options.isEmpty()) Text(
+                    if (options.isNotEmpty()) ShopListGroup(showDividers = true) {
+                        options.forEach { option ->
+                            ShopListRow(
+                                option.name,
+                                supporting = if (option.retired) stringResource(R.string.retired_kept_for_existing_product_values) else null,
+                                icon = R.drawable.ic_category,
+                                enabled = !busy && !option.retired && !field.retired,
+                                actionLabel = if (option.retired) option.name else stringResource(R.string.retire_option_2, option.name),
+                                onClick = if (option.retired || field.retired) null else ({
+                                    actions.retireOption(
+                                        option.id
+                                    )
+                                }),
+                            )
+                        }
+                    } else Text(
                         stringResource(R.string.no_options_yet),
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    options.forEachIndexed { index, option ->
-                        ShopListRow(
-                            option.name,
-                            supporting = if (option.retired) stringResource(R.string.retired_kept_for_existing_product_values) else null,
-                            icon = R.drawable.ic_category,
-                            enabled = !busy && !option.retired && !field.retired,
-                            actionLabel = if (option.retired) option.name else stringResource(R.string.retire_option_2, option.name),
-                            onClick = if (option.retired || field.retired) null else ({
-                                actions.retireOption(
-                                    option.id
-                                )
-                            }),
-                        )
-                        if (index < options.lastIndex) ShopListDivider()
-                    }
                     if (!field.retired) {
                         var optionName by rememberSaveable(field.id) { mutableStateOf("") }
                         val optionError =

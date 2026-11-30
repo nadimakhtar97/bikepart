@@ -27,10 +27,9 @@ internal fun ArchivedProducts(shop: ShopSnapshot, loadPhoto: PhotoLoader, onOpen
         val found = archived.filter { LookupNames.key(it.title + " " + it.sku).contains(LookupNames.key(query)) }
         ShopSectionHeader(stringResource(R.string.archived_products, found.size), supporting = stringResource(R.string.archived_title_or_sku))
         if (found.isEmpty()) ShopEmptyState(stringResource(R.string.archived_no_matching_title), stringResource(R.string.archived_no_matching_desc), R.drawable.ic_stock)
-        else ShopListGroup {
-            found.take(limit).forEachIndexed { index, product ->
+        else ShopListGroup(showDividers = true) {
+            found.take(limit).forEach { product ->
                 StockProductRow(shop, product, loadPhoto) { onOpen(product.id) }
-                if (index < minOf(found.size, limit) - 1) ShopListDivider()
             }
         }
         if (found.size > limit) ShopSecondaryButton(onClick = { limit += 40 }, modifier = Modifier

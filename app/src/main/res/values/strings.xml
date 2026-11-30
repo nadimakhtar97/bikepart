@@ -253,6 +253,7 @@
     <string name="cart_delete_selected">Delete selected (%1$d)</string>
     <string name="cart_delete_selected_title">Delete %1$d carts?</string>
     <string name="cart_delete">Delete</string>
+    <string name="cart_remove_line">Remove line</string>
     <string name="cart_no_carts_desc">Start a sale to create an automatically saved customer bill.</string>
     <string name="cart_customer_label">Customer label (optional)</string>
     <string name="cart_saving">Saving cart…</string>
