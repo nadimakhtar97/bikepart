@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.ConfirmedSellingPrice
 import com.nadim.bikepart.shop.SellingPriceResolution
 import kotlinx.coroutines.runBlocking
@@ -48,6 +49,33 @@ class CatalogSyncOutboxTest {
         }
     }
 
+    @Test fun catalogDependenciesAndProductsRollBackWhenTheSyncQueueCannotCommit() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "catalog-rollback-${UUID.randomUUID()}.db"
+        try {
+            Shop.open(context, name).use { shop ->
+                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), false)
+                val before = shop.snapshot()
+                SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
+                    db.execSQL("""CREATE TRIGGER reject_catalog_mutation BEFORE INSERT ON catalog_mutations
+                        BEGIN SELECT RAISE(ABORT, 'fail catalog mutation'); END""")
+                }
+                try {
+                    shop.writeCatalog("admin") {
+                        val location = createLocation("Bin 10")
+                        createProduct("Spoke", before.categories.first().id, "", "5", "30",
+                            locationIds = setOf(location))
+                    }
+                    fail("The product and its storage location committed without a catalog mutation")
+                } catch (_: android.database.SQLException) {
+                    assertEquals(before, shop.snapshot())
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun versionOneUpgradesAndProductUpdatesCommitWithTheirQueue() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "catalog-sync-${UUID.randomUUID()}.db"
@@ -64,6 +92,8 @@ class CatalogSyncOutboxTest {
             val versionOne = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/1.json")
                 .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
             SQLiteDatabase.openDatabase(path, null, 0).use { db ->
+                db.execSQL("DROP TABLE product_photo_sync")
+                db.execSQL("DROP TABLE catalog_mutations")
                 db.execSQL("DROP TABLE catalog_sync_outbox")
                 db.execSQL("DROP TABLE catalog_confirmed_prices")
                 db.execSQL("DROP TABLE catalog_receive_checkpoint")

@@ -143,6 +143,130 @@ service cloud.firestore {
         allow get: if activeMember(shopId);
       }
 
+      match /roomCatalogEdits/{generation} {
+        function activeSeed() {
+          return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data;
+        }
+
+        function headPath() {
+          return /databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(generation);
+        }
+
+        function receiptPath(operationId) {
+          return /databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(generation)/receipts/$(operationId);
+        }
+
+        function rowPath(key) {
+          return /databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(generation)/records/$(key);
+        }
+
+        function memberCanEdit() {
+          return hasPermission(shopId, 'editProducts') && activeSeed().generation == generation;
+        }
+
+        function priorRevision() {
+          return exists(headPath()) ? get(headPath()).data.revision : 0;
+        }
+
+        function matchesShape(row, fields) {
+          return row.keys().hasAll(fields) && row.keys().hasOnly(fields);
+        }
+
+        function uuid(value) {
+          return value is string && value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
+        }
+
+        function nonnegative(value) {
+          return value is int && value >= 0;
+        }
+
+        function validProduct(key, row) {
+          return key == 'products-' + row.id
+            && matchesShape(row, ['id', 'sku', 'price', 'priceVersion', 'priceOperationId',
+              'details', 'locations', 'quantity', 'threshold', 'archived'])
+            && row.sku == 'BP-' + row.id.upper()
+            && nonnegative(row.price) && nonnegative(row.priceVersion)
+            && row.priceOperationId is string && row.details is string && row.locations is list
+            && nonnegative(row.quantity) && (row.threshold == null || nonnegative(row.threshold))
+            && row.archived is bool && (!row.archived || row.quantity == 0)
+            && (resource == null || row.quantity == resource.data.row.quantity);
+        }
+
+        function validNamedRow(key, row) {
+          return row.name is string && row.name.size() > 0
+            && ((key == 'categories-' + row.id && matchesShape(row, ['id', 'name']))
+              || (row.retired is bool && (
+                ((key == 'makes-' + row.id || key == 'locations-' + row.id)
+                  && matchesShape(row, ['id', 'name', 'retired']))
+                || (key == 'models-' + row.id && matchesShape(row, ['id', 'name', 'make', 'retired']) && uuid(row.make))
+                || (key == 'options-' + row.id && matchesShape(row, ['id', 'name', 'definition', 'retired']) && uuid(row.definition))
+                || (key == 'attributes-' + row.id
+                  && matchesShape(row, ['id', 'category', 'name', 'type', 'required', 'unit', 'product', 'retired'])
+                  && uuid(row.category) && (row.product == null || uuid(row.product))
+                  && row.type in ['Text', 'Decimal', 'SingleChoice', 'MultipleChoice']
+                  && row.required is bool && row.unit is string))));
+        }
+
+        function validPublicRow(key, row) {
+          return row is map && (key.matches('^aliases-[0-9a-f]{64}$')
+            ? matchesShape(row, ['namespace', 'code', 'kind', 'target'])
+              && row.namespace is string && row.code is string && row.kind in ['Product', 'Template'] && uuid(row.target)
+            : uuid(row.id) && (key == 'products-' + row.id ? validProduct(key, row)
+              : key == 'templates-' + row.id
+                ? matchesShape(row, ['id', 'details', 'retired']) && row.details is string && row.retired is bool
+                : validNamedRow(key, row)));
+        }
+
+        allow read: if activeMember(shopId);
+        allow create, update: if memberCanEdit()
+          && matchesShape(request.resource.data, ['revision', 'operationId'])
+          && request.resource.data.revision is int
+          && request.resource.data.revision == priorRevision() + 1
+          && uuid(request.resource.data.operationId)
+          && !exists(receiptPath(request.resource.data.operationId))
+          && getAfter(receiptPath(request.resource.data.operationId)).data.actorUid == request.auth.uid
+          && getAfter(receiptPath(request.resource.data.operationId)).data.revision == request.resource.data.revision
+          && getAfter(receiptPath(request.resource.data.operationId)).data.recordKeys.size() > 0;
+
+        match /records/{key} {
+          function validChange() {
+            let next = getAfter(headPath()).data;
+            let receipt = getAfter(receiptPath(next.operationId)).data;
+            return matchesShape(request.resource.data, ['revision', 'row'])
+              && request.resource.data.revision == next.revision
+              && next.revision == priorRevision() + 1
+              && receipt.actorUid == request.auth.uid && receipt.recordKeys.hasAny([key])
+              && validPublicRow(key, request.resource.data.row);
+          }
+
+          allow read: if activeMember(shopId);
+          allow create, update: if memberCanEdit() && validChange();
+        }
+
+        match /receipts/{operationId} {
+          function validReceipt() {
+            let receipt = request.resource.data;
+            let version = priorRevision();
+            return uuid(operationId) && receipt.actorUid == request.auth.uid
+              && receipt.datasetId == activeSeed().datasetId
+              && receipt.revision is int
+              && receipt.fingerprint is string && receipt.fingerprint.matches('^[0-9a-f]{64}$')
+              && (matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'conflict', 'changes', 'current'])
+                ? receipt.revision == version && receipt.conflict is string && receipt.changes is string && receipt.current is string
+                : matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'recordKeys'])
+                  && receipt.revision == version + 1 && receipt.recordKeys is list && receipt.recordKeys.size() > 0
+                  && getAfter(headPath()).data.operationId == operationId
+                  && getAfter(headPath()).data.revision == receipt.revision
+                  && getAfter(rowPath(receipt.recordKeys[0])).data.revision == receipt.revision);
+          }
+
+          allow get: if admin(shopId) || (hasPermission(shopId, 'editProducts')
+            && (resource == null || resource.data.actorUid == request.auth.uid));
+          allow list: if admin(shopId);
+          allow create: if memberCanEdit() && validReceipt();
+        }
+      }
+
       match /sync/sellingPrices {
         allow get: if activeMember(shopId);
       }

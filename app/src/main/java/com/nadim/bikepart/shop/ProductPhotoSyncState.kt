@@ -40,7 +40,7 @@ internal suspend fun ShopDao.queueProductPhotos(id: String, actorUid: String) {
     ))
 }
 
-internal val PRODUCT_PHOTO_SYNC_MIGRATION = object : Migration(4, 5) {
+internal val PRODUCT_PHOTO_SYNC_MIGRATION = object : Migration(5, 6) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("""CREATE TABLE product_photo_sync (
             productId TEXT NOT NULL PRIMARY KEY, version INTEGER NOT NULL,

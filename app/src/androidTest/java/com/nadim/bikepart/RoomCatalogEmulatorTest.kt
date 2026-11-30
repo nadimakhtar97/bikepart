@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
@@ -12,6 +13,10 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.nadim.bikepart.shop.AttributeType
+import com.nadim.bikepart.shop.AttributeValue
+import com.nadim.bikepart.shop.BarcodeTarget
+import com.nadim.bikepart.shop.BarcodeTargetKind
 import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.ItemQr
 import com.nadim.bikepart.shop.Shop
@@ -117,17 +122,188 @@ class RoomCatalogEmulatorTest {
         }
     }
 
+    @Test fun eitherAdminCanSyncOfflineCatalogEditsAfterReopening() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val arguments = InstrumentationRegistry.getArguments()
+        val authPort = arguments.getString("catalogAuthPort")?.toIntOrNull()
+        val storePort = arguments.getString("catalogFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires loopback Auth and Firestore emulators", authPort != null && storePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val root = "http://$host:$storePort/v1/projects/$project/databases/(default)/documents/shops/$fixture"
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+            .setProjectId(project).setApplicationId("1:123456789:android:123456789").build()
+        val apps = List(2) { FirebaseApp.initializeApp(context, options, "admin-$fixture-$it") }
+        val names = List(2) { "admin-$fixture-$it.db" }
+        try {
+            withTimeout(90_000) {
+                val clients = apps.map { app ->
+                    val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                    val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                    val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(storePort)) }
+                    val remote = store.collection("shops").document(fixture)
+                    seed("$root/members/$uid", """{"active":{"booleanValue":true},"role":{"stringValue":"admin"},"permissions":{"arrayValue":{}}}""")
+                    Triple(store, ShopMembership(uid, ShopRole.Admin, emptySet()),
+                        RoomCatalogSync(remote, auth, adoptPristineDataset = true))
+                }
+                val initial = Shop.open(context, names[0]).use { ConfirmedCatalog.fromSnapshot(it.snapshot(), 1) }
+                publish(root, initial)
+
+                val productId = Shop.open(context, names[0]).use { source ->
+                    val (store, admin, sync) = clients[0]
+                    val job = launch { sync.run(source, admin) { true } }
+                    try {
+                        source.snapshots.first { it.revision > 0 }
+                        store.disableNetwork().awaitResult()
+                        val category = source.writeCatalog(admin.uid) { createCategory("Offline ignition") }
+                        val model = source.writeCatalog(admin.uid) {
+                            createModel(createMake("Offline motorcycles"), "Road 125")
+                        }
+                        val location = source.writeCatalog(admin.uid) { createLocation("Shelf 4") }
+                        val field = source.writeCatalog(admin.uid) {
+                            createAttribute(category, "Thread", AttributeType.Text)
+                        }
+                        val id = source.writeCatalog(admin.uid) {
+                            createProduct("Ignition coil", category, "First batch", "8", "230",
+                                attributes = mapOf(field to AttributeValue.Text("M5")),
+                                modelIds = setOf(model), locationIds = setOf(location), buyingPriceRupees = "140")
+                        }
+                        source.writeCatalog(admin.uid) {
+                            linkBarcode("01234567890", BarcodeTarget(BarcodeTargetKind.Product, id))
+                        }
+                        id
+                    } finally {
+                        job.cancelAndJoin()
+                    }
+                }
+
+                val publication = Shop.open(context, names[0]).use { source ->
+                    Shop.open(context, names[1]).use { target ->
+                        val (sourceStore, sourceAdmin, sourceSync) = clients[0]
+                        val (targetStore, targetAdmin, targetSync) = clients[1]
+                        var targetJob = launch { targetSync.run(target, targetAdmin) { true } }
+                        try {
+                            val local = source.snapshot().products.single()
+                            assertEquals(productId, local.id)
+                            // Let Firestore commit while local acknowledgement is interrupted.
+                            val sourcePath = context.getDatabasePath(names[0]).path
+                            SQLiteDatabase.openDatabase(sourcePath, null, 0).use { db ->
+                                db.execSQL("""CREATE TRIGGER interrupt_catalog_ack BEFORE DELETE ON catalog_mutations
+                                    BEGIN SELECT RAISE(ABORT, 'interrupt catalogue acknowledgement'); END""")
+                            }
+                            sourceStore.enableNetwork().awaitResult()
+                            var sourceJob = launch { sourceSync.run(source, sourceAdmin) { true } }
+                            try {
+                                val received = target.snapshots.first {
+                                    it.barcodeAliases.singleOrNull()?.target?.id == productId
+                                }
+                                val product = received.products.single()
+                                assertEquals(6, source.catalogMutations().size)
+                                sourceJob.cancelAndJoin()
+                                SQLiteDatabase.openDatabase(sourcePath, null, 0).use { db ->
+                                    db.execSQL("DROP TRIGGER interrupt_catalog_ack")
+                                }
+                                sourceJob = launch { sourceSync.run(source, sourceAdmin) { true } }
+                                source.observeCatalogMutations().first { it.isEmpty() }
+                                assertEquals(local.sku, product.sku)
+                                assertEquals(8L, product.quantity)
+                                assertEquals(230L, product.priceRupees)
+                                assertEquals(0L, product.buyingPriceRupees)
+                                assertEquals("Offline ignition", received.categories.single { it.id == product.categoryId }.name)
+                                assertEquals("Road 125", received.models.single { it.id in product.modelIds }.name)
+                                assertEquals("Shelf 4", received.locations.single { it.id in product.locationIds }.name)
+                                assertEquals(local.attributes, product.attributes)
+                                assertEquals(ItemQr.product(initial.datasetId, productId),
+                                    ItemQr.product(received.datasetId, product.id))
+                                targetStore.disableNetwork().awaitResult()
+                                targetJob.cancelAndJoin()
+                                editThroughStock(context.applicationContext as TestShopApplication, names[1], targetAdmin)
+                                assertEquals(260L, target.snapshot().products.single().priceRupees)
+                                targetStore.enableNetwork().awaitResult()
+                                targetJob = launch { targetSync.run(target, targetAdmin) { true } }
+                                val edited = source.snapshots.first { it.products.single().priceRupees == 260L }
+                                    .products.single()
+                                assertEquals("Ignition coil, revised", edited.title)
+                                assertEquals("New packaging", edited.description)
+                                assertEquals(local.sku, edited.sku)
+                                assertEquals(140L, edited.buyingPriceRupees)
+
+                                targetStore.disableNetwork().awaitResult()
+                                val duplicate = target.writeCatalog(targetAdmin.uid) {
+                                    createProduct(edited.title, edited.categoryId, "", "1", "260", allowSimilar = true)
+                                }
+                                target.writeCatalog(targetAdmin.uid) {
+                                    linkBarcode("01234567891", BarcodeTarget(BarcodeTargetKind.Product, duplicate))
+                                }
+                                target.writeCatalog(targetAdmin.uid) { createLocation("Independent shelf") }
+                                targetStore.enableNetwork().awaitResult()
+                                val afterConflict = source.snapshots.first {
+                                    it.locations.any { location -> location.name == "Independent shelf" }
+                                }
+                                assertEquals(listOf(productId), afterConflict.products.map { it.id })
+                                assertEquals(listOf("01234567890"), afterConflict.barcodeAliases.map { it.code })
+                                val retained = target.observeCatalogMutations().first {
+                                    it.size == 2 && it.firstOrNull()?.conflict != null
+                                }
+                                assertEquals("possible duplicate product", retained.first().conflict)
+                                assertEquals(null, retained.last().conflict)
+                                ConfirmedCatalog.fromSnapshot(afterConflict, 1)
+                            } finally {
+                                sourceJob.cancelAndJoin()
+                            }
+                        } finally {
+                            targetJob.cancelAndJoin()
+                        }
+                    }
+                }
+                val (_, admin, receiver) = clients[0]
+                verifyNativeScreens(context.applicationContext as TestShopApplication,
+                    names[0], receiver, admin, publication)
+            }
+        } finally {
+            apps.forEach(FirebaseApp::delete)
+            names.forEach(context::deleteDatabase)
+        }
+    }
+
+    private fun editThroughStock(application: TestShopApplication, databaseName: String, admin: ShopMembership) {
+        application.testShopName = databaseName
+        application.setTestAccess(ShopAccess(admin.uid, admin, ShopAccess.Status.Offline))
+        fun await(text: String) = compose.waitUntil(15_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("Stock")
+                compose.onNodeWithText("Stock").performClick()
+                await("Ignition coil")
+                compose.onNodeWithText("Ignition coil").performScrollTo().performClick()
+                compose.onNodeWithText("Edit details").performScrollTo().performClick()
+                compose.onNodeWithText("Title (required)").performTextReplacement("Ignition coil, revised")
+                compose.onNodeWithText("Description").performScrollTo().performTextReplacement("New packaging")
+                compose.onNodeWithContentDescription("Selling price (whole rupees)")
+                    .performScrollTo().performTextReplacement("260")
+                compose.onNodeWithText("Save product").performScrollTo().performClick()
+                await("Selling price pending sync")
+            }
+        } finally {
+            application.setTestAccess()
+            application.testShopName = "shop.db"
+        }
+    }
+
     private fun verifyNativeScreens(
         application: TestShopApplication,
         databaseName: String,
         receiver: RoomCatalogSync,
-        staff: ShopMembership,
+        member: ShopMembership,
         publication: ConfirmedCatalog,
-        publish: () -> Unit,
+        publish: () -> Unit = {},
     ) {
         application.testShopName = databaseName
         application.catalogReceiver = receiver
-        application.setTestAccess(ShopAccess(staff.uid, staff, ShopAccess.Status.Verified))
+        application.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
         var frame: ((String) -> Unit)? = null
         fun await(text: String) = compose.waitUntil(15_000) {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -152,15 +328,18 @@ class RoomCatalogEmulatorTest {
                 search.performImeAction()
                 await(product.details.title)
                 compose.onNodeWithText(product.details.title).performScrollTo().performClick()
-                await("9 pieces")
-                compose.onNodeWithText("9 pieces").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText("Buying price", substring = true).assertDoesNotExist()
+                val quantity = "${product.quantity} pieces"
+                await(quantity)
+                compose.onNodeWithText(quantity).performScrollTo().assertIsDisplayed()
+                if (member.role == ShopRole.Staff) {
+                    compose.onNodeWithText("Buying price", substring = true).assertDoesNotExist()
+                }
                 compose.onNodeWithContentDescription("Back").performClick()
                 compose.onNodeWithContentDescription("Scan stock").performClick()
                 await("Fixture scanner")
                 compose.runOnIdle { requireNotNull(frame)(ItemQr.product(publication.datasetId, product.id)) }
                 await(product.details.title)
-                await("On hand: 9 pieces")
+                await("On hand: ${product.quantity} pieces")
                 compose.onNodeWithText(product.price.sku).assertIsDisplayed()
             }
         } finally {

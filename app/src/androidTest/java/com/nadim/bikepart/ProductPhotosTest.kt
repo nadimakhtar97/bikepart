@@ -93,6 +93,42 @@ class ProductPhotosTest {
         } finally { context.deleteDatabase(name) }
     }
 
+    @Test fun versionFivePreservesPhotosAndAQueueFailureRollsBackTheReplacement() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "photo-migrate-${java.util.UUID.randomUUID()}.db"
+        val path = context.getDatabasePath(name).path
+        try {
+            val before = Shop.open(context, name).use { shop ->
+                shop.createProduct("Pad", shop.snapshot().categories.first().id, "", "2", "80",
+                    photo = PhotoChange.Import { "abc".byteInputStream() })
+                shop.snapshot()
+            }
+            val hash = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/5.json").bufferedReader().use {
+                org.json.JSONObject(it.readText()).getJSONObject("database").getString("identityHash")
+            }
+            android.database.sqlite.SQLiteDatabase.openDatabase(path, null, 0).use { db ->
+                db.execSQL("DROP TABLE product_photo_sync")
+                db.execSQL("UPDATE room_master_table SET identity_hash = ? WHERE id = 42", arrayOf(hash))
+                db.version = 5
+            }
+            Shop.open(context, name).use { shop ->
+                assertEquals(before, shop.snapshot())
+                val product = before.products.single()
+                android.database.sqlite.SQLiteDatabase.openDatabase(path, null, 0).use { db ->
+                    db.execSQL("CREATE TRIGGER reject_photo_queue BEFORE INSERT ON product_photo_sync " +
+                        "BEGIN SELECT RAISE(ABORT, 'photo queue interrupted'); END")
+                }
+                try {
+                    shop.editProduct(product.id, product.title, product.categoryId, product.description,
+                        photo = PhotoChange.Import { "replacement".byteInputStream() }, photoActorUid = "admin")
+                    fail("Replacement committed without an upload queue entry")
+                } catch (_: android.database.SQLException) { }
+                assertEquals(before, shop.snapshot())
+                assertArrayEquals("abc".toByteArray(), shop.readPhoto(requireNotNull(product.photo)))
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun verifiedDriveBytesRepairAnExistingCorruptContentFile() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "photo-drive-repair-${java.util.UUID.randomUUID()}.db"

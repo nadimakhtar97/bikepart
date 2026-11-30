@@ -1,10 +1,14 @@
 package com.nadim.bikepart.shop
 
+import com.nadim.bikepart.sync.toCatalogMap
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** The caller holds the transaction and has already validated the remote reference graph. */
-internal suspend fun ShopDao.applyCatalogRecords(catalog: ConfirmedCatalog): Map<String, Long> {
+internal suspend fun ShopDao.applyCatalogRecords(
+    catalog: ConfirmedCatalog,
+    pendingRecords: Map<String, List<CatalogRecordEdit>>,
+): Map<String, Long> {
     val categoryIds = categories().map { it.id }.toSet()
     val makeIds = makes().map { it.id }.toSet()
     val modelIds = models().map { it.id }.toSet()
@@ -19,23 +23,28 @@ internal suspend fun ShopDao.applyCatalogRecords(catalog: ConfirmedCatalog): Map
     val repriced = mutableMapOf<String, Long>()
 
     catalog.categories.forEachIndexed { position, category ->
+        if ("categories-${category.id}" in pendingRecords) return@forEachIndexed
         val row = CategoryRow(category.id, category.name, LookupNames.key(category.name), position)
         if (category.id in categoryIds) updateCategory(row) else insertCategory(row)
     }
     for (make in catalog.makes) {
+        if ("makes-${make.id}" in pendingRecords) continue
         val row = MakeRow(make.id, make.name, LookupNames.key(make.name), make.retired)
         if (make.id in makeIds) updateMake(row) else insertMake(row)
     }
     for (model in catalog.models) {
+        if ("models-${model.id}" in pendingRecords) continue
         val row = ModelRow(model.id, model.makeId, model.name, LookupNames.key(model.name), model.retired)
         if (model.id in modelIds) updateModel(row) else insertModel(row)
     }
     for (location in catalog.locations) {
+        if ("locations-${location.id}" in pendingRecords) continue
         val row = LocationRow(location.id, location.name, LookupNames.key(location.name), location.retired)
         if (location.id in locationIds) updateLocation(row) else insertLocation(row)
     }
     val localChanges = catalog.products.associate { product ->
-        product.id to pendingEdits[product.id].orEmpty().changedProductFields()
+        product.id to (pendingEdits[product.id].orEmpty().changedProductFields() +
+            pendingRecords["products-${product.id}"].orEmpty().optimisticProductFields())
     }
     for (product in catalog.products) {
         val existing = existingProducts[product.id]
@@ -65,12 +74,14 @@ internal suspend fun ShopDao.applyCatalogRecords(catalog: ConfirmedCatalog): Map
         }
     }
     for (field in catalog.attributes) {
+        if ("attributes-${field.id}" in pendingRecords) continue
         val owner = field.productId?.let { "product:$it" } ?: "category:${field.categoryId}"
         val row = AttributeRow(field.id, field.categoryId, field.name, LookupNames.key(field.name),
             field.type.name, field.required, field.unit, field.productId, owner, field.retired)
         if (field.id in definitions) updateAttribute(row) else insertAttribute(row)
     }
     for (option in catalog.options) {
+        if ("options-${option.id}" in pendingRecords) continue
         val row = OptionRow(option.id, option.definitionId, option.name, LookupNames.key(option.name), option.retired)
         if (option.id in options) updateOption(row) else insertOption(row)
     }
@@ -94,12 +105,31 @@ internal suspend fun ShopDao.applyCatalogRecords(catalog: ConfirmedCatalog): Map
         }
     }
     for (template in catalog.templates) {
+        if ("templates-${template.id}" in pendingRecords) continue
         val previous = templates[template.id]
         val photo = previous?.let { decodeCatalog(it.catalog).photo }
         val row = TemplateRow(template.id, template.catalog.categoryId, template.catalog.copy(photo = photo).encode(), template.retired)
         if (previous == null) insertTemplate(row) else updateTemplate(row)
     }
     return repriced
+}
+
+private fun List<CatalogRecordEdit>.optimisticProductFields(): Set<String> = buildSet {
+    for (edit in this@optimisticProductFields) {
+        val fields = edit.fields()
+        if ("price" in fields) add("priceRupees")
+        if ("locations" in fields) add("locationIds")
+        if ("archived" in fields) add("archived")
+        if ("threshold" in fields) add("lowStockThreshold")
+        val details = fields["details"] as? String ?: continue
+        val old = (edit.before?.get("details") as? String)?.let { JSONObject(it).toCatalogMap() }.orEmpty()
+        val new = JSONObject(details).toCatalogMap()
+        if (old["title"] != new["title"]) add("title")
+        if (old["category"] != new["category"]) add("categoryId")
+        if (old["description"] != new["description"]) add("description")
+        if (old["models"] != new["models"]) add("modelIds")
+        if (old["values"] != new["values"] || old["history"] != new["history"]) add("attributeValues")
+    }
 }
 
 private fun List<CatalogSyncRow>.changedProductFields(): Set<String> = buildSet {

@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
 import com.nadim.bikepart.R
+import com.nadim.bikepart.sync.RoomCatalogWire
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -121,11 +123,36 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.sales().map { it.toSale(saleLines[it.id].orEmpty()) }, dao.arrivals().map { it.toArrival() }, dao.barcodeAliases().map { it.toAlias() }, dao.barcodeAssignments().map { it.toAssignment() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies))
     }
 
+    internal suspend fun <T> writeCatalog(actorUid: String, action: suspend Shop.() -> T): T = activeTransaction {
+        if (dao.catalogCheckpoint() == null) return@activeTransaction action()
+        val before = snapshot()
+        val result = action()
+        val after = snapshot()
+        val changes = catalogRecordEdits(before, after)
+        if (changes.isNotEmpty()) {
+            dao.insertCatalogMutation(CatalogMutation(UUID.randomUUID().toString(), after.revision,
+                actorUid, changes.encodeCatalogEdits()))
+        }
+        dao.deleteLegacyCatalogChangesAfter(before.revision)
+        result
+    }
+
+    internal fun validateSyncCatalog(catalog: ConfirmedCatalog) = catalog.validate(context)
+
+    internal fun observeCatalogReady() = dao.observeCatalogReady()
+
+    internal fun observeCatalogMutations() = dao.observeCatalogMutations()
+
+    internal suspend fun catalogMutations() = activeTransaction { dao.catalogMutations() }
+
     internal suspend fun appliedCatalogSequence(datasetId: String): Long? = activeTransaction {
         if (dao.state()?.datasetId == datasetId) dao.appliedCatalogSequence() else null
     }
 
     internal suspend fun applyConfirmedCatalog(catalog: ConfirmedCatalog, adoptPristineDataset: Boolean,
+        liveRevision: Long = 0,
+        confirmedOperations: List<String> = emptyList(),
+        conflictedOperations: Map<String, String> = emptyMap(),
         sessionCurrent: () -> Boolean = { true },
     ): Boolean {
         withContext(Dispatchers.Default) { catalog.validate(context) }
@@ -141,17 +168,31 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 dao.deletePristineCategories()
                 dao.putState(state.copy(datasetId = catalog.datasetId))
             }
-            val previousSequence = dao.appliedCatalogSequence()
-            if (catalog.sequence <= (previousSequence ?: 0L)) return@activeTransaction false
-            if (previousSequence != null) {
+            val checkpoint = dao.catalogCheckpoint()
+            if (checkpoint != null &&
+                (catalog.sequence < checkpoint.sequence ||
+                    catalog.sequence == checkpoint.sequence && liveRevision < checkpoint.liveRevision)
+            ) return@activeTransaction false
+            if (checkpoint?.sequence == catalog.sequence && checkpoint.liveRevision == liveRevision &&
+                confirmedOperations.isEmpty() && conflictedOperations.isEmpty()
+            ) return@activeTransaction false
+            if (checkpoint != null) {
                 val ids = catalog.products.map { it.id }.toSet()
                 if (dao.confirmedSellingPrices().any { it.productId !in ids }) {
                     throw CatalogReceiveConflict("A stocked product is missing from the complete catalog")
                 }
             }
 
+            if (checkpoint == null) retireSeededLegacyProductEdits(catalog)
+            if (confirmedOperations.isNotEmpty()) dao.deleteCatalogMutations(confirmedOperations)
+            conflictedOperations.forEach { (operation, conflict) -> dao.markCatalogMutationConflict(operation, conflict) }
+            val mutations = dao.catalogMutations()
+            val pending = mutations.filter { it.conflict == null }.flatMap(CatalogMutation::edits)
+                .groupBy(CatalogRecordEdit::key)
+            val conflictedKeys = mutations.filter { it.conflict != null }
+                .flatMap(CatalogMutation::edits).map(CatalogRecordEdit::key).toSet()
             val previousBalances = dao.balances().associateBy { it.productId }
-            val prices = dao.applyCatalogRecords(catalog)
+            val prices = dao.applyCatalogRecords(catalog, pending)
             advanceRevision()
             val stockRevision = requireNotNull(dao.state()).revision
             for (product in catalog.products) {
@@ -170,12 +211,16 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val confirmedAliases = dao.confirmedCatalogAliases().associateBy { it.namespace to it.code }
             for (alias in catalog.aliases) {
                 val key = alias.namespace to alias.code
+                val recordKey = "aliases-" + RoomCatalogWire.aliasId(alias.namespace, alias.code)
+                if (recordKey in pending) continue
                 val previous = localAliases[key]
                 val confirmed = confirmedAliases[key]
                 val target = ConfirmedCatalogAlias(alias.namespace, alias.code, alias.target.kind.name, alias.target.id)
                 if (previous?.toAlias()?.target != alias.target) {
                     // Preserve an independently changed assignment for later reconciliation.
-                    if (previous != null && (confirmed?.kind != previous.kind || confirmed.targetId != previous.targetId)) {
+                    if (previous != null && recordKey !in conflictedKeys &&
+                        (confirmed?.kind != previous.kind || confirmed.targetId != previous.targetId)
+                    ) {
                         throw CatalogReceiveConflict("Barcode ownership differs for ${alias.code}")
                     }
                     val revision = Math.addExact(requireNotNull(dao.state()).revision, 1)
@@ -186,10 +231,24 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 }
                 if (confirmed != target) dao.putConfirmedCatalogAlias(target)
             }
-            dao.putCatalogCheckpoint(CatalogReceiveCheckpoint(sequence = catalog.sequence))
+            dao.putCatalogCheckpoint(CatalogReceiveCheckpoint(sequence = catalog.sequence, liveRevision = liveRevision))
             if (!sessionCurrent()) throw CancellationException("Shop membership changed during catalog receipt")
             true
         }
+    }
+
+    private suspend fun retireSeededLegacyProductEdits(seed: ConfirmedCatalog) {
+        val editedProducts = dao.pendingCatalogSync().filter { it.beforeJson != null }.map { it.productId }.toSet()
+        if (editedProducts.isEmpty()) return
+        val publication = RoomCatalogWire.rows(seed)
+        val local = RoomCatalogWire.rows(ConfirmedCatalog.fromSnapshot(snapshot(), seed.sequence))
+        val stockAndRevision = setOf("quantity", "priceVersion", "priceOperationId")
+        val seeded = editedProducts.filter { id ->
+            val key = "products-$id"
+            val expected = publication[key] ?: return@filter false
+            local[key]?.minus(stockAndRevision) == expected.minus(stockAndRevision)
+        }
+        seeded.chunked(500).forEach { dao.retireSeededLegacyProductEdits(it) }
     }
 
     /** Add a visibly labeled demo batch through the normal stock and checkout paths. */
@@ -306,11 +365,19 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         dao.pendingSellingPrices(actorUid).map { entries -> entries.map(CatalogSyncRow::sellingPriceEdit) }
 
     internal fun sellingPriceStatuses(actorUid: String, admin: Boolean) =
-        dao.sellingPriceStatuses(actorUid, admin).map { entries ->
-            entries.groupBy { it.productId }.mapValues { (_, edits) ->
-                if (edits.any { it.priceSyncState == "pending" }) SellingPriceSyncStatus.Pending
-                else SellingPriceSyncStatus.Conflict
+        combine(dao.sellingPriceStatuses(actorUid, admin), dao.observeCatalogMutations()) { legacy, live ->
+            val statuses = mutableMapOf<String, SellingPriceSyncStatus>()
+            fun mark(id: String, pending: Boolean) {
+                if (pending) statuses[id] = SellingPriceSyncStatus.Pending
+                else statuses.putIfAbsent(id, SellingPriceSyncStatus.Conflict)
             }
+            legacy.forEach { mark(it.productId, it.priceSyncState == "pending") }
+            for (mutation in live) {
+                if (!admin && mutation.actorUid != actorUid) continue
+                mutation.edits().filter { it.key.startsWith("products-") && "price" in it.fields() }
+                    .forEach { mark(it.key.removePrefix("products-"), mutation.conflict == null) }
+            }
+            statuses.toMap()
         }
 
     internal suspend fun applyConfirmedSellingPrice(price: ConfirmedSellingPrice, resolution: SellingPriceResolution? = null) = activeTransaction {
@@ -1047,7 +1114,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             }
         }
         internal fun openDatabase(context: Context, name: String): ShopDatabase =
-            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name).addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION).build()
+            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name).addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION, CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION).build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =
             Shop(database, ProductPhotos(java.io.File(directory, "blobs"), context), directory, directory, context)

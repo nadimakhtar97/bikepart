@@ -93,6 +93,10 @@ internal data class OfflineSaleRow(
 @Dao
 internal interface ShopDao {
     @Query("SELECT sequence FROM catalog_receive_checkpoint WHERE id = 1") suspend fun appliedCatalogSequence(): Long?
+    @Query("SELECT * FROM catalog_receive_checkpoint WHERE id = 1")
+    suspend fun catalogCheckpoint(): CatalogReceiveCheckpoint?
+    @Query("SELECT EXISTS (SELECT 1 FROM catalog_receive_checkpoint WHERE id = 1)")
+    fun observeCatalogReady(): kotlinx.coroutines.flow.Flow<Boolean>
     @Upsert suspend fun putCatalogCheckpoint(row: CatalogReceiveCheckpoint)
     @Upsert suspend fun putConfirmedCatalogAlias(alias: ConfirmedCatalogAlias)
     @Query("SELECT * FROM catalog_confirmed_aliases") suspend fun confirmedCatalogAliases(): List<ConfirmedCatalogAlias>
@@ -113,6 +117,26 @@ internal interface ShopDao {
     @Query("SELECT SUM(quantity) FROM opening_stock WHERE productId = :id")
     suspend fun catalogOpeningStock(id: String): Long?
     @Upsert suspend fun putCatalogSyncRow(row: CatalogSyncRow)
+    @Insert suspend fun insertCatalogMutation(mutation: CatalogMutation)
+
+    @Query("SELECT * FROM catalog_mutations ORDER BY revision, operationId")
+    fun observeCatalogMutations(): kotlinx.coroutines.flow.Flow<List<CatalogMutation>>
+
+    @Query("SELECT * FROM catalog_mutations ORDER BY revision, operationId")
+    suspend fun catalogMutations(): List<CatalogMutation>
+
+    @Query("DELETE FROM catalog_mutations WHERE operationId IN (:operations)")
+    suspend fun deleteCatalogMutations(operations: List<String>)
+
+    @Query("UPDATE catalog_mutations SET conflict = :conflict WHERE operationId = :operationId")
+    suspend fun markCatalogMutationConflict(operationId: String, conflict: String)
+
+    @Query("DELETE FROM catalog_sync_outbox WHERE beforeJson IS NOT NULL AND productId IN (:products)")
+    suspend fun retireSeededLegacyProductEdits(products: List<String>)
+
+    @Query("DELETE FROM catalog_sync_outbox WHERE revision > :previousRevision")
+    suspend fun deleteLegacyCatalogChangesAfter(previousRevision: Long)
+
     @Query("SELECT * FROM catalog_sync_outbox ORDER BY revision, operationId")
     suspend fun pendingCatalogSync(): List<CatalogSyncRow>
 
@@ -223,9 +247,9 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-internal const val SHOP_SCHEMA_VERSION = 5
+internal const val SHOP_SCHEMA_VERSION = 6
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, ProductPhotoSyncRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

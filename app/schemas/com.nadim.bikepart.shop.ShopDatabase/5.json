@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 5,
-    "identityHash": "3f790232aa9c7d1c2db42c69bdb4b97a",
+    "identityHash": "f66209a9b06a1275f3de687cb1563e1e",
     "entities": [
       {
         "tableName": "categories",
@@ -1767,7 +1767,7 @@
       },
       {
         "tableName": "catalog_receive_checkpoint",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `sequence` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `sequence` INTEGER NOT NULL, `liveRevision` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -1780,6 +1780,13 @@
             "columnName": "sequence",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "liveRevision",
+            "columnName": "liveRevision",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -1871,67 +1878,50 @@
         }
       },
       {
-        "tableName": "product_photo_sync",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`productId` TEXT NOT NULL, `version` INTEGER NOT NULL, `pendingId` TEXT, `actorUid` TEXT, `conflictVersion` INTEGER, `uploads` TEXT NOT NULL, PRIMARY KEY(`productId`), FOREIGN KEY(`productId`) REFERENCES `products`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "tableName": "catalog_mutations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `revision` INTEGER NOT NULL, `actorUid` TEXT NOT NULL, `changes` TEXT NOT NULL, `conflict` TEXT, PRIMARY KEY(`operationId`))",
         "fields": [
           {
-            "fieldPath": "productId",
-            "columnName": "productId",
+            "fieldPath": "operationId",
+            "columnName": "operationId",
             "affinity": "TEXT",
             "notNull": true
           },
           {
-            "fieldPath": "version",
-            "columnName": "version",
+            "fieldPath": "revision",
+            "columnName": "revision",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "pendingId",
-            "columnName": "pendingId",
-            "affinity": "TEXT"
-          },
-          {
             "fieldPath": "actorUid",
             "columnName": "actorUid",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "conflictVersion",
-            "columnName": "conflictVersion",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "uploads",
-            "columnName": "uploads",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "changes",
+            "columnName": "changes",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conflict",
+            "columnName": "conflict",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
-            "productId"
+            "operationId"
           ]
-        },
-        "foreignKeys": [
-          {
-            "table": "products",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "productId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3f790232aa9c7d1c2db42c69bdb4b97a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f66209a9b06a1275f3de687cb1563e1e')"
     ]
   }
 }

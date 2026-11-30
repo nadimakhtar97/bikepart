@@ -1,6 +1,7 @@
 package com.nadim.bikepart.shop
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.PrimaryKey
@@ -145,7 +146,11 @@ private fun checkCatalogValue(type: AttributeType, value: AttributeValue, choice
 }
 
 @Entity(tableName = "catalog_receive_checkpoint")
-internal data class CatalogReceiveCheckpoint(@PrimaryKey val id: Int = 1, val sequence: Long)
+internal data class CatalogReceiveCheckpoint(
+    @PrimaryKey val id: Int = 1,
+    val sequence: Long,
+    @ColumnInfo(defaultValue = "0") val liveRevision: Long = 0,
+)
 
 @Entity(tableName = "catalog_confirmed_aliases", primaryKeys = ["namespace", "code"])
 internal data class ConfirmedCatalogAlias(val namespace: String, val code: String, val kind: String, val targetId: String)
