@@ -2,6 +2,8 @@ package com.nadim.bikepart.shop
 
 
 import com.nadim.bikepart.R
+import com.nadim.bikepart.sync.PrivatePhotoDrive
+import com.nadim.bikepart.sync.requireDriveId
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -13,17 +15,24 @@ import org.json.JSONObject
 /** Token stays in memory; session URLs stay in the non-exported operational journal. */
 internal data class DriveHttpResponse(val code: Int, val bytes: ByteArray, val location: String?, val range: String?)
 
-class GoogleDriveTransport internal constructor(private val context: android.content.Context, private val token: String,
+internal class GoogleDriveTransport internal constructor(private val context: android.content.Context, private val token: String,
     private val fullMetadataAccess: Boolean = false,
-    private val exchange: (suspend (String, String, ByteArray?, Map<String, String>) -> DriveHttpResponse)?
-) : DriveTransport {
-    constructor(context: android.content.Context, token: String) : this(context, token, false, null)
-    constructor(context: android.content.Context, token: String, fullMetadataAccess: Boolean) : this(context, token, fullMetadataAccess, null)
-    constructor(context: android.content.Context, token: String, beforeRequest: suspend () -> Unit) : this(context, token, false, null) {
+    private val privateUploads: Boolean = false,
+    private val exchange: (suspend (String, String, ByteArray?, Map<String, String>) -> DriveHttpResponse)?,
+) : PrivatePhotoDrive {
+    constructor(context: android.content.Context, token: String) : this(context, token, exchange = null)
+    constructor(context: android.content.Context, token: String, fullMetadataAccess: Boolean) : this(context, token, fullMetadataAccess, exchange = null)
+    constructor(context: android.content.Context, token: String, beforeRequest: suspend () -> Unit) : this(context, token, exchange = null) {
         this.beforeRequest = beforeRequest
     }
     private var beforeRequest: suspend () -> Unit = {}
-    companion object { private const val API = "https://www.googleapis.com/drive/v3" }
+    companion object {
+        private const val API = "https://www.googleapis.com/drive/v3"
+        private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+
+        fun forProductPhotos(context: android.content.Context, token: String, beforeRequest: () -> Unit) =
+            GoogleDriveTransport(context, token, privateUploads = true, exchange = null).apply { this.beforeRequest = { beforeRequest() } }
+    }
     private suspend fun request(url: String, method: String = "GET", bytes: ByteArray? = null, headers: Map<String, String> = emptyMap(), maxResponseBytes: Int? = null): DriveHttpResponse = withContext(Dispatchers.IO) {
         beforeRequest()
         val uri = java.net.URI(url)
@@ -103,6 +112,42 @@ class GoogleDriveTransport internal constructor(private val context: android.con
         val json = JSONObject(request("$API/files?fields=id,name", "POST", JSONObject().put("name", name.trim()).put("mimeType", "application/vnd.google-apps.folder").toString().toByteArray(), mapOf("Content-Type" to "application/json; charset=UTF-8")).checked().bytes.toString(Charsets.UTF_8))
         return DriveEntry(json.getString("id"), json.getString("name"))
     }
+    override suspend fun ensurePrivatePhotoFolder(id: String) {
+        requireDriveId(id)
+        val existing = request("$API/files/$id?fields=id")
+        if (existing.code == 404) {
+            val folder = JSONObject().put("id", id).put("name", context.getString(R.string.private_product_photos))
+                .put("mimeType", FOLDER_MIME_TYPE)
+            val created = request("$API/files?ignoreDefaultVisibility=true&fields=id", "POST", folder.toString().toByteArray(),
+                mapOf("Content-Type" to "application/json; charset=UTF-8"))
+            if (created.code != 409) created.checked()
+        } else existing.checked()
+        verifyPrivatePhotoFolder(id)
+    }
+
+    override suspend fun verifyPrivatePhotoFolder(id: String) = verifyPrivatePhotoEntry(id, parent = null)
+
+    override suspend fun verifyPrivatePhotoFile(id: String, folderId: String) = verifyPrivatePhotoEntry(id, parent = folderId)
+
+    private suspend fun verifyPrivatePhotoEntry(id: String, parent: String?) {
+        requireDriveId(id)
+        val file = JSONObject(request("$API/files/$id?fields=id,mimeType,trashed,ownedByMe,driveId,parents")
+            .checked().bytes.toString(Charsets.UTF_8))
+        val parents = file.optJSONArray("parents")
+        val expectedType = if (parent == null) FOLDER_MIME_TYPE else "application/octet-stream"
+        val belongsToFolder = parent == null || parents?.length() == 1 && parents.getString(0) == parent
+        if (file.getString("id") != id || file.optBoolean("trashed") || !file.optBoolean("ownedByMe") ||
+            file.has("driveId") || file.getString("mimeType") != expectedType || !belongsToFolder) {
+            throw IOException(context.getString(R.string.private_photo_drive_error))
+        }
+        val response = JSONObject(request("$API/files/$id/permissions?pageSize=100&fields=nextPageToken,permissions(type,role)")
+            .checked().bytes.toString(Charsets.UTF_8))
+        val permissions = response.getJSONArray("permissions")
+        if (response.has("nextPageToken") || permissions.length() != 1 || permissions.getJSONObject(0).let {
+                it.getString("role") != "owner" || it.getString("type") != "user"
+            }) throw IOException(context.getString(R.string.private_photo_drive_error))
+    }
+
     override suspend fun upload(id: String, folder: String, name: String, bytes: ByteArray, session: String?, progress: suspend (String?, Long) -> Unit) {
         var uri = session
         var offset = 0L
@@ -117,7 +162,8 @@ class GoogleDriveTransport internal constructor(private val context: android.con
         }
         if (uri == null) {
             val metadata = JSONObject().put("id", id).put("name", name).put("parents", org.json.JSONArray().put(folder)).put("mimeType", "application/octet-stream")
-            val response = request("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable", "POST", metadata.toString().toByteArray(),
+            val visibility = if (privateUploads) "&ignoreDefaultVisibility=true" else ""
+            val response = request("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable$visibility", "POST", metadata.toString().toByteArray(),
                 mapOf("Content-Type" to "application/json; charset=UTF-8", "X-Upload-Content-Type" to "application/octet-stream", "X-Upload-Content-Length" to bytes.size.toString())).checked()
             uri = requireNotNull(response.location); progress(uri, 0)
         }

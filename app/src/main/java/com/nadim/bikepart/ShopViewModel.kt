@@ -3,6 +3,7 @@ package com.nadim.bikepart
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.sync.ProductPhotoSyncStatus
 import com.nadim.bikepart.sync.SellingPriceSync
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessObserver
@@ -206,6 +207,12 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     private var exportJob: Job? = null
     private val _sellingPriceStatuses = kotlinx.coroutines.flow.MutableStateFlow<Map<String, SellingPriceSyncStatus>>(emptyMap())
     internal val sellingPriceStatuses = _sellingPriceStatuses.asStateFlow()
+    private val photoSync by lazy { (application as? ShopApplication)?.privateProductPhotoSync() }
+    private val photoSyncConnection = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private val _photoSyncStatus = kotlinx.coroutines.flow.MutableStateFlow(ProductPhotoSyncStatus.Connect)
+    internal val photoSyncStatus = _photoSyncStatus.asStateFlow()
+    private var photoConnectJob: Job? = null
+
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
     internal fun refreshAccess() = accessObserver.refresh()
@@ -221,6 +228,8 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
             accessRevision++
             writeJob?.cancel()
             driveJob?.cancel()
+            photoConnectJob?.cancel()
+            _photoSyncStatus.value = ProductPhotoSyncStatus.Connect
             captureJob?.cancel()
             exportJob?.cancel()
             cartAutosave?.cancel()
@@ -387,9 +396,49 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
         }
     }
 
+    private fun observePrivateProductPhotos() {
+        val receiver = photoSync ?: return
+        viewModelScope.launch {
+            combine(readyShop, access, photoSyncConnection) { current, account, _ -> current to account }
+                .collectLatest { (current, account) ->
+                    val member = account.membership
+                    if (current == null || member?.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified) return@collectLatest
+                    val revision = accessRevision
+                    fun active() = readyShop.value === current && access.value == account && accessRevision == revision
+                    try { receiver.run(current, member, ::active) { if (active()) _photoSyncStatus.value = it } }
+                    catch (_: ShopReplaced) { /* The shop observer reopens the active dataset. */ }
+                    catch (_: com.google.firebase.firestore.FirebaseFirestoreException) {
+                        if (active()) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry
+                    }
+                }
+        }
+    }
+
+    internal fun connectPrivateProductPhotos(uid: String, datasetId: String, token: String) {
+        val receiver = photoSync ?: return
+        val account = access.value
+        val member = account.membership ?: return
+        val current = readyShop.value ?: return
+        val revision = accessRevision
+        if (member.uid != uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified ||
+            state.value?.datasetId != datasetId || photoConnectJob?.isActive == true) return
+        fun active() = readyShop.value === current && access.value == account && accessRevision == revision &&
+            state.value?.datasetId == datasetId && com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == uid
+        photoConnectJob = viewModelScope.launch {
+            try {
+                _photoSyncStatus.value = ProductPhotoSyncStatus.Syncing
+                val drive = GoogleDriveTransport.forProductPhotos(getApplication(), token) { check(active()) }
+                receiver.connect(datasetId, member, drive, ::active)
+                if (active()) photoSyncConnection.value++
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { if (active()) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry }
+        }
+    }
+
     init { viewModelScope.launch {
         observeSellingPriceSync()
         observeRoomCatalogSync()
+        observePrivateProductPhotos()
         try {
             val opened = openShop(application)
             shop = opened

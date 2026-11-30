@@ -32,3 +32,8 @@ the before and proposed public records. It adds the latest applied live
 revision to the receive checkpoint. Existing catalog data and the previous
 queue are preserved. Restore clears the live catalog queue and receive
 checkpoint with the other device-local sync state.
+
+Schema 6 adds a device-local table for Admin
+photo edits, Drive upload checkpoints and the last applied photo version.
+It preserves the ordered product photo references and excludes the sync table
+from backup exports and restores.

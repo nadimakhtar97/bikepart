@@ -11,6 +11,7 @@ import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessObserver
 import com.nadim.bikepart.sync.ShopAccessSubscription
+import com.nadim.bikepart.sync.awaitResult
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -50,6 +51,20 @@ open class ShopApplication : Application() {
 
     internal open fun roomCatalogSync(): com.nadim.bikepart.sync.RoomCatalogSync? =
         com.nadim.bikepart.sync.RoomCatalogSync(adoptPristineDataset = true)
+
+    internal open fun privateProductPhotoSync(): com.nadim.bikepart.sync.PrivateProductPhotoSync? {
+        val auth = com.google.firebase.auth.FirebaseAuth.getInstance()
+        return com.nadim.bikepart.sync.PrivateProductPhotoSync(com.nadim.bikepart.sync.SharedShop.shop(), auth, { uid, active ->
+            val account = auth.currentUser?.takeIf { it.uid == uid }?.email
+            if (account == null || !active()) null else {
+                val client = Identity.getAuthorizationClient(this)
+                val result = client.authorize(com.nadim.bikepart.sync.privatePhotoAuthorization(account)).awaitResult()
+                result.accessToken?.takeIf { !result.hasResolution() && active() }?.let { token ->
+                    GoogleDriveTransport.forProductPhotos(this, token) { check(active()) }
+                }
+            }
+        })
+    }
 
     internal open fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription =
         ShopAccessObserver(this, update)

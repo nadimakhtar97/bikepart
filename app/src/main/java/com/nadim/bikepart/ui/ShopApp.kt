@@ -509,6 +509,7 @@ private fun AuthorizedShopApp(
                                                         actorUid = actor.uid,
                                                         baseSellingPriceRupees = input.baseSellingPriceRupees,
                                                         baseSellingPriceOperationId = input.baseSellingPriceOperationId,
+                                                        photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
                                                     )
                                                 }
 
@@ -522,6 +523,7 @@ private fun AuthorizedShopApp(
                                                         photo,
                                                         additionalPhotos = if (keepCatalogPhoto) selectedPhotos else selectedPhotos.drop(1),
                                                         buyingPriceRupees = if (actor.role == ShopRole.Admin) input.buyingPriceRupees else "0",
+                                                        photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
                                                     )
                                                 }
                                             }
@@ -664,7 +666,9 @@ private fun AuthorizedShopApp(
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()
-                                            GoogleAccountRoute(shop, access, model::refreshAccess)
+                                            GoogleAccountRoute(shop, access, model::refreshAccess, photoControls = { uid, email ->
+                                                PrivatePhotoDriveControls(model, uid, email, shop.datasetId)
+                                            })
                                         }
                                         is Screen.DeveloperOption -> {
                                             DeveloperOptionRoute(busy = busy) { onAdded ->

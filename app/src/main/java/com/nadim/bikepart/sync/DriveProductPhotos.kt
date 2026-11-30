@@ -8,7 +8,13 @@ import java.io.IOException
 
 internal data class DrivePhoto(val fileId: String, val reference: PhotoReference)
 
-internal class DriveProductPhotos(private val shop: Shop, private val drive: DriveTransport) {
+internal interface PrivatePhotoDrive : DriveTransport {
+    suspend fun ensurePrivatePhotoFolder(id: String)
+    suspend fun verifyPrivatePhotoFolder(id: String)
+    suspend fun verifyPrivatePhotoFile(id: String, folderId: String)
+}
+
+internal class DriveProductPhotos(private val shop: Shop, private val drive: PrivatePhotoDrive) {
     suspend fun upload(
         folderId: String,
         photo: DrivePhoto,
@@ -21,13 +27,15 @@ internal class DriveProductPhotos(private val shop: Shop, private val drive: Dri
         if (existing == null) {
             drive.upload(photo.fileId, folderId, photo.reference.sha256, bytes, session, checkpoint)
         }
+        drive.verifyPrivatePhotoFile(photo.fileId, folderId)
         val stored = existing ?: drive.downloadPhoto(photo.fileId) ?: throw IOException("The uploaded product photo is missing.")
         if (stored.size.toLong() != photo.reference.sizeBytes || LocalBackup.hash(stored) != photo.reference.sha256) {
             throw IOException("The Drive product photo failed verification.")
         }
     }
 
-    suspend fun cache(photo: DrivePhoto) {
+    suspend fun cache(folderId: String, photo: DrivePhoto) {
+        drive.verifyPrivatePhotoFile(photo.fileId, folderId)
         if (shop.readPhoto(photo.reference) != null) return
         val bytes = drive.downloadPhoto(photo.fileId) ?: throw IOException("The Drive product photo is missing.")
         shop.cacheSyncedPhoto(photo.reference, bytes)

@@ -92,6 +92,7 @@ class CatalogSyncOutboxTest {
             val versionOne = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/1.json")
                 .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
             SQLiteDatabase.openDatabase(path, null, 0).use { db ->
+                db.execSQL("DROP TABLE product_photo_sync")
                 db.execSQL("DROP TABLE catalog_mutations")
                 db.execSQL("DROP TABLE catalog_sync_outbox")
                 db.execSQL("DROP TABLE catalog_confirmed_prices")

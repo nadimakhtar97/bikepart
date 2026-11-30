@@ -336,6 +336,53 @@ service cloud.firestore {
           || (hasPermission(shopId, 'checkout') && resource.data.actorUid == request.auth.uid);
       }
 
+      match /photoSync/{datasetId} {
+        function settings() {
+          return /databases/$(database)/documents/shops/$(shopId)/photoSync/$(datasetId);
+        }
+
+        function photoOwner() {
+          return admin(shopId) && get(settings()).data.ownerUid == request.auth.uid;
+        }
+
+        allow get: if admin(shopId) && (resource == null || resource.data.ownerUid == request.auth.uid);
+        allow create: if admin(shopId)
+          && request.resource.data.keys().hasOnly(['ownerUid', 'folderId'])
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.folderId is string
+          && request.resource.data.folderId.matches('^[a-zA-Z0-9_-]{1,128}$');
+
+        match /products/{productId} {
+          function validPhotoUpdate(previousVersion) {
+            let change = request.resource.data;
+            let receipt = /databases/$(database)/documents/shops/$(shopId)/photoSync/$(datasetId)/receipts/$(change.operationId);
+            return change.keys().hasOnly(['version', 'operationId', 'photos'])
+              && change.version is int && change.version == previousVersion + 1
+              && change.operationId is string && change.operationId.matches('^[a-zA-Z0-9_-]{1,128}$')
+              && change.photos is list
+              && !exists(receipt) && getAfter(receipt).data.productId == productId
+              && getAfter(receipt).data.version == change.version;
+          }
+
+          allow read: if photoOwner();
+          allow create: if photoOwner() && validPhotoUpdate(0);
+          allow update: if photoOwner() && validPhotoUpdate(resource.data.version);
+        }
+
+        match /receipts/{operationId} {
+          function validPhotoReceipt() {
+            let receipt = request.resource.data;
+            let product = /databases/$(database)/documents/shops/$(shopId)/photoSync/$(datasetId)/products/$(receipt.productId);
+            return receipt.keys().hasOnly(['productId', 'version'])
+              && getAfter(product).data.operationId == operationId
+              && getAfter(product).data.version == receipt.version;
+          }
+
+          allow get: if photoOwner();
+          allow create: if photoOwner() && validPhotoReceipt();
+        }
+      }
+
       match /privateProducts/{productId} {
         allow read: if admin(shopId);
       }
