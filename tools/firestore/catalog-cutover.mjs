@@ -162,8 +162,11 @@ const phaseOf = (lock) => lock.fields.phase.stringValue
 const verifyLock = (lock) => ({ verify: lock.name, currentDocument: { updateTime: lock.updateTime } })
 
 async function transition(db, lock, phase, additional = {}) {
-  await db.put(cutoverPath, { ...lock.fields, ...additional, phase: text(phase) }, { updateTime: lock.updateTime })
-  return db.get(cutoverPath)
+  const expected = { ...lock.fields, ...additional, phase: text(phase) }
+  await db.put(cutoverPath, expected, { updateTime: lock.updateTime })
+  const result = await db.get(cutoverPath)
+  assert.deepEqual(result?.fields, expected, 'A concurrent operator advanced the cutover')
+  return result
 }
 
 export async function cutover(db, { phase, primary, secondary, archive, adminUid, screensVerified }) {
@@ -252,6 +255,7 @@ export async function cutover(db, { phase, primary, secondary, archive, adminUid
   } else if (phase === 'retire') {
     assert(screensVerified && active && ['activated', 'retired'].includes(phaseNow),
       'Verify the normal Stock, search, details and scanner workflows on both phones before retiring')
+    assert.deepEqual(active.fields.generation, lock.fields.generation, 'The active seed changed')
     if (phaseNow !== 'retired') await transition(db, lock, 'retired')
   } else throw new Error('Use prepare, reset, activate, recover or retire')
 }
