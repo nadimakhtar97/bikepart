@@ -370,8 +370,11 @@ Backup/restore has not landed yet.
 The additive 8 → 9 migration adds `carts`, `cart_lines` and `cart_sequence`.
 Existing catalog identities, prices, balances, history, settings, thresholds and
 revisions are untouched. Cart lines reference products and cascade only when
-their owning cart is discarded. The durable sequence prevents reusing an
-automatic cart number after discarding a bill. No cart operation writes stock.
+their owning cart is discarded. New cart numbers follow the highest open cart or
+completed receipt, so discarding the highest-numbered open cart lets the next
+cart reuse its number. Completed receipt numbers remain reserved. The sequence
+retains a high-water mark for validation and backup compatibility. No cart
+operation writes stock.
 
 `Shop.saveCart` compares the expected edit version inside the transaction before
 changing customer labels or lines. A changed cart advances its edit version and
