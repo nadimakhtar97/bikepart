@@ -1,5 +1,33 @@
 # Shop schema history
 
+## Version 17 — cart stock reductions
+
+The 16 → 17 migration adds an empty stock-change notice to each cart. On
+first open, existing cart lines above on-hand stock are reduced in one
+transaction. A zero balance removes the line. Stock corrections and checkout
+save subsequent reductions and notices with the stock movement. Changing an
+affected cart advances its edit version so stale edits cannot overwrite it.
+Portable format 1 includes the notice and migrates older captures on restore.
+
+## Version 16 — buying prices
+
+The 15 → 16 migration initializes each product from its latest stock arrival
+by committed revision, or ₹0 when the buying price is unknown. Historical
+opening stock starts with an unknown buying price. New opening stock retains
+its original buying price when the current product price changes.
+
+Receive stock saves the quantity, buying price, optional selling price change
+and any resulting unfinished-cart repricing in one transaction. The arrival
+records an explicitly requested selling price for retry validation. Portable
+format 1 carries the new columns and migrates older captures during restore.
+
+## Version 15 — multiple product photos
+
+The 14 → 15 migration keeps existing photos at position zero and adds an ordered
+position to each product photo reference. New Product saves all selected photo
+references in the same transaction as the product. The first photo supplies the
+stock thumbnail. Portable format 1 exports all references and their blobs.
+
 ## Backup retention — operational journal only
 
 Room remains at version 14 and portable exports at format 1. Optional last

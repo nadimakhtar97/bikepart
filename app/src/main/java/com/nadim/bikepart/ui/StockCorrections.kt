@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,18 +33,23 @@ internal fun StockCorrectionForm(product: Product, kind: CorrectionKind, busy: B
     ShopGroup {
         Text(product.title, style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.current_stock_pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.bodyMedium)
-        Text(if (kind == CorrectionKind.PhysicalCount) "Enter the total pieces counted. The difference is calculated against stock when saved." else "Enter the pieces to remove for ${kind.label.lowercase()}.", style = MaterialTheme.typography.bodyMedium)
+        Text(if (kind == CorrectionKind.PhysicalCount) stringResource(R.string.correction_physical_count_note) else stringResource(R.string.correction_remove_note, stringResource(kind.label).lowercase()), style = MaterialTheme.typography.bodyMedium)
         ShopTextField(
             quantity,
             { quantity = it; onChange() },
-            label = if (kind == CorrectionKind.PhysicalCount) "Counted pieces" else "Pieces to remove",
+            label = if (kind == CorrectionKind.PhysicalCount) stringResource(R.string.correction_counted_pieces) else stringResource(R.string.correction_pieces_to_remove),
             enabled = !busy,
             error = error?.takeIf { it.field == ProductField.CorrectionQuantity }?.message,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
         )
-        OutlinedTextField(reason, { reason = it; onChange() }, enabled = !busy, label = { Text(stringResource(R.string.correction_reason)) },
-            isError = error?.field == ProductField.CorrectionReason, modifier = Modifier.fillMaxWidth())
-        if (error != null && error.field != ProductField.CorrectionQuantity) FormError(error.message)
+        ShopTextField(
+            reason,
+            { reason = it; onChange() },
+            stringResource(R.string.correction_reason),
+            enabled = !busy,
+            error = error?.takeIf { it.field == ProductField.CorrectionReason }?.message,
+            singleLine = false,
+        )
         ShopPrimaryButton(stringResource(R.string.correction_save), enabled = !busy, onClick = { save(quantity, reason) })
     }
 }
@@ -58,7 +62,7 @@ internal fun CorrectionHistory(corrections: List<StockCorrection>) {
         corrections.asReversed().forEachIndexed { index, event ->
             val movement = event.movement
             ShopListRow(
-                title = event.kind.label + " · " + DateFormat.getDateTimeInstance(
+                title = stringResource(event.kind.label) + " · " + DateFormat.getDateTimeInstance(
                     DateFormat.MEDIUM,
                     DateFormat.SHORT
                 ).format(Date(event.recordedAt)),
@@ -76,9 +80,9 @@ internal fun CorrectionHistory(corrections: List<StockCorrection>) {
                         )
                         Text(
                             when {
-                                movement == null -> "No stock change · counted ${indianNumber(event.quantity)} pieces"
-                                movement < 0 -> "Removed ${indianNumber(-movement)} pieces"
-                                else -> "Added ${indianNumber(movement)} pieces"
+                                movement == null -> stringResource(R.string.correction_no_stock_change, indianNumber(event.quantity))
+                                movement < 0 -> stringResource(R.string.correction_removed_pieces, indianNumber(-movement))
+                                else -> stringResource(R.string.correction_added_pieces, indianNumber(movement))
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

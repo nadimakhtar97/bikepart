@@ -7,14 +7,14 @@ import kotlinx.coroutines.flow.Flow
 internal data class CategoryRow(@PrimaryKey val id: String, val name: String, val normalizedName: String, val position: Int)
 
 @Entity(tableName = "products", foreignKeys = [ForeignKey(entity = CategoryRow::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("categoryId"), Index(value = ["sku"], unique = true)])
-internal data class ProductRow(@PrimaryKey val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val lowStockThreshold: Long? = null, @ColumnInfo(defaultValue = "0") val archived: Boolean = false)
+internal data class ProductRow(@PrimaryKey val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val lowStockThreshold: Long? = null, @ColumnInfo(defaultValue = "0") val archived: Boolean = false, @ColumnInfo(defaultValue = "0") val buyingPriceRupees: Long = 0)
 
 @Entity(tableName = "balances", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
 internal data class BalanceRow(@PrimaryKey val productId: String, val quantity: Long)
 
 // Zero opening stock has a balance but no invented movement.
 @Entity(tableName = "opening_stock", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
-internal data class OpeningRow(@PrimaryKey val productId: String, val quantity: Long, val recordedAt: Long)
+internal data class OpeningRow(@PrimaryKey val productId: String, val quantity: Long, val recordedAt: Long, @ColumnInfo(defaultValue = "0") val buyingPriceRupees: Long = 0)
 
 @Entity(tableName = "shop_state")
 internal data class StateRow(@PrimaryKey val id: Int = 1, val datasetId: String, val revision: Long = 0, val appearance: String = "System", @ColumnInfo(defaultValue = "1") val normalizerVersion: Int = LookupNames.VERSION, @ColumnInfo(defaultValue = "'Package'") val labelMedia: String = "Package", @ColumnInfo(defaultValue = "1") val labelCopies: Long = 1)
@@ -43,8 +43,8 @@ internal data class FitmentRow(val productId: String, val modelId: String)
 @Entity(tableName = "product_locations", primaryKeys = ["productId", "locationId"], foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT), ForeignKey(entity = LocationRow::class, parentColumns = ["id"], childColumns = ["locationId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("locationId")])
 internal data class ProductLocationRow(val productId: String, val locationId: String)
 
-@Entity(tableName = "product_photos", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
-internal data class ProductPhotoRow(@PrimaryKey val productId: String, val sha256: String, val sizeBytes: Long)
+@Entity(tableName = "product_photos", primaryKeys = ["productId", "position"], foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
+internal data class ProductPhotoRow(val productId: String, val sha256: String, val sizeBytes: Long, val position: Int = 0)
 
 @Entity(tableName = "product_templates", foreignKeys = [ForeignKey(entity = CategoryRow::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("categoryId")])
 internal data class TemplateRow(@PrimaryKey val id: String, val categoryId: String, val catalog: String, val retired: Boolean = false)
@@ -54,7 +54,8 @@ internal data class TemplateRow(@PrimaryKey val id: String, val categoryId: Stri
 internal data class CorrectionRow(@PrimaryKey val operationId: String, val productId: String, val kind: String, val quantity: Long, val reason: String, val previousBalance: Long, val resultingBalance: Long, val movement: Long?, val recordedAt: Long, val revision: Long)
 
 @Entity(tableName = "carts", indices = [Index(value = ["number"], unique = true)])
-internal data class CartRow(@PrimaryKey val id: String, val number: Long, val customer: String, val editVersion: Long)
+internal data class CartRow(@PrimaryKey val id: String, val number: Long, val customer: String, val editVersion: Long,
+    @ColumnInfo(defaultValue = "'{}'") val stockReductions: String = "{}")
 
 @Entity(tableName = "cart_lines", primaryKeys = ["cartId", "productId"], foreignKeys = [ForeignKey(entity = CartRow::class, parentColumns = ["id"], childColumns = ["cartId"], onDelete = ForeignKey.CASCADE), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class CartLineRow(val cartId: String, val productId: String, val quantity: Long, val quotedPriceRupees: Long)
@@ -86,6 +87,9 @@ internal interface ShopDao {
     @Insert suspend fun insertSaleLines(rows: List<SaleLineRow>)
     @Query("SELECT * FROM carts ORDER BY number DESC") suspend fun carts(): List<CartRow>
     @Query("SELECT * FROM carts WHERE id = :id") suspend fun cart(id: String): CartRow?
+    @Update suspend fun updateCartLine(row: CartLineRow)
+    @Query("DELETE FROM cart_lines WHERE cartId = :cartId AND productId = :productId")
+    suspend fun deleteCartLine(cartId: String, productId: String)
     @Query("SELECT * FROM cart_lines ORDER BY cartId, productId") suspend fun cartLines(): List<CartLineRow>
     @Query("UPDATE cart_lines SET quotedPriceRupees = :price WHERE productId = :productId") suspend fun repriceCartLines(productId: String, price: Long)
     @Query("SELECT * FROM cart_sequence WHERE id = 1") suspend fun cartSequence(): CartSequenceRow?
@@ -102,9 +106,9 @@ internal interface ShopDao {
     @Query("SELECT * FROM product_templates ORDER BY id") suspend fun templates(): List<TemplateRow>
     @Insert suspend fun insertTemplate(row: TemplateRow)
     @Update suspend fun updateTemplate(row: TemplateRow)
-    @Query("SELECT * FROM product_photos") suspend fun productPhotos(): List<ProductPhotoRow>
+    @Query("SELECT * FROM product_photos ORDER BY productId, position") suspend fun productPhotos(): List<ProductPhotoRow>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putPhoto(row: ProductPhotoRow)
-    @Query("DELETE FROM product_photos WHERE productId = :id") suspend fun deletePhoto(id: String)
+    @Query("DELETE FROM product_photos WHERE productId = :id AND position = (SELECT MIN(position) FROM product_photos WHERE productId = :id)") suspend fun deletePhoto(id: String)
     @Query("SELECT * FROM motorcycle_makes ORDER BY name, id") suspend fun makes(): List<MakeRow>
     @Query("SELECT * FROM motorcycle_models ORDER BY name, id") suspend fun models(): List<ModelRow>
     @Query("SELECT * FROM storage_locations ORDER BY name, id") suspend fun locations(): List<LocationRow>
@@ -149,7 +153,7 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class], version = 14, exportSchema = true)
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class], version = 17, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])
@@ -163,4 +167,4 @@ internal data class BarcodeAssignmentRow(@PrimaryKey val revision: Long, val nam
 @Entity(tableName = "stock_arrivals", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class ArrivalRow(@PrimaryKey val operationId: String, val productId: String, val quantity: Long,
     val unitCostRupees: Long, val previousBalance: Long, val resultingBalance: Long,
-    val recordedAt: Long, val revision: Long)
+    val recordedAt: Long, val revision: Long, val requestedSellingPriceRupees: Long? = null)

@@ -1,5 +1,6 @@
 package com.nadim.bikepart.ui
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -19,6 +20,7 @@ internal fun StockRoute(
     stateHolder: SaveableStateHolder,
     session: Int,
     initialHealth: String?,
+    initialQuery: String,
     loadPhoto: PhotoLoader,
     onAdd: () -> Unit,
     onOpen: (String) -> Unit,
@@ -27,7 +29,7 @@ internal fun StockRoute(
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
-        topBar = { ShopRouteAppBar(title = "Stock", showBack = false, enabled = !busy) },
+        topBar = { ShopRouteAppBar(title = stringResource(R.string.dest_stock), showBack = false, enabled = !busy) },
         floatingActionButton = {
             if (!busy) {
                 FluentFloatingActionButton(
@@ -35,7 +37,7 @@ internal fun StockRoute(
                     state = FABState.Expanded,
                     size = FABSize.Large,
                     icon = shopIconVector(R.drawable.ic_add),
-                    text = "Add product",
+                    text = stringResource(R.string.fab_add_product),
                     modifier = Modifier.imePadding(),
                 )
             }
@@ -49,6 +51,7 @@ internal fun StockRoute(
                     onOpen = onOpen,
                     loadPhoto = loadPhoto,
                     initialHealth = initialHealth,
+                    initialQuery = initialQuery,
                     busy = busy,
                     onScan = onScan,
                     onProductAction = onProductAction,

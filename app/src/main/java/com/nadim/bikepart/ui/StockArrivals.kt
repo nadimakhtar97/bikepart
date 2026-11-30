@@ -3,14 +3,12 @@ package com.nadim.bikepart.ui
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import com.nadim.bikepart.R
@@ -21,9 +19,11 @@ import com.nadim.bikepart.shop.StockArrival
 import com.nadim.bikepart.shop.indianNumber
 
 @Composable
-internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?, onChange: () -> Unit, save: (String, String) -> Unit) {
+internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?, onChange: () -> Unit, save: (String, String, String?) -> Unit) {
     var pieces by rememberSaveable { mutableStateOf("") }
-    var cost by rememberSaveable { mutableStateOf("") }
+    var cost by rememberSaveable { mutableStateOf(product.buyingPriceRupees.toString()) }
+    val initialSellingPrice = rememberSaveable { product.priceRupees.toString() }
+    var sellingPrice by rememberSaveable { mutableStateOf(initialSellingPrice) }
     ShopSection(stringResource(R.string.arrival_details)) {
         Text(product.title, style = MaterialTheme.typography.titleMedium)
         Text(product.sku)
@@ -37,14 +37,27 @@ internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?
             error = error?.takeIf { it.field == ProductField.ArrivalQuantity }?.message,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
         )
-        OutlinedTextField(cost, { cost = it; onChange() }, enabled = !busy, label = { Text(stringResource(R.string.arrival_purchase_cost)) },
-            isError = error?.field == ProductField.PurchaseCost, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
-        if (error != null && error.field !in setOf(
-                ProductField.ArrivalQuantity,
-                ProductField.PurchaseCost
-            )
-        ) FormError(error.message)
-        ShopPrimaryButton(stringResource(R.string.arrival_save), enabled = !busy) { save(pieces, cost) }
+        ShopTextField(
+            cost,
+            { cost = it; onChange() },
+            stringResource(R.string.form_buying_price_label),
+            enabled = !busy,
+            error = error?.takeIf { it.field == ProductField.PurchaseCost }?.message,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+
+        ShopTextField(
+            sellingPrice,
+            { sellingPrice = it; onChange() },
+            stringResource(R.string.form_selling_price_label),
+            enabled = !busy,
+            error = error?.takeIf { it.field == ProductField.SellingPrice }?.message,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+
+        ShopPrimaryButton(stringResource(R.string.arrival_save), enabled = !busy) {
+            save(pieces, cost, sellingPrice.takeUnless { it == initialSellingPrice })
+        }
     }
 }
 

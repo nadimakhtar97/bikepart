@@ -1,5 +1,7 @@
 package com.nadim.bikepart.ui
 
+import com.nadim.bikepart.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
 import com.microsoft.fluentui.compose.Scaffold
 import com.nadim.bikepart.ShopError
@@ -20,7 +22,6 @@ internal fun ProductDetailRoute(
     onMakeTemplate: () -> Unit,
     onCorrection: (CorrectionKind) -> Unit,
     onArchive: () -> Unit,
-    archiveError: String?,
     onReceive: () -> Unit,
     onLabels: () -> Unit,
     onChange: () -> Unit,
@@ -28,7 +29,7 @@ internal fun ProductDetailRoute(
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
-        topBar = { ShopRouteAppBar(title = "Product details", showBack = true, enabled = !busy) },
+        topBar = { ShopRouteAppBar(title = stringResource(R.string.title_product_details), showBack = true, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             if (product != null) {
@@ -43,7 +44,6 @@ internal fun ProductDetailRoute(
                     onTemplate = onMakeTemplate,
                     onCorrection = onCorrection,
                     onArchive = onArchive,
-                    archiveError = archiveError,
                     onReceive = onReceive,
                     onLabels = onLabels,
                 )

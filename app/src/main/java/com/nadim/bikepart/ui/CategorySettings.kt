@@ -1,5 +1,6 @@
 package com.nadim.bikepart.ui
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -18,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
 
 @Composable
@@ -26,8 +28,24 @@ internal fun CategorySettings(
     busy: Boolean,
     onOpen: (String) -> Unit,
     onRename: (String, String) -> Unit,
+    onCreate: (String) -> Unit,
 ) {
-    ShopPageHeader("Categories", "Open a category to manage its shared fields and choice options.")
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var creating by rememberSaveable { mutableStateOf(false) }
+    ShopPageHeader(stringResource(R.string.title_categories), stringResource(R.string.open_a_category_to_manage_its))
+    ShopSecondaryButton(
+        onClick = { creating = true },
+        enabled = !busy,
+        modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
+    ) { Text(stringResource(R.string.category_add)) }
+    if (creating) LookupNameDialog(
+        title = stringResource(R.string.category_create_title),
+        fieldLabel = stringResource(R.string.category_name_label),
+        createLabel = stringResource(R.string.category_add),
+        busy = busy,
+        onDismiss = { creating = false },
+        onCreate = { onCreate(it); creating = false },
+    )
     ShopSectionHeader(stringResource(R.string.more_catalog))
     ShopListGroup {
         shop.categories.forEachIndexed { index, category ->
@@ -39,13 +57,13 @@ internal fun CategorySettings(
                     shop.attributes.count { it.categoryId == category.id && it.productId == null && !it.retired }
                 ShopListRow(
                     category.name,
-                    supporting = "$productCount active products · $fieldCount shared fields",
+                    supporting = stringResource(R.string.active_products_shared_fields, productCount, fieldCount),
                     icon = R.drawable.ic_category,
                     trailing = {
                         IconButton(onClick = { editing = true }, enabled = !busy) {
                             Icon(
                                 painterResource(R.drawable.ic_edit),
-                                contentDescription = "Rename ${category.name}",
+                                contentDescription = context.getString(R.string.rename, category.name),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -53,7 +71,7 @@ internal fun CategorySettings(
                     },
                     showChevron = true,
                     enabled = !busy,
-                    actionLabel = "Manage fields for ${category.name}",
+                    actionLabel = stringResource(R.string.manage_fields_for, category.name),
                     onClick = { onOpen(category.id) },
                     dividerAbove = index > 0,
                 )

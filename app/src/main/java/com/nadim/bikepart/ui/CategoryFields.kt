@@ -12,7 +12,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,7 +39,6 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 internal data class AttributeSetup(val categoryId: String, val name: String, val type: AttributeType, val required: Boolean, val unit: String)
 
 internal class ProductLookups(
-    val category: (String, (String) -> Unit) -> Unit,
     val option: (String, String, (String) -> Unit) -> Unit,
 )
 
@@ -58,12 +56,33 @@ internal val attributeDraftSaver = listSaver<Map<String, AttributeValue>, String
 )
 
 @Composable
-internal fun LookupSelector(label: String, addLabel: String, options: List<Pair<String, String>>, selected: Set<String>, busy: Boolean,
-                            onSelect: (String) -> Unit,
-                            onCreate: ((String) -> Unit)?
+internal fun LookupSelector(
+    label: String,
+    addLabel: String,
+    options: List<Pair<String, String>>,
+    selected: Set<String>,
+    busy: Boolean,
+    onSelect: (String) -> Unit,
+    onCreate: ((String) -> Unit)?,
+    emptyMessage: String? = null,
+    useDropdown: Boolean = false,
+    dropdownSingleChoice: Boolean = false,
+    onDropdownRemove: (String) -> Unit = onSelect,
+    dropdownSelectedOptions: List<Pair<String, String>> = options.filter { it.first in selected },
 ) {
+    if (useDropdown) {
+        SearchLookupDropdown(
+            label, emptyMessage ?: stringResource(R.string.no_matching_choices), options, selected, busy, onSelect,
+            onRemove = onDropdownRemove,
+            singleChoice = dropdownSingleChoice,
+            selectedOptions = dropdownSelectedOptions,
+        )
+        return
+    }
     var query by rememberSaveable { mutableStateOf("") }
-    ShopTextField(query, { query = it }, label, enabled = !busy)
+    ShopSearchField(query, { query = it }, label, enabled = !busy)
+    val matchingOptions =
+        options.filter { LookupNames.key(it.second).contains(LookupNames.key(query)) }
     val visibleOptions = options.filter {
         LookupNames.key(it.second).contains(LookupNames.key(query)) || it.first in selected
     }
@@ -91,6 +110,9 @@ internal fun LookupSelector(label: String, addLabel: String, options: List<Pair<
             )
         }
     }
+    if (query.isNotBlank() && matchingOptions.isEmpty() && onCreate == null && emptyMessage != null) {
+        Text(emptyMessage, style = MaterialTheme.typography.bodyMedium)
+    }
     if (query.isNotBlank() && onCreate != null) ShopSecondaryButton(
         onClick = { onCreate(query); query = "" }, enabled = !busy,
         modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(addLabel) }
@@ -98,24 +120,31 @@ internal fun LookupSelector(label: String, addLabel: String, options: List<Pair<
 
 @Composable
 internal fun CategoryFields(shop: ShopSnapshot, categoryId: String, values: Map<String, AttributeValue>, busy: Boolean,
-    error: ShopError?, lookups: ProductLookups, productId: String? = null, onValue: (String, AttributeValue?) -> Unit) {
+    error: ShopError?, lookups: ProductLookups, productId: String? = null, useDropdown: Boolean, onValue: (String, AttributeValue?) -> Unit) {
     ShopSection(stringResource(R.string.category_fields)) {
-        var search by rememberSaveable(categoryId) { mutableStateOf("") }
-        ShopSearchField(search, { search = it }, "Search fields", enabled = !busy)
-        shop.attributes.filter { it.appliesTo(categoryId, productId) && (!it.retired || it.id in values) && (LookupNames.key(it.name).contains(LookupNames.key(search)) || error?.definitionId == it.id) }.forEach { definition ->
+        shop.attributes
+            .filter { it.appliesTo(categoryId, productId) && (!it.retired || it.id in values) }
+            .forEach { definition ->
             key(definition.id) {
                 val value = values[definition.id]
-                val label = definition.name + (if (definition.unit.isBlank()) "" else " (" + definition.unit + ")") + (if (definition.required) " (required)" else " (optional)") + if (definition.productId == "catalog-draft") " · copy only" else if (definition.productId != null) " · product only" else ""
+                val nameWithUnit = if (definition.unit.isBlank()) definition.name
+                    else stringResource(R.string.formatted_values_2, definition.name, definition.unit)
+                val requirement = stringResource(R.string.formatted_values_2, nameWithUnit, stringResource(if (definition.required) R.string.required_2 else R.string.optional_2))
+                val label = when (definition.productId) {
+                    "catalog-draft" -> stringResource(R.string.copy_only, requirement)
+                    null -> requirement
+                    else -> stringResource(R.string.product_only, requirement)
+                }
                 val fieldError = error?.takeIf { it.definitionId == definition.id }
                 if (definition.retired) {
-                    Text(definition.name + " (retired): " + attributeDisplay(shop, value), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.retired_2, definition.name, attributeDisplay(shop, value)), style = MaterialTheme.typography.bodyMedium)
                 } else when (definition.type) {
                     AttributeType.Text, AttributeType.Decimal -> {
                         val text = when (value) { is AttributeValue.Text -> value.text; is AttributeValue.Decimal -> value.exact; else -> "" }
-                        OutlinedTextField(text, { input -> onValue(definition.id, if (definition.type == AttributeType.Text) AttributeValue.Text(input) else if (input.isBlank()) null else AttributeValue.Decimal(input)) },
-                            enabled = !busy, label = { Text(label) }, isError = fieldError != null,
+                        ShopTextField(text, { input -> onValue(definition.id, if (definition.type == AttributeType.Text) AttributeValue.Text(input) else if (input.isBlank()) null else AttributeValue.Decimal(input)) },
+                            label = label, enabled = !busy, error = fieldError?.message,
                             keyboardOptions = KeyboardOptions(keyboardType = if (definition.type == AttributeType.Decimal) KeyboardType.Decimal else KeyboardType.Text),
-                            modifier = Modifier.fillMaxWidth())
+                            singleLine = false)
                         if (definition.type == AttributeType.Decimal) Text(stringResource(R.string.up_to_18_whole_and_12_decimal), style = MaterialTheme.typography.bodySmall)
                     }
                     AttributeType.SingleChoice, AttributeType.MultipleChoice -> {
@@ -128,28 +157,25 @@ internal fun CategoryFields(shop: ShopSnapshot, categoryId: String, values: Map<
                         }
                         val canCreateOption = definition.productId != null
                         LookupSelector(
-                            if (canCreateOption) "Search or add " + definition.name + " option" else "Search " + definition.name + " options",
-                            "Add option",
+                            if (canCreateOption && !useDropdown) stringResource(R.string.search_or_add_option, definition.name) else stringResource(R.string.search_options, definition.name),
+                            stringResource(R.string.add_option),
                             shop.options.filter { it.definitionId == definition.id && (!it.retired || it.id in selected) }
-                                .map { it.id to (it.name + if (it.retired) " (retired)" else "") },
+                                .map { it.id to (if (it.retired) stringResource(R.string.retired_suffix_2, it.name) else it.name) },
                             selected,
                             busy,
                             onSelect = { select(it) },
                             onCreate = if (canCreateOption) { name ->
                                 lookups.option(definition.id, name) { id ->
-                                    onValue(
-                                        definition.id, AttributeValue.Choices(
-                                            if (definition.type == AttributeType.SingleChoice) setOf(
-                                                id
-                                            ) else selected + id
-                                        )
-                                    )
+                                    val next = if (definition.type == AttributeType.SingleChoice) setOf(id) else selected + id
+                                    onValue(definition.id, AttributeValue.Choices(next))
                                 }
                             } else null,
+                            emptyMessage = stringResource(R.string.lookup_no_matching_field_options, definition.name),
+                            useDropdown = useDropdown,
+                            dropdownSingleChoice = definition.type == AttributeType.SingleChoice,
                         )
                     }
                 }
-                if (fieldError != null) FormError(fieldError.message)
             }
         }
     }
@@ -171,12 +197,11 @@ internal fun FieldCreator(categoryId: String, busy: Boolean, error: ShopError? =
     FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
         AttributeType.entries.forEach { item ->
             ShopChoiceChip(
-                label = item.label, selected = type == item,
+                label = stringResource(item.label), selected = type == item,
                 onClick = { type = item; onChange() }, enabled = !busy
             )
         }
     }
-    if (error?.field == ProductField.DefinitionType) FormError(error.message)
     ShopTextField(unit, { unit = it }, stringResource(R.string.field_unit_label), enabled = !busy)
     Row(Modifier
         .fillMaxWidth()
@@ -192,11 +217,17 @@ internal fun FieldCreator(categoryId: String, busy: Boolean, error: ShopError? =
     ShopPrimaryButton(stringResource(R.string.field_create), enabled = !busy) { create(AttributeSetup(categoryId, name, type, required, unit)) }
 }
 
-internal fun attributeDisplay(shop: ShopSnapshot, value: AttributeValue?): String = when (value) {
-    is AttributeValue.Text -> value.text
-    is AttributeValue.Decimal -> value.exact
-    is AttributeValue.Choices -> shop.options.filter { it.id in value.optionIds }.joinToString { it.name + if (it.retired) " (retired)" else "" }
-    null -> "Not provided"
+@Composable
+internal fun attributeDisplay(shop: ShopSnapshot, value: AttributeValue?): String {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return when (value) {
+        is AttributeValue.Text -> value.text
+        is AttributeValue.Decimal -> value.exact
+        is AttributeValue.Choices -> shop.options.filter { it.id in value.optionIds }.joinToString {
+            if (it.retired) context.getString(R.string.retired_suffix_2, it.name) else it.name
+        }
+        null -> stringResource(R.string.not_provided)
+    }
 }
 
 internal val mappingDraftSaver = listSaver<Map<String, String>, String>(

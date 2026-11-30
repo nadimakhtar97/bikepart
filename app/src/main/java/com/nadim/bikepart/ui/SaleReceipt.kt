@@ -12,6 +12,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -24,7 +25,6 @@ import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import java.text.DateFormat
 import java.util.Date
-
 
 @Composable
 internal fun SaleReceipt(sale: Sale, history: () -> Unit) {
@@ -51,7 +51,7 @@ internal fun SaleReceipt(sale: Sale, history: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    ShopSectionHeader(stringResource(R.string.products), supporting = "${sale.lines.size} ${if (sale.lines.size == 1) "line" else "lines"}")
+    ShopSectionHeader(stringResource(R.string.products), supporting = pluralStringResource(R.plurals.cart_line_count, sale.lines.size, sale.lines.size))
     ShopListGroup(showDividers = true) {
         sale.lines.forEachIndexed { index, line ->
             ShopListRow(

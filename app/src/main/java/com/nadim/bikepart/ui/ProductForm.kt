@@ -13,7 +13,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,9 +39,9 @@ import com.nadim.bikepart.shop.encode
 import com.nadim.bikepart.ui.theme.ShopSpacing
 
 internal data class ProductFormInput(
-    val catalog: CatalogDraft, val openingPieces: String, val priceRupees: String,
+    val catalog: CatalogDraft, val openingPieces: String, val priceRupees: String, val buyingPriceRupees: String,
     val allowSimilar: Boolean, val categoryMappings: Map<String, String>, val locationIds: Set<String>,
-    val photoUri: String?, val photoRemoved: Boolean,
+    val photoUris: List<String>, val photoRemoved: Boolean,
 )
 
 @Composable
@@ -53,14 +52,15 @@ internal fun ProductForm(
     error: ShopError?,
     onChange: () -> Unit,
     lookups: ProductLookups,
-    findingLookups: FindingLookups,
     loadPhoto: PhotoLoader,
     onManageCategory: (String) -> Unit,
     initialCatalog: CatalogDraft? = null,
     templateMode: Boolean = false,
     save: (ProductFormInput) -> Unit
 ) {
-    var photoUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var photoUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val multiplePhotos = product == null && !templateMode
     var photoRemoved by rememberSaveable { mutableStateOf(false) }
     var models by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(product?.modelIds ?: initialCatalog?.modelIds ?: emptySet()) }
     var locations by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(product?.locationIds ?: emptySet()) }
@@ -71,6 +71,7 @@ internal fun ProductForm(
     var description by rememberSaveable { mutableStateOf(product?.description ?: initialCatalog?.description ?: "") }
     var quantity by rememberSaveable { mutableStateOf(if (initialCatalog != null && !templateMode) "" else "0") }
     var price by rememberSaveable { mutableStateOf(product?.priceRupees?.toString() ?: "") }
+    var buyingPrice by rememberSaveable { mutableStateOf((product?.buyingPriceRupees ?: 0L).toString()) }
     var distinct by rememberSaveable { mutableStateOf(false) }
     var mappings by rememberSaveable(stateSaver = mappingDraftSaver) { mutableStateOf(emptyMap<String, String>()) }
     var values by rememberSaveable(stateSaver = attributeDraftSaver) { mutableStateOf(product?.attributes ?: initialCatalog?.attributes ?: emptyMap()) }
@@ -84,29 +85,67 @@ internal fun ProductForm(
         )
         PhotoField(
             product?.photo ?: initialCatalog?.photo,
-            photoUri,
+            photoUris.firstOrNull(),
             photoRemoved,
             busy,
             loadPhoto,
-            error?.takeIf { it.field == ProductField.Photo }?.message,
-            select = { photoUri = it; photoRemoved = false; onChange() },
-            remove = { photoUri = null; photoRemoved = true; onChange() })
-        ProductTextField(title, { title = it; distinct = false; onChange() }, "Title (required)", !busy, error?.takeIf { it.field == ProductField.Title })
+            select = { selected ->
+                photoUris = ArrayList(if (multiplePhotos) (photoUris + selected).distinct() else selected)
+                if (!multiplePhotos) photoRemoved = false
+                onChange()
+            },
+            remove = {
+                if (!multiplePhotos) photoUris = arrayListOf()
+                photoRemoved = true
+                onChange()
+            },
+            multipleUris = photoUris.takeIf { multiplePhotos },
+            removeSelected = { uri ->
+                photoUris = ArrayList(photoUris - uri)
+                onChange()
+            },
+        )
+        ProductTextField(title, { title = it; distinct = false; onChange() }, stringResource(R.string.form_title_required), !busy, error?.takeIf { it.field == ProductField.Title })
+        val selectCategory: (String) -> Unit = {
+            category = it
+            mappings = emptyMap()
+            distinct = false
+            onChange()
+        }
         Text(stringResource(R.string.form_category_required), style = MaterialTheme.typography.labelLarge)
-        LookupSelector("Search or add category", "Add category", shop.categories.map { it.id to it.name }, setOf(category), busy,
-            onSelect = { category = it; mappings = emptyMap(); distinct = false; onChange() },
-            onCreate = { name -> lookups.category(name) { category = it; mappings = emptyMap(); distinct = false; onChange() } })
-        if (error?.field == ProductField.Category) FormError(error.message)
-        ProductTextField(description, { description = it; onChange() }, "Description", !busy)
+        if (product == null && !templateMode) {
+            SearchLookupDropdown(
+                label = stringResource(R.string.form_search_category),
+                emptyMessage = stringResource(R.string.form_no_matching_category),
+                options = shop.categories.map { it.id to it.name },
+                selected = setOf(category),
+                busy = busy,
+                onSelect = selectCategory,
+                onRemove = { selectCategory("") },
+                singleChoice = true,
+            )
+        } else {
+            LookupSelector(
+                label = stringResource(R.string.form_search_category),
+                addLabel = "",
+                options = shop.categories.map { it.id to it.name },
+                selected = setOf(category),
+                busy = busy,
+                onSelect = selectCategory,
+                onCreate = null,
+                emptyMessage = stringResource(R.string.form_no_matching_category),
+            )
+        }
+        ProductTextField(description, { description = it; onChange() }, stringResource(R.string.form_description_label), !busy)
     }
     if (templateMode && initialCatalog != null && initialCatalog.categoryId.isNotEmpty() && category != initialCatalog.categoryId) Text(stringResource(R.string.form_prev_category_note), style = MaterialTheme.typography.bodyMedium)
     if (category.isNotEmpty()) {
-        val categoryName = shop.categories.firstOrNull { it.id == category }?.name ?: "category"
+        val categoryName = shop.categories.firstOrNull { it.id == category }?.name ?: stringResource(R.string.category)
         ShopSecondaryButton(
             onClick = { onManageCategory(category) },
             enabled = !busy,
             modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
-        ) { Text("Manage $categoryName fields in More") }
+        ) { Text(stringResource(R.string.manage_fields_in_more, categoryName)) }
         CategoryFields(
             shop,
             category,
@@ -115,6 +154,7 @@ internal fun ProductForm(
             error,
             lookups,
             if (product != null) product.id else "catalog-draft",
+            useDropdown = product == null && !templateMode,
             onValue = { id, value ->
                 values = values.toMutableMap()
                     .apply { if (value == null) remove(id) else put(id, value) }; onChange()
@@ -127,12 +167,28 @@ internal fun ProductForm(
         mappings,
         busy
     ) { mappings = it }
-    FindingFields(shop, product, models, locations, busy, findingError ?: error, findingLookups, assigned,
+    FindingFields(
+        shop,
+        product,
+        models,
+        locations,
+        busy,
+        findingError ?: error,
+        assigned,
+        useDropdown = product == null && !templateMode,
         onAssigned = { assigned = it; findingError = null; onChange() },
         onModels = { models = it; findingError = null; onChange() }, onLocations = { locations = it; onChange() }, showLocations = !templateMode)
-    if (product != null && !product.archived && !templateMode) ShopSection(stringResource(R.string.form_selling_price)) {
+    val buyingPriceField: @Composable () -> Unit = {
         ProductTextField(
-            price, { price = it; onChange() }, "Selling price (whole rupees)", !busy,
+            buyingPrice, { buyingPrice = it; onChange() },
+            stringResource(R.string.form_buying_price_label), !busy,
+            error?.takeIf { it.field == ProductField.PurchaseCost }, number = true,
+        )
+    }
+    if (product != null && !product.archived && !templateMode) ShopSection(stringResource(R.string.form_prices)) {
+        buyingPriceField()
+        ProductTextField(
+            price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
             error?.takeIf { it.field == ProductField.SellingPrice }, number = true
         )
         Text(
@@ -142,28 +198,28 @@ internal fun ProductForm(
     }
     if (product == null && !templateMode) ShopSection(stringResource(R.string.form_opening_stock_price)) {
         val stockField: @Composable (Modifier) -> Unit = { fieldModifier ->
-            ProductTextField(quantity, { quantity = it; onChange() }, "Opening stock (pieces)", !busy,
+            ProductTextField(quantity, { quantity = it; onChange() }, stringResource(R.string.form_opening_stock_label), !busy,
                 error?.takeIf { it.field == ProductField.OpeningStock }, number = true, modifier = fieldModifier)
         }
-        val priceField: @Composable (Modifier) -> Unit = { fieldModifier ->
-            ProductTextField(price, { price = it; onChange() }, "Selling price (whole rupees)", !busy,
-                error?.takeIf { it.field == ProductField.SellingPrice }, number = true, modifier = fieldModifier)
+        val priceFields: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                buyingPriceField()
+                ProductTextField(price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
+                    error?.takeIf { it.field == ProductField.SellingPrice }, number = true)
+            }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // Roomier screens keep the two short numeric fields on one line; phones stay stacked
-            // so 200% font scale never clips their labels.
+            // Keep enough width for the price labels at large font sizes.
             if (maxWidth >= 480.dp && LocalDensity.current.fontScale < 1.5f) Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
                 Box(Modifier.weight(1f)) { stockField(Modifier.fillMaxWidth()) }
-                Box(Modifier.weight(1f)) { priceField(Modifier.fillMaxWidth()) }
+                Box(Modifier.weight(1f)) { priceFields() }
             } else Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                 stockField(Modifier.fillMaxWidth())
-                priceField(Modifier.fillMaxWidth())
+                priceFields()
             }
         }
         Text(stringResource(R.string.form_stock_price_note), style = MaterialTheme.typography.bodyMedium)
     }
-    if (error != null && error.field == null) FormError(error.message)
-    if (error?.field == ProductField.DefinitionName && error.definitionId == null) FormError(error.message)
     if (error?.similar == true) Row(
         Modifier
             .fillMaxWidth()
@@ -178,9 +234,9 @@ internal fun ProductForm(
         Checkbox(checked = distinct, onCheckedChange = null)
         Text(stringResource(R.string.form_save_distinct), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(ShopSpacing.medium))
     }
-    ShopPrimaryButton(if (busy) "Saving…" else if (templateMode) "Save template" else "Save product", enabled = !busy) {
+    ShopPrimaryButton(if (busy) stringResource(R.string.form_saving) else if (templateMode) stringResource(R.string.form_save_template) else stringResource(R.string.form_save_product), enabled = !busy) {
         if (assigned && models.isEmpty()) {
-            findingError = ShopError("Choose at least one motorcycle model", ProductField.Fitment)
+            findingError = ShopError(context.getString(R.string.choose_at_least_one_motorcycle_model), ProductField.Fitment)
             return@ShopPrimaryButton
         }
         val applicable = values.filterKeys { id ->
@@ -193,25 +249,22 @@ internal fun ProductForm(
                     }
         }
         save(ProductFormInput(CatalogDraft(title, category, description, applicable, customFields, models, initialCatalog?.photo),
-            quantity, price, distinct, mappings, locations, photoUri, photoRemoved))
+            quantity, price, buyingPrice, distinct, mappings, locations, photoUris, photoRemoved))
     }
 }
 
 @Composable
 private fun ProductTextField(value: String, onChange: (String) -> Unit, label: String, enabled: Boolean, error: ShopError? = null, number: Boolean = false, modifier: Modifier = Modifier.fillMaxWidth()) {
-    if (number) ShopTextField(
-        value, onChange, label, enabled = enabled, error = error?.message,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier
-    )
-    else OutlinedTextField(
+    ShopTextField(
         value,
         onChange,
+        label,
+        modifier = modifier,
         enabled = enabled,
-        label = { Text(label) },
-        isError = error != null,
-        supportingText = if (error == null) null else ({ FormError(error.message) }),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-        modifier = modifier)
+        error = error?.message,
+        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text),
+        singleLine = number,
+    )
 }
 
 @Composable
@@ -221,7 +274,7 @@ private fun CategoryMapping(shop: ShopSnapshot, product: Product, categoryId: St
         shop.attributes.filter { it.productId == null && it.categoryId == product.categoryId && it.id in product.attributes }.forEach { source ->
             val targets = shop.attributes.filter { it.productId == null && it.categoryId == categoryId && !it.retired && it.type == source.type && it.unit == source.unit && !it.type.isChoice }
             if (targets.isNotEmpty()) {
-                Text(stringResource(R.string.copy) + source.name, style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.copy_2, source.name), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     targets.forEach { target ->
                         ShopChoiceChip(

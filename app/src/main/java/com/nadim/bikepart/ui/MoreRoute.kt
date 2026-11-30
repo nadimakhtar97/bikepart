@@ -1,19 +1,17 @@
 package com.nadim.bikepart.ui
 
+import com.nadim.bikepart.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
 import com.microsoft.fluentui.compose.Scaffold
 import com.nadim.bikepart.shop.ShopSnapshot
-import com.nadim.bikepart.ui.theme.ShopBrand
-import com.nadim.bikepart.ui.theme.ShopThemeCustomization
 
 @Composable
 internal fun MoreRoute(
     shop: ShopSnapshot,
     busy: Boolean,
-    customization: ShopThemeCustomization,
-    onAppearance: (com.nadim.bikepart.shop.Appearance) -> Unit,
-    onBrand: (ShopBrand) -> Unit,
-    onAccent: (Boolean) -> Unit,
+    onOpenAppearance: () -> Unit,
+    onDeveloperOption: () -> Unit,
     onCategories: () -> Unit,
     onFindingLookups: () -> Unit,
     onArchived: () -> Unit,
@@ -24,17 +22,14 @@ internal fun MoreRoute(
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
-        topBar = { ShopRouteAppBar(title = "More", showBack = false, enabled = !busy) },
+        topBar = { ShopRouteAppBar(title = stringResource(R.string.dest_more), showBack = false, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             MoreScreen(
                 shop = shop,
-                appearance = shop.appearance,
                 busy = busy,
-                onAppearance = onAppearance,
-                customization = customization,
-                onBrand = onBrand,
-                onAccent = onAccent,
+                onOpenAppearance = onOpenAppearance,
+                onDeveloperOption = onDeveloperOption,
                 onCategories = onCategories,
                 onFindingLookups = onFindingLookups,
                 onArchived = onArchived,

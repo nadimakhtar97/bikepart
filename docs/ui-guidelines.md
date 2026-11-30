@@ -28,9 +28,10 @@ system-bar brightness. Existing `Appearance.System`, `Light`, `Dark` persistence
 maps to SDK `Auto`, `Light`, `Dark`. System follows configuration changes;
 explicit choices override device brightness. Stored names/schema are unchanged.
 `ShopThemeConfiguration` accepts complete alias/control tokens, shared shapes,
-icons and a scoped `FluentStyle`. More offers Accent and the demo's seven fixed
-brands under the accepted [scope amendment](fluent-scope-amendment.md). Brand and
-Accent are app-local preferences; Appearance retains its existing Shop/Room and
+icons and a scoped `FluentStyle`. More opens a dedicated Appearance screen with
+System, Light and Dark modes, Accent, and the demo's seven fixed brands under
+the accepted [scope amendment](fluent-scope-amendment.md). Brand and Accent
+are app-local preferences; Appearance retains its existing Shop/Room and
 backup contract. Turning Accent off changes applicable chrome to Neutral and
 retains the chosen brand. Native controls without a style parameter keep their
 brand tokens. These controls feed the same scope so native controls, bridge roles
@@ -72,6 +73,10 @@ M365 foreground and custom-fill secondary boundary adaptations are documented in
 in `third_party` and packaged in the APK's `assets/third_party` directory.
 
 ## Platform foundations and visual styles
+
+Use `ShopTextField` for form inputs. It wraps Compose Material 3's
+`OutlinedTextField` with the Fluent-derived theme and supports each field's
+keyboard, line mode and validation. Search bars use `ShopSearchField`.
 
 ### Accessibility
 
@@ -395,10 +400,19 @@ Source: [Images and graphics](https://developer.android.com/design/ui/mobile/gui
   detail screen may repeat the item name it was opened for, because the app bar
   truncates long names. Stat and action tiles reserve two label lines so
   neighbours keep equal heights.
-- Category chips wrap and retain the required single-category selection. Use
-  labelled fields, useful keyboards, typed errors, announced feedback and
-  automatic scrolling to validation errors. Disable edits during a pending save.
-  Autosaved cart text uses the [buffered draft pattern](quoted-carts.md#persistence-and-save-behavior)
+- Removable lookup chips on New product use the Fluent-derived accent container
+  and its matching foreground when Accent is enabled. Category chips wrap and
+  retain the required single-category selection. Once a
+  category is selected, show every applicable category field directly without a
+  secondary field-search control. Keep retired fields visible only when the
+  product already has a value for them. Product and template forms search and
+  select existing categories, motorcycle makes and models, and storage locations.
+  Create those lookups from More > Manage categories and fields or More > Manage
+  fitment and locations. Keep Unknown / Assigned fitment available in the form,
+  and explain the manager path when a lookup search has no match. Use labelled
+  fields, useful keyboards, typed errors, announced feedback and automatic
+  scrolling to validation errors. Disable edits during a pending save. Autosaved cart text uses
+  the [buffered draft pattern](quoted-carts.md#persistence-and-save-behavior)
   to preserve typing and the keyboard session; structural actions and leaving the
   cart wait for all pending drafts to commit.
 - Product rows show title, category, combined quantity/price, stock status and
@@ -706,6 +720,14 @@ model.
 - Stock-health/category chips expose common selections; advanced filters use a
   scrollable sheet. Retain every existing lookup/decimal filter, active selection
   summaries, validation and explicit clearing.
+- The open Cart groups product lines and Add products on one surface. The
+  pinned footer shows the saved cart total and Checkout, stacking at narrow
+  widths, large text sizes or long totals. At large text sizes it yields space
+  to the keyboard while editing. An inline Pieces field supports direct entry
+  alongside increment and decrement controls. See the [cart stock decision](adr/0005-cap-unfinished-carts-at-on-hand-stock.md)
+  for the approved zero-quantity removal and stock-limit behavior. Each line has
+  expandable details for SKU, stock, other carts and quoted unit price. Cart actions in the app bar provide
+  Save and return to carts and Discard cart.
 - Sales history groups receipts newest-first by device-local calendar day, with
   Today / Yesterday / date headings, count and exact whole-rupee daily total.
   Totals must support the sum of multiple maximum-value receipts without overflow.

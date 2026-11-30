@@ -1,5 +1,7 @@
 package com.nadim.bikepart.ui
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -35,7 +37,7 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 @Composable
 internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> Unit, onManage: () -> Unit, loadPhoto: PhotoLoader,
     busy: Boolean, onCopy: () -> Unit, onTemplate: () -> Unit, onCorrection: (CorrectionKind) -> Unit, onArchive: () -> Unit,
-    archiveError: String?, onReceive: () -> Unit, onLabels: () -> Unit) {
+    onReceive: () -> Unit, onLabels: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     // At large system text the photo would squeeze the title into a narrow column.
     val stackHeader = LocalDensity.current.fontScale >= 1.5f
@@ -45,6 +47,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             color = colors.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Text(stringResource(R.string.pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.selling_price, indianNumber(product.priceRupees)), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(2.dp))
         if (product.archived) Text(stringResource(R.string.product_archived_label), style = MaterialTheme.typography.labelLarge,
@@ -65,17 +68,27 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), content = summary)
         }
     }
+    if (product.additionalPhotos.isNotEmpty()) {
+        ShopSection(stringResource(R.string.photos_gallery)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                items(listOfNotNull(product.photo) + product.additionalPhotos) { reference ->
+                    ProductPhoto(reference, loadPhoto, Modifier.size(160.dp))
+                }
+            }
+        }
+    }
     if (!product.archived) ShopPrimaryButton(stringResource(R.string.product_edit_details), enabled = !busy, onClick = onEdit)
     if (shop.missingRequired(product.id).isNotEmpty()) Text(stringResource(R.string.product_catalog_incomplete), style = MaterialTheme.typography.bodyMedium)
     if (!product.archived) {
         ShopSectionHeader(stringResource(R.string.product_correct_stock))
         ShopListGroup {
             CorrectionKind.entries.forEachIndexed { index, kind ->
-                ShopListRow("Record ${kind.label.lowercase()}",
+                ShopListRow(
+                    stringResource(R.string.correction_record, stringResource(kind.label).lowercase()),
                     supporting = when (kind) {
-                        CorrectionKind.PhysicalCount -> "Enter the total pieces counted"
-                        CorrectionKind.Damage -> "Remove damaged pieces from stock"
-                        CorrectionKind.Loss -> "Remove lost pieces from stock"
+                        CorrectionKind.PhysicalCount -> stringResource(R.string.product_physical_count_supporting)
+                        CorrectionKind.Damage -> stringResource(R.string.product_damage_supporting)
+                        CorrectionKind.Loss -> stringResource(R.string.product_loss_supporting)
                     },
                     icon = R.drawable.ic_inventory,
                     enabled = !busy,
@@ -86,24 +99,19 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         }
     }
     ShopSection(stringResource(R.string.product_details_section)) {
-        Text(product.description.ifBlank { "No description" }, style = MaterialTheme.typography.bodyLarge)
-        val attributes = shop.attributes.filter {
-            it.appliesTo(
-                product.categoryId,
-                product.id
-            ) && (!it.retired || it.id in product.attributes)
-        }
+        Text(product.description.ifBlank { stringResource(R.string.product_no_description) }, style = MaterialTheme.typography.bodyLarge)
+        val attributes = shop.attributes.filter { it.appliesTo(product.categoryId, product.id) && (!it.retired || it.id in product.attributes) }
         if (attributes.isNotEmpty()) ShopListGroup(showDividers = true) {
             attributes.forEachIndexed { index, definition ->
                 val value = product.attributes[definition.id]
-                val display =
-                    if (value == null && definition.required && !definition.retired) "Required · missing" else attributeDisplay(
-                        shop,
-                        value
-                    )
+                val display = if (value == null && definition.required && !definition.retired) stringResource(R.string.required_missing) else attributeDisplay(shop, value)
+                val fieldName = if (definition.retired) stringResource(R.string.retired_suffix_2, definition.name) else definition.name
+                val supportingText = if (value != null && definition.unit.isNotBlank())
+                    stringResource(R.string.formatted_values_2, display, definition.unit)
+                else display
                 ShopListRow(
-                    definition.name + if (definition.retired) " (retired)" else "",
-                    supporting = display + if (value != null && definition.unit.isNotBlank()) " " + definition.unit else "",
+                    fieldName,
+                    supporting = supportingText,
                     dividerAbove = index > 0,
                     minHeight = 56.dp
                 )
@@ -111,15 +119,21 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         }
         HorizontalDivider(color = colors.outlineVariant)
         Text(stringResource(R.string.sku, product.sku), style = MaterialTheme.typography.bodyMedium)
-        Text(stringResource(R.string.opening_stock_pieces, indianNumber(shop.openings[product.id]?.quantity ?: 0L)), style = MaterialTheme.typography.bodyMedium)
+        val opening = shop.openings[product.id]
+        Text(stringResource(R.string.opening_stock_pieces, indianNumber(opening?.quantity ?: 0L)), style = MaterialTheme.typography.bodyMedium)
+        if (opening != null) {
+            Text(stringResource(R.string.opening_buying_price, indianNumber(opening.buyingPriceRupees)), style = MaterialTheme.typography.bodyMedium)
+        }
     }
     if (product.historicalAttributes.isNotEmpty()) ShopSection(stringResource(R.string.product_historical_attributes)) {
         ShopListGroup(showDividers = true) {
             product.historicalAttributes.forEachIndexed { index, (_, definitionId, value) ->
                 val definition = shop.attributes.single { it.id == definitionId }
+                val display = attributeDisplay(shop, value)
+                val supportingText = if (definition.unit.isNotBlank()) stringResource(R.string.formatted_values_2, display, definition.unit) else display
                 ShopListRow(
                     definition.name,
-                    supporting = (attributeDisplay(shop, value) + " " + definition.unit).trim(),
+                    supporting = supportingText,
                     dividerAbove = index > 0,
                     minHeight = 56.dp
                 )
@@ -128,18 +142,18 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
     }
     CorrectionHistory(shop.corrections.filter { it.productId == product.id })
     FindingSummary(shop, product)
-    if (product.archived) ShopListRow(stringResource(R.string.product_preview_labels), supporting = "Package or shared-bin label",
+    if (product.archived) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
         icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels)
     if (!product.archived) {
         ShopSectionHeader(stringResource(R.string.product_actions))
         ShopListGroup {
-            ShopListRow(stringResource(R.string.product_receive_stock), supporting = "Add received pieces and purchase cost",
+            ShopListRow(stringResource(R.string.product_receive_stock), supporting = stringResource(R.string.product_receive_stock_supporting),
                 icon = R.drawable.ic_inventory, enabled = !busy, onClick = onReceive)
-            ShopListRow(stringResource(R.string.product_preview_labels), supporting = "Package or shared-bin label",
+            ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
                 icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels)
-            ShopListRow(stringResource(R.string.scanner_copy_catalog), supporting = "Start a new product with these details",
+            ShopListRow(stringResource(R.string.scanner_copy_catalog), supporting = stringResource(R.string.product_copy_catalog_supporting),
                 icon = R.drawable.ic_add, enabled = !busy, onClick = onCopy)
-            ShopListRow(stringResource(R.string.product_create_template), supporting = "Reuse these details later",
+            ShopListRow(stringResource(R.string.product_create_template), supporting = stringResource(R.string.product_create_template_supporting),
                 icon = R.drawable.ic_template, enabled = !busy, onClick = onTemplate)
             ShopListRow(
                 stringResource(R.string.product_manage_fields),
@@ -148,7 +162,6 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         }
         ShopSection(stringResource(R.string.product_archive_section)) {
             Text(stringResource(R.string.product_archive_desc), style = MaterialTheme.typography.bodyMedium)
-            if (archiveError != null) FormError(archiveError)
             ShopSecondaryButton(onClick = onArchive, enabled = !busy, modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.product_archive_btn)) }

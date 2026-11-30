@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -53,15 +54,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation3.runtime.NavEntry
 import com.microsoft.fluentui.compose.Scaffold
 import com.microsoft.fluentui.theme.FluentTheme
 import com.microsoft.fluentui.theme.token.FluentAliasTokens.NeutralBackgroundColorTokens.Background1
 import com.microsoft.fluentui.theme.token.FluentAliasTokens.NeutralBackgroundColorTokens.CanvasBackground
 import com.microsoft.fluentui.theme.token.FluentAliasTokens.NeutralForegroundColorTokens.Foreground2
-import com.microsoft.fluentui.theme.token.FluentIcon
-import com.microsoft.fluentui.theme.token.FluentStyle
-import com.microsoft.fluentui.tokenized.SearchBar
 import com.microsoft.fluentui.tokenized.navigation.SideRail
 import com.microsoft.fluentui.tokenized.navigation.TabBar
 import com.microsoft.fluentui.tokenized.navigation.TabData
@@ -90,12 +87,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 
-private data class MainDestination(val screen: Screen, val label: String, val outlined: Int, val filled: Int)
+private data class MainDestination(val screen: Screen, val label: Int, val outlined: Int, val filled: Int)
 private val destinations = listOf(
-    MainDestination(Screen.Home, "Home", R.drawable.ic_home, R.drawable.ic_home_filled),
-    MainDestination(Screen.Stock, "Stock", R.drawable.ic_stock, R.drawable.ic_stock_filled),
-    MainDestination(Screen.Carts, "Carts", R.drawable.ic_carts, R.drawable.ic_carts_filled),
-    MainDestination(Screen.More, "More", R.drawable.ic_more, R.drawable.ic_more_filled),
+    MainDestination(Screen.Home, R.string.dest_home, R.drawable.ic_home, R.drawable.ic_home_filled),
+    MainDestination(Screen.Stock, R.string.dest_stock, R.drawable.ic_stock, R.drawable.ic_stock_filled),
+    MainDestination(Screen.Carts, R.string.dest_carts, R.drawable.ic_carts, R.drawable.ic_carts_filled),
+    MainDestination(Screen.More, R.string.dest_more, R.drawable.ic_more, R.drawable.ic_more_filled),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -156,7 +153,13 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     val backupSaved by model.backupSaved.collectAsStateWithLifecycle()
     val exportedCaptureId by model.exportedCaptureId.collectAsStateWithLifecycle()
     val recoveryExport = exportedCaptureId != null && exportedCaptureId == recoveryCapture?.id
-    val backStack = remember { mutableStateListOf<Screen>(Screen.Home) }
+    val backStack = rememberSaveable(
+        saver = listSaver(
+            save = { stack -> stack.toList() },
+            restore = { screens -> mutableStateListOf<Screen>().apply { addAll(screens) } },
+        ),
+    ) { mutableStateListOf<Screen>(Screen.Home) }
+    var stockQuery by rememberSaveable { mutableStateOf("") }
     var stockHealth by rememberSaveable { mutableStateOf<String?>(null) }
     var stockSession by rememberSaveable { mutableIntStateOf(0) }
     var destination by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
@@ -205,14 +208,22 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     val template = state?.templates?.find { it.id == templateId }
     fun beginCatalog(draft: CatalogDraft, target: Screen, id: String? = null) { formSession++; catalogPayload = draft.encode(); templateId = id; navigateTo(target) }
     val product = state?.products?.find { it.id == selectedId }
-    val fluentStyle = if (customization.accent) FluentStyle.Brand else FluentStyle.Neutral
 
     fun back() {
-        if (route is Screen.Scan) { navigateTo(scanReturn); return }
+        if (route is Screen.Scan) {
+            if (backStack.getOrNull(backStack.lastIndex - 1) == scanReturn) {
+                backStack.removeLastOrNull()
+                route = scanReturn
+                model.error.value = null
+            } else {
+                navigateTo(scanReturn)
+            }
+            return
+        }
         if (route is Screen.Cart) {
             val draft = cartDraft
             val isUntouchedNewCart = newCartId == selectedId && draft != null &&
-                draft.customer.isBlank() && draft.quantities.isEmpty()
+                draft.cart.editVersion == 0L && draft.customer.isBlank() && draft.quantities.isEmpty()
             if (isUntouchedNewCart) {
                 model.write({ discardCart(draft.cart.id, draft.cart.editVersion) }, {
                     newCartId = ""; selectTab(Screen.Carts)
@@ -235,39 +246,34 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
         if (backStack.size > 1) {
             backStack.removeLastOrNull()
         }
+        model.error.value = null
         route = backStack.lastOrNull() ?: target
     }
     fun newCart() { model.write({ selectedId = createCart() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
     fun addProduct() { catalogPayload = null; formSession++; navigateTo(Screen.Create) }
-    fun openStock(health: StockHealth?) {
+    fun openStock(health: StockHealth?, query: String = "") {
         stockState.removeState("stock:$stockSession")
         stockSession++
         stockHealth = health?.name
+        stockQuery = query
         selectTab(Screen.Stock)
     }
     BackHandler(route !in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More)) { if (!busy) back() }
     val selectedCart = state?.carts?.find { it.id == selectedId }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    val qrVector = shopIconVector(R.drawable.ic_qr_code_scanner)
     val searchBarContent: @Composable RowScope.() -> Unit = {
-        SearchBar(
-            onValueChange = { query, _ ->
-                searchQuery = query
-                if (query.isNotBlank()) {
-                   // show products titles
-                }
-            },
-            style = fluentStyle,
-            searchHint = "Search products",
-            rightAccessoryIcon = FluentIcon(
-                light = qrVector,
-                dark = qrVector,
-                contentDescription = "Scan product",
-                onClick = { }
-            ),
+        ShopSearchField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = stringResource(R.string.search_products),
             enabled = !busy,
-            modifier = Modifier.fillMaxWidth()
+            onSubmit = {
+                val query = searchQuery.trim()
+                if (query.isNotEmpty()) openStock(null, query)
+            },
+            scanLabel = stringResource(R.string.search_scan_stock),
+            onScan = { scan(ScanPurpose.Catalog, Screen.Home) },
         )
     }
 
@@ -297,7 +303,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                     if (route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && !useRail) {
                         val tabs = destinations.map { item ->
                             TabData(
-                                title = item.label,
+                                title = stringResource(item.label),
                                 icon = shopIconVector(item.outlined),
                                 selectedIcon = shopIconVector(item.filled),
                                 onClick = { if (!busy) { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) } },
@@ -322,7 +328,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                     if (useRail) {
                         val tabs = destinations.map { item ->
                             TabData(
-                                title = item.label,
+                                title = stringResource(item.label),
                                 icon = shopIconVector(item.outlined),
                                 selectedIcon = shopIconVector(item.filled),
                                 onClick = { if (!busy) { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) } },
@@ -340,12 +346,13 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                             .fillMaxHeight(),
                         contentAlignment = Alignment.TopCenter,
                     ) {
-                        Column(Modifier.fillMaxSize()) {
+                        ErrorSnackbarHost(route) {
+                            ErrorSnackbar(error?.message, blocking = state == null, attempt = error)
                             val shop = state
                             if (shop == null) {
                                 Scaffold(
                                     modifier = Modifier.fillMaxSize(),
-                                    topBar = { ShopRouteAppBar(title = "Home", showBack = false) },
+                                    topBar = { ShopRouteAppBar(title = stringResource(R.string.dest_home), showBack = false) },
                                 ) { loadingPadding ->
                                     Box(
                                         Modifier
@@ -354,10 +361,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                             .consumeWindowInsets(loadingPadding),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        val openingError = error?.message
-                                        if (openingError != null) {
-                                            Text(openingError)
-                                        } else {
+                                        if (error == null) {
                                             Column(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(
@@ -379,7 +383,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                         }
                                     }
                                 }
-                                return@Column
+                                return@ErrorSnackbarHost
                             }
                             val formContext = ProductFormRouteContext(
                                 shop = shop,
@@ -390,28 +394,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                 stateKey = "form:$formSession:$route:$selectedId:$catalogPayload",
                                 routeKey = "$route:$selectedId:$catalogPayload",
                                 lookups = ProductLookups(
-                                    category = { name, selected ->
-                                        model.write({ selected(createCategory(name)) })
-                                    },
                                     option = { definition, name, selected ->
                                         model.write({ selected(createOption(definition, name)) })
-                                    },
-                                ),
-                                findingLookups = FindingLookups(
-                                    make = { name, selected ->
-                                        model.write({
-                                            selected(
-                                                createMake(
-                                                    name
-                                                )
-                                            )
-                                        })
-                                    },
-                                    model = { make, name, selected ->
-                                        model.write({ selected(createModel(make, name)) })
-                                    },
-                                    location = { name, selected ->
-                                        model.write({ selected(createLocation(name)) })
                                     },
                                 ),
                                 loadPhoto = model::readPhoto,
@@ -423,15 +407,19 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                 onSave = { mode, input ->
                                     val editing =
                                         if (mode == ProductFormMode.Edit) product else null
-                                    val photo = input.photoUri?.let { uri ->
+                                    val selectedPhotos = input.photoUris.map { uri ->
                                         com.nadim.bikepart.shop.PhotoChange.Import {
                                             resolver.openInputStream(uri.toUri())
                                                 ?: throw com.nadim.bikepart.shop.ShopValidation(
                                                     com.nadim.bikepart.shop.ProductField.Photo,
-                                                    "Photo unavailable. Choose it again or remove it.",
+                                                    context.getString(R.string.photo_unavailable_choose_it_again_or),
                                                 )
                                         }
-                                    } ?: if (input.photoRemoved) {
+                                    }
+                                    val keepCatalogPhoto = input.catalog.photo != null && !input.photoRemoved
+                                    val photo = if (mode == ProductFormMode.Create && keepCatalogPhoto) {
+                                        com.nadim.bikepart.shop.PhotoChange.Keep
+                                    } else selectedPhotos.firstOrNull() ?: if (input.photoRemoved) {
                                         com.nadim.bikepart.shop.PhotoChange.Remove
                                     } else {
                                         com.nadim.bikepart.shop.PhotoChange.Keep
@@ -459,8 +447,9 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                         input.catalog.modelIds,
                                                         input.locationIds,
                                                         photo,
+                                                        buyingPriceRupees = input.buyingPriceRupees,
+                                                        sellingPriceRupees = input.priceRupees,
                                                     )
-                                                    setSellingPrice(existing.id, input.priceRupees)
                                                 }
 
                                                 ProductFormMode.Create -> {
@@ -471,6 +460,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                         input.allowSimilar,
                                                         input.locationIds,
                                                         photo,
+                                                        additionalPhotos = if (keepCatalogPhoto) selectedPhotos else selectedPhotos.drop(1),
+                                                        buyingPriceRupees = input.buyingPriceRupees,
                                                     )
                                                 }
                                             }
@@ -493,15 +484,15 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                 ShopNavigationDisplay(
                                     backStack = backStack,
                                     onBack = { if (backStack.size > 1) back() },
-                                    modifier = Modifier.weight(1f),
-                                    entryProvider = { key ->
+                                    modifier = Modifier.fillMaxSize(),
+                                    content = { key ->
                                     when (key) {
-                                        is Screen.Home -> NavEntry(key) {
+                                        is Screen.Home -> {
                                             HomeRoute(
                                                 shop = shop,
                                                 busy = busy,
                                                 onAdd = ::addProduct,
-                                                onStock = ::openStock,
+                                                onStock = { openStock(it) },
                                                 onNewSale = ::newCart,
                                                 onCarts = { selectTab(Screen.Carts) },
                                                 onReceive = { navigateTo(Screen.ReceiveProducts) },
@@ -514,19 +505,20 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 searchBar = searchBarContent,
                                             )
                                         }
-                                        is Screen.Stock -> NavEntry(key) {
+                                        is Screen.Stock -> {
                                             StockRoute(
                                                 shop = shop,
                                                 busy = busy,
                                                 stateHolder = stockState,
                                                 session = stockSession,
                                                 initialHealth = stockHealth,
+                                                initialQuery = stockQuery,
                                                 loadPhoto = model::readPhoto,
                                                 onAdd = ::addProduct,
                                                 onOpen = {
                                                     selectedId = it; navigateTo(Screen.Detail)
                                                 },
-                                                onScan = { scan(ScanPurpose.Catalog, Screen.Home) },
+                                                onScan = { scan(ScanPurpose.Catalog, Screen.Stock) },
                                                 onProductAction = { item, action ->
                                                     selectedId = item.id
                                                     model.error.value = null
@@ -543,7 +535,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                             )
                                         }
-                                        is Screen.Carts -> NavEntry(key) {
+                                        is Screen.Carts -> {
                                             CartsRoute(shop, busy, ::newCart) {
                                                 newCartId = ""
                                                 selectedId = it
@@ -551,15 +543,13 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 navigateTo(Screen.Cart)
                                             }
                                         }
-                                        is Screen.More -> NavEntry(key) {
+                                        is Screen.More -> {
                                             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
                                                 MoreRoute(
                                                     shop = shop,
                                                     busy = busy,
-                                                    customization = customization,
-                                                    onAppearance = { model.write({ setAppearance(it) }) },
-                                                    onBrand = model.themePreferences::setBrand,
-                                                    onAccent = model.themePreferences::setAccent,
+                                                    onOpenAppearance = { navigateTo(Screen.AppearanceSettings) },
+                                                    onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
                                                     onCategories = { navigateTo(Screen.Categories) },
                                                     onFindingLookups = { navigateTo(Screen.FindingLookups) },
                                                     onArchived = { navigateTo(Screen.ArchivedProducts) },
@@ -598,7 +588,22 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                     }) })
                                             }
                                         }
-                                        is Screen.Backups -> NavEntry(key) {
+                                        is Screen.AppearanceSettings -> {
+                                            AppearanceRoute(
+                                                appearance = shop.appearance,
+                                                busy = busy,
+                                                customization = customization,
+                                                onAppearance = { model.write({ setAppearance(it) }) },
+                                                onBrand = model.themePreferences::setBrand,
+                                                onAccent = model.themePreferences::setAccent,
+                                            )
+                                        }
+                                        is Screen.DeveloperOption -> {
+                                            DeveloperOptionRoute(busy = busy) { onAdded ->
+                                                model.write(action = { addDummyData() }, done = onAdded)
+                                            }
+                                        }
+                                        is Screen.Backups -> {
                                             BackupsRoute(
                                                 model = model,
                                                 shop = shop,
@@ -610,7 +615,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 recoveryExport = recoveryExport,
                                             )
                                         }
-                                        is Screen.Scan -> NavEntry(key) {
+                                        is Screen.Scan -> {
                                             ScanRoute(
                                                 shop = shop,
                                                 purpose = ScanPurpose.valueOf(scanPurpose),
@@ -664,7 +669,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                             )
                                         }
 
-                                        is Screen.ReceiveProducts -> NavEntry(key) {
+                                        is Screen.ReceiveProducts -> {
                                             ReceiveProductsRoute(
                                                 shop = shop,
                                                 busy = busy,
@@ -687,7 +692,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                             )
                                         }
 
-                                        is Screen.CatalogSearch -> NavEntry(key) {
+                                        is Screen.CatalogSearch -> {
                                             CatalogSearchRoute(
                                                 shop = shop,
                                                 busy = busy,
@@ -712,21 +717,22 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 onCreate = { navigateTo(Screen.Create) },
                                             )
                                         }
-                                        is Screen.Arrival -> NavEntry(key) {
+                                        is Screen.Arrival -> {
                                             ArrivalRoute(
                                                 product = product,
                                                 operationId = arrivalOperation,
                                                 busy = busy,
                                                 error = error,
                                                 onChange = { model.error.value = null },
-                                                save = { pieces, cost ->
+                                                save = { pieces, cost, sellingPrice ->
                                                     model.write(
                                                         {
                                                             receiveStock(
                                                                 arrivalOperation,
                                                                 requireNotNull(product).id,
                                                                 pieces,
-                                                                cost
+                                                                cost,
+                                                                sellingPrice,
                                                             )
                                                         },
                                                         { navigateTo(Screen.Detail) },
@@ -734,7 +740,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                             )
                                         }
-                                        is Screen.Cart -> NavEntry(key) {
+                                        is Screen.Cart -> {
                                             CartRoute(
                                                 shop = shop,
                                                 draft = cartDraft,
@@ -747,23 +753,18 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 reload = model::reloadCart,
                                                 checkout = {
                                                     model.flushCart {
-                                                        checkoutVersion =
-                                                            requireNotNull(model.cartDraft.value).cart.editVersion
-                                                        model.error.value = null
-                                                        navigateTo(Screen.Checkout)
+                                                        val saved = requireNotNull(model.cartDraft.value).cart
+                                                        if (saved.lines.isNotEmpty()) {
+                                                            checkoutVersion = saved.editVersion
+                                                            model.error.value = null
+                                                            navigateTo(Screen.Checkout)
+                                                        }
                                                     }
                                                 },
-                                                removeProduct = { productId ->
+                                                dismissStockNotice = {
                                                     cartDraft?.let { draft ->
                                                         model.write(
-                                                            {
-                                                                saveCart(
-                                                                    draft.cart.id,
-                                                                    draft.cart.editVersion,
-                                                                    draft.customer,
-                                                                    draft.quantities - productId
-                                                                )
-                                                            },
+                                                            { dismissCartStockNotice(draft.cart.id, draft.cart.editVersion) },
                                                             { model.openCart(draft.cart.id) },
                                                         )
                                                     }
@@ -786,7 +787,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                             )
                                         }
-                                        is Screen.Checkout -> NavEntry(key) {
+                                        is Screen.Checkout -> {
                                             CheckoutRoute(
                                                 shop = shop,
                                                 cart = shop.carts.find { it.id == selectedId },
@@ -814,20 +815,20 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                             )
                                         }
-                                        is Screen.Sales -> NavEntry(key) {
+                                        is Screen.Sales -> {
                                             SalesRoute(shop) {
                                                 selectedId = it
                                                 model.error.value = null
                                                 navigateTo(Screen.Receipt)
                                             }
                                         }
-                                        is Screen.Receipt -> NavEntry(key) {
+                                        is Screen.Receipt -> {
                                             ReceiptRoute(selectedSale) {
                                                 model.error.value = null
                                                 navigateTo(Screen.Sales)
                                             }
                                         }
-                                        is Screen.CartProducts -> NavEntry(key) {
+                                        is Screen.CartProducts -> {
                                             CartProductsRoute(
                                                 shop = shop,
                                                 draft = cartDraft,
@@ -863,22 +864,22 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                             )
                                         }
 
-                                        is Screen.Create -> NavEntry(key) {
+                                        is Screen.Create -> {
                                             CreateProductRoute(formContext, catalog)
                                         }
 
-                                        is Screen.Edit -> NavEntry(key) {
+                                        is Screen.Edit -> {
                                             EditProductRoute(formContext)
                                         }
 
-                                        is Screen.TemplateForm -> NavEntry(key) {
+                                        is Screen.TemplateForm -> {
                                             TemplateFormRoute(
                                                 formContext,
                                                 catalog,
                                                 editing = templateId != null
                                             )
                                         }
-                                        is Screen.Templates -> NavEntry(key) {
+                                        is Screen.Templates -> {
                                             TemplateListRoute(
                                                 shop = shop,
                                                 busy = busy,
@@ -900,7 +901,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                             )
                                         }
-                                        is Screen.TemplateDetail -> NavEntry(key) {
+                                        is Screen.TemplateDetail -> {
                                             TemplateDetailRoute(
                                                 shop = shop,
                                                 template = template,
@@ -935,7 +936,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                             )
                                         }
-                                        is Screen.Correction -> NavEntry(key) {
+                                        is Screen.Correction -> {
                                             CorrectionRoute(
                                                 product = product,
                                                 operationId = correctionOperation,
@@ -963,16 +964,16 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                             )
                                         }
-                                        is Screen.ArchivedProducts -> NavEntry(key) {
+                                        is Screen.ArchivedProducts -> {
                                             ArchivedProductsRoute(shop, model::readPhoto) {
                                                 selectedId = it
                                                 navigateTo(Screen.Detail)
                                             }
                                         }
-                                        is Screen.Labels -> NavEntry(key) {
+                                        is Screen.Labels -> {
                                             LabelsRoute(shop, product, busy, error, labelUsb, model)
                                         }
-                                        is Screen.Detail -> NavEntry(key) {
+                                        is Screen.Detail -> {
                                             ProductDetailRoute(
                                                 shop = shop,
                                                 product = product,
@@ -1015,7 +1016,6 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                         })
                                                     }
                                                 },
-                                                archiveError = error?.takeIf { it.field == null }?.message,
                                                 onReceive = { product?.let { receive(it.id) } },
                                                 onLabels = { navigateTo(Screen.Labels) },
                                                 onChange = { model.error.value = null },
@@ -1031,7 +1031,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                             )
                                         }
-                                        is Screen.Fields -> NavEntry(key) {
+                                        is Screen.Fields -> {
                                             CatalogFieldsRoute(
                                                 shop = shop,
                                                 product = product,
@@ -1070,16 +1070,26 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 ),
                                             )
                                         }
-                                        is Screen.FindingLookups -> NavEntry(key) {
+                                        is Screen.FindingLookups -> {
                                             FindingLookupsRoute(
                                                 shop = shop,
                                                 busy = busy,
                                                 onRetireMake = { model.write({ retireMake(it) }) },
                                                 onRetireModel = { model.write({ retireModel(it) }) },
                                                 onRetireLocation = { model.write({ retireLocation(it) }) },
+                                                onCreateMake = { model.write({ createMake(it) }) },
+                                                onCreateModel = { make, name ->
+                                                    model.write({
+                                                        createModel(
+                                                            make,
+                                                            name
+                                                        )
+                                                    })
+                                                },
+                                                onCreateLocation = { model.write({ createLocation(it) }) },
                                             )
                                         }
-                                        is Screen.Categories -> NavEntry(key) {
+                                        is Screen.Categories -> {
                                             CategoriesRoute(
                                                 shop = shop,
                                                 busy = busy,
@@ -1090,10 +1100,17 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 onRename = { id, name ->
                                                     model.write({ renameCategory(id, name) })
                                                 },
+                                                onCreate = { name ->
+                                                    model.write({
+                                                        createCategory(
+                                                            name
+                                                        )
+                                                    })
+                                                },
                                             )
                                         }
 
-                                        is Screen.CategoryDetail -> NavEntry(key) {
+                                        is Screen.CategoryDetail -> {
                                             CategoryDetailRoute(
                                                 shop = shop,
                                                 categoryId = selectedCategoryId,
@@ -1145,11 +1162,6 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                         }
                                     }
                                 )
-                            }
-                            if (error != null && route !in listOf(Screen.Scan, Screen.Arrival, Screen.Receipt, Screen.Checkout, Screen.Cart, Screen.CartProducts, Screen.Correction, Screen.Create, Screen.Edit, Screen.TemplateForm) &&
-                                !(route == Screen.Detail && (error?.field == ProductField.LowStockThreshold || error?.field == null)) &&
-                                !(route == Screen.Fields && error?.field in listOf(com.nadim.bikepart.shop.ProductField.DefinitionName, com.nadim.bikepart.shop.ProductField.DefinitionType))) {
-                                FormError(requireNotNull(error).message)
                             }
                         }
                     }

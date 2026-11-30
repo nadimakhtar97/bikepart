@@ -1,5 +1,7 @@
 package com.nadim.bikepart.ui
 
+import com.nadim.bikepart.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
 import com.microsoft.fluentui.compose.Scaffold
 import com.nadim.bikepart.shop.ShopSnapshot
@@ -11,12 +13,15 @@ internal fun FindingLookupsRoute(
     onRetireMake: (String) -> Unit,
     onRetireModel: (String) -> Unit,
     onRetireLocation: (String) -> Unit,
+    onCreateMake: (String) -> Unit,
+    onCreateModel: (String, String) -> Unit,
+    onCreateLocation: (String) -> Unit,
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = {
             ShopRouteAppBar(
-                title = "Fitment and locations",
+                title = stringResource(R.string.title_fitment_locations),
                 showBack = true,
                 enabled = !busy
             )
@@ -29,6 +34,9 @@ internal fun FindingLookupsRoute(
                 retireMake = onRetireMake,
                 retireModel = onRetireModel,
                 retireLocation = onRetireLocation,
+                createMake = onCreateMake,
+                createModel = onCreateModel,
+                createLocation = onCreateLocation,
             )
         }
     }

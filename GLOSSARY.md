@@ -29,6 +29,12 @@ The product's selling price for a line in an unfinished cart, including addition
 **Opening stock**:
 The starting quantity of a stocked product when the shop begins tracking it.
 
+**On-hand stock**:
+The current quantity of a stocked product recorded by the shop. Quantities in unfinished carts do not reserve any of it.
+
+**Buying price**:
+The latest known amount the shop pays per piece for a stocked product. An unknown buying price is recorded as ₹0.
+
 **Low-stock threshold**:
 An optional whole-number quantity set for a stocked product. Stock at or below this quantity is low; zero stock is always out of stock, even without a threshold.
 
@@ -43,6 +49,15 @@ A completed cash sale retained in the shop's history. An unfinished customer bil
 
 **Product template**:
 A reusable set of catalog details copied into a new stocked product for editing. Later template changes do not change products already created from it.
+
+**Product category**:
+A classification for stocked products that can define shared descriptive fields.
+
+**Motorcycle make**:
+The manufacturer that identifies a group of motorcycle models, such as Honda.
+
+**Motorcycle model**:
+A motorcycle model belonging to one make and used to describe product compatibility.
 
 **Fitment**:
 The motorcycle compatibility assigned to a product by the shopkeeper or staff, potentially covering several makes and models. Fitment starts as unknown until staff identify it.

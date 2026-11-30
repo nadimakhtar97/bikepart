@@ -1,7 +1,6 @@
 package com.nadim.bikepart.ui
 
 
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.microsoft.fluentui.compose.Scaffold
@@ -25,7 +24,7 @@ internal fun CheckoutRoute(
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
-        topBar = { ShopRouteAppBar(title = "Cash checkout", showBack = true, enabled = !busy) },
+        topBar = { ShopRouteAppBar(title = stringResource(R.string.title_cash_checkout), showBack = true, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             when {
@@ -36,7 +35,7 @@ internal fun CheckoutRoute(
                     complete = { cash -> onComplete(cart, cash) },
                 )
 
-                else -> Text(stringResource(R.string.cart_unavailable))
+                else -> ErrorSnackbar(stringResource(R.string.cart_unavailable), blocking = true)
             }
         }
     }
