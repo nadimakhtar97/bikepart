@@ -4,6 +4,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
+import com.nadim.bikepart.sync.CatalogConflictReview
+import com.nadim.bikepart.sync.CatalogDecision
+import com.nadim.bikepart.sync.CatalogSyncStatus
+import com.nadim.bikepart.sync.LOCAL_ONLY_DUPLICATE
 import com.nadim.bikepart.sync.SellingPriceSync
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessObserver
@@ -25,6 +29,14 @@ import kotlinx.coroutines.flow.map
 
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
     val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false)
+
+internal data class CatalogSyncOverview(
+    val pending: Int = 0,
+    val localConflicts: Int = 0,
+    val localOnlyProducts: Int = 0,
+    val reviews: List<CatalogConflictReview>? = null,
+    val lastSuccessfulSync: Long? = null,
+)
 
 class ShopError(val message: String, val field: ProductField? = null, val similar: Boolean = false, val definitionId: String? = null)
 enum class DriveAction { Connect, Publish, ListRestorePoints, ValidateRestore, ReviewPhone, ActivatePhone, CheckPhone, InspectStorage, CleanupStorage }
@@ -213,6 +225,12 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     internal val photoSyncStatus = _photoSyncStatus.asStateFlow()
     private var photoConnectJob: Job? = null
 
+    private val catalogReceiver by lazy {
+        (getApplication<android.app.Application>() as? ShopApplication)?.roomCatalogSync()
+    }
+    private val _catalogSync = kotlinx.coroutines.flow.MutableStateFlow(CatalogSyncOverview())
+    internal val catalogSync = _catalogSync.asStateFlow()
+
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
     internal fun refreshAccess() = accessObserver.refresh()
@@ -237,6 +255,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
             cartDraft.value = null
             _checkoutReceipt.value = null
             _sellingPriceStatuses.value = emptyMap()
+            _catalogSync.value = CatalogSyncOverview()
             error.value = null
             driveTransport = null
             driveAccount.value = null
@@ -374,9 +393,35 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     private suspend fun openShop(application: android.app.Application): Shop =
         (application as? ShopApplication)?.openShop() ?: Shop.open(application)
 
+    internal fun resolveCatalogConflict(review: CatalogConflictReview, decision: CatalogDecision) {
+        val receiver = catalogReceiver ?: return
+        write(action = {
+            require(receiver.resolve(review, decision)) {
+                getApplication<android.app.Application>().getString(R.string.catalog_review_changed)
+            }
+        })
+    }
+
     private fun observeRoomCatalogSync() {
-        val receiver = (getApplication<android.app.Application>() as? ShopApplication)?.roomCatalogSync() ?: return
+        val receiver = catalogReceiver ?: return
         val shopSession = combine(readyShop, access) { current, account -> current to account }
+        viewModelScope.launch {
+            shopSession.collectLatest { (current, account) ->
+                _catalogSync.value = CatalogSyncOverview()
+                if (current == null || account.membership?.role != ShopRole.Admin) return@collectLatest
+                combine(current.observeCatalogMutations(), receiver.status, current.snapshots) { mutations, remote, snapshot ->
+                    val status = remote.takeIf { it.actorUid == account.uid && it.datasetId == snapshot.datasetId }
+                        ?: CatalogSyncStatus()
+                    CatalogSyncOverview(
+                        mutations.count { it.conflict == null },
+                        mutations.count { it.conflict != null && it.conflict != LOCAL_ONLY_DUPLICATE },
+                        mutations.count { it.conflict == LOCAL_ONLY_DUPLICATE },
+                        status.reviews,
+                        status.lastSuccessfulSync ?: current.lastSuccessfulCatalogSync(snapshot.datasetId),
+                    )
+                }.collect { _catalogSync.value = it }
+            }
+        }
         viewModelScope.launch {
             shopSession.collectLatest { (current, account) ->
                 val member = account.membership

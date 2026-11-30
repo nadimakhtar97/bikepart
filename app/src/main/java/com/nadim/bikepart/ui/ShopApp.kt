@@ -615,6 +615,7 @@ private fun AuthorizedShopApp(
                                                     busy = busy,
                                                     onOpenAppearance = { navigateTo(Screen.AppearanceSettings) },
                                                     onGoogleAccount = { navigateTo(Screen.GoogleAccount) },
+                                                    onCatalogSync = { navigateTo(Screen.CatalogSync) },
                                                     onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
                                                     onCategories = { navigateTo(Screen.Categories) },
                                                     onFindingLookups = { navigateTo(Screen.FindingLookups) },
@@ -663,6 +664,10 @@ private fun AuthorizedShopApp(
                                                 onBrand = model.themePreferences::setBrand,
                                                 onAccent = model.themePreferences::setAccent,
                                             )
+                                        }
+                                        is Screen.CatalogSync -> {
+                                            val sync by model.catalogSync.collectAsStateWithLifecycle()
+                                            CatalogSyncRoute(shop, sync, busy, model::resolveCatalogConflict)
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()

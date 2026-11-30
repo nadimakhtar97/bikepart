@@ -18,6 +18,13 @@ internal data class CatalogConflictReview(
     val possibleDuplicate get() = mutation.conflict == POSSIBLE_DUPLICATE
 }
 
+internal data class CatalogSyncStatus(
+    val actorUid: String? = null,
+    val datasetId: String? = null,
+    val reviews: List<CatalogConflictReview>? = null,
+    val lastSuccessfulSync: Long? = null,
+)
+
 internal const val POSSIBLE_DUPLICATE = "possible duplicate product"
 internal const val LOCAL_ONLY_DUPLICATE = "kept on this phone"
 

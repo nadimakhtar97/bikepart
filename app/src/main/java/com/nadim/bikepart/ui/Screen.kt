@@ -20,6 +20,8 @@ sealed class Screen : NavKey, java.io.Serializable {
     @Serializable
     data object GoogleAccount : Screen()
     @Serializable
+    data object CatalogSync : Screen()
+    @Serializable
     data object AppearanceSettings : Screen()
     @Serializable
     data object DeveloperOption : Screen()
@@ -85,7 +87,7 @@ internal fun ShopMembership?.allows(screen: Screen): Boolean {
         Screen.Create, Screen.Edit, Screen.Fields, Screen.Templates, Screen.TemplateDetail,
         Screen.TemplateForm, Screen.Categories, is Screen.CategoryDetail, Screen.FindingLookups ->
             allows(ShopPermission.EditProducts)
-        Screen.DeveloperOption, Screen.Backups, Screen.Labels -> role == ShopRole.Admin
+        Screen.DeveloperOption, Screen.Backups, Screen.Labels, Screen.CatalogSync -> role == ShopRole.Admin
         Screen.GoogleAccount -> true
     }
 }

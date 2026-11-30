@@ -20,6 +20,7 @@ import com.nadim.bikepart.shop.BarcodeTargetKind
 import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.ItemQr
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.sync.CatalogDecision
 import com.nadim.bikepart.sync.RoomCatalogSync
 import com.nadim.bikepart.sync.RoomCatalogWire
 import com.nadim.bikepart.sync.ShopAccess
@@ -36,6 +37,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -229,9 +231,56 @@ class RoomCatalogEmulatorTest {
                                 assertEquals(local.sku, edited.sku)
                                 assertEquals(140L, edited.buyingPriceRupees)
 
+                                sourceStore.disableNetwork().awaitResult()
+                                targetStore.disableNetwork().awaitResult()
+                                val independentLocation = source.snapshot().locations.single().id
+                                source.writeCatalog(sourceAdmin.uid) {
+                                    editProduct(productId, edited.title, edited.categoryId, edited.description,
+                                        sellingPriceRupees = "290")
+                                }
+                                target.writeCatalog(targetAdmin.uid) {
+                                    editProduct(productId, edited.title, edited.categoryId, edited.description,
+                                        locationIds = emptySet())
+                                }
+                                sourceStore.enableNetwork().awaitResult()
+                                source.observeCatalogMutations().first { it.isEmpty() }
+                                targetStore.enableNetwork().awaitResult()
+                                for (phone in listOf(source, target)) {
+                                    val combined = phone.snapshots.first {
+                                        it.products.single().priceRupees == 290L && independentLocation !in it.products.single().locationIds
+                                    }.products.single()
+                                    assertEquals(edited.sku, combined.sku)
+                                }
+                                target.observeCatalogMutations().first { it.isEmpty() }
+
+                                targetStore.disableNetwork().awaitResult()
+                                target.writeCatalog(targetAdmin.uid) {
+                                    editProduct(productId, edited.title, edited.categoryId, edited.description,
+                                        sellingPriceRupees = "320")
+                                }
+                                source.writeCatalog(sourceAdmin.uid) {
+                                    editProduct(productId, edited.title, edited.categoryId, edited.description,
+                                        sellingPriceRupees = "310")
+                                }
+                                source.observeCatalogMutations().first { it.isEmpty() }
+                                assertEquals(320L, target.snapshot().products.single().priceRupees)
+                                targetStore.enableNetwork().awaitResult()
+                                target.observeCatalogMutations().first { it.singleOrNull()?.conflict != null }
+                                assertEquals(310L, source.snapshot().products.single().priceRupees)
+                                assertEquals(310L, target.snapshot().products.single().priceRupees)
+                                sourceJob.cancelAndJoin()
+                                reviewThroughMore(context.applicationContext as TestShopApplication, names[0],
+                                    sourceSync, sourceAdmin)
+                                sourceJob = launch { sourceSync.run(source, sourceAdmin) { true } }
+                                for (phone in listOf(source, target)) {
+                                    val resolved = phone.snapshots.first { it.products.single().priceRupees == 320L }
+                                    assertEquals(edited.sku, resolved.products.single().sku)
+                                }
+                                target.observeCatalogMutations().first { it.isEmpty() }
+
                                 targetStore.disableNetwork().awaitResult()
                                 val duplicate = target.writeCatalog(targetAdmin.uid) {
-                                    createProduct(edited.title, edited.categoryId, "", "1", "260", allowSimilar = true)
+                                    createProduct(edited.title.uppercase(), edited.categoryId, "", "1", "260", allowSimilar = true)
                                 }
                                 target.writeCatalog(targetAdmin.uid) {
                                     linkBarcode("01234567891", BarcodeTarget(BarcodeTargetKind.Product, duplicate))
@@ -248,7 +297,20 @@ class RoomCatalogEmulatorTest {
                                 }
                                 assertEquals("possible duplicate product", retained.first().conflict)
                                 assertEquals(null, retained.last().conflict)
-                                ConfirmedCatalog.fromSnapshot(afterConflict, 1)
+                                val review = sourceSync.status.first {
+                                    it.reviews?.singleOrNull()?.possibleDuplicate == true
+                                }.reviews!!.single()
+                                assertEquals(edited.sku, review.duplicates.single()["sku"])
+                                assertTrue(sourceSync.resolve(review, CatalogDecision.Proposed))
+                                assertFalse(sourceSync.resolve(review, CatalogDecision.Proposed))
+                                val accepted = source.snapshots.first {
+                                    it.barcodeAliases.any { alias -> alias.code == "01234567891" && alias.target.id == duplicate }
+                                }
+                                target.observeCatalogMutations().first { it.isEmpty() }
+                                assertEquals(setOf(productId, duplicate), accepted.products.map { it.id }.toSet())
+                                assertEquals(2, accepted.products.map { it.sku }.distinct().size)
+                                assertEquals(edited.sku, accepted.products.single { it.id == productId }.sku)
+                                ConfirmedCatalog.fromSnapshot(accepted, 1)
                             } finally {
                                 sourceJob.cancelAndJoin()
                             }
@@ -264,6 +326,38 @@ class RoomCatalogEmulatorTest {
         } finally {
             apps.forEach(FirebaseApp::delete)
             names.forEach(context::deleteDatabase)
+        }
+    }
+
+    private fun reviewThroughMore(
+        application: TestShopApplication,
+        databaseName: String,
+        receiver: RoomCatalogSync,
+        member: ShopMembership,
+    ) {
+        application.testShopName = databaseName
+        application.catalogReceiver = receiver
+        application.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
+        fun await(text: String) = compose.waitUntil(15_000) {
+            compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("More")
+                compose.onNodeWithText("More").performClick()
+                compose.onNodeWithText("Catalog sync").performScrollTo().performClick()
+                await("1 conflict to review")
+                await("Last successful sync")
+                compose.onNodeWithText("0 pending changes on this phone").assertExists()
+                compose.onNodeWithText("Confirmed: ₹310").assertExists()
+                compose.onNodeWithText("Proposed: ₹320").assertExists()
+                compose.onNodeWithText("Use proposed changes").performScrollTo().performClick()
+                await("No catalog conflicts to review.")
+            }
+        } finally {
+            application.setTestAccess()
+            application.catalogReceiver = null
+            application.testShopName = "shop.db"
         }
     }
 
@@ -320,7 +414,7 @@ class RoomCatalogEmulatorTest {
                 }
                 await("Stock")
                 compose.onNodeWithText("Stock").performClick()
-                val product = publication.products.single()
+                val product = publication.products.first()
                 await(product.details.title)
                 publish()
                 val search = compose.onNodeWithContentDescription("Search products")

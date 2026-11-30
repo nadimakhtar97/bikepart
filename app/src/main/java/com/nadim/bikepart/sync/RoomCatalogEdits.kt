@@ -3,10 +3,10 @@ package com.nadim.bikepart.sync
 import android.util.Log
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.Transaction
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.Transaction
 import com.nadim.bikepart.shop.CatalogMutation
 import com.nadim.bikepart.shop.CatalogRecordEdit
 import com.nadim.bikepart.shop.ConfirmedCatalog
@@ -108,8 +108,9 @@ internal class RoomCatalogEdits(
             for (mutation in shop.catalogMutations()) {
                 val edits = mutation.edits()
                 val keys = edits.map(CatalogRecordEdit::key).toSet()
-                if (mutation.actorUid == member.uid && mutation.conflict != LOCAL_ONLY_DUPLICATE &&
-                    mutation.conflict != null && sessionCurrent()
+                val canReadReceipt = mutation.actorUid == member.uid || member.role == ShopRole.Admin
+                if (canReadReceipt && mutation.conflict != null && mutation.conflict != LOCAL_ONLY_DUPLICATE &&
+                    sessionCurrent()
                 ) {
                     val resolved = receipts.document(mutation.operationId).get(Source.SERVER).awaitResult().receipt()
                     if (resolved?.decision != null && resolved.revision <= confirmed.revision) {
@@ -176,13 +177,16 @@ internal class RoomCatalogEdits(
         return open.documents.mapNotNull { document ->
             if (document.contains("resolution")) return@mapNotNull null
             val mutation = requireNotNull(document.conflict())
-            val originals = JSONObject(requireNotNull(document.getString("current"))).toCatalogMap()
-            val reviewRows = state.rows.filterKeys { key -> mutation.edits().any { it.key == key } }
+            if (mutation.revision > state.revision) return@mapNotNull null
+            val edits = mutation.edits()
+            val reviewRows = edits.mapNotNull { edit -> state.rows[edit.key]?.let { edit.key to it } }.toMap()
             val duplicates = if (mutation.conflict == POSSIBLE_DUPLICATE) {
-                val edited = mutation.edits().single { it.before == null && it.key.startsWith("products-") }
-                val latest = matchingProducts(edited.key, edited.after, state.rows).toMap()
-                (originals.keys.filter { it.startsWith("products-") && it != edited.key }
-                    .mapNotNull { state.rows[it] } + latest.values).distinct()
+                val createdProducts = edits.filter { it.before == null && it.key.startsWith("products-") }
+                val createdKeys = createdProducts.map(CatalogRecordEdit::key).toSet()
+                val originals = JSONObject(requireNotNull(document.getString("current"))).toCatalogMap()
+                val latest = createdProducts.flatMap { matchingProducts(it.key, it.after, state.rows) }
+                (originals.keys.filter { it.startsWith("products-") && it !in createdKeys }
+                    .mapNotNull { state.rows[it] } + latest.map { it.second }).distinct()
             } else emptyList()
             CatalogConflictReview(mutation, state.revision, reviewRows, duplicates)
         }
@@ -200,7 +204,11 @@ internal class RoomCatalogEdits(
             val current = state.rows[edit.key]
             if (!reviewed && edit.before == null && edit.key.startsWith("products-")) {
                 val matches = matchingProducts(edit.key, edit.after, state.rows)
-                if (matches.isNotEmpty()) return Proposal(conflict = POSSIBLE_DUPLICATE, candidates = matches.toMap())
+                if (matches.isNotEmpty()) {
+                    return Proposal(conflict = POSSIBLE_DUPLICATE, candidates = matches.associate { (key, row) ->
+                        key to mapOf("sku" to row["sku"])
+                    })
+                }
             }
             val row = edit.merge(current, operationId, reviewed)
                 ?: return Proposal(conflict = "concurrent change to ${edit.key}")

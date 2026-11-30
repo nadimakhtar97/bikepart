@@ -87,3 +87,13 @@ and `photoFirestorePort`. The test verifies Drive resume across a Room reopen,
 retention of a usable photo when the next file cannot be verified, and the
 regular Stock product details. `permissions.test.mjs` also checks Staff and
 Owner denial, the designated Admin’s access and atomic photo receipt writes.
+
+
+Admins can open More → Catalog sync to see pending changes on the current phone,
+unresolved conflicts for the active generation, and the last successful sync.
+A review can keep the confirmed catalog or publish the proposal. An Admin who
+identifies a separate product can share it with its original ID and SKU. Keeping
+a duplicate proposal local preserves the original phone's product and holds
+dependent uploads. Firestore keeps the original review receipt and a linked
+decision. The rules allow a single decision as part of the same transaction as
+the catalog revision and any published records.

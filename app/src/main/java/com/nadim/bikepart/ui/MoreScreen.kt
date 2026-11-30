@@ -11,6 +11,7 @@ internal fun MoreScreen(
     busy: Boolean,
     onOpenAppearance: () -> Unit,
     onGoogleAccount: () -> Unit,
+    onCatalogSync: () -> Unit,
     onDeveloperOption: () -> Unit,
     onCategories: () -> Unit,
     onFindingLookups: () -> Unit,
@@ -39,6 +40,15 @@ internal fun MoreScreen(
         )
     }
     val access = LocalShopMembership.current
+    if (access.allows(Screen.CatalogSync)) ShopListGroup {
+        ShopListRow(
+            title = stringResource(R.string.catalog_sync),
+            icon = R.drawable.ic_cloud,
+            enabled = !busy,
+            onClick = onCatalogSync,
+            showChevron = true,
+        )
+    }
     updates()
     ShopSectionHeader(stringResource(R.string.more_shop))
     ShopListGroup {

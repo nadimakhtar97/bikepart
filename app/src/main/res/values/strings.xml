@@ -1208,4 +1208,48 @@
     <string name="private_photo_retry">Photo sync needs attention. Check Drive access and try connecting again.</string>
     <string name="private_photo_conflict">A photo was also changed on the other phone. Save the photo you want to keep in the product editor.</string>
     <string name="private_photo_drive_error">The product photo folder and its files must be private to this Google account.</string>
+    <string name="catalog_sync">Catalog sync</string>
+    <plurals name="catalog_pending_changes">
+        <item quantity="one">%d pending change on this phone</item>
+        <item quantity="other">%d pending changes on this phone</item>
+    </plurals>
+    <plurals name="catalog_conflict_count">
+        <item quantity="one">%d conflict to review</item>
+        <item quantity="other">%d conflicts to review</item>
+    </plurals>
+    <plurals name="catalog_local_products">
+        <item quantity="one">%d product kept on this phone only</item>
+        <item quantity="other">%d products kept on this phone only</item>
+    </plurals>
+    <string name="catalog_last_sync">Last successful sync: %s</string>
+    <string name="catalog_never_synced">Never</string>
+    <string name="catalog_review_connect">Connect to the shared catalog to review conflicts.</string>
+    <string name="catalog_no_conflicts">No catalog conflicts to review.</string>
+    <string name="catalog_possible_duplicate">Possible duplicate product</string>
+    <string name="catalog_competing_edit">Competing catalog edit</string>
+    <string name="catalog_matching_product">Matching product: %1$s (%2$s)</string>
+    <string name="catalog_record">Catalog record</string>
+    <string name="catalog_confirmed_value">Confirmed: %s</string>
+    <string name="catalog_proposed_value">Proposed: %s</string>
+    <string name="catalog_use_proposal">Use proposed changes</string>
+    <string name="catalog_keep_confirmed">Keep confirmed values</string>
+    <string name="catalog_keep_both">Share as a separate product</string>
+    <string name="catalog_keep_local">Keep proposal on its original phone</string>
+    <string name="catalog_review_changed">This decision could not be saved. Review the latest catalog and try again.</string>
+    <string name="catalog_compare_description">Description</string>
+    <string name="catalog_compare_threshold">Low-stock threshold</string>
+    <string name="catalog_compare_locations">Storage locations</string>
+    <string name="catalog_compare_fitment">Fitment</string>
+    <string name="catalog_compare_name">Name</string>
+    <string name="catalog_compare_sku">SKU</string>
+    <string name="catalog_compare_attributes">Attributes</string>
+    <string name="catalog_compare_barcode">Barcode</string>
+    <string name="catalog_compare_product">Product</string>
+    <string name="catalog_compare_attribute">Attribute</string>
+    <string name="catalog_compare_status">Archived or retired</string>
+    <string name="catalog_compare_barcode_target">Barcode target type</string>
+    <string name="catalog_compare_unit">Unit</string>
+    <string name="catalog_value_empty">None</string>
+    <string name="catalog_value_yes">Yes</string>
+    <string name="catalog_value_no">No</string>
 </resources>

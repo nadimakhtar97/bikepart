@@ -14,6 +14,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.retryWhen
@@ -31,6 +33,27 @@ internal class RoomCatalogSync(
     private val adoptPristineDataset: Boolean = false,
 ) {
     private val active = remoteShop.collection("roomCatalog").document("active")
+
+    private data class ReviewSession(
+        val edits: RoomCatalogEdits,
+        val shop: Shop,
+        val member: ShopMembership,
+        val isCurrent: () -> Boolean,
+    )
+
+    private var reviewSession: ReviewSession? = null
+    private val _status = MutableStateFlow(CatalogSyncStatus())
+    val status = _status.asStateFlow()
+
+    suspend fun resolve(review: CatalogConflictReview, decision: CatalogDecision): Boolean {
+        val running = reviewSession ?: return false
+        val resolved = running.edits.resolve(running.shop, running.member, review, decision, running.isCurrent)
+        if (resolved && reviewSession === running && running.isCurrent()) {
+            val status = _status.value
+            _status.value = status.copy(reviews = status.reviews?.filter { it.operationId != review.operationId })
+        }
+        return resolved
+    }
 
     suspend fun run(shop: Shop, member: ShopMembership, sessionCurrent: () -> Boolean) {
         fun authorized() = sessionCurrent() && auth.currentUser?.uid == member.uid
@@ -51,8 +74,22 @@ internal class RoomCatalogSync(
                     if (shop.applyConfirmedCatalog(catalog, adoptPristineDataset, sessionCurrent = ::authorized) ||
                         shop.appliedCatalogSequence(catalog.datasetId) == manifest.sequence
                     ) {
-                        RoomCatalogEdits(remoteShop, manifest.generation, catalog)
-                            .run(shop, member, ::authorized)
+                        val edits = RoomCatalogEdits(remoteShop, manifest.generation, catalog)
+                        val session = ReviewSession(edits, shop, member, ::authorized)
+                        reviewSession = session
+                        try {
+                            edits.run(shop, member, ::authorized) { reviews, lastSync ->
+                                _status.value = CatalogSyncStatus(
+                                    member.uid, catalog.datasetId, reviews,
+                                    lastSync ?: shop.lastSuccessfulCatalogSync(catalog.datasetId),
+                                )
+                            }
+                        } finally {
+                            if (reviewSession === session) {
+                                reviewSession = null
+                                _status.value = CatalogSyncStatus()
+                            }
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {

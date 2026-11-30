@@ -141,6 +141,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     internal fun observeCatalogReady() = dao.observeCatalogReady()
 
+    private val catalogSyncTimes get() = context.getSharedPreferences("catalog_sync_times", Context.MODE_PRIVATE)
+
+    internal fun lastSuccessfulCatalogSync(datasetId: String): Long? =
+        catalogSyncTimes.getLong(datasetId, 0).takeIf { it > 0 }
+
+    internal fun recordSuccessfulCatalogSync(datasetId: String): Long =
+        System.currentTimeMillis().also { catalogSyncTimes.edit().putLong(datasetId, it).apply() }
+
     internal fun observeCatalogMutations() = dao.observeCatalogMutations()
 
     internal suspend fun catalogMutations() = activeTransaction { dao.catalogMutations() }
