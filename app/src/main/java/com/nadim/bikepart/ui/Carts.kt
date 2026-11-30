@@ -1,24 +1,48 @@
 package com.nadim.bikepart.ui
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import com.nadim.bikepart.CartDraft
-import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.R
-import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.ShopError
+import com.nadim.bikepart.shop.Cart
+import com.nadim.bikepart.shop.CatalogSearch
+import com.nadim.bikepart.shop.ProductField
+import com.nadim.bikepart.shop.ProductFilter
+import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.shop.indianNumber
+import com.nadim.bikepart.shop.otherCartDemand
 import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
@@ -30,11 +54,12 @@ internal fun CartList(shop: ShopSnapshot, busy: Boolean, onNew: () -> Unit, onOp
     }
     ShopSectionHeader(pluralStringResource(R.plurals.unfinished_cart_count, shop.carts.size, shop.carts.size))
     ShopListGroup {
-        shop.carts.forEach { cart ->
+        shop.carts.forEachIndexed { index, cart ->
             ShopListRow(stringResource(R.string.cart_3, cart.number),
                 supporting = listOfNotNull(cart.customer.ifBlank { null }, pluralStringResource(R.plurals.cart_line_count, cart.lines.size, cart.lines.size)).joinToString(" · "),
                 meta = stringResource(R.string.rupee_amount, indianNumber(cart.totalRupees)), status = { ShopStatusChip(stringResource(R.string.shared_unfinished)) },
-                enabled = !busy, actionLabel = stringResource(R.string.open, stringResource(R.string.cart_3, cart.number)), onClick = { onOpen(cart.id) })
+                enabled = !busy, actionLabel = stringResource(R.string.open, stringResource(R.string.cart_3, cart.number)), onClick = { onOpen(cart.id) },
+                dividerAbove = index > 0)
         }
     }
 }

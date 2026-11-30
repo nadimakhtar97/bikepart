@@ -82,27 +82,40 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
     if (!product.archived) {
         ShopSectionHeader(stringResource(R.string.product_correct_stock))
         ShopListGroup {
-            CorrectionKind.entries.forEach { kind ->
-                ShopListRow(stringResource(R.string.correction_record, stringResource(kind.label).lowercase()),
+            CorrectionKind.entries.forEachIndexed { index, kind ->
+                ShopListRow(
+                    stringResource(R.string.correction_record, stringResource(kind.label).lowercase()),
                     supporting = when (kind) {
                         CorrectionKind.PhysicalCount -> stringResource(R.string.product_physical_count_supporting)
                         CorrectionKind.Damage -> stringResource(R.string.product_damage_supporting)
                         CorrectionKind.Loss -> stringResource(R.string.product_loss_supporting)
                     },
-                    icon = R.drawable.ic_inventory, enabled = !busy, onClick = { onCorrection(kind) })
+                    icon = R.drawable.ic_inventory,
+                    enabled = !busy,
+                    onClick = { onCorrection(kind) },
+                    dividerAbove = index > 0
+                )
             }
         }
     }
     ShopSection(stringResource(R.string.product_details_section)) {
         Text(product.description.ifBlank { stringResource(R.string.product_no_description) }, style = MaterialTheme.typography.bodyLarge)
-        shop.attributes.filter { it.appliesTo(product.categoryId, product.id) && (!it.retired || it.id in product.attributes) }.forEach { definition ->
-            val value = product.attributes[definition.id]
-            val display = if (value == null && definition.required && !definition.retired) stringResource(R.string.required_missing) else attributeDisplay(shop, value)
-            val fieldName = if (definition.retired) stringResource(R.string.retired_suffix_2, definition.name) else definition.name
-            val detail = if (value != null && definition.unit.isNotBlank())
-                stringResource(R.string.formatted_values_3, fieldName, display, definition.unit)
-            else stringResource(R.string.formatted_text, fieldName, display)
-            Text(detail, style = MaterialTheme.typography.bodyMedium)
+        val attributes = shop.attributes.filter { it.appliesTo(product.categoryId, product.id) && (!it.retired || it.id in product.attributes) }
+        if (attributes.isNotEmpty()) ShopListGroup(showDividers = true) {
+            attributes.forEachIndexed { index, definition ->
+                val value = product.attributes[definition.id]
+                val display = if (value == null && definition.required && !definition.retired) stringResource(R.string.required_missing) else attributeDisplay(shop, value)
+                val fieldName = if (definition.retired) stringResource(R.string.retired_suffix_2, definition.name) else definition.name
+                val supportingText = if (value != null && definition.unit.isNotBlank())
+                    stringResource(R.string.formatted_values_2, display, definition.unit)
+                else display
+                ShopListRow(
+                    fieldName,
+                    supporting = supportingText,
+                    dividerAbove = index > 0,
+                    minHeight = 56.dp
+                )
+            }
         }
         HorizontalDivider(color = colors.outlineVariant)
         Text(stringResource(R.string.sku, product.sku), style = MaterialTheme.typography.bodyMedium)
@@ -113,9 +126,18 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         }
     }
     if (product.historicalAttributes.isNotEmpty()) ShopSection(stringResource(R.string.product_historical_attributes)) {
-        product.historicalAttributes.forEach { (_, definitionId, value) ->
-            val definition = shop.attributes.single { it.id == definitionId }
-            Text(stringResource(R.string.formatted_values_3, definition.name, attributeDisplay(shop, value), definition.unit), style = MaterialTheme.typography.bodyMedium)
+        ShopListGroup(showDividers = true) {
+            product.historicalAttributes.forEachIndexed { index, (_, definitionId, value) ->
+                val definition = shop.attributes.single { it.id == definitionId }
+                val display = attributeDisplay(shop, value)
+                val supportingText = if (definition.unit.isNotBlank()) stringResource(R.string.formatted_values_2, display, definition.unit) else display
+                ShopListRow(
+                    definition.name,
+                    supporting = supportingText,
+                    dividerAbove = index > 0,
+                    minHeight = 56.dp
+                )
+            }
         }
     }
     CorrectionHistory(shop.corrections.filter { it.productId == product.id })

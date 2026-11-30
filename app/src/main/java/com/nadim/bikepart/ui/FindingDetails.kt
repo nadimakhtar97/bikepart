@@ -14,11 +14,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.LookupNames
 import com.nadim.bikepart.shop.Product
-import com.nadim.bikepart.shop.ProductField
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.ui.theme.ShopSpacing
 
@@ -90,14 +90,21 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
             if (useDropdown) {
                 if (make.isEmpty()) SelectedLookupChips(selectedModels, busy) { onModels(models - it) }
             } else {
-                selectedModels.forEach { (id, label) ->
-                    Text(label, style = MaterialTheme.typography.bodyMedium)
-                    val modelName = shop.models.single { it.id == id }.name
-                    ShopSecondaryButton(
-                        enabled = !busy,
-                        onClick = { onModels(models - id) },
-                        modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
-                    ) { Text(stringResource(R.string.lookup_remove_named, modelName)) }
+                if (selectedModels.isNotEmpty()) ShopListGroup(showDividers = true) {
+                    selectedModels.forEachIndexed { index, (id, label) ->
+                        ShopListRow(
+                            label,
+                            trailing = {
+                                ShopSecondaryButton(
+                                    enabled = !busy,
+                                    onClick = { onModels(models - id) },
+                                    modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
+                                ) { Text(stringResource(R.string.remove)) }
+                            },
+                            dividerAbove = index > 0,
+                            minHeight = 56.dp
+                        )
+                    }
                 }
             }
             if (models.isEmpty()) Text(stringResource(R.string.finding_choose_model_note), style = MaterialTheme.typography.bodyMedium)
@@ -124,12 +131,24 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
 internal fun FindingSummary(shop: ShopSnapshot, product: Product) {
     ShopSection(stringResource(R.string.finding_fitment_locations)) {
         Text(if (product.modelIds.isEmpty()) stringResource(R.string.fitment_unknown) else stringResource(R.string.fitment_assigned), style = MaterialTheme.typography.bodyMedium)
-        shop.models.filter { it.id in product.modelIds }.forEach { model ->
-            val make = shop.makes.single { it.id == model.makeId }
-            Text(make.name + " · " + model.name + if (make.retired || model.retired) stringResource(R.string.retired_suffix) else "", style = MaterialTheme.typography.bodyMedium)
+        val assignedRows = buildList {
+            shop.models.filter { it.id in product.modelIds }.forEach { model ->
+                val make = shop.makes.single { it.id == model.makeId }
+                add(make.name + " · " + model.name + if (make.retired || model.retired) stringResource(R.string.retired_suffix) else "")
+            }
+            shop.locations.filter { it.id in product.locationIds }.forEach {
+                add(
+                    stringResource(
+                        if (it.retired) R.string.location_retired else R.string.location,
+                        it.name
+                    )
+                )
+            }
         }
-        shop.locations.filter { it.id in product.locationIds }.forEach {
-            Text(stringResource(if (it.retired) R.string.location_retired else R.string.location, it.name), style = MaterialTheme.typography.bodyMedium)
+        if (assignedRows.isNotEmpty()) ShopListGroup(showDividers = true) {
+            assignedRows.forEachIndexed { index, label ->
+                ShopListRow(label, dividerAbove = index > 0, minHeight = 56.dp)
+            }
         }
         if (product.locationIds.isEmpty()) Text(stringResource(R.string.no_finding_locations_assigned), style = MaterialTheme.typography.bodyMedium)
     }
@@ -159,8 +178,16 @@ internal fun FindingLookupSettings(
             enabled = !busy,
             modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
         ) { Text(stringResource(R.string.finding_create_make)) }
-        shop.makes.filter { matches(it.name) }.forEach {
-            LookupRetirement(it.name, it.retired, busy) { retireMake(it.id) }
+        val makes = shop.makes.filter { matches(it.name) }
+        if (makes.isNotEmpty()) ShopListGroup(showDividers = true) {
+            makes.forEachIndexed { index, make ->
+                LookupRetirement(
+                    make.name,
+                    make.retired,
+                    busy,
+                    dividerAbove = index > 0
+                ) { retireMake(make.id) }
+            }
         }
         if (shop.makes.isEmpty()) Text(stringResource(R.string.finding_no_makes), style = MaterialTheme.typography.bodyMedium)
         if (addingMake) LookupNameDialog(
@@ -183,9 +210,19 @@ internal fun FindingLookupSettings(
             stringResource(R.string.finding_create_model_make_required),
             style = MaterialTheme.typography.bodyMedium
         )
-        shop.models.forEach { model ->
+        val models = shop.models.mapNotNull { model ->
             val label = shop.makes.single { it.id == model.makeId }.name + " · " + model.name
-            if (matches(label)) LookupRetirement(label, model.retired, busy) { retireModel(model.id) }
+            label.takeIf { matches(it) }?.let { it to model }
+        }
+        if (models.isNotEmpty()) ShopListGroup(showDividers = true) {
+            models.forEachIndexed { index, (label, model) ->
+                LookupRetirement(
+                    label,
+                    model.retired,
+                    busy,
+                    dividerAbove = index > 0
+                ) { retireModel(model.id) }
+            }
         }
         if (shop.models.isEmpty()) Text(stringResource(R.string.finding_no_models), style = MaterialTheme.typography.bodyMedium)
         if (addingModel) CreateModelDialog(
@@ -203,8 +240,16 @@ internal fun FindingLookupSettings(
             enabled = !busy,
             modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
         ) { Text(stringResource(R.string.finding_create_location)) }
-        shop.locations.filter { matches(it.name) }.forEach {
-            LookupRetirement(it.name, it.retired, busy) { retireLocation(it.id) }
+        val locations = shop.locations.filter { matches(it.name) }
+        if (locations.isNotEmpty()) ShopListGroup(showDividers = true) {
+            locations.forEachIndexed { index, location ->
+                LookupRetirement(
+                    location.name,
+                    location.retired,
+                    busy,
+                    dividerAbove = index > 0
+                ) { retireLocation(location.id) }
+            }
         }
         if (shop.locations.isEmpty()) Text(stringResource(R.string.finding_no_locations), style = MaterialTheme.typography.bodyMedium)
         if (addingLocation) LookupNameDialog(
@@ -219,7 +264,19 @@ internal fun FindingLookupSettings(
 }
 
 @Composable
-private fun LookupRetirement(name: String, retired: Boolean, busy: Boolean, retire: () -> Unit) {
-    if (retired) Text(name + stringResource(R.string.retired_suffix), style = MaterialTheme.typography.bodyMedium)
-    else ShopSecondaryButton(enabled = !busy, onClick = retire, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.retire, name)) }
+private fun LookupRetirement(
+    name: String,
+    retired: Boolean,
+    busy: Boolean,
+    dividerAbove: Boolean = false,
+    retire: () -> Unit,
+) {
+    ShopListRow(
+        if (retired) name + stringResource(R.string.retired_suffix) else name,
+        supporting = if (retired) stringResource(R.string.retired) else stringResource(R.string.retire_option, name),
+        enabled = !busy && !retired,
+        onClick = if (retired) null else retire,
+        dividerAbove = dividerAbove,
+        minHeight = ShopSpacing.touchTarget
+    )
 }
