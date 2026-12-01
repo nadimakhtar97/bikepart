@@ -356,6 +356,59 @@ service cloud.firestore {
         return hasPermission(shopId, 'checkout') && attempt.actorUid == request.auth.uid;
       }
 
+      function offlineCheckoutPath() {
+        return /databases/$(database)/documents/shops/$(shopId)/offlineCheckout/current;
+      }
+
+      function checkoutProofPath(saleId) {
+        return /databases/$(database)/documents/shops/$(shopId)/stockCheckoutProofs/$(saleId);
+      }
+
+      function currentOfflineDesignation(datasetId, designationId) {
+        let current = getAfter(offlineCheckoutPath()).data;
+        return current.datasetId == datasetId && current.designationId == designationId;
+      }
+
+      function activeAttemptDesignation(attempt) {
+        return attempt.designationId == ''
+          || currentOfflineDesignation(attempt.datasetId, attempt.designationId);
+      }
+
+      function validCheckoutProof(proof, attempt) {
+        return proof.keys().hasOnly(['actorUid', 'attemptId', 'secret'])
+          && proof.actorUid == attempt.actorUid && proof.attemptId == attempt.attemptId
+          && proof.secret is string && proof.secret.matches('^[a-f0-9]{64}$')
+          && hashing.sha256(proof.secret.toUtf8()).toHexString().lower() == attempt.designationId;
+      }
+
+      match /offlineCheckout/current {
+        function validDesignation() {
+          let next = request.resource.data;
+          return admin(shopId)
+            && next.keys().hasOnly(['datasetId', 'designationId'])
+            && next.datasetId == checkoutDataset()
+            && next.designationId is string && next.designationId.matches('^[a-f0-9]{64}$');
+        }
+
+        allow read: if activeMember(shopId);
+        allow create, update: if validDesignation();
+      }
+
+      // Only Firestore rules read installation proofs. The attempt exposes the
+      // designation fingerprint while the credential stays private to checkout.
+      match /stockCheckoutProofs/{saleId} {
+        function startingAttemptWithProof() {
+          let path = checkoutAttemptPath(saleId);
+          let attempt = getAfter(path).data;
+          return checkoutActor(attempt) && attempt.state == 'pending'
+            && attempt.designationId != ''
+            && (!exists(path) || get(path).data.attemptId != attempt.attemptId)
+            && validCheckoutProof(request.resource.data, attempt);
+        }
+
+        allow create, update: if startingAttemptWithProof();
+      }
+
       function checkoutExpired(attempt) {
         return request.time >= attempt.startedAt + duration.value(10, 'm');
       }
@@ -432,7 +485,10 @@ service cloud.firestore {
             && next.saleId == saleId
             && next.attemptId is string && next.attemptId.matches('^[A-Za-z0-9_-]{1,128}$')
             && next.fingerprint is string && next.fingerprint.matches('^[a-f0-9]{64}$')
-            && next.designationId is string && next.designationId.size() <= 128
+            && next.designationId is string
+            && (next.designationId == ''
+              || (currentOfflineDesignation(next.datasetId, next.designationId)
+                && validCheckoutProof(getAfter(checkoutProofPath(saleId)).data, next)))
             && next.requested is map && next.requested.size() > 0
             && next.lines == {} && next.lastProductId == ''
             && next.totalRupees is int && next.totalRupees == 0
@@ -446,6 +502,7 @@ service cloud.firestore {
           let line = next.lines[productId];
           let hold = getAfter(path).data.get('checkoutHold', {});
           return checkoutActor(before) && before.datasetId == checkoutDataset() && !checkoutExpired(before)
+            && activeAttemptDesignation(before)
             && next.state == 'pending'
             && next.diff(before).affectedKeys().hasOnly(['lines', 'lastProductId', 'totalRupees'])
             && !(productId in before.lines)
@@ -459,6 +516,7 @@ service cloud.firestore {
 
         function commitAttempt(next, before) {
           return checkoutActor(before) && before.datasetId == checkoutDataset() && !checkoutExpired(before)
+            && activeAttemptDesignation(before)
             && next.state == 'committed' && next.diff(before).affectedKeys().hasOnly(['state'])
             && before.lines.keys().hasAll(before.requested.keys())
             && before.lines.size() == before.requested.size()
@@ -576,7 +634,7 @@ service cloud.firestore {
             && change.allocatedQuantity <= change.onHand
             && (change.allocatedQuantity == 0
               ? change.allocationDesignationId == ''
-              : change.allocationDesignationId.size() > 0);
+              : currentOfflineDesignation(change.datasetId, change.allocationDesignationId));
         }
 
         function validInitialStock() {

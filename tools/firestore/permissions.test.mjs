@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { before, test } from 'node:test'
 
 const project = 'demo-bikepart-permissions'
@@ -293,17 +293,30 @@ test('private photo folder and references require the active Admin who owns the 
 const stockPath = (id) => 'stockBalances/' + id
 const attemptPath = (attempt) => 'stockCheckoutAttempts/' + attempt.saleId
 const salePath = (saleId) => 'sales/' + saleId
+const offlineDesignationPath = 'offlineCheckout/current'
+const offlineProofPath = (saleId) => 'stockCheckoutProofs/' + saleId
+
+function offlineDevice() {
+  const secret = randomBytes(32).toString('hex')
+  return { secret, designationId: createHash('sha256').update(secret).digest('hex') }
+}
 
 function stockHead(datasetId, onHand) {
   return { datasetId, onHand, revision: 0, operationId: '',
     allocationDesignationId: '', allocatedQuantity: 0 }
 }
 
-async function beginCheckout(actorUid, datasetId, requested, designationId = '', saleId = randomUUID()) {
+async function beginCheckout(actorUid, datasetId, requested, {
+  designationId = '', secret, saleId = randomUUID(), expected = 200,
+} = {}) {
   const fingerprint = createHash('sha256').update(JSON.stringify({ saleId })).digest('hex')
   const attempt = { actorUid, datasetId, saleId, attemptId: randomUUID(),
     fingerprint, designationId, requested, lines: {}, totalRupees: 0, lastProductId: '', state: 'pending' }
-  await commitCatalog(actorUid, [[attemptPath(attempt), attempt, { start: true }]])
+  const writes = [[attemptPath(attempt), attempt, { start: true }]]
+  if (secret !== undefined) {
+    writes.push([offlineProofPath(saleId), { actorUid, attemptId: attempt.attemptId, secret }])
+  }
+  await commitCatalog(actorUid, writes, expected)
   return attempt
 }
 
@@ -461,39 +474,84 @@ test('checkout stages every line of a large cart before one receipt can commit',
   }
 })
 
-test('cancelled checkout releases its hold and leaves the shared offline allocation intact', async () => {
+test('only the selected installation can consume its offline allocation exactly once', async () => {
   const datasetId = 'allocated-checkout'
   const productId = randomUUID()
-  const allocated = { ...stockHead(datasetId, 2), allocationDesignationId: 'offline-phone', allocatedQuantity: 2 }
+  const device = offlineDevice()
+  const otherPhone = offlineDevice()
+  const initial = stockHead(datasetId, 1)
+  const allocated = { ...initial, allocationDesignationId: device.designationId, allocatedQuantity: 1 }
+  const designation = { datasetId, designationId: device.designationId }
   await write(null, 'roomCatalog/active', { datasetId, generation: 'allocation-fixture' })
-  await write(null, stockPath(productId), allocated)
+  await write(null, stockPath(productId), initial)
+  assert.equal((await read('staff', stockPath(productId))).fields.allocatedQuantity.integerValue, '0')
+  await denied('owner', offlineDesignationPath, designation)
+  await denied('admin', stockPath(productId), allocated)
+  await commitCatalog('admin', [[offlineDesignationPath, designation], [stockPath(productId), allocated]])
+
   const requested = { [productId]: 1 }
   const online = await beginCheckout('owner', datasetId, requested)
   await stageCheckout(online, productId, allocated, 403)
-  const first = await beginCheckout('owner', datasetId, requested, 'offline-phone')
+  await beginCheckout('owner', datasetId, requested, { designationId: device.designationId, expected: 403 })
+  await beginCheckout('owner', datasetId, requested, {
+    designationId: device.designationId, secret: otherPhone.secret, expected: 403,
+  })
+
+  const first = await beginCheckout('owner', datasetId, requested, device)
+  for (const uid of ['owner', 'staff', 'admin']) await denied(uid, offlineProofPath(first.saleId))
   await stageCheckout(first, productId, allocated)
   await commitCatalog('owner', [[attemptPath(first), { state: 'canceled' }, { mask: true }]])
   await finishCheckout(first, 403)
-  const retry = await beginCheckout('owner', datasetId, requested, 'offline-phone', first.saleId)
+  const retry = await beginCheckout('owner', datasetId, requested, { ...device, saleId: first.saleId })
   assert.notEqual(retry.attemptId, first.attemptId)
   await commitCatalog('staff', [[stockPath(productId), allocated]])
-  assert.equal((await read('staff', stockPath(productId))).fields.allocatedQuantity.integerValue, '2')
+  assert.equal((await read('staff', stockPath(productId))).fields.allocatedQuantity.integerValue, '1')
   await stageCheckout(retry, productId, allocated)
   await finishCheckout(retry)
+  await finishCheckout(retry, 403)
   await materializeCheckout(retry, productId, allocated)
+  await materializeCheckout(retry, productId, allocated, 403)
   const settled = (await read('staff', stockPath(productId))).fields
-  assert.equal(settled.onHand.integerValue, '1')
-  assert.equal(settled.allocatedQuantity.integerValue, '1')
+  assert.equal(settled.onHand.integerValue, '0')
+  assert.equal(settled.allocatedQuantity.integerValue, '0')
+  assert.equal(settled.allocationDesignationId.stringValue, '')
+  assert.equal((await read('owner', salePath(retry.saleId))).fields.operationId.stringValue, retry.saleId)
+})
+
+test('offline staging and commit revalidate the selected installation', async () => {
+  const datasetId = 'offline-selection'
+  const products = [randomUUID(), randomUUID()]
+  const device = offlineDevice()
+  const replacement = offlineDevice()
+  const allocated = { ...stockHead(datasetId, 1), allocationDesignationId: device.designationId, allocatedQuantity: 1 }
+  await write(null, 'roomCatalog/active', { datasetId, generation: 'selection-fixture' })
+  await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
+  await Promise.all(products.map(productId => write(null, stockPath(productId), allocated)))
+  const requested = Object.fromEntries(products.map(productId => [productId, 1]))
+  const attempt = await beginCheckout('owner', datasetId, requested, device)
+  await stageCheckout(attempt, products[0], allocated)
+  await write(null, offlineDesignationPath, { datasetId, designationId: replacement.designationId })
+  await stageCheckout(attempt, products[1], allocated, 403)
+  await beginCheckout('owner', datasetId, requested, { ...device, expected: 403 })
+
+  await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
+  await stageCheckout(attempt, products[1], allocated)
+  await write(null, offlineDesignationPath, { datasetId, designationId: replacement.designationId })
+  await finishCheckout(attempt, 403)
+  await request('admin', salePath(attempt.saleId), undefined, 404)
+  assert.equal((await read('staff', stockPath(products[0]))).fields.allocatedQuantity.integerValue, '1')
 })
 
 test('only a checkout past the server deadline can expire and release its hold', async () => {
   const datasetId = 'checkout-expiry'
   const productId = randomUUID()
-  const allocated = { ...stockHead(datasetId, 2), allocationDesignationId: 'offline-phone', allocatedQuantity: 2 }
+  const device = offlineDevice()
+  const allocated = { ...stockHead(datasetId, 2), allocationDesignationId: device.designationId, allocatedQuantity: 2 }
   await write(null, 'roomCatalog/active', { datasetId, generation: 'expiry-fixture' })
+  await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
   await write(null, stockPath(productId), allocated)
   const requested = { [productId]: 1 }
-  const attempt = await beginCheckout('owner', datasetId, requested, 'offline-phone')
+  const attempt = await beginCheckout('owner', datasetId, requested, device)
   await stageCheckout(attempt, productId, allocated)
   const expire = [[attemptPath(attempt), { state: 'expired' }, { mask: true }]]
   await commitCatalog('staff', expire, 403)
@@ -510,7 +568,7 @@ test('only a checkout past the server deadline can expire and release its hold',
   await commitCatalog('staff', [[stockPath(productId), allocated]])
   assert.deepEqual((await read('staff', stockPath(productId))).fields, firestoreFields(allocated))
 
-  const retry = await beginCheckout('owner', datasetId, requested, 'offline-phone', attempt.saleId)
+  const retry = await beginCheckout('owner', datasetId, requested, { ...device, saleId: attempt.saleId })
   assert.notEqual(retry.attemptId, attempt.attemptId)
 })
 

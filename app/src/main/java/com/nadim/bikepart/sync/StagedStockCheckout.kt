@@ -38,6 +38,7 @@ internal class StagedStockCheckout(
     private val firestore = shop.firestore
     private val balances = shop.collection("stockBalances")
     private val attempts = shop.collection("stockCheckoutAttempts")
+    private val proofs = shop.collection("stockCheckoutProofs")
     private val sales = shop.collection("sales")
 
     fun observePendingAttempts() = callbackFlow<Map<String, String>> {
@@ -50,7 +51,8 @@ internal class StagedStockCheckout(
         awaitClose { registration.remove() }
     }.distinctUntilChanged()
 
-    suspend fun upload(row: StockSyncOutboxRow, online: Boolean): SaleUploadResult {
+    suspend fun upload(row: StockSyncOutboxRow, online: Boolean,
+        offlineDevice: OfflineCheckoutDevice? = null): SaleUploadResult {
         val payload = JSONObject(row.payload)
         val designation = payload.optString("designationId")
         val lines = payload.getJSONArray("lines")
@@ -67,6 +69,7 @@ internal class StagedStockCheckout(
         require(requested.isNotEmpty())
         val saleId = row.operationId
         val attemptRef = attempts.document(saleId)
+        val proofRef = proofs.document(saleId)
         val saleRef = sales.document(saleId)
         val fingerprint = LocalBackup.hash(row.payload.toByteArray(Charsets.UTF_8))
 
@@ -81,12 +84,18 @@ internal class StagedStockCheckout(
                     if (current.getString("state") == "pending") {
                         val id = requireNotNull(current.getString("attemptId"))
                         if (current.getString("fingerprint") == fingerprint) {
+                            if (designation.isNotEmpty() && offlineDevice?.designationId != designation) {
+                                return@runTransaction Start.DeviceUnavailable
+                            }
                             return@runTransaction Start.Pending(id)
                         }
                         transaction.update(attemptRef, "state", "canceled")
                         return@runTransaction Start.Restart
                     }
                     check(current.getString("state") in setOf("canceled", "expired"))
+                }
+                if (designation.isNotEmpty() && offlineDevice?.designationId != designation) {
+                    return@runTransaction Start.DeviceUnavailable
                 }
                 val attemptId = UUID.randomUUID().toString()
                 transaction.set(attemptRef, mapOf(
@@ -96,11 +105,23 @@ internal class StagedStockCheckout(
                     "lastProductId" to "", "totalRupees" to 0L,
                     "state" to "pending", "startedAt" to FieldValue.serverTimestamp(),
                 ))
+                if (designation.isNotEmpty()) {
+                    transaction.set(proofRef, mapOf(
+                        "actorUid" to row.actorUid,
+                        "attemptId" to attemptId,
+                        "secret" to requireNotNull(offlineDevice).secret,
+                    ))
+                }
                 Start.Pending(attemptId)
             }.awaitResult()
             when (start) {
-                is Start.Committed -> return readConfirmed(start.document, row, online)
+                is Start.Committed -> {
+                    val confirmed = readConfirmed(start.document, row, online)
+                    if (confirmed is SaleUploadResult.Confirmed) cleanUp(requested.keys)
+                    return confirmed
+                }
                 Start.Restart -> continue
+                Start.DeviceUnavailable -> return SaleUploadResult.Conflict("offline-device-unavailable")
                 is Start.Pending -> {
                     try {
                         return finish(row, start.id, requested, designation, attemptRef, saleRef, online)
@@ -340,6 +361,7 @@ internal class StagedStockCheckout(
         data class Committed(val document: DocumentSnapshot) : Start
         data class Pending(val id: String) : Start
         data object Restart : Start
+        data object DeviceUnavailable : Start
     }
 
     private sealed interface Settlement {

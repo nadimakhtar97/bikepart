@@ -33,6 +33,7 @@ internal class StockSync(
     private val shopDocument: DocumentReference = SharedShop.shop(),
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val stagedCheckout: StagedStockCheckout = StagedStockCheckout(shopDocument),
+    private val offlineDevice: OfflineCheckoutDevice? = null,
 ) {
     private val balances = shopDocument.collection("stockBalances")
     private val operations = shopDocument.collection("stockOperations")
@@ -41,7 +42,7 @@ internal class StockSync(
     /** Reassign the shared offline allowance only after the Admin confirms any previous phone was reconciled. */
     suspend fun assignOfflineAllocation(datasetId: String, designationId: String,
         quantities: Map<String, Long>, confirmReplacement: Boolean = false) {
-        require(designationId.isNotBlank() && quantities.values.all { it >= 0 })
+        require(designationId.matches(Regex("[0-9a-f]{64}")) && quantities.values.all { it >= 0 })
         val uid = auth.currentUser?.uid ?: error("Sign in as an Admin to allocate offline stock")
         val documents = balances.get(Source.SERVER).awaitResult().documents
         require(documents.isNotEmpty() && documents.size <= MAX_BALANCES_PER_ALLOCATION)
@@ -52,6 +53,7 @@ internal class StockSync(
             }
         }
         val references = documents.associate { it.id to balances.document(it.id) }
+        val designationReference = shopDocument.collection("offlineCheckout").document("current")
         shopDocument.firestore.runTransaction { transaction ->
             check(auth.currentUser?.uid == uid) { "Account changed while allocating stock" }
             val activeDataset = transaction.get(shopDocument.collection("roomCatalog").document("active")).getString("datasetId")
@@ -68,6 +70,10 @@ internal class StockSync(
             if ((previousDesignations.any { it != designationId } || reducesHeldStock) && !confirmReplacement) {
                 error("Confirm reconciliation of held offline stock before changing its allocation")
             }
+            transaction.set(designationReference, mapOf(
+                "datasetId" to datasetId,
+                "designationId" to designationId,
+            ))
             for ((productId, reference) in references) {
                 val head = heads.getValue(productId)
                 require(head.exists() && head.getString("datasetId") == datasetId) { "Stock head is missing for $productId" }
@@ -118,7 +124,7 @@ internal class StockSync(
                     }
                     try {
                         if (row.kind == "sale") {
-                            when (val result = retryAfterPermissionRace { stagedCheckout.upload(row, online = false) }) {
+                            when (val result = retryAfterPermissionRace { stagedCheckout.upload(row, online = false, offlineDevice = offlineDevice) }) {
                                 is SaleUploadResult.Confirmed -> {
                                     val applied = shop.applyConfirmedSale(datasetId, result.payload, result.saleLines,
                                         sessionCurrent, settleStock = true, acknowledgeQueuedSale = true)
@@ -391,10 +397,10 @@ internal class StockSync(
         } else {
             val draft = shop.prepareOnlineCheckout(cartId, expectedVersion, cash, actorUid)
             check(authorized(actorUid, sessionCurrent))
-            val first = retryAfterPermissionRace { stagedCheckout.upload(draft, online = true) }
+            val first = retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) }
             val result = if (first is SaleUploadResult.Conflict && first.reason == "missing-stock-head" &&
                 checkoutProductIds(JSONObject(draft.payload)).all { initializeStockHead(datasetId, it) }
-            ) retryAfterPermissionRace { stagedCheckout.upload(draft, online = true) } else first
+            ) retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) } else first
             when (result) {
                 is SaleUploadResult.Confirmed -> RemoteSale(draft.datasetId, result.payload, result.saleLines)
                 is SaleUploadResult.Conflict -> {
