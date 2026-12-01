@@ -438,22 +438,23 @@ service cloud.firestore {
             && matchesCommittedSale(getAfter(checkoutSalePath(saleId)).data, before, saleId);
         }
 
-        function cancelAttempt(next, before) {
-          return next.state == 'canceled' && next.diff(before).affectedKeys().hasOnly(['state'])
-            && (checkoutActor(before) || (activeMember(shopId) && checkoutExpired(before)));
+        function endAttempt(next, before) {
+          return next.diff(before).affectedKeys().hasOnly(['state'])
+            && (next.state == 'canceled' && checkoutActor(before)
+              || next.state == 'expired' && activeMember(shopId) && checkoutExpired(before));
         }
 
         allow read: if activeMember(shopId);
         allow create: if validAttemptStart();
-        allow update: if (resource.data.state == 'canceled'
+        allow update: if (resource.data.state in ['canceled', 'expired']
             && request.resource.data.actorUid == resource.data.actorUid
             && request.resource.data.datasetId == resource.data.datasetId
             && request.resource.data.attemptId != resource.data.attemptId && validAttemptStart())
           || (resource.data.state == 'pending'
             && (request.resource.data.state == 'committed'
               ? commitAttempt(request.resource.data, resource.data)
-              : request.resource.data.state == 'canceled'
-                ? cancelAttempt(request.resource.data, resource.data)
+              : request.resource.data.state in ['canceled', 'expired']
+                ? endAttempt(request.resource.data, resource.data)
                 : request.resource.data.lastProductId is string
                   && request.resource.data.lastProductId.matches('^[A-Za-z0-9_-]{1,128}$')
                   && stageAttemptProduct(request.resource.data, resource.data, request.resource.data.lastProductId)));
@@ -485,7 +486,7 @@ service cloud.firestore {
           let attempt = get(checkoutAttemptPath(hold.saleId)).data;
           let line = hold.line;
           return !('checkoutHold' in change) && attempt.datasetId == head.datasetId
-            && (attempt.attemptId != hold.attemptId || attempt.state == 'canceled'
+            && (attempt.attemptId != hold.attemptId || attempt.state in ['canceled', 'expired']
                 || attempt.lines.get(productId, null) != line
               ? change.diff(head).affectedKeys().hasOnly(['checkoutHold'])
               : attempt.state == 'committed'

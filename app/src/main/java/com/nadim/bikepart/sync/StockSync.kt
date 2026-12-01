@@ -21,7 +21,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -187,15 +189,29 @@ internal class StockSync(
                 documents to pending
             }
             .combine(shop.observeStockSyncOutbox()) { reading, _ -> reading }
+            .combine(shop.snapshots.map { snapshot -> snapshot.products.map { it.id }.toSet() }.distinctUntilChanged()) { reading, _ ->
+                reading
+            }
             .collectLatest { (documents, pending) ->
                 val current = { authorized(uid, sessionCurrent) }
                 if (!current()) return@collectLatest
                 try {
-                    val holds = stagedCheckout.readCommittedHolds(documents, pending)
-                    val updates = documents.mapNotNull { document ->
-                        readBalance(document, holds[document.id])?.takeIf { it.datasetId == datasetId }
+                    val groups = stagedCheckout.readCommittedCheckouts(documents, pending)
+                        .filter { it.firstOrNull()?.datasetId == datasetId }
+                    val stockHeads = documents.mapNotNull(::readBalance)
+                        .filter { it.datasetId == datasetId }.associateBy { it.productId }
+                    val stagedProducts = groups.flatten().mapTo(mutableSetOf()) { it.productId }
+                    shop.applyConfirmedStockUpdates(stockHeads.values.filter { it.productId !in stagedProducts }, current)
+                    for (group in groups) {
+                        val latest = group.map { line ->
+                            stockHeads[line.productId]?.takeIf { it.revision >= line.revision } ?: line
+                        }
+                        try {
+                            shop.applyConfirmedStockUpdates(latest, current, atomic = true)
+                        } catch (_: SaleStockNotReady) {
+                            // Keep this sale together until its Room products and stock are ready.
+                        }
                     }
-                    shop.applyConfirmedStockUpdates(updates, current)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -448,14 +464,9 @@ internal class StockSync(
     private fun balance(document: DocumentSnapshot, payload: JSONObject): Long =
         document.getLong("onHand") ?: payload.optLong("before", -1)
 
-    private fun readBalance(document: DocumentSnapshot, committedHold: Pair<String, StockResult>?): ConfirmedStockUpdate? {
+    private fun readBalance(document: DocumentSnapshot): ConfirmedStockUpdate? {
         if (!document.exists()) return null
         val dataset = document.getString("datasetId") ?: return null
-        if (committedHold != null) {
-            val (operationId, stock) = committedHold
-            return ConfirmedStockUpdate(dataset, document.id, stock.balance, stock.revision, operationId,
-                stock.allocationDesignationId, stock.allocatedQuantity)
-        }
         val quantity = document.getLong("onHand")?.takeIf { it >= 0 } ?: return null
         val revision = document.getLong("revision")?.takeIf { it >= 0 } ?: return null
         val operationId = document.getString("operationId") ?: return null

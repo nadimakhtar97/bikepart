@@ -21,6 +21,7 @@ function emulatorUser(uid) {
 }
 
 function firestoreValue(value) {
+  if (value instanceof Date) return { timestampValue: value.toISOString() }
   if (typeof value === 'boolean') return { booleanValue: value }
   if (typeof value === 'number') return { integerValue: value.toString() }
   if (typeof value === 'string') return { stringValue: value }
@@ -476,6 +477,34 @@ test('cancelled checkout releases its hold and leaves the shared offline allocat
   const settled = (await read('staff', stockPath(productId))).fields
   assert.equal(settled.onHand.integerValue, '1')
   assert.equal(settled.allocatedQuantity.integerValue, '1')
+})
+
+test('only a checkout past the server deadline can expire and release its hold', async () => {
+  const datasetId = 'checkout-expiry'
+  const productId = randomUUID()
+  const allocated = { ...stockHead(datasetId, 2), allocationDesignationId: 'offline-phone', allocatedQuantity: 2 }
+  await write(null, 'roomCatalog/active', { datasetId, generation: 'expiry-fixture' })
+  await write(null, stockPath(productId), allocated)
+  const requested = { [productId]: 1 }
+  const attempt = await beginCheckout('owner', datasetId, requested, 'offline-phone')
+  await stageCheckout(attempt, productId, allocated)
+  const expire = [[attemptPath(attempt), { state: 'expired' }, { mask: true }]]
+  await commitCatalog('staff', expire, 403)
+  await commitCatalog('staff', [[stockPath(productId), allocated]], 403)
+
+  // Move the fixture's server start past the deadline without waiting ten minutes.
+  await write(null, attemptPath(attempt), {
+    ...attempt, lastProductId: productId, startedAt: new Date('2020-01-01T00:00:00Z'),
+  })
+  await commitCatalog('inactive', expire, 403)
+  await commitCatalog('staff', expire)
+  assert.equal((await read('staff', attemptPath(attempt))).fields.state.stringValue, 'expired')
+  await finishCheckout(attempt, 403)
+  await commitCatalog('staff', [[stockPath(productId), allocated]])
+  assert.deepEqual((await read('staff', stockPath(productId))).fields, firestoreFields(allocated))
+
+  const retry = await beginCheckout('owner', datasetId, requested, 'offline-phone', attempt.saleId)
+  assert.notEqual(retry.attemptId, attempt.attemptId)
 })
 
 async function commitPhotoEdit(uid, root, operationId, version, photos, expected = 200) {

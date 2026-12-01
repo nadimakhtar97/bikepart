@@ -1075,10 +1075,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun retryStockSync(operationId: String) = activeTransaction { dao.retryStockSync(operationId) }
 
     internal suspend fun applyConfirmedStockUpdates(updates: List<ConfirmedStockUpdate>,
-        sessionCurrent: () -> Boolean) = activeTransaction {
+        sessionCurrent: () -> Boolean, atomic: Boolean = false) = activeTransaction {
         for (stock in updates) {
-            applyConfirmedStock(stock.datasetId, stock.productId, stock.quantity, stock.revision, stock.operationId,
-                stock.allocationDesignationId, stock.allocatedQuantity, sessionCurrent)
+            val applied = applyConfirmedStock(stock.datasetId, stock.productId, stock.quantity, stock.revision,
+                stock.operationId, stock.allocationDesignationId, stock.allocatedQuantity, sessionCurrent)
+            if (!applied && atomic) throw SaleStockNotReady()
         }
         if (!sessionCurrent()) throw CancellationException("Shop membership changed during stock receipt")
     }
@@ -1189,10 +1190,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             for ((productId, line) in remoteLines) {
                 val quantity = requireNotNull(line["resultBalance"] as? Number).toLong()
                 val revision = requireNotNull(line["resultRevision"] as? Number).toLong()
+                val head = dao.stockSyncHead(productId)
+                val alreadyApplied = head?.datasetId == datasetId && head.remoteRevision >= revision
+                val designation = (line["allocationDesignationAfter"] as? String).takeUnless { alreadyApplied }
+                val allocated = (line["allocatedAfter"] as? Number)?.toLong()?.takeIf { designation != null }
                 val applied = applyConfirmedStock(datasetId, productId, quantity, revision, saleId,
-                    line["allocationDesignationAfter"] as? String, (line["allocatedAfter"] as? Number)?.toLong()
-                        ?.takeIf { line.containsKey("allocationDesignationAfter") },
-                    sessionCurrent)
+                    designation, allocated, sessionCurrent)
                 if (!applied) throw SaleStockNotReady()
             }
             if (acknowledgeQueuedSale) {

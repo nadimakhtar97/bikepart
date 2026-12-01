@@ -1,12 +1,13 @@
 package com.nadim.bikepart.sync
 
-import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
+import com.nadim.bikepart.shop.ConfirmedStockUpdate
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.StockSyncOutboxRow
 import kotlinx.coroutines.CancellationException
@@ -16,7 +17,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONObject
 import java.util.UUID
 
-internal data class StockResult(val balance: Long, val revision: Long,
+private data class StockResult(val balance: Long, val revision: Long,
     val allocationDesignationId: String?, val allocatedQuantity: Long?)
 
 internal sealed interface SaleUploadResult {
@@ -75,13 +76,13 @@ internal class StagedStockCheckout(
                         current.getString("datasetId") == row.datasetId)
                     if (current.getString("state") == "pending") {
                         val id = requireNotNull(current.getString("attemptId"))
-                        if (current.getString("fingerprint") == fingerprint && !expired(current)) {
+                        if (current.getString("fingerprint") == fingerprint) {
                             return@runTransaction Start.Pending(id)
                         }
                         transaction.update(attemptRef, "state", "canceled")
                         return@runTransaction Start.Restart
                     }
-                    check(current.getString("state") == "canceled")
+                    check(current.getString("state") in setOf("canceled", "expired"))
                 }
                 val attemptId = UUID.randomUUID().toString()
                 transaction.set(attemptRef, mapOf(
@@ -96,7 +97,13 @@ internal class StagedStockCheckout(
                 is Start.Committed -> return readConfirmed(start.document, row, online)
                 Start.Restart -> continue
                 is Start.Pending -> {
-                    return finish(row, start.id, requested, designation, attemptRef, saleRef, online)
+                    try {
+                        return finish(row, start.id, requested, designation, attemptRef, saleRef, online)
+                    } catch (error: FirebaseFirestoreException) {
+                        if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                            !expireIfDue(attemptRef, start.id)
+                        ) throw error
+                    }
                 }
             }
         }
@@ -197,7 +204,7 @@ internal class StagedStockCheckout(
                 settleHead(productId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: com.google.firebase.firestore.FirebaseFirestoreException) {
+            } catch (_: FirebaseFirestoreException) {
                 // Readers use the commit marker and the next writer can materialize the hold.
             }
         }
@@ -213,11 +220,7 @@ internal class StagedStockCheckout(
             val attempt = transaction.get(attemptRef)
             if (hold.belongsTo(attempt, productId)) {
                 when (attempt.getString("state")) {
-                    "pending" -> {
-                        if (!expired(attempt)) return@runTransaction Settlement.Held
-                        transaction.update(attemptRef, "state", "canceled")
-                        return@runTransaction Settlement.Canceled
-                    }
+                    "pending" -> return@runTransaction Settlement.Held(hold.saleId, hold.attemptId)
                     "committed" -> {
                         val stock = hold.line.stockResult()
                         transaction.update(reference, mapOf(
@@ -234,26 +237,31 @@ internal class StagedStockCheckout(
             Settlement.Done
         }.awaitResult()
         return when (result) {
-            Settlement.Held -> false
+            is Settlement.Held ->
+                expireIfDue(attempts.document(result.saleId), result.attemptId) && settleHead(productId)
             Settlement.Done -> true
-            Settlement.Canceled -> settleHead(productId)
         }
     }
 
-    suspend fun readCommittedHolds(documents: List<DocumentSnapshot>, pending: Map<String, String>):
-        Map<String, Pair<String, StockResult>> {
+    suspend fun readCommittedCheckouts(documents: List<DocumentSnapshot>, pending: Map<String, String>):
+        List<List<ConfirmedStockUpdate>> {
         val holds = documents.mapNotNull { document ->
             val hold = document.checkoutHold() ?: return@mapNotNull null
             if (pending[hold.saleId] == hold.attemptId) null else document.id to hold
+        }.groupBy { (_, hold) -> hold.saleId }
+        return holds.mapNotNull { (saleId, observedHolds) ->
+            val attempt = attempts.document(saleId).get(Source.SERVER).awaitResult()
+            if (attempt.getString("state") != "committed" ||
+                observedHolds.none { (id, hold) -> hold.belongsTo(attempt, id) }
+            ) return@mapNotNull null
+            val dataset = requireNotNull(attempt.getString("datasetId"))
+            val lines = attempt.get("lines") as Map<*, *>
+            lines.map { (id, line) ->
+                val stock = lineFields(line).stockResult()
+                ConfirmedStockUpdate(dataset, id as String, stock.balance, stock.revision, saleId,
+                    stock.allocationDesignationId, stock.allocatedQuantity)
+            }
         }
-        val markers = holds.map { (_, hold) -> hold.saleId }.distinct()
-            .associateWith { attempts.document(it).get(Source.SERVER).awaitResult() }
-        return holds.mapNotNull { (productId, hold) ->
-            val attempt = markers.getValue(hold.saleId)
-            if (attempt.getString("state") == "committed" && hold.belongsTo(attempt, productId)) {
-                productId to (hold.saleId to hold.line.stockResult())
-            } else null
-        }.toMap()
     }
 
     private fun readConfirmed(sale: DocumentSnapshot, row: StockSyncOutboxRow, online: Boolean): SaleUploadResult {
@@ -283,9 +291,22 @@ internal class StagedStockCheckout(
         (this["allocatedAfter"] as? Number)?.toLong()?.takeIf { containsKey("allocationDesignationAfter") },
     )
 
-    private fun expired(attempt: DocumentSnapshot): Boolean {
-        val startedAt = attempt.getTimestamp("startedAt") ?: return false
-        return Timestamp.now().seconds - startedAt.seconds > HOLD_SECONDS
+    private suspend fun expireIfDue(reference: DocumentReference, attemptId: String): Boolean {
+        return try {
+            firestore.runTransaction { transaction ->
+                val attempt = transaction.get(reference)
+                if (attempt.getString("state") != "pending" || attempt.getString("attemptId") != attemptId) {
+                    return@runTransaction false
+                }
+                transaction.update(reference, "state", "expired")
+                true
+            }.awaitResult()
+        } catch (error: FirebaseFirestoreException) {
+            if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
+            // A readable pending marker can still be in its server-enforced hold period.
+            reference.get(Source.SERVER).awaitResult()
+            false
+        }
     }
 
     private data class Hold(val saleId: String, val attemptId: String, val line: Map<String, Any>) {
@@ -299,10 +320,10 @@ internal class StagedStockCheckout(
         data object Restart : Start
     }
 
-    private enum class Settlement { Held, Done, Canceled }
-    private class CheckoutRejected(val reason: String) : IllegalStateException(reason)
-
-    private companion object {
-        const val HOLD_SECONDS = 10 * 60L
+    private sealed interface Settlement {
+        data class Held(val saleId: String, val attemptId: String) : Settlement
+        data object Done : Settlement
     }
+
+    private class CheckoutRejected(val reason: String) : IllegalStateException(reason)
 }
