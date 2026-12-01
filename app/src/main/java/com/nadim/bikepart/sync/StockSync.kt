@@ -423,7 +423,7 @@ internal class StockSync(
 
     private fun readSale(document: DocumentSnapshot): RemoteSale? {
         if (!document.exists() || document.getString("outcome") != "confirmed") return null
-        val payload = document.getString("payloadJson") ?: return null
+        val payload = document.checkoutReceiptPayload() ?: return null
         val datasetId = document.getString("datasetId") ?: return null
         if (JSONObject(payload).optString("saleId") != document.id ||
             document.getString("operationId") != document.id

@@ -360,18 +360,30 @@ service cloud.firestore {
         return request.time >= attempt.startedAt + duration.value(10, 'm');
       }
 
-      function validStockLine(head, line, designation, quantity) {
+      function validCheckoutLineReceipt(receipt, productId) {
+        return receipt is map
+          && receipt.keys().hasAll(['sku', 'title', 'category', 'description', 'fitment', 'quotedPriceRupees'])
+          && receipt.keys().hasOnly(['sku', 'title', 'category', 'description', 'fitment', 'quotedPriceRupees'])
+          && receipt.sku == 'BP-' + productId.upper()
+          && receipt.title is string && receipt.title.size() > 0
+          && receipt.category is string && receipt.category.size() > 0
+          && receipt.description is string && receipt.fitment is string
+          && receipt.quotedPriceRupees is int && receipt.quotedPriceRupees >= 0;
+      }
+
+      function validStockLine(head, line, designation, quantity, productId) {
         let reserved = head.allocatedQuantity;
         let after = line.allocatedAfter;
         return line.keys().hasAll(['quantity', 'beforeBalance', 'resultBalance', 'resultRevision',
-              'allocatedBefore', 'allocatedAfter', 'allocationDesignationAfter'])
+              'allocatedBefore', 'allocatedAfter', 'allocationDesignationAfter', 'receipt'])
           && line.keys().hasOnly(['quantity', 'beforeBalance', 'resultBalance', 'resultRevision',
-              'allocatedBefore', 'allocatedAfter', 'allocationDesignationAfter'])
+              'allocatedBefore', 'allocatedAfter', 'allocationDesignationAfter', 'receipt'])
           && quantity is int && quantity > 0 && line.quantity is int && line.quantity == quantity
           && line.beforeBalance is int && line.beforeBalance == head.onHand
           && line.resultRevision is int && line.resultRevision == head.revision + 1
           && line.resultBalance is int && line.resultBalance == head.onHand - quantity && line.resultBalance >= 0
           && line.allocatedBefore is int && line.allocatedBefore == reserved && after is int
+          && validCheckoutLineReceipt(line.receipt, productId)
           && (designation == ''
             ? after == reserved && line.resultBalance >= reserved
                 && line.allocationDesignationAfter == head.allocationDesignationId
@@ -380,18 +392,31 @@ service cloud.firestore {
                 && line.allocationDesignationAfter == (after == 0 ? '' : designation));
       }
 
+      function validCheckoutReceipt(receipt, totalRupees) {
+        return receipt is map
+          && receipt.keys().hasAll(['cartId', 'cartNumber', 'customer', 'recordedAt', 'cashRupees', 'totalRupees', 'changeRupees'])
+          && receipt.keys().hasOnly(['cartId', 'cartNumber', 'customer', 'recordedAt', 'cashRupees', 'totalRupees', 'changeRupees'])
+          && receipt.cartId is string && receipt.cartId.size() > 0
+          && receipt.cartNumber is int && receipt.cartNumber > 0
+          && receipt.customer is string && receipt.recordedAt is int && receipt.recordedAt >= 0
+          && receipt.totalRupees is int && receipt.totalRupees == totalRupees
+          && receipt.cashRupees is int && receipt.cashRupees >= totalRupees
+          && receipt.changeRupees is int && receipt.changeRupees == receipt.cashRupees - totalRupees;
+      }
+
       function matchesCommittedSale(sale, attempt, saleId) {
         return sale.keys().hasAll(['actorUid', 'datasetId', 'operationId', 'payloadJson',
-              'stockLines', 'outcome', 'saleId', 'primaryProductId'])
+              'stockLines', 'outcome', 'saleId', 'primaryProductId', 'receipt'])
           && sale.keys().hasOnly(['actorUid', 'datasetId', 'operationId', 'payloadJson',
-              'stockLines', 'outcome', 'saleId', 'primaryProductId'])
+              'stockLines', 'outcome', 'saleId', 'primaryProductId', 'receipt'])
           && sale.actorUid == attempt.actorUid && sale.datasetId == attempt.datasetId
           && sale.saleId == saleId && sale.operationId == saleId
           && sale.outcome == 'confirmed'
           && sale.payloadJson is string && sale.payloadJson.size() > 0
           && hashing.sha256(sale.payloadJson.toUtf8()).toHexString().lower() == attempt.fingerprint
           && sale.stockLines == attempt.lines
-          && sale.primaryProductId in attempt.lines;
+          && sale.primaryProductId in attempt.lines
+          && validCheckoutReceipt(sale.receipt, attempt.totalRupees);
       }
 
       // Each pending stage verifies one stock hold. The marker makes every
@@ -400,9 +425,9 @@ service cloud.firestore {
         function validAttemptStart() {
           let next = request.resource.data;
           return next.keys().hasAll(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
-                'designationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt'])
+                'designationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
             && next.keys().hasOnly(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
-                'designationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt'])
+                'designationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
             && checkoutActor(next) && next.datasetId == checkoutDataset()
             && next.saleId == saleId
             && next.attemptId is string && next.attemptId.matches('^[A-Za-z0-9_-]{1,128}$')
@@ -410,6 +435,7 @@ service cloud.firestore {
             && next.designationId is string && next.designationId.size() <= 128
             && next.requested is map && next.requested.size() > 0
             && next.lines == {} && next.lastProductId == ''
+            && next.totalRupees is int && next.totalRupees == 0
             && next.state == 'pending' && next.startedAt == request.time
             && !exists(checkoutSalePath(saleId));
         }
@@ -421,11 +447,13 @@ service cloud.firestore {
           let hold = getAfter(path).data.get('checkoutHold', {});
           return checkoutActor(before) && before.datasetId == checkoutDataset() && !checkoutExpired(before)
             && next.state == 'pending'
-            && next.diff(before).affectedKeys().hasOnly(['lines', 'lastProductId'])
+            && next.diff(before).affectedKeys().hasOnly(['lines', 'lastProductId', 'totalRupees'])
             && !(productId in before.lines)
             && next.lines.diff(before.lines).affectedKeys().hasOnly([productId])
             && head.datasetId == before.datasetId && !('checkoutHold' in head)
-            && validStockLine(head, line, before.designationId, before.requested[productId])
+            && validStockLine(head, line, before.designationId, before.requested[productId], productId)
+            && next.totalRupees is int && next.totalRupees >= before.totalRupees
+            && next.totalRupees == before.totalRupees + line.quantity * line.receipt.quotedPriceRupees
             && hold == {'saleId': saleId, 'attemptId': before.attemptId, 'line': line};
         }
 

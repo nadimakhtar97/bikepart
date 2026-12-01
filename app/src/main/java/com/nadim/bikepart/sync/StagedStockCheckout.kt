@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -57,7 +58,10 @@ internal class StagedStockCheckout(
             for (index in 0 until lines.length()) {
                 val line = lines.getJSONObject(index)
                 val quantity = line.getLong("quantity")
-                require(quantity > 0 && put(line.getString("productId"), quantity) == null)
+                val receipt = listOf("sku", "title", "category", "description", "fitment")
+                    .associateWith<String, Any> { line.getString(it) } +
+                    ("quotedPriceRupees" to line.getLong("quotedPriceRupees"))
+                require(quantity > 0 && put(line.getString("productId"), CheckoutLine(quantity, receipt)) == null)
             }
         }
         require(requested.isNotEmpty())
@@ -88,7 +92,8 @@ internal class StagedStockCheckout(
                 transaction.set(attemptRef, mapOf(
                     "actorUid" to row.actorUid, "datasetId" to row.datasetId, "saleId" to saleId,
                     "attemptId" to attemptId, "fingerprint" to fingerprint, "designationId" to designation,
-                    "requested" to requested, "lines" to emptyMap<String, Any>(), "lastProductId" to "",
+                    "requested" to requested.mapValues { it.value.quantity }, "lines" to emptyMap<String, Any>(),
+                    "lastProductId" to "", "totalRupees" to 0L,
                     "state" to "pending", "startedAt" to FieldValue.serverTimestamp(),
                 ))
                 Start.Pending(attemptId)
@@ -109,11 +114,11 @@ internal class StagedStockCheckout(
         }
     }
 
-    private suspend fun finish(row: StockSyncOutboxRow, attemptId: String, requested: Map<String, Long>,
+    private suspend fun finish(row: StockSyncOutboxRow, attemptId: String, requested: Map<String, CheckoutLine>,
         designation: String, attemptRef: DocumentReference, saleRef: DocumentReference, online: Boolean): SaleUploadResult {
         try {
-            for ((productId, quantity) in requested.toSortedMap()) {
-                stage(row.datasetId, attemptId, productId, quantity, designation, attemptRef)
+            for ((productId, line) in requested.toSortedMap()) {
+                stage(row.datasetId, attemptId, productId, line, designation, attemptRef)
                 boundary(StagedCheckoutBoundary.HoldStaged)
             }
         } catch (error: CheckoutStockHeld) {
@@ -131,11 +136,20 @@ internal class StagedStockCheckout(
             val attempt = transaction.get(attemptRef)
             check(attempt.getString("attemptId") == attemptId && attempt.getString("state") == "pending")
             val lines = requireNotNull(attempt.get("lines"))
+            val payload = JSONObject(row.payload)
+            val total = requireNotNull(attempt.getLong("totalRupees"))
+            check(total == payload.getLong("totalRupees"))
+            val cash = payload.getLong("cashRupees")
+            val receipt = mapOf(
+                "cartId" to payload.getString("cartId"), "cartNumber" to payload.getLong("cartNumber"),
+                "customer" to payload.getString("customer"), "recordedAt" to payload.getLong("recordedAt"),
+                "cashRupees" to cash, "totalRupees" to total, "changeRupees" to Math.subtractExact(cash, total),
+            )
             transaction.update(attemptRef, "state", "committed")
             transaction.set(saleRef, mapOf(
                 "actorUid" to row.actorUid, "datasetId" to row.datasetId, "operationId" to row.operationId,
                 "payloadJson" to row.payload, "stockLines" to lines, "outcome" to "confirmed",
-                "saleId" to row.operationId, "primaryProductId" to requested.keys.first(),
+                "saleId" to row.operationId, "primaryProductId" to requested.keys.first(), "receipt" to receipt,
             ))
             null
         }.awaitResult() ?: saleRef.get(Source.SERVER).awaitResult()
@@ -145,8 +159,9 @@ internal class StagedStockCheckout(
         return confirmed
     }
 
-    private suspend fun stage(datasetId: String, attemptId: String, productId: String, quantity: Long,
+    private suspend fun stage(datasetId: String, attemptId: String, productId: String, checkout: CheckoutLine,
         designation: String, attemptRef: DocumentReference) {
+        val quantity = checkout.quantity
         val balanceRef = balances.document(productId)
         while (true) {
             val staged = firestore.runTransaction { transaction ->
@@ -176,9 +191,13 @@ internal class StagedStockCheckout(
                     "resultRevision" to Math.addExact(requireNotNull(head.getLong("revision")), 1),
                     "allocatedBefore" to allocated, "allocatedAfter" to reservedAfter,
                     "allocationDesignationAfter" to previousDesignation.takeIf { reservedAfter > 0 }.orEmpty(),
+                    "receipt" to checkout.receipt,
                 )
+                val quotedPrice = checkout.receipt.getValue("quotedPriceRupees") as Long
+                val total = Math.addExact(requireNotNull(attempt.getLong("totalRupees")),
+                    Math.multiplyExact(quantity, quotedPrice))
                 transaction.update(attemptRef, FieldPath.of("lines", productId), line,
-                    FieldPath.of("lastProductId"), productId)
+                    FieldPath.of("lastProductId"), productId, FieldPath.of("totalRupees"), total)
                 transaction.update(balanceRef, "checkoutHold",
                     mapOf("saleId" to attemptRef.id, "attemptId" to attemptId, "line" to line))
                 true
@@ -273,7 +292,8 @@ internal class StagedStockCheckout(
         val fields = sale.get("stockLines") as? Map<*, *> ?: return SaleUploadResult.Conflict("invalid-receipt")
         val lines = fields.entries.associate { (id, line) -> (id as String) to lineFields(line) }
         require(lines.isNotEmpty())
-        return SaleUploadResult.Confirmed(lines, payload)
+        val receipt = sale.checkoutReceiptPayload() ?: return SaleUploadResult.Conflict("invalid-receipt")
+        return SaleUploadResult.Confirmed(lines, receipt)
     }
 
     private fun DocumentSnapshot.checkoutHold(): Hold? {
@@ -309,6 +329,8 @@ internal class StagedStockCheckout(
         }
     }
 
+    private data class CheckoutLine(val quantity: Long, val receipt: Map<String, Any>)
+
     private data class Hold(val saleId: String, val attemptId: String, val line: Map<String, Any>) {
         fun belongsTo(attempt: DocumentSnapshot, productId: String): Boolean =
             attempt.getString("attemptId") == attemptId && attempt.get(FieldPath.of("lines", productId)) == line
@@ -326,4 +348,22 @@ internal class StagedStockCheckout(
     }
 
     private class CheckoutRejected(val reason: String) : IllegalStateException(reason)
+}
+
+/** Decode the verified receipt fields. Older receipts retain their existing Room wire format. */
+internal fun DocumentSnapshot.checkoutReceiptPayload(): String? {
+    val receipt = get("receipt") as? Map<*, *> ?: return getString("payloadJson")
+    val saleId = getString("saleId") ?: return null
+    val lines = get("stockLines") as? Map<*, *> ?: return null
+    val payload = JSONObject().put("saleId", saleId)
+    receipt.forEach { (key, value) -> payload.put(key as String, value) }
+    val products = JSONArray()
+    for ((id, value) in lines) {
+        val line = value as? Map<*, *> ?: return null
+        val details = line["receipt"] as? Map<*, *> ?: return null
+        val product = JSONObject().put("productId", id as String).put("quantity", line["quantity"])
+        details.forEach { (key, field) -> product.put(key as String, field) }
+        products.put(product)
+    }
+    return payload.put("lines", products).toString()
 }

@@ -1241,9 +1241,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             payload.getLong("totalRupees"), payload.getLong("cashRupees"), payload.getLong("changeRupees"))
         dao.insertSale(sale)
         dao.insertSaleLines(saleLines)
-        // A server-confirmed online checkout closes its original local cart after a restart.
-        dao.deleteCart(sale.cartId)
-        if (sale.id == sale.cartId) dao.acknowledgeStockSync(sale.id)
+        // Online checkout uses the cart ID as the sale ID, including after restart.
+        if (sale.id == sale.cartId) {
+            dao.deleteCart(sale.cartId)
+            dao.acknowledgeStockSync(sale.id)
+        }
         saleLines.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
         val settledRevision = Math.addExact(saleRevision, 1)
         saleLines.forEach { line ->

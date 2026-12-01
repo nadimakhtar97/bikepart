@@ -302,7 +302,7 @@ function stockHead(datasetId, onHand) {
 async function beginCheckout(actorUid, datasetId, requested, designationId = '', saleId = randomUUID()) {
   const fingerprint = createHash('sha256').update(JSON.stringify({ saleId })).digest('hex')
   const attempt = { actorUid, datasetId, saleId, attemptId: randomUUID(),
-    fingerprint, designationId, requested, lines: {}, lastProductId: '', state: 'pending' }
+    fingerprint, designationId, requested, lines: {}, totalRupees: 0, lastProductId: '', state: 'pending' }
   await commitCatalog(actorUid, [[attemptPath(attempt), attempt, { start: true }]])
   return attempt
 }
@@ -310,28 +310,33 @@ async function beginCheckout(actorUid, datasetId, requested, designationId = '',
 async function stageCheckout(attempt, productId, head, expected = 200) {
   const quantity = attempt.requested[productId]
   const allocatedAfter = head.allocatedQuantity - (attempt.designationId ? quantity : 0)
+  const receipt = { sku: 'BP-' + productId.toUpperCase(), title: 'Brake pad', category: 'Brakes',
+    description: '', fitment: '', quotedPriceRupees: 120 }
   const line = { quantity, beforeBalance: head.onHand, resultBalance: head.onHand - quantity,
     resultRevision: head.revision + 1, allocatedBefore: head.allocatedQuantity, allocatedAfter,
-    allocationDesignationAfter: allocatedAfter === 0 ? '' : head.allocationDesignationId }
+    allocationDesignationAfter: allocatedAfter === 0 ? '' : head.allocationDesignationId, receipt }
   const lines = { ...attempt.lines, [productId]: line }
+  const totalRupees = attempt.totalRupees + quantity * receipt.quotedPriceRupees
   const checkoutHold = { saleId: attempt.saleId, attemptId: attempt.attemptId, line }
   const status = await commitCatalog(attempt.actorUid, [
-    [attemptPath(attempt), { lines, lastProductId: productId }, { mask: true }],
+    [attemptPath(attempt), { lines, totalRupees, lastProductId: productId }, { mask: true }],
     [stockPath(productId), { ...head, checkoutHold }],
   ], expected)
-  if (status === 200) attempt.lines = lines
+  if (status === 200) Object.assign(attempt, { lines, totalRupees, lastProductId: productId })
   return status
 }
 
-async function finishCheckout(attempt, expected = 200) {
-  const { actorUid, datasetId, lines, saleId, requested } = attempt
+async function finishCheckout(attempt, expected = 200, receiptOverrides = {}) {
+  const { actorUid, datasetId, lines, saleId, requested, totalRupees } = attempt
   const primaryProductId = Object.keys(requested)[0]
   const payloadJson = JSON.stringify({ saleId })
-  const receipt = { actorUid, datasetId, saleId, operationId: saleId,
-    payloadJson, stockLines: lines, outcome: 'confirmed', primaryProductId }
+  const receipt = { cartId: saleId, cartNumber: 1, customer: '', recordedAt: 100, totalRupees,
+    cashRupees: totalRupees + 50, changeRupees: 50, ...receiptOverrides }
+  const sale = { actorUid, datasetId, saleId, operationId: saleId, payloadJson,
+    stockLines: lines, outcome: 'confirmed', primaryProductId, receipt }
   await commitCatalog(actorUid, [
     [attemptPath(attempt), { state: 'committed' }, { mask: true }],
-    [salePath(saleId), receipt],
+    [salePath(saleId), sale],
   ], expected)
 }
 
@@ -445,8 +450,10 @@ test('checkout stages every line of a large cart before one receipt can commit',
   } finally {
     await write('admin', member('owner'), membership('owner'))
   }
+  await finishCheckout(attempt, 403, { totalRupees: attempt.totalRupees - 1, changeRupees: 51 })
   await finishCheckout(attempt)
   const receipt = await read('owner', salePath(attempt.saleId))
+  assert.equal(receipt.fields.receipt.mapValue.fields.totalRupees.integerValue, '2880')
   assert.deepEqual(Object.keys(receipt.fields.stockLines.mapValue.fields).sort(), products.toSorted())
   for (const productId of products) {
     await materializeCheckout(attempt, productId, initial)
