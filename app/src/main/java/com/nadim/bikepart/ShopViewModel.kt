@@ -39,6 +39,9 @@ internal data class CatalogSyncOverview(
     val cutoverProductIds: Set<String> = emptySet(),
 )
 
+internal data class StockSyncOverview(val pending: Int = 0, val pendingOfflineSales: Int = 0,
+    val conflicts: List<StockSyncOutboxRow> = emptyList())
+
 class ShopError(val message: String, val field: ProductField? = null, val similar: Boolean = false, val definitionId: String? = null)
 enum class DriveAction { Connect, Publish, ListRestorePoints, ValidateRestore, ReviewPhone, ActivatePhone, CheckPhone, InspectStorage, CleanupStorage }
 class ShopViewModel(application: android.app.Application) : AndroidViewModel(application) {
@@ -229,8 +232,15 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     private val catalogReceiver by lazy {
         (getApplication<android.app.Application>() as? ShopApplication)?.roomCatalogSync()
     }
+    private val stockReceiver by lazy {
+        (getApplication<android.app.Application>() as? ShopApplication)?.stockSync()
+    }
     private val _catalogSync = kotlinx.coroutines.flow.MutableStateFlow(CatalogSyncOverview())
     internal val catalogSync = _catalogSync.asStateFlow()
+    private val _stockSync = kotlinx.coroutines.flow.MutableStateFlow(StockSyncOverview())
+    internal val stockSync = _stockSync.asStateFlow()
+    internal val offlineDeviceDesignationId: String
+        get() = com.nadim.bikepart.sync.OfflineDevice.designationId(getApplication())
 
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
@@ -445,6 +455,39 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
         }
     }
 
+    private fun observeStockSync() {
+        viewModelScope.launch {
+            readyShop.collectLatest { current ->
+                if (current == null) {
+                    _stockSync.value = StockSyncOverview()
+                    return@collectLatest
+                }
+                current.observeStockSyncOutbox().collectLatest { rows ->
+                    _stockSync.value = StockSyncOverview(
+                        pending = rows.count { it.conflict == null },
+                        pendingOfflineSales = rows.count { it.kind == "sale" },
+                        conflicts = rows.filter { it.conflict != null },
+                    )
+                }
+            }
+        }
+        val receiver = stockReceiver ?: return
+        val shopSession = combine(readyShop, access) { current, account -> current to account }
+        viewModelScope.launch {
+            shopSession.collectLatest { (current, account) ->
+                val member = account.membership
+                if (current == null || member == null || account.status != ShopAccess.Status.Verified) return@collectLatest
+                val sessionRevision = accessRevision
+                fun active() = readyShop.value === current && access.value == account && accessRevision == sessionRevision
+                try { receiver.run(current, member, ::active) }
+                catch (_: ShopReplaced) { /* Reopen the active shop database. */ }
+                catch (failure: com.google.firebase.firestore.FirebaseFirestoreException) {
+                    android.util.Log.w("StockSync", "Stock listener closed", failure)
+                }
+            }
+        }
+    }
+
     private fun observePrivateProductPhotos() {
         val receiver = photoSync ?: return
         viewModelScope.launch {
@@ -487,6 +530,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     init { viewModelScope.launch {
         observeSellingPriceSync()
         observeRoomCatalogSync()
+        observeStockSync()
         observePrivateProductPhotos()
         try {
             val opened = openShop(application)
@@ -563,10 +607,45 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     internal fun completeCheckout(cart: Cart, version: Long, cash: String, done: () -> Unit) {
         if (state.value?.carts?.none { it.id == cart.id } != false) return
         var sale: Sale? = null
-        write(ShopPermission.Checkout, { sale = checkoutNew(cart.id, version, cash) }, {
+        val actorUid = access.value.membership?.uid ?: return
+        val context = getApplication<android.app.Application>()
+        val capabilities = (context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager)
+            .activeNetwork?.let { network ->
+                context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                    .let { it as android.net.ConnectivityManager }.getNetworkCapabilities(network)
+            }
+        val online = capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val commit: suspend Shop.() -> Unit = {
+            if (online) sale = checkoutNew(cart.id, version, cash, actorUid)
+            else sale = checkoutOffline(cart.id, version, cash,
+                com.nadim.bikepart.sync.OfflineDevice.designationId(context), actorUid)
+        }
+        write(ShopPermission.Checkout, commit, {
             _checkoutReceipt.value = sale
             done()
         })
+    }
+
+    internal fun assignOfflineCheckout(designationId: String, quantities: Map<String, Long>,
+        confirmReplacement: Boolean, done: () -> Unit, failed: () -> Unit) {
+        readyShop.value ?: return
+        val receiver = stockReceiver ?: return
+        val datasetId = state.value?.datasetId?.takeIf { it.isNotBlank() } ?: return
+        writeAuthorized(isAdmin, {
+            receiver.assignOfflineAllocation(datasetId, designationId, quantities, confirmReplacement)
+        }, done, failed)
+    }
+
+    internal fun retryStockChange(row: StockSyncOutboxRow) {
+        val member = access.value.membership ?: return
+        val permission = when (row.kind) {
+            "sale" -> ShopPermission.Checkout
+            "arrival" -> ShopPermission.ReceiveStock
+            "correction" -> ShopPermission.CorrectStock
+            else -> return
+        }
+        if (row.conflict != "permission-revoked" || row.actorUid != member.uid || !member.allows(permission)) return
+        writeAuthorized(true, { retryStockSync(row.operationId) }, {}, {})
     }
 
     private fun writeAuthorized(authorized: Boolean, action: suspend Shop.() -> Unit, done: () -> Unit, failed: () -> Unit) {

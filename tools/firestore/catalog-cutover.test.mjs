@@ -93,6 +93,11 @@ test('an isolated shop can recover a reset and resume publication with the same 
     await run('reset')
     await run('activate')
     const published = await db.get('roomCatalog/active')
+    assert.deepEqual((await db.get(`stockBalances/${id}`)).fields, {
+      datasetId: { stringValue: datasetId }, onHand: { integerValue: '3' },
+      revision: { integerValue: '0' }, operationId: { stringValue: '' },
+      allocationDesignationId: { stringValue: '' }, allocatedQuantity: { integerValue: '0' },
+    })
     await run('activate')
     assert.equal((await db.get('roomCatalog/active')).updateTime, published.updateTime)
     assert.equal(published.fields.datasetId.stringValue, datasetId)

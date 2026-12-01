@@ -340,9 +340,206 @@ service cloud.firestore {
         allow read: if activeMember(shopId);
       }
 
+      // Stock heads are seeded by the verified pre-release cutover. Every
+      // client change is paired atomically with one immutable operation receipt.
+      match /stockBalances/{productId} {
+        function receiptPath(operationId) {
+          return /databases/$(database)/documents/shops/$(shopId)/stockOperations/$(operationId);
+        }
+
+        function validSaleChange(change, receipt) {
+          let saleLine = receipt.get('lines', {}).get(productId, {});
+          let reserved = resource.data.get('allocatedQuantity', 0);
+          let reservedAfter = change.get('allocatedQuantity', 0);
+          let designation = receipt.get('designationId', '');
+          return receipt.kind == 'sale' && receipt.outcome == 'confirmed'
+            && saleLine.quantity is int && saleLine.quantity > 0
+            && saleLine.beforeBalance == resource.data.onHand
+            && saleLine.resultBalance == change.onHand
+            && saleLine.resultRevision == change.revision
+            && resource.data.onHand >= saleLine.quantity
+            && change.onHand == resource.data.onHand - saleLine.quantity
+            && (designation == ''
+              ? change.allocationDesignationId == resource.data.allocationDesignationId
+                && reservedAfter == reserved && change.onHand >= reservedAfter
+              : designation == resource.data.allocationDesignationId
+                && reserved >= saleLine.quantity && reservedAfter == reserved - saleLine.quantity
+                && (reservedAfter == 0
+                  ? change.allocationDesignationId == ''
+                  : change.allocationDesignationId == resource.data.allocationDesignationId));
+        }
+
+        function validArrivalChange(change, receipt) {
+          return receipt.kind == 'arrival' && receipt.outcome == 'confirmed'
+            && receipt.quantity is int && receipt.quantity > 0
+            && receipt.productId == productId && receipt.beforeBalance == resource.data.onHand
+            && receipt.resultRevision == change.revision && receipt.resultBalance == change.onHand
+            && change.allocationDesignationId == resource.data.allocationDesignationId
+            && change.allocatedQuantity == resource.data.allocatedQuantity
+            && change.onHand == resource.data.onHand + receipt.quantity;
+        }
+
+        function validCorrectionChange(change, receipt) {
+          return receipt.kind == 'correction' && receipt.quantity is int && receipt.quantity >= 0
+            && receipt.productId == productId && receipt.beforeBalance == resource.data.onHand
+            && receipt.resultRevision == change.revision && receipt.resultBalance == change.onHand
+            && change.allocationDesignationId == resource.data.allocationDesignationId
+            && change.allocatedQuantity == resource.data.allocatedQuantity
+            && change.onHand >= change.allocatedQuantity
+            && ((receipt.correctionKind == 'PhysicalCount'
+                && receipt.expectedBefore == resource.data.onHand
+                && receipt.outcome == 'confirmed' && change.onHand == receipt.quantity)
+              || (receipt.correctionKind in ['Damage', 'Loss']
+                && receipt.outcome == 'confirmed' && resource.data.onHand >= receipt.quantity
+                && change.onHand == resource.data.onHand - receipt.quantity));
+        }
+
+        function validOperationPair() {
+          let change = request.resource.data;
+          let receipt = getAfter(receiptPath(change.operationId)).data;
+          return receipt.actorUid == request.auth.uid
+            && receipt.datasetId == resource.data.datasetId
+            && change.datasetId == resource.data.datasetId
+            && change.revision == resource.data.revision + 1
+            && change.operationId is string
+            && (validSaleChange(change, receipt)
+              || validArrivalChange(change, receipt)
+              || validCorrectionChange(change, receipt));
+        }
+
+        function validAllocationUpdate() {
+          let change = request.resource.data;
+          return admin(shopId)
+            && change.diff(resource.data).affectedKeys().hasOnly(['allocationDesignationId', 'allocatedQuantity'])
+            && change.datasetId == resource.data.datasetId
+            && change.datasetId == get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId
+            && change.onHand == resource.data.onHand
+            && change.revision == resource.data.revision
+            && change.operationId == resource.data.operationId
+            && change.allocationDesignationId is string
+            && change.allocatedQuantity is int && change.allocatedQuantity >= 0
+            && change.allocatedQuantity <= change.onHand
+            && (change.allocatedQuantity == 0
+              ? change.allocationDesignationId == ''
+              : change.allocationDesignationId.size() > 0);
+        }
+
+        allow read: if activeMember(shopId);
+        allow update: if activeMember(shopId)
+          && request.resource.data.keys().hasOnly(['datasetId', 'onHand', 'revision', 'operationId',
+            'allocationDesignationId', 'allocatedQuantity'])
+          && request.resource.data.onHand is int && request.resource.data.onHand >= 0
+          && request.resource.data.revision is int
+          && ((!exists(receiptPath(request.resource.data.operationId)) && validOperationPair())
+            || validAllocationUpdate());
+      }
+
+      match /stockOperations/{operationId} {
+        function activeDataset() {
+          return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId;
+        }
+
+        function permissionFor(kind) {
+          return (kind == 'arrival' && hasPermission(shopId, 'receiveStock'))
+            || (kind == 'correction' && hasPermission(shopId, 'correctStock'))
+            || (kind == 'sale' && hasPermission(shopId, 'checkout'));
+        }
+
+        function validReceipt() {
+          let receipt = request.resource.data;
+          let balance = /databases/$(database)/documents/shops/$(shopId)/stockBalances/$(receipt.productId);
+          let resulting = getAfter(balance).data;
+          return receipt.keys().hasAll(['actorUid', 'datasetId', 'productId', 'kind', 'operationId',
+              'payloadJson', 'quantity', 'expectedBefore', 'beforeBalance', 'correctionKind',
+              'reason', 'saleId', 'designationId', 'outcome', 'conflict', 'resultBalance', 'resultRevision'])
+            && receipt.keys().hasOnly(['actorUid', 'datasetId', 'productId', 'kind', 'operationId',
+              'payloadJson', 'quantity', 'expectedBefore', 'beforeBalance', 'correctionKind',
+              'reason', 'saleId', 'designationId', 'outcome', 'conflict', 'resultBalance', 'resultRevision'])
+            && receipt.actorUid == request.auth.uid
+            && receipt.datasetId == activeDataset()
+            && receipt.productId is string && receipt.productId.size() > 0
+            && receipt.operationId == operationId
+            && receipt.kind in ['arrival', 'correction', 'sale']
+            && permissionFor(receipt.kind)
+            && receipt.payloadJson is string
+            && receipt.quantity is int && receipt.quantity >= 0
+            && receipt.expectedBefore is int && receipt.expectedBefore >= 0
+            && receipt.beforeBalance is int && receipt.beforeBalance >= 0
+            && receipt.resultBalance is int && receipt.resultBalance >= 0
+            && receipt.resultRevision is int && receipt.resultRevision >= 0
+            && receipt.outcome in ['confirmed', 'conflict'] && receipt.conflict is string
+            && resulting.datasetId == receipt.datasetId
+            && resulting.onHand == receipt.resultBalance
+            && resulting.revision == receipt.resultRevision
+            && receipt.kind in ['arrival', 'correction']
+            && (receipt.outcome == 'conflict'
+              ? receipt.conflict.size() > 0
+              : receipt.conflict == '');
+        }
+
+        function validSaleReceipt() {
+          let receipt = request.resource.data;
+          let salePath = /databases/$(database)/documents/shops/$(shopId)/sales/$(receipt.saleId);
+          let sale = getAfter(salePath).data;
+          return receipt.keys().hasAll(['actorUid', 'datasetId', 'kind', 'operationId',
+              'payloadJson', 'outcome', 'conflict', 'lines', 'saleId', 'recordedAt', 'designationId'])
+            && receipt.keys().hasOnly(['actorUid', 'datasetId', 'kind', 'operationId',
+              'payloadJson', 'outcome', 'conflict', 'lines', 'saleId', 'recordedAt', 'designationId'])
+            && receipt.actorUid == request.auth.uid
+            && receipt.datasetId == activeDataset()
+            && receipt.kind == 'sale' && hasPermission(shopId, 'checkout')
+            && receipt.operationId == operationId && receipt.saleId is string
+            && receipt.payloadJson is string && receipt.recordedAt is int
+            && receipt.designationId is string
+            && receipt.lines is map && receipt.lines.size() > 0
+            && receipt.outcome in ['confirmed', 'conflict'] && receipt.conflict is string
+            && (receipt.outcome == 'conflict'
+              ? receipt.conflict.size() > 0
+              : receipt.conflict == '' && sale.operationId == operationId
+                && sale.saleId == receipt.saleId && sale.datasetId == receipt.datasetId);
+        }
+
+        allow get: if admin(shopId)
+          || (resource.data.actorUid == request.auth.uid && permissionFor(resource.data.kind));
+        allow list: if admin(shopId);
+        allow create: if request.auth != null
+          && ((request.resource.data.kind in ['arrival', 'correction'] && validReceipt())
+            || validSaleReceipt());
+      }
+
       match /sales/{saleId} {
+        function validSaleDocument() {
+          let sale = request.resource.data;
+          let receiptPath = /databases/$(database)/documents/shops/$(shopId)/stockOperations/$(sale.operationId);
+          let receipt = getAfter(receiptPath).data;
+          let balancePath = /databases/$(database)/documents/shops/$(shopId)/stockBalances/$(sale.primaryProductId);
+          let before = get(balancePath).data;
+          let after = getAfter(balancePath).data;
+          let line = receipt.get('lines', {}).get(sale.primaryProductId, {});
+          return sale.saleId == saleId && sale.operationId is string
+            && receipt.saleId == saleId && receipt.operationId == sale.operationId
+            && receipt.outcome == 'confirmed' && receipt.datasetId == sale.datasetId
+            && receipt.actorUid == request.auth.uid
+            && sale.primaryProductId is string
+            && before.operationId != sale.operationId && after.operationId == sale.operationId
+            && after.revision > before.revision
+            && line.beforeBalance == before.onHand && line.resultBalance == after.onHand
+            && line.resultRevision == after.revision;
+        }
+
         allow read: if hasPermission(shopId, 'readSales')
-          || (hasPermission(shopId, 'checkout') && resource.data.actorUid == request.auth.uid);
+          || (hasPermission(shopId, 'checkout')
+            && (resource == null || resource.data.actorUid == request.auth.uid));
+        allow create: if request.auth != null && hasPermission(shopId, 'checkout')
+          && request.resource.data.keys().hasAll(['actorUid', 'datasetId', 'operationId', 'payloadJson', 'stockLines', 'outcome', 'saleId', 'primaryProductId'])
+          && request.resource.data.keys().hasOnly(['actorUid', 'datasetId', 'operationId', 'payloadJson', 'stockLines', 'outcome', 'saleId', 'primaryProductId'])
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.datasetId == get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId
+          && request.resource.data.saleId == saleId
+          && request.resource.data.payloadJson is string
+          && request.resource.data.stockLines is map && request.resource.data.stockLines.size() > 0
+          && request.resource.data.outcome == 'confirmed'
+          && validSaleDocument();
       }
 
       match /photoSync/{datasetId} {

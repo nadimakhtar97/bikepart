@@ -37,3 +37,12 @@ Schema 6 adds a device-local table for Admin
 photo edits, Drive upload checkpoints and the last applied photo version.
 It preserves the ordered product photo references and excludes the sync table
 from backup exports and restores.
+
+Schema 7 adds a device-local stock operation outbox and per-product Firestore
+revision cursors. Each arrival, correction or sale is queued in the same Room
+transaction as its local stock change. The outbox retains operation identity
+and review state across restarts; cursors prevent late remote responses from
+rolling the local balance backward. Both tables are excluded from backup
+exports and restores. Before release, opening an older pre-release database
+recreates it from the current schema; Firebase's confirmed catalog is the
+recovery source for shared products and stock.

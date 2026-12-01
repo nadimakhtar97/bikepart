@@ -52,6 +52,9 @@ open class ShopApplication : Application() {
     internal open fun roomCatalogSync(): com.nadim.bikepart.sync.RoomCatalogSync? =
         com.nadim.bikepart.sync.RoomCatalogSync(adoptPristineDataset = true)
 
+    internal open fun stockSync(): com.nadim.bikepart.sync.StockSync? =
+        com.nadim.bikepart.sync.StockSync()
+
     internal open fun privateProductPhotoSync(): com.nadim.bikepart.sync.PrivateProductPhotoSync? {
         val auth = com.google.firebase.auth.FirebaseAuth.getInstance()
         return com.nadim.bikepart.sync.PrivateProductPhotoSync(com.nadim.bikepart.sync.SharedShop.shop(), auth, { uid, active ->

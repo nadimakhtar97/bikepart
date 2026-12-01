@@ -6,17 +6,30 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.microsoft.fluentui.compose.Scaffold
 import com.nadim.bikepart.CatalogSyncOverview
+import com.nadim.bikepart.StockSyncOverview
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.sync.CatalogConflictReview
 import com.nadim.bikepart.sync.CatalogDecision
+import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.toCatalogMap
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import org.json.JSONObject
@@ -27,7 +40,11 @@ import java.util.Date
 internal fun CatalogSyncRoute(
     shop: ShopSnapshot,
     sync: CatalogSyncOverview,
+    stockSync: StockSyncOverview,
     busy: Boolean,
+    deviceDesignationId: String,
+    onAssignOfflineCheckout: (String, Map<String, Long>, Boolean, () -> Unit, () -> Unit) -> Unit,
+    onRetryStockChange: (com.nadim.bikepart.shop.StockSyncOutboxRow) -> Unit,
     onDecision: (CatalogConflictReview, CatalogDecision) -> Unit,
 ) {
     Scaffold(
@@ -35,6 +52,18 @@ internal fun CatalogSyncRoute(
         topBar = { ShopRouteAppBar(stringResource(R.string.catalog_sync), showBack = true, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
+            val activeProducts = shop.products.filterNot { it.archived }.sortedBy { it.title.lowercase() }
+            val context = LocalContext.current
+            val existingDesignation = shop.offlineStockAllocations.values.firstOrNull { it.designationId.isNotBlank() }?.designationId.orEmpty()
+            var targetDesignation by rememberSaveable(shop.datasetId, existingDesignation) { mutableStateOf(existingDesignation) }
+            val quantities = remember(shop.revision) {
+                mutableStateMapOf<String, String>().apply {
+                    activeProducts.forEach { product ->
+                        put(product.id, (shop.offlineStockAllocations[product.id]?.remaining ?: 0L).toString())
+                    }
+                }
+            }
+            var confirmReplacement by rememberSaveable { mutableStateOf(false) }
             val conflicts = sync.reviews?.size ?: sync.localConflicts
             val lastSync = sync.lastSuccessfulSync?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
             ShopListGroup {
@@ -47,6 +76,107 @@ internal fun CatalogSyncRoute(
                     ))
                 }
             }
+            ShopListGroup {
+                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    ShopSectionHeader(stringResource(R.string.stock_sync_title))
+                    Text(pluralStringResource(R.plurals.stock_sync_pending, stockSync.pending, stockSync.pending))
+                    Text(pluralStringResource(R.plurals.stock_sync_offline_sales_pending,
+                        stockSync.pendingOfflineSales, stockSync.pendingOfflineSales))
+                    Text(pluralStringResource(R.plurals.stock_sync_conflicts, stockSync.conflicts.size, stockSync.conflicts.size))
+                    if (stockSync.conflicts.isEmpty()) {
+                        Text(stringResource(R.string.stock_sync_no_conflicts))
+                    } else {
+                        val member = LocalShopMembership.current
+                        stockSync.conflicts.forEach { row ->
+                            val title = shop.products.firstOrNull { it.id == row.productId }?.title
+                                ?: if (row.kind == "sale") stringResource(R.string.stock_sync_sale) else row.productId
+                            Text(stringResource(R.string.stock_sync_conflict_item, title,
+                                row.conflict.orEmpty(), row.remoteBalance?.takeIf { it >= 0 }?.let(::indianNumber)
+                                    ?: stringResource(R.string.stock_sync_balance_unknown)))
+                            val requiredPermission = when (row.kind) {
+                                "sale" -> ShopPermission.Checkout
+                                "arrival" -> ShopPermission.ReceiveStock
+                                "correction" -> ShopPermission.CorrectStock
+                                else -> null
+                            }
+                            if (row.conflict == "permission-revoked" && member?.uid == row.actorUid &&
+                                requiredPermission != null && member.allows(requiredPermission)
+                            ) ShopSecondaryButton(onClick = { onRetryStockChange(row) }, enabled = !busy) {
+                                Text(stringResource(R.string.stock_sync_retry_after_access))
+                            }
+                        }
+                        Text(stringResource(R.string.stock_sync_conflict_help), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            ShopListGroup {
+                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    ShopSectionHeader(stringResource(R.string.offline_stock_allocation_title))
+                    Text(stringResource(R.string.offline_stock_allocation_help))
+                    if (shop.products.size > 450) Text(stringResource(R.string.offline_stock_product_limit))
+                    Text(stringResource(R.string.offline_stock_this_phone, deviceDesignationId))
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("phone code", deviceDesignationId))
+                    }, enabled = !busy) {
+                        Text(stringResource(R.string.offline_stock_copy_phone_code))
+                    }
+                    TextButton(onClick = { targetDesignation = deviceDesignationId }, enabled = !busy) {
+                        Text(stringResource(R.string.offline_stock_use_this_phone))
+                    }
+                    ShopTextField(
+                        value = targetDesignation,
+                        onValueChange = { targetDesignation = it.trim() },
+                        label = stringResource(R.string.offline_stock_target_phone),
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        singleLine = true,
+                    )
+                    activeProducts.forEach { product ->
+                        ShopTextField(
+                            value = quantities[product.id].orEmpty(),
+                            onValueChange = { value -> if (value.isEmpty() || value.all(Char::isDigit)) quantities[product.id] = value },
+                            label = stringResource(R.string.offline_stock_quantity_label, product.title),
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy,
+                            supporting = stringResource(R.string.offline_stock_on_hand, indianNumber(product.quantity)),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+                    ShopPrimaryButton(stringResource(R.string.offline_stock_save_allocation),
+                        enabled = !busy && shop.products.size <= 450 && targetDesignation.isNotBlank() && activeProducts.all { product ->
+                            quantities[product.id]?.toLongOrNull()?.let { it <= product.quantity } == true
+                        }) {
+                        val values = activeProducts.associate { it.id to requireNotNull(quantities[it.id]?.toLongOrNull()) }
+                        val reducesHeldStock = activeProducts.any { product ->
+                            (shop.offlineStockAllocations[product.id]?.remaining ?: 0L) > values.getValue(product.id)
+                        }
+                        if ((existingDesignation.isNotBlank() && existingDesignation != targetDesignation &&
+                                shop.offlineStockAllocations.values.any { it.remaining > 0 }) || reducesHeldStock
+                            || (stockSync.pendingOfflineSales > 0 && existingDesignation.isNotBlank())
+                        ) confirmReplacement = true
+                        else onAssignOfflineCheckout(targetDesignation, values, false, {}, {})
+                    }
+                }
+            }
+            if (confirmReplacement) AlertDialog(
+                onDismissRequest = { if (!busy) confirmReplacement = false },
+                title = { Text(stringResource(R.string.offline_stock_replace_title)) },
+                text = { Text(stringResource(R.string.offline_stock_replace_help)) },
+                confirmButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        confirmReplacement = false
+                        val values = activeProducts.associate { it.id to requireNotNull(quantities[it.id]?.toLongOrNull()) }
+                        onAssignOfflineCheckout(targetDesignation, values, true, {}, {})
+                    }) { Text(stringResource(R.string.offline_stock_continue)) }
+                },
+                dismissButton = {
+                    TextButton(enabled = !busy, onClick = { confirmReplacement = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
+            )
             val unmatched = shop.products.filter { it.id in sync.cutoverProductIds }
             if (unmatched.isNotEmpty()) ShopListGroup {
                 Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {

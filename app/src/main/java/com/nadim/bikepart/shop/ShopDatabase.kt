@@ -158,19 +158,39 @@ internal interface ShopDao {
 
     @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
     @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
+    @Query("DELETE FROM offline_allocations WHERE productId = :productId") suspend fun deleteOfflineAllocation(productId: String)
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putOfflineAllocations(rows: List<OfflineAllocationRow>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putOfflineAllocation(row: OfflineAllocationRow)
     @Insert suspend fun enqueueOfflineSale(row: OfflineSaleRow)
     @Query("SELECT * FROM offline_sale_queue ORDER BY revision")
     suspend fun queuedOfflineSales(): List<OfflineSaleRow>
     @Query("DELETE FROM offline_sale_queue WHERE saleId = :saleId")
     suspend fun acknowledgeOfflineSale(saleId: String)
 
+    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, operationId")
+    fun observeStockSyncOutbox(): Flow<List<StockSyncOutboxRow>>
+    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, operationId")
+    suspend fun stockSyncOutbox(): List<StockSyncOutboxRow>
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun enqueueStockSync(row: StockSyncOutboxRow)
+    @Query("DELETE FROM stock_sync_outbox WHERE operationId = :operationId")
+    suspend fun acknowledgeStockSync(operationId: String)
+    @Query("UPDATE stock_sync_outbox SET conflict = :conflict, remoteBalance = :remoteBalance WHERE operationId = :operationId")
+    suspend fun markStockSyncConflict(operationId: String, conflict: String, remoteBalance: Long)
+    @Query("UPDATE stock_sync_outbox SET conflict = NULL, remoteBalance = NULL WHERE operationId = :operationId")
+    suspend fun retryStockSync(operationId: String)
+    @Query("SELECT * FROM stock_sync_heads WHERE productId = :productId")
+    suspend fun stockSyncHead(productId: String): StockSyncHead?
+    @Upsert suspend fun putStockSyncHead(row: StockSyncHead)
+
     @Query("SELECT * FROM stock_arrivals ORDER BY revision") suspend fun arrivals(): List<ArrivalRow>
     @Query("SELECT * FROM stock_arrivals WHERE operationId = :id") suspend fun arrival(id: String): ArrivalRow?
     @Insert suspend fun insertArrival(row: ArrivalRow)
     @Query("SELECT * FROM sales ORDER BY revision DESC") suspend fun sales(): List<SaleRow>
     @Query("SELECT * FROM sales WHERE cartId = :cartId") suspend fun saleForCart(cartId: String): SaleRow?
+    @Query("SELECT * FROM sales WHERE id = :id") suspend fun saleById(id: String): SaleRow?
     @Query("SELECT * FROM sale_lines ORDER BY saleId, productId") suspend fun saleLines(): List<SaleLineRow>
     @Insert suspend fun insertSale(row: SaleRow)
     @Insert suspend fun insertSaleLines(rows: List<SaleLineRow>)
@@ -247,9 +267,9 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-internal const val SHOP_SCHEMA_VERSION = 6
+internal const val SHOP_SCHEMA_VERSION = 7
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

@@ -62,6 +62,9 @@ before(async () => {
     write(null, member('staff'), membership('staff')),
     write(null, member('inactive'), membership('staff', ['readSales', 'checkout'], false)),
     write(null, 'catalog/part', { title: 'Brake pads', sku: 'PART-1', priceRupees: 100, onHand: 2, locationNames: ['Shelf 1'] }),
+    write(null, 'roomCatalog/active', { datasetId: 'test-dataset', generation: 'g1' }),
+    write(null, 'stockBalances/part', { datasetId: 'test-dataset', onHand: 2, revision: 0, operationId: '', allocationDesignationId: '', allocatedQuantity: 0 }),
+    write(null, 'stockBalances/part-two', { datasetId: 'test-dataset', onHand: 1, revision: 0, operationId: '', allocationDesignationId: '', allocatedQuantity: 0 }),
     write(null, 'privateProducts/part', { buyingPriceRupees: 65 }),
     write(null, 'sales/admin-receipt', { actorUid: 'admin', cashRupees: 100 }),
     write(null, 'sales/owner-receipt', { actorUid: 'owner', cashRupees: 100 }),
@@ -281,6 +284,107 @@ test('private photo folder and references require the active Admin who owns the 
   await write(null, member('admin'), membership('staff'))
   try { await denied('admin', `${root}/products/part`) }
   finally { await write(null, member('admin'), membership('admin')) }
+})
+
+test('stock movements pair an authorized receipt with one atomic balance update', async () => {
+  await write(null, member('owner'), membership('owner'))
+  await write(null, 'roomCatalog/active', { datasetId: 'test-dataset', generation: 'stock-test' })
+  const saleId = 'sale-once'
+  const saleReceipt = {
+    actorUid: 'owner', datasetId: 'test-dataset', kind: 'sale',
+    operationId: saleId, payloadJson: '{"saleId":"sale-once"}', saleId, recordedAt: 100, designationId: '',
+    outcome: 'confirmed', conflict: '', lines: {
+      part: { quantity: 2, beforeBalance: 2, resultBalance: 0, resultRevision: 1 },
+      'part-two': { quantity: 1, beforeBalance: 1, resultBalance: 0, resultRevision: 1 },
+    },
+  }
+  const balance = { datasetId: 'test-dataset', onHand: 0, revision: 1, operationId: saleId,
+    allocationDesignationId: '', allocatedQuantity: 0 }
+  const saleDocument = { actorUid: 'owner', datasetId: 'test-dataset', operationId: saleId,
+    payloadJson: '{"saleId":"sale-once"}', stockLines: saleReceipt.lines, outcome: 'confirmed',
+    saleId, primaryProductId: 'part' }
+  await commitCatalog('owner', [
+    ['stockBalances/part', balance], ['stockBalances/part-two', balance],
+    ['stockOperations/' + saleId, saleReceipt], ['sales/' + saleId, saleDocument],
+  ])
+  assert.equal((await read('staff', 'stockBalances/part')).fields.onHand.integerValue, '0')
+  assert.equal((await read('staff', 'stockBalances/part-two')).fields.onHand.integerValue, '0')
+  await denied('staff', 'stockOperations/' + saleId)
+  await read('admin', 'stockOperations/' + saleId)
+  await read('admin', 'sales/' + saleId)
+  await denied('staff', 'sales/' + saleId)
+  await denied('owner', 'stockOperations/' + saleId, saleReceipt)
+
+  const unpairedSaleId = 'sale-without-stock-change'
+  const unpairedReceipt = { ...saleReceipt, operationId: unpairedSaleId, saleId: unpairedSaleId,
+    payloadJson: '{"saleId":"sale-without-stock-change"}' }
+  const unpairedDocument = { ...saleDocument, operationId: unpairedSaleId, saleId: unpairedSaleId,
+    payloadJson: unpairedReceipt.payloadJson }
+  await commitCatalog('owner', [
+    ['stockOperations/' + unpairedSaleId, unpairedReceipt], ['sales/' + unpairedSaleId, unpairedDocument],
+  ], 403)
+
+  const arrivalId = 'arrival-denied'
+  const arrival = { actorUid: 'owner', datasetId: 'test-dataset', productId: 'part', kind: 'arrival',
+    operationId: arrivalId, payloadJson: '{"quantity":1}', quantity: 1,
+    expectedBefore: 0, beforeBalance: 0, correctionKind: '', reason: '', saleId: '', designationId: '',
+    outcome: 'confirmed', conflict: '', resultBalance: 1, resultRevision: 2 }
+  await commitCatalog('owner', [
+    ['stockBalances/part', { ...balance, onHand: 1, revision: 2, operationId: arrivalId }],
+    ['stockOperations/' + arrivalId, arrival],
+  ], 403)
+
+  const acceptedArrivalId = 'arrival-accepted'
+  const acceptedArrival = { ...arrival, actorUid: 'admin', operationId: acceptedArrivalId,
+    quantity: 3, beforeBalance: 0, resultBalance: 3, resultRevision: 2 }
+  await commitCatalog('admin', [
+    ['stockBalances/part', { datasetId: 'test-dataset', onHand: 3, revision: 2, operationId: acceptedArrivalId,
+      allocationDesignationId: '', allocatedQuantity: 0 }],
+    ['stockOperations/' + acceptedArrivalId, acceptedArrival],
+  ])
+  assert.equal((await read('staff', 'stockBalances/part')).fields.onHand.integerValue, '3')
+
+  const designatedBalance = { datasetId: 'test-dataset', onHand: 3, revision: 2,
+    operationId: acceptedArrivalId, allocationDesignationId: 'offline-phone', allocatedQuantity: 2 }
+  await commitCatalog('owner', [['stockBalances/part', { ...designatedBalance,
+    allocationDesignationId: 'owner-phone', allocatedQuantity: 1 }]], 403)
+  await commitCatalog('admin', [['stockBalances/part', designatedBalance]])
+  await commitCatalog('admin', [['stockBalances/part', { ...designatedBalance, allocatedQuantity: 4 }]], 403)
+  const onlineSaleId = 'sale-reserved-stock-denied'
+  const onlineSaleReceipt = { ...saleReceipt, operationId: onlineSaleId, saleId: onlineSaleId,
+    payloadJson: '{"saleId":"sale-reserved-stock-denied"}', lines: { part: {
+      quantity: 2, beforeBalance: 3, resultBalance: 1, resultRevision: 3,
+    } } }
+  const onlineSaleDocument = { actorUid: 'owner', datasetId: 'test-dataset', operationId: onlineSaleId,
+    payloadJson: onlineSaleReceipt.payloadJson, stockLines: onlineSaleReceipt.lines, outcome: 'confirmed',
+    saleId: onlineSaleId, primaryProductId: 'part' }
+  await commitCatalog('owner', [
+    ['stockBalances/part', { ...designatedBalance, onHand: 1, revision: 3, operationId: onlineSaleId }],
+    ['stockOperations/' + onlineSaleId, onlineSaleReceipt], ['sales/' + onlineSaleId, onlineSaleDocument],
+  ], 403)
+
+  const offlineSaleId = 'sale-designated-phone'
+  const offlineSaleReceipt = { ...onlineSaleReceipt, operationId: offlineSaleId, saleId: offlineSaleId,
+    payloadJson: '{"saleId":"sale-designated-phone","designationId":"offline-phone"}', designationId: 'offline-phone',
+    lines: { part: { quantity: 2, beforeBalance: 3, resultBalance: 1, resultRevision: 3,
+      allocatedBefore: 2, allocatedAfter: 0 } } }
+  const offlineSaleDocument = { actorUid: 'owner', datasetId: 'test-dataset', operationId: offlineSaleId,
+    payloadJson: offlineSaleReceipt.payloadJson, stockLines: offlineSaleReceipt.lines, outcome: 'confirmed',
+    saleId: offlineSaleId, primaryProductId: 'part' }
+  await commitCatalog('owner', [
+    ['stockBalances/part', { ...designatedBalance, onHand: 1, revision: 3, operationId: offlineSaleId,
+      allocationDesignationId: '', allocatedQuantity: 0 }],
+    ['stockOperations/' + offlineSaleId, offlineSaleReceipt], ['sales/' + offlineSaleId, offlineSaleDocument],
+  ])
+
+  const invalidSaleId = 'sale-oversell'
+  const invalidSale = { ...saleReceipt, operationId: invalidSaleId, saleId: invalidSaleId,
+    outcome: 'conflict', conflict: 'insufficient-stock', lines: { part: {
+      quantity: 1, beforeBalance: 0, resultBalance: 0, resultRevision: 1,
+    }, 'part-two': { quantity: 1, beforeBalance: 0, resultBalance: 0, resultRevision: 1 } } }
+  await commitCatalog('owner', [['stockOperations/' + invalidSaleId, invalidSale]])
+  assert.equal((await read('admin', 'stockBalances/part')).fields.onHand.integerValue, '1')
+  assert.equal((await read('admin', 'stockBalances/part-two')).fields.onHand.integerValue, '0')
 })
 
 async function commitPhotoEdit(uid, root, operationId, version, photos, expected = 200) {

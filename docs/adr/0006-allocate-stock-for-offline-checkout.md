@@ -12,6 +12,8 @@ Offline stock arrivals and corrections leave the checkout allowance unchanged un
 
 Use Room to save each offline change and its queued operation in one local transaction. Cloud Firestore on Spark holds the shared records. Give each operation a stable ID so retries cannot apply it twice. Process each phone's queue in order, holding dependent changes when an operation conflicts while allowing unrelated changes to continue.
 
+Seed a shared balance document for every stocked product while activating the confirmed catalog. Each synced arrival, correction or sale updates its shared balance with an immutable operation receipt in one Firestore transaction. A multi-product sale updates all affected balances atomically. Apply confirmed remote quantities through Room stock confirmations so the app's existing screens keep reading one local balance.
+
 The Admin resolves business conflicts in BikePart and can inspect them in the Firebase console. Show pending changes, conflicts, the last successful sync, and the offline allowance remaining on the designated phone. Changes from a user whose access was revoked require Admin review. Preserve completed cash sales locally for reconciliation even when access is revoked before sync. Correct stock discrepancies through a stock correction that preserves sale history.
 
 ## Shop access and photos

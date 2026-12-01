@@ -1225,6 +1225,38 @@
     <string name="catalog_never_synced">Never</string>
     <string name="catalog_review_connect">Connect to the shared catalog to review conflicts.</string>
     <string name="catalog_no_conflicts">No catalog conflicts to review.</string>
+    <string name="stock_sync_title">Stock sync</string>
+    <string name="stock_sync_no_conflicts">No stock conflicts need review.</string>
+    <string name="stock_sync_conflict_item">%1$s: %2$s (remote stock: %3$s)</string>
+    <string name="stock_sync_conflict_help">Local changes and sale receipts stay on this phone while you review the remote stock and decide how to reconcile it.</string>
+    <string name="stock_sync_retry_after_access">Retry after access is restored</string>
+    <string name="stock_sync_balance_unknown">unknown</string>
+    <string name="stock_sync_sale">Sale</string>
+    <string name="offline_stock_allocation_title">Offline checkout stock</string>
+    <string name="offline_stock_allocation_help">Reserve specific quantities for one phone. Other phones can sell only stock outside this reservation while they are online.</string>
+    <string name="offline_stock_this_phone">This phone code: %1$s</string>
+    <string name="offline_stock_copy_phone_code">Copy phone code</string>
+    <string name="offline_stock_use_this_phone">Assign this phone</string>
+    <string name="offline_stock_target_phone">Phone code to receive the allocation</string>
+    <string name="offline_stock_quantity_label">Reserved quantity: %1$s</string>
+    <string name="offline_stock_on_hand">On hand: %1$s</string>
+    <string name="offline_stock_save_allocation">Save offline allocation</string>
+    <string name="offline_stock_product_limit">Offline allocation currently supports up to 450 products in one shop.</string>
+    <string name="offline_stock_replace_title">Replace offline phone?</string>
+    <string name="offline_stock_replace_help">Only replace the phone after reconciling its pending offline sales and physical stock. Any unsynced sale from the old phone will need manual review.</string>
+    <string name="offline_stock_continue">Continue</string>
+    <plurals name="stock_sync_pending">
+        <item quantity="one">%d stock change waiting to sync</item>
+        <item quantity="other">%d stock changes waiting to sync</item>
+    </plurals>
+    <plurals name="stock_sync_conflicts">
+        <item quantity="one">%d stock change needs review</item>
+        <item quantity="other">%d stock changes need review</item>
+    </plurals>
+    <plurals name="stock_sync_offline_sales_pending">
+        <item quantity="one">%d offline sale waiting to sync</item>
+        <item quantity="other">%d offline sales waiting to sync</item>
+    </plurals>
     <string name="catalog_possible_duplicate">Possible duplicate product</string>
     <string name="catalog_competing_edit">Competing catalog edit</string>
     <string name="catalog_matching_product">Matching product: %1$s (%2$s)</string>

@@ -10,6 +10,22 @@ import org.junit.Test
 import java.util.UUID
 
 class CheckoutTest {
+    @Test fun offlineAllocationProtectsUnitsFromTheOtherPhoneAndTagsTheQueuedSale() = runBlocking {
+        withShop { shop, _, _ ->
+            val product = shop.createProduct("Offline brake pad", shop.snapshot().categories.first().id, "", "3", "80")
+            shop.installOfflineAllocation("phone-b", mapOf(product to 2L))
+            val cart = shop.createCart()
+            shop.saveCart(cart, 0, "", mapOf(product to "2"))
+
+            rejects { shop.checkoutNew(cart, 1, "160", "phone-a-user") }
+            val sale = shop.checkoutOffline(cart, 1, "160", "phone-b", "phone-b-user")
+            val queued = shop.stockSyncOutbox().single { it.operationId == sale.id }
+            assertEquals("phone-b", org.json.JSONObject(queued.payload).getString("designationId"))
+            assertEquals(1L, shop.snapshot().products.single { it.id == product }.quantity)
+            assertEquals(0L, shop.snapshot().offlineStockAllocations.getValue(product).remaining)
+        }
+    }
+
     @Test fun offlineCheckoutConsumesItsAllocationAndQueuesTheSaleOnce() = runBlocking {
         withShop { shop, context, name ->
             val product = shop.createProduct("Bolt", shop.snapshot().categories.first().id, "", "3", "80")

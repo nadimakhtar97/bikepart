@@ -169,6 +169,20 @@ async function transition(db, lock, phase, additional = {}) {
   return result
 }
 
+async function ensureStockBalances(db, seed, lock) {
+  const products = JSON.parse(Buffer.from(seed.payload).toString('utf8')).products
+  const missing = []
+  for (const product of products) {
+    const path = `stockBalances/${product.id}`
+    const expected = { datasetId: seed.identity.datasetId, onHand: count(product.quantity), revision: count(0),
+      operationId: text(''), allocationDesignationId: text(''), allocatedQuantity: count(0) }
+    const current = await db.get(path)
+    if (current) assert.deepEqual(current.fields, expected, `Stock baseline differs for ${product.id}`)
+    else missing.push(db.set(path, expected))
+  }
+  for (const write of missing) await db.commit([write])
+}
+
 export async function cutover(db, { phase, primary, secondary, archive, adminUid, screensVerified }) {
   assert.match(adminUid, /^[A-Za-z0-9_-]+$/)
   const member = await db.get(`members/${adminUid}`)
@@ -236,6 +250,7 @@ export async function cutover(db, { phase, primary, secondary, archive, adminUid
     }
     assert(phaseNow === 'reset' && !active, 'Finish the reset before activation')
     assert.deepEqual(await legacy(db), [], 'The legacy catalog is not empty')
+    await ensureStockBalances(db, seed, lock)
     await db.commit([
       db.set(activePath, manifest, { exists: false }),
       db.set(cutoverPath, { ...lock.fields, phase: text('activated') }, { updateTime: lock.updateTime }),

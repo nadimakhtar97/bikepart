@@ -148,6 +148,9 @@ publication control during the cutover.
      for Admin review. Matching is by ID. Independently created products are
      held locally with their dependencies, including when they have the same
      name as a product seeded by the selected phone.
+     Activation also creates one `stockBalances/{productId}` document for
+     each seeded product. Client stock operations must not sync until these
+     baselines exist.
    - On both phones, use Stock search, a printed QR and product details
      to verify the same seeded product, SKU and quantity. Verify the other
      phone still has its originally unmatched products before resuming work.
@@ -163,3 +166,18 @@ To rehearse the trusted reset and recovery boundary, run
 with a local Firestore emulator. Run the cutover scenario in
 `RoomCatalogEmulatorTest` and the file-backed checks in `RoomCatalogSyncTest`
 with the local Auth and Firestore ports configured as described above.
+
+## Shared stock operations
+
+Arrival, correction and sale changes enter the device-local Room outbox in the
+same transaction as the business record. Firestore stores current shared
+quantities in `stockBalances/{productId}` and immutable operation receipts in
+`stockOperations/{operationId}`. A multi-product sale updates all affected
+balance documents and writes one receipt in one transaction. Retries reuse the
+same operation ID; a stock mismatch holds that operation for Admin review.
+Room applies remote quantities through stock confirmation rows so the Stock,
+search, scan and details screens continue to read the same local balance.
+Each stock head also carries its designated offline phone and remaining
+allocation. Only an Admin can change that reservation; online sales must leave
+it intact, while a sale from the designated phone consumes it atomically with
+the shared on-hand quantity.

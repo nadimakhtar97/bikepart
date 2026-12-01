@@ -667,7 +667,9 @@ private fun AuthorizedShopApp(
                                         }
                                         is Screen.CatalogSync -> {
                                             val sync by model.catalogSync.collectAsStateWithLifecycle()
-                                            CatalogSyncRoute(shop, sync, busy, model::resolveCatalogConflict)
+                                            val stockSync by model.stockSync.collectAsStateWithLifecycle()
+                                            CatalogSyncRoute(shop, sync, stockSync, busy, model.offlineDeviceDesignationId,
+                                                model::assignOfflineCheckout, model::retryStockChange, model::resolveCatalogConflict)
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()
@@ -812,6 +814,8 @@ private fun AuthorizedShopApp(
                                                                 pieces,
                                                                 cost,
                                                                 sellingPrice,
+                                                                model.access.value.membership?.uid,
+                                                                model.access.value.membership?.role == ShopRole.Admin,
                                                             )
                                                         },
                                                         { navigateTo(Screen.Detail) },
@@ -1037,7 +1041,8 @@ private fun AuthorizedShopApp(
                                                                         correctionKind
                                                                     ),
                                                                     quantity,
-                                                                    reason
+                                                                    reason,
+                                                                    model.access.value.membership?.uid,
                                                                 )
                                                             },
                                                             { navigateTo(Screen.Detail) },
