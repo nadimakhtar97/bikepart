@@ -4,7 +4,7 @@ BikePart needs two phones to edit the same shop and one of them to complete cash
 
 ## Stock and phone replacement
 
-The Admin sets each allocation, which defaults to zero. Completing an offline sale consumes the phone's local allocation. When the sale syncs, record the sale and deduct its quantity from both on-hand stock and the shared allocation in one transaction. Online checkout on the other phone can sell only stock outside the outstanding allocation. Unfinished carts stay on their original phone and continue to reserve no stock under [ADR 0005](0005-cap-unfinished-carts-at-on-hand-stock.md).
+The Admin sets each allocation, which defaults to zero. Completing an offline sale consumes the phone's local allocation. When the sale is confirmed by Firestore, its receipt and its deductions from shared on-hand stock and the shared allocation take effect together at the checkout commit. Online checkout can sell only stock outside the outstanding allocation. Unfinished carts stay on their original phone and reserve no stock under [ADR 0005](0005-cap-unfinished-carts-at-on-hand-stock.md).
 
 Offline stock arrivals and corrections leave the checkout allowance unchanged until they sync and any revised allocation is confirmed. If the designated phone is lost, hold its outstanding allocation until the Admin reconciles physical stock and available sales records. Retire the old designation before allocating stock to the replacement.
 
@@ -12,7 +12,15 @@ Offline stock arrivals and corrections leave the checkout allowance unchanged un
 
 Use Room to save each offline change and its queued operation in one local transaction. Cloud Firestore on Spark holds the shared records. Give each operation a stable ID so retries cannot apply it twice. Process each phone's queue in order, holding dependent changes when an operation conflicts while allowing unrelated changes to continue.
 
-Seed a shared balance document for every stocked product while activating the confirmed catalog. Each synced arrival, correction or sale updates its shared balance with an immutable operation receipt in one Firestore transaction. A multi-product sale updates all affected balances atomically. Apply confirmed remote quantities through Room stock confirmations so the app's existing screens keep reading one local balance.
+Seed a shared balance document for every stocked product while activating the confirmed catalog. Each synced arrival or correction updates its shared balance and writes an immutable operation receipt in one Firestore transaction. Apply confirmed remote quantities through Room stock confirmations so the app's existing screens keep reading one local balance.
+
+### Staged checkout
+
+Firestore Security Rules limit document lookups in a transaction. Stage checkout in bounded transactions so the server can verify every product deduction while preserving the current cart size on Spark. Each stage validates one declared product and records one hold for that attempt and product. A hold makes the affected units unavailable to competing checkout and stock changes. The on-hand quantity and shared allocation change at the commit.
+
+One final Firestore transaction verifies that every declared product has a hold, revalidates the current membership and any offline checkout designation, and publishes the immutable receipt with the commit marker. All deductions take effect at that marker. Stock readers and writers must use the committed balances immediately, including during cleanup of the holds. Keep the marker and stock status separate from customer and tender details so catalog readers retain their approved access.
+
+Keep the sale ID stable across retries and restarts. Give each checkout attempt its own identity so a changed cart can retry after the earlier attempt is canceled. Recover a committed receipt by sale ID after a lost response. A canceled or expired attempt releases only its own holds. Cleanup may be retried and must preserve the deductions of a committed sale. A completed offline cash sale whose upload is canceled or denied stays in Room for Admin reconciliation, and the shared allocation remains held until it is consumed or reconciled.
 
 The Admin resolves business conflicts in BikePart and can inspect them in the Firebase console. Show pending changes, conflicts, the last successful sync, and the offline allowance remaining on the designated phone. Changes from a user whose access was revoked require Admin review. Preserve completed cash sales locally for reconciliation even when access is revoked before sync. Correct stock discrepancies through a stock correction that preserves sale history.
 
