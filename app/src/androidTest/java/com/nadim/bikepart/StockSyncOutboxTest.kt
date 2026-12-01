@@ -2,6 +2,7 @@ package com.nadim.bikepart
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Shop
 import kotlinx.coroutines.runBlocking
@@ -54,6 +55,85 @@ class StockSyncOutboxTest {
             }
         } finally {
             context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun anUnconfirmedOnlineCheckoutSurvivesRestartWithoutCompletingTheSale() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "online-attempt-${UUID.randomUUID()}.db"
+        try {
+            val attempt = Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val product = shop.createProduct("Last unit", category, "", "1", "80")
+                val cart = shop.createCart()
+                shop.saveCart(cart, 0, "", mapOf(product to "1"))
+                shop.prepareOnlineCheckout(cart, 1, "80", "owner")
+            }
+            Shop.open(context, name).use { shop ->
+                val before = shop.snapshot()
+                val cart = before.carts.single()
+                val product = before.products.single()
+                assertEquals(1L, product.quantity)
+                assertEquals(0, before.sales.size)
+                assertEquals(attempt, shop.prepareOnlineCheckout(cart.id, 1, "80", "owner"))
+                shop.setSellingPrice(product.id, "90")
+                val repriced = shop.snapshot().carts.single()
+                val retry = shop.prepareOnlineCheckout(cart.id, repriced.editVersion, "90", "owner")
+                assertEquals(attempt.operationId, retry.operationId)
+                assertEquals(90L, JSONObject(retry.payload).getLong("totalRupees"))
+                shop.installOfflineAllocation("checkout-phone", mapOf(product.id to 1L))
+                val offline = runCatching { shop.checkoutOffline(cart.id, repriced.editVersion, "90", "checkout-phone", "owner") }
+                assertFalse(offline.isSuccess)
+                assertEquals(retry, shop.stockSyncOutbox().single())
+                shop.installOfflineAllocation("checkout-phone", emptyMap())
+
+                val lines = mapOf(product.id to mapOf(
+                    "beforeBalance" to 1L, "resultBalance" to 0L, "resultRevision" to 1L,
+                ))
+                repeat(2) {
+                    assertEquals(true, shop.applyConfirmedSale(before.datasetId, retry.payload, lines, settleStock = true))
+                }
+                val confirmed = shop.snapshot()
+                assertEquals(0L, confirmed.products.single().quantity)
+                assertEquals(attempt.operationId, confirmed.sales.single().id)
+                assertEquals(0, confirmed.carts.size)
+                assertEquals(0, shop.stockSyncOutbox().size)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun rejectedLocalCorrectionDoesNotBlockAConfirmedReceipt() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceName = "confirmed-sale-${UUID.randomUUID()}.db"
+        val receiverName = "conflicting-stock-${UUID.randomUUID()}.db"
+        try {
+            Shop.open(context, sourceName).use { source ->
+                Shop.open(context, receiverName).use { receiver ->
+                    val product = source.createProduct("Last piece", source.snapshot().categories.first().id, "", "1", "80")
+                    val catalog = ConfirmedCatalog.fromSnapshot(source.snapshot(), 1)
+                    receiver.applyConfirmedCatalog(catalog, adoptPristineDataset = true)
+                    receiver.correctStock("counted-loss", product, CorrectionKind.Loss, "1", "Missing", "admin")
+                    receiver.markStockSyncConflict("counted-loss", "insufficient-stock", 0)
+
+                    val cart = source.createCart()
+                    source.saveCart(cart, 0, "", mapOf(product to "1"))
+                    val sale = source.prepareOnlineCheckout(cart, 1, "80", "owner")
+                    val lines = mapOf(product to mapOf(
+                        "beforeBalance" to 1L, "resultBalance" to 0L, "resultRevision" to 1L,
+                    ))
+                    assertEquals(true, receiver.applyConfirmedSale(catalog.datasetId, sale.payload, lines, settleStock = true))
+
+                    val snapshot = receiver.snapshot()
+                    assertEquals(0L, snapshot.products.single().quantity)
+                    assertEquals(sale.operationId, snapshot.sales.single().id)
+                    assertEquals("insufficient-stock", receiver.stockSyncOutbox().single().conflict)
+                }
+            }
+        } finally {
+            context.deleteDatabase(sourceName)
+            context.deleteDatabase(receiverName)
         }
     }
 

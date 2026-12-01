@@ -16,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
@@ -175,7 +176,9 @@ internal class StockSync(
                 }
             }
             awaitClose { listener.remove() }
-        }.retryWhen { error, _ -> retry(error) }.collectLatest { documents ->
+        }.retryWhen { error, _ -> retry(error) }
+            .combine(shop.observeStockSyncOutbox()) { documents, _ -> documents }
+            .collectLatest { documents ->
             for (document in documents) {
                 if (!authorized(uid, sessionCurrent)) return@collectLatest
                 val stock = runCatching { readBalance(document) }.getOrNull() ?: continue
@@ -205,7 +208,9 @@ internal class StockSync(
                 }
             }
             awaitClose { listener.remove() }
-        }.retryWhen { error, _ -> retry(error) }.collectLatest { documents ->
+        }.retryWhen { error, _ -> retry(error) }
+            .combine(shop.observeStockSyncOutbox()) { documents, _ -> documents }
+            .collectLatest { documents ->
             for (document in documents) {
                 if (!authorized(membership.uid, sessionCurrent)) return@collectLatest
                 val remote = runCatching { readSale(document) }.getOrNull() ?: continue
@@ -411,8 +416,14 @@ internal class StockSync(
             val snapshots = references.mapValues { (_, ref) -> transaction.get(ref) }
             if (saved.exists()) {
                 if (saved.getString("actorUid") != row.actorUid || saved.getString("datasetId") != row.datasetId ||
-                    saved.getString("kind") != "sale" || saved.getString("payloadJson") != row.payload
+                    saved.getString("kind") != "sale" ||
+                    (!onlineCheckout && saved.getString("payloadJson") != row.payload)
                 ) return@runTransaction SaleUploadResult.Conflict("operation-id-reused", emptyMap())
+                if (onlineCheckout && saved.getString("outcome") == "confirmed") {
+                    val committed = readSale(savedSale)
+                        ?: return@runTransaction SaleUploadResult.Conflict("invalid-receipt", emptyMap())
+                    return@runTransaction SaleUploadResult.Confirmed(emptyMap(), committed.stockLines, committed.payload)
+                }
                 val result = lineInputs.mapNotNull { line ->
                     val stock = snapshots[line.productId]
                     val quantity = stock?.getLong("onHand")

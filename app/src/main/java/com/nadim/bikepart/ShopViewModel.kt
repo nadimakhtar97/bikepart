@@ -344,22 +344,11 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
         }, failed = { afterCartSave = null })
     }
 
-    private fun refreshCartAfterStockChange(snapshot: ShopSnapshot) {
+    private fun refreshOpenCart(snapshot: ShopSnapshot) {
         val draft = cartDraft.value ?: return
         if (draft.dirty) return
         val saved = snapshot.carts.find { it.id == draft.cart.id } ?: return
-        val reducedAgain = draft.cart.lines.any { line ->
-            val reduced = saved.stockReductions[line.productId] ?: return@any false
-            reduced < line.quantity &&
-                (saved.lines.find { it.productId == line.productId }?.quantity ?: 0) == reduced
-        }
-        if (saved.stockReductions != draft.cart.stockReductions || reducedAgain) {
-            cartDraft.value = draft.copy(
-                cart = saved,
-                customer = if (draft.cart.customer == saved.customer) draft.customer else saved.customer,
-                quantities = saved.lines.associate { it.productId to it.quantity.toString() },
-            )
-        }
+        if (saved != draft.cart) cartDraft.value = CartDraft(saved)
     }
 
     private fun finishCartSave() {
@@ -562,7 +551,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
                 try {
                     current.snapshots.collect {
                         publishSnapshot(it)
-                        if (!busy.value) state.value?.let(::refreshCartAfterStockChange)
+                        if (!busy.value) state.value?.let(::refreshOpenCart)
                         readyShop.value = current
                         viewModelScope.launch {
                             try { AutomaticBackup.reconcile(application, current) }
@@ -669,7 +658,7 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
                 if (revision != accessRevision) return@launch
                 publishSnapshot(snapshot)
                 done()
-                state.value?.let(::refreshCartAfterStockChange)
+                state.value?.let(::refreshOpenCart)
                 successful = true
             }
             catch (e: CancellationException) { throw e }

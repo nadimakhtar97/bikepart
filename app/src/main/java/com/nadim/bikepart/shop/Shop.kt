@@ -976,13 +976,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val datasetId = requireNotNull(dao.state()).datasetId
         val pending = dao.stockSyncOutbox().find { it.operationId == cartId }
         if (pending != null) {
-            check(pending.actorUid == actorUid && pending.datasetId == datasetId &&
+            require(pending.actorUid == actorUid && pending.datasetId == datasetId &&
                 pending.kind == ONLINE_CHECKOUT_ATTEMPT) { context.getString(R.string.online_checkout_pending) }
-            return@activeTransaction pending
         }
         val (sale, snapshots) = prepareCheckout(cartId, expectedVersion, cashReceived, cartId, null)
+        val payload = checkoutPayload(sale, snapshots, null)
+        if (pending != null) {
+            val previousRecordedAt = JSONObject(pending.payload).getLong("recordedAt")
+            if (payload.put("recordedAt", previousRecordedAt).toString() == pending.payload) {
+                return@activeTransaction pending
+            }
+            payload.put("recordedAt", sale.recordedAt)
+            dao.acknowledgeStockSync(cartId)
+        }
         StockSyncOutboxRow(cartId, "__sale__", actorUid, datasetId, ONLINE_CHECKOUT_ATTEMPT,
-            checkoutPayload(sale, snapshots, null).toString(), sale.revision).also { dao.enqueueStockSync(it) }
+            payload.toString(), sale.revision).also { dao.enqueueStockSync(it) }
     }
 
     private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
@@ -1094,6 +1102,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         var projected = remoteQuantity
         for (row in dao.stockSyncOutbox()) {
             if (row.datasetId != datasetId || row.operationId == exceptOperationId) continue
+            if (row.productId == productId && row.conflict != null) break
             val payload = JSONObject(row.payload)
             when (row.kind) {
                 "arrival" -> if (row.productId == productId) {
