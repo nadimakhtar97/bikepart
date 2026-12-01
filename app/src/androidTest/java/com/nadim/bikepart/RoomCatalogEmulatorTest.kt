@@ -152,6 +152,21 @@ class RoomCatalogEmulatorTest {
                             val pending = first.stockSyncOutbox().map { it.kind to it.conflict }
                             assertEquals("Pending movements after reconnect: $pending", 1, reconciled?.sales?.size)
                             first.observeStockSyncOutbox().first { it.isEmpty() }
+
+                            val nextCart = first.createCart()
+                            first.saveCart(nextCart, 0, "", mapOf(productId to "1"))
+                            first.prepareOnlineCheckout(nextCart, 1, "120", actor)
+                            first.receiveStock(UUID.randomUUID().toString(), productId, "2", "60", actorUid = actor)
+                            val earlyArrival = withTimeoutOrNull(1_500) {
+                                second.snapshots.first { it.arrivals.size == 2 }
+                            }
+                            assertEquals(null, earlyArrival)
+                            val nextSale = clients.first().first.checkoutOnline(first, nextCart, 1, "120", actor) { true }
+                            val after = second.snapshots.first {
+                                it.sales.size == 2 && it.products.single().quantity == 2L && it.arrivals.size == 2
+                            }
+                            assertTrue(after.sales.any { it.id == nextSale.id })
+                            first.observeStockSyncOutbox().first { it.isEmpty() }
                         } finally {
                             workers.forEach { it.cancelAndJoin() }
                         }
@@ -159,8 +174,8 @@ class RoomCatalogEmulatorTest {
                 }
                 names.forEach { name ->
                     Shop.open(context, name).use { phone ->
-                        assertEquals(1L, phone.snapshot().products.single().quantity)
-                        assertEquals(1, phone.snapshot().sales.size)
+                        assertEquals(2L, phone.snapshot().products.single().quantity)
+                        assertEquals(2, phone.snapshot().sales.size)
                     }
                 }
             }

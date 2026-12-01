@@ -974,14 +974,32 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun prepareOnlineCheckout(cartId: String, expectedVersion: Long, cashReceived: String,
         actorUid: String): StockSyncOutboxRow = activeTransaction {
         val datasetId = requireNotNull(dao.state()).datasetId
-        val pending = dao.stockSyncOutbox().find { it.operationId == cartId }
+        val queue = dao.stockSyncOutbox()
+        val pending = queue.find { it.operationId == cartId }
         if (pending != null) {
             require(pending.actorUid == actorUid && pending.datasetId == datasetId &&
                 pending.kind == ONLINE_CHECKOUT_ATTEMPT) { context.getString(R.string.online_checkout_pending) }
         }
         val (sale, snapshots) = prepareCheckout(cartId, expectedVersion, cashReceived, cartId, null)
         val payload = checkoutPayload(sale, snapshots, null)
+        val products = snapshots.mapTo(mutableSetOf()) { it.productId }
+        val previousProducts = pending?.affectedProducts().orEmpty()
+        val earlier = queue.takeWhile { it.operationId != cartId }
+        val later = queue.drop(earlier.size + 1)
+        val newlyAdded = products - previousProducts
+        val blockedByEarlier = earlier.any { row ->
+            row.datasetId == datasetId && row.affectedProducts().any { it in products }
+        }
+        val blockedByNewDependency = later.any { row ->
+            row.datasetId == datasetId && row.affectedProducts().any { it in newlyAdded }
+        }
+        require(!blockedByEarlier && !blockedByNewDependency) {
+            context.getString(R.string.checkout_wait_for_stock_sync)
+        }
         if (pending != null) {
+            // A request using an earlier cart may still be settling on the server.
+            val removed = previousProducts - products
+            if (removed.isNotEmpty()) payload.put("previousProductIds", org.json.JSONArray(removed.sorted()))
             val previousRecordedAt = JSONObject(pending.payload).getLong("recordedAt")
             if (payload.put("recordedAt", previousRecordedAt).toString() == pending.payload) {
                 return@activeTransaction pending
@@ -990,7 +1008,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.acknowledgeStockSync(cartId)
         }
         StockSyncOutboxRow(cartId, "__sale__", actorUid, datasetId, ONLINE_CHECKOUT_ATTEMPT,
-            payload.toString(), sale.revision).also { dao.enqueueStockSync(it) }
+            payload.toString(), pending?.revision ?: sale.revision).also {
+            dao.enqueueStockSync(it)
+            if (pending == null) advanceRevision()
+        }
     }
 
     private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
@@ -1355,6 +1376,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     suspend fun discardCart(id: String, expectedVersion: Long) = activeTransaction {
+        require(dao.stockSyncOutbox().none { it.operationId == id && it.kind == ONLINE_CHECKOUT_ATTEMPT }) {
+            context.getString(R.string.online_checkout_pending)
+        }
         requireCurrentCart(id, expectedVersion)
         dao.deleteCart(id)
         advanceRevision()

@@ -169,9 +169,9 @@ internal interface ShopDao {
     @Query("DELETE FROM offline_sale_queue WHERE saleId = :saleId")
     suspend fun acknowledgeOfflineSale(saleId: String)
 
-    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, operationId")
+    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, kind != '$ONLINE_CHECKOUT_ATTEMPT', operationId")
     fun observeStockSyncOutbox(): Flow<List<StockSyncOutboxRow>>
-    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, operationId")
+    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, kind != '$ONLINE_CHECKOUT_ATTEMPT', operationId")
     suspend fun stockSyncOutbox(): List<StockSyncOutboxRow>
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun enqueueStockSync(row: StockSyncOutboxRow)

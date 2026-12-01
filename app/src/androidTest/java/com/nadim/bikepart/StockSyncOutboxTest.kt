@@ -104,6 +104,34 @@ class StockSyncOutboxTest {
         }
     }
 
+    @Test fun checkoutWaitsForAnEarlierMovementOnTheSameProduct() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "checkout-order-${UUID.randomUUID()}.db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val first = shop.createProduct("Awaiting stock", category, "", "2", "80")
+                val second = shop.createProduct("Ready stock", category, "", "2", "80")
+                shop.receiveStock("pending-arrival", first, "1", "40", actorUid = "admin")
+                val firstCart = shop.createCart()
+                shop.saveCart(firstCart, 0, "", mapOf(first to "1"))
+                val secondCart = shop.createCart()
+                shop.saveCart(secondCart, 0, "", mapOf(second to "1"))
+
+                val waiting = runCatching {
+                    shop.prepareOnlineCheckout(firstCart, 1, "80", "owner")
+                }
+                assertFalse(waiting.isSuccess)
+                assertEquals(secondCart, shop.prepareOnlineCheckout(secondCart, 1, "80", "owner").operationId)
+
+                shop.acknowledgeStockSync("pending-arrival")
+                assertEquals(firstCart, shop.prepareOnlineCheckout(firstCart, 1, "80", "owner").operationId)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun rejectedLocalCorrectionDoesNotBlockAConfirmedReceipt() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val sourceName = "confirmed-sale-${UUID.randomUUID()}.db"

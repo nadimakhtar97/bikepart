@@ -10,6 +10,8 @@ import com.nadim.bikepart.shop.ONLINE_CHECKOUT_ATTEMPT
 import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.StockSyncOutboxRow
+import com.nadim.bikepart.shop.affectedProducts
+import com.nadim.bikepart.shop.checkoutProductIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
@@ -84,15 +86,16 @@ internal class StockSync(
 
     private suspend fun drain(shop: Shop, uid: String, datasetId: String, sessionCurrent: () -> Boolean) {
         shop.observeStockSyncOutbox().retryWhen { error, _ -> retry(error) }.collectLatest { rows ->
-            val activeRows = rows.filter { it.datasetId == datasetId && it.kind != ONLINE_CHECKOUT_ATTEMPT }
+            val activeRows = rows.filter { it.datasetId == datasetId }
             do {
                 var retryPending = false
                 val blockedProducts = mutableSetOf<String>()
                 for (row in activeRows) {
                     if (!authorized(uid, sessionCurrent)) return@collectLatest
-                    val affectedProducts = if (row.kind == "sale") saleProductIds(row.payload) else setOf(row.productId)
-                    if (affectedProducts.any { it in blockedProducts }) continue
-                    if (row.conflict != null) {
+                    val affectedProducts = row.affectedProducts()
+                    if (row.kind == ONLINE_CHECKOUT_ATTEMPT || row.conflict != null ||
+                        affectedProducts.any { it in blockedProducts }
+                    ) {
                         blockedProducts += affectedProducts
                         continue
                     }
@@ -161,11 +164,6 @@ internal class StockSync(
             } while (retryPending)
         }
     }
-
-    private fun saleProductIds(payloadJson: String): Set<String> = runCatching {
-        val lines = JSONObject(payloadJson).getJSONArray("lines")
-        buildSet { for (index in 0 until lines.length()) add(lines.getJSONObject(index).getString("productId")) }
-    }.getOrDefault(emptySet())
 
     private suspend fun receive(shop: Shop, datasetId: String, uid: String, sessionCurrent: () -> Boolean) {
         callbackFlow {
@@ -371,7 +369,7 @@ internal class StockSync(
             check(authorized(actorUid, sessionCurrent))
             val first = retryAfterPermissionRace { uploadSale(draft, onlineCheckout = true) }
             val result = if (first is SaleUploadResult.Conflict && first.reason == "missing-stock-head" &&
-                saleProductIds(draft.payload).all { initializeStockHead(datasetId, it) }
+                checkoutProductIds(JSONObject(draft.payload)).all { initializeStockHead(datasetId, it) }
             ) retryAfterPermissionRace { uploadSale(draft, onlineCheckout = true) } else first
             when (result) {
                 is SaleUploadResult.Confirmed -> RemoteSale(draft.datasetId, result.payload, result.saleLines)

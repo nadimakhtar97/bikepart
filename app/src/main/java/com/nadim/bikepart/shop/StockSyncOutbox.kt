@@ -3,6 +3,7 @@ package com.nadim.bikepart.shop
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import org.json.JSONObject
 
 internal const val ONLINE_CHECKOUT_ATTEMPT = "online-checkout-attempt"
 
@@ -19,6 +20,23 @@ internal data class StockSyncOutboxRow(
     val conflict: String? = null,
     val remoteBalance: Long? = null,
 )
+
+internal fun checkoutProductIds(payload: JSONObject): Set<String> {
+    val lines = payload.getJSONArray("lines")
+    return buildSet {
+        for (index in 0 until lines.length()) add(lines.getJSONObject(index).getString("productId"))
+    }
+}
+
+internal fun StockSyncOutboxRow.affectedProducts(): Set<String> {
+    if (kind != "sale" && kind != ONLINE_CHECKOUT_ATTEMPT) return setOf(productId)
+    return runCatching {
+        val body = JSONObject(payload)
+        val products = checkoutProductIds(body)
+        val previous = body.optJSONArray("previousProductIds")
+        products + List(previous?.length() ?: 0) { requireNotNull(previous).getString(it) }
+    }.getOrDefault(emptySet())
+}
 
 /** Last accepted Firestore revision per product; prevents a late response from rolling Room backward. */
 @Entity(tableName = "stock_sync_heads")
