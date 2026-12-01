@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">bikepart</string>
+    <string name="online_checkout_pending">Reconnect and confirm the pending online checkout for this cart.</string>
     <string name="search_receipts">Search receipts or customer</string>
     <string name="all_time">All time</string>
     <string name="today">Today</string>

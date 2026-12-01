@@ -920,9 +920,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun acknowledgeOfflineSale(saleId: String) =
         activeTransaction { dao.acknowledgeOfflineSale(saleId) }
 
-    private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
-        offline: Pair<String, String>?, includeExistingReceipt: Boolean = true, actorUid: String? = null): Sale = activeTransaction {
-        if (includeExistingReceipt) receipt(cartId)?.let { return@activeTransaction it }
+    private data class PreparedCheckout(
+        val sale: SaleRow,
+        val snapshots: List<SaleLineRow>,
+        val allocations: Map<String, OfflineAllocationRow>,
+    )
+
+    private suspend fun prepareCheckout(cartId: String, expectedVersion: Long, cashReceived: String,
+        saleId: String, offline: Pair<String, String>?): PreparedCheckout {
         val cart = requireCurrentCart(cartId, expectedVersion)
         val lines = dao.cartLines().filter { it.cartId == cartId }
         require(lines.isNotEmpty()) { context.getString(R.string.add_products_before_checkout) }
@@ -952,7 +957,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val makes = dao.makes().associateBy { it.id }
         val models = dao.models().associateBy { it.id }
         val fitments = dao.fitments().groupBy { it.productId }
-        val sale = SaleRow(UUID.randomUUID().toString(), cartId, cart.number, cart.customer, System.currentTimeMillis(),
+        val sale = SaleRow(saleId, cartId, cart.number, cart.customer, System.currentTimeMillis(),
             Math.addExact(requireNotNull(dao.state()).revision, 1), total, cash, Math.subtractExact(cash, total))
         val snapshots = lines.map { line ->
             val product = products.getValue(line.productId)
@@ -963,10 +968,35 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 product.description, fitment, line.quantity, line.quotedPriceRupees, before,
                 Math.subtractExact(before, line.quantity), Math.negateExact(line.quantity))
         }
+        return PreparedCheckout(sale, snapshots, allocations)
+    }
+
+    internal suspend fun prepareOnlineCheckout(cartId: String, expectedVersion: Long, cashReceived: String,
+        actorUid: String): StockSyncOutboxRow = activeTransaction {
+        val datasetId = requireNotNull(dao.state()).datasetId
+        val pending = dao.stockSyncOutbox().find { it.operationId == cartId }
+        if (pending != null) {
+            check(pending.actorUid == actorUid && pending.datasetId == datasetId &&
+                pending.kind == ONLINE_CHECKOUT_ATTEMPT) { context.getString(R.string.online_checkout_pending) }
+            return@activeTransaction pending
+        }
+        val (sale, snapshots) = prepareCheckout(cartId, expectedVersion, cashReceived, cartId, null)
+        StockSyncOutboxRow(cartId, "__sale__", actorUid, datasetId, ONLINE_CHECKOUT_ATTEMPT,
+            checkoutPayload(sale, snapshots, null).toString(), sale.revision).also { dao.enqueueStockSync(it) }
+    }
+
+    private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
+        offline: Pair<String, String>?, includeExistingReceipt: Boolean = true, actorUid: String? = null): Sale = activeTransaction {
+        if (includeExistingReceipt) receipt(cartId)?.let { return@activeTransaction it }
+        check(dao.stockSyncOutbox().none { it.operationId == cartId && it.kind == ONLINE_CHECKOUT_ATTEMPT }) {
+            context.getString(R.string.online_checkout_pending)
+        }
+        val (sale, snapshots, allocations) = prepareCheckout(cartId, expectedVersion, cashReceived,
+            UUID.randomUUID().toString(), offline)
         dao.insertSale(sale)
         dao.insertSaleLines(snapshots)
         if (offline != null) {
-            dao.putOfflineAllocations(lines.map { line ->
+            dao.putOfflineAllocations(snapshots.map { line ->
                 val allocation = allocations.getValue(line.productId)
                 allocation.copy(remaining = allocation.remaining - line.quantity)
             })
@@ -974,26 +1004,31 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         snapshots.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
         (actorUid ?: offline?.second)?.let { actor ->
-            val salePayload = org.json.JSONObject().put("saleId", sale.id).put("cartId", sale.cartId)
-                .put("cartNumber", sale.cartNumber).put("customer", sale.customer).put("recordedAt", sale.recordedAt)
-                .put("totalRupees", sale.totalRupees).put("cashRupees", sale.cashRupees)
-                .put("changeRupees", sale.changeRupees)
-            if (offline != null) salePayload.put("designationId", offline.first)
-            val saleLines = org.json.JSONArray()
-            snapshots.forEach { line -> saleLines.put(org.json.JSONObject().put("productId", line.productId)
-                .put("sku", line.sku).put("title", line.title).put("category", line.category)
-                .put("description", line.description).put("fitment", line.fitment)
-                .put("quantity", line.quantity).put("quotedPriceRupees", line.quotedPriceRupees)
-                .put("previousBalance", line.previousBalance).put("resultingBalance", line.resultingBalance)
-                .put("movement", line.movement)) }
-            salePayload.put("lines", saleLines)
-            enqueueStockSync(sale.id, "__sale__", actor, "sale", sale.revision, salePayload)
+            enqueueStockSync(sale.id, "__sale__", actor, "sale", sale.revision,
+                checkoutPayload(sale, snapshots, offline?.first))
         }
         // Removing the open cart is its completion; the unique sale retains its identity forever.
         dao.deleteCart(cartId)
         reduceOverstockedCarts(snapshots.associate { it.productId to it.resultingBalance })
         advanceRevision()
         sale.toSale(snapshots)
+    }
+
+    private fun checkoutPayload(sale: SaleRow, snapshots: List<SaleLineRow>, designationId: String?): JSONObject {
+        val salePayload = org.json.JSONObject().put("saleId", sale.id).put("cartId", sale.cartId)
+            .put("cartNumber", sale.cartNumber).put("customer", sale.customer).put("recordedAt", sale.recordedAt)
+            .put("totalRupees", sale.totalRupees).put("cashRupees", sale.cashRupees)
+            .put("changeRupees", sale.changeRupees)
+        if (designationId != null) salePayload.put("designationId", designationId)
+        val saleLines = org.json.JSONArray()
+        snapshots.forEach { line -> saleLines.put(org.json.JSONObject().put("productId", line.productId)
+            .put("sku", line.sku).put("title", line.title).put("category", line.category)
+            .put("description", line.description).put("fitment", line.fitment)
+            .put("quantity", line.quantity).put("quotedPriceRupees", line.quotedPriceRupees)
+            .put("previousBalance", line.previousBalance).put("resultingBalance", line.resultingBalance)
+            .put("movement", line.movement)) }
+        salePayload.put("lines", saleLines)
+        return salePayload
     }
 
     private suspend fun enqueueStockSync(operationId: String, productId: String, actorUid: String, kind: String,
@@ -1103,13 +1138,26 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     /** Add a receipt from another phone while preserving this Room file's valid stock history. */
     internal suspend fun applyConfirmedSale(datasetId: String, payloadJson: String,
-        remoteLines: Map<String, Map<String, Any>>, sessionCurrent: () -> Boolean = { true }): Boolean = activeTransaction {
+        remoteLines: Map<String, Map<String, Any>>, sessionCurrent: () -> Boolean = { true },
+        settleStock: Boolean = false): Boolean = activeTransaction {
         if (!sessionCurrent()) return@activeTransaction false
         val state = requireNotNull(dao.state())
         if (state.datasetId != datasetId) return@activeTransaction false
         val payload = JSONObject(payloadJson)
         val saleId = payload.getString("saleId")
-        if (dao.saleById(saleId) != null) return@activeTransaction true
+        suspend fun settleBalances() {
+            if (!settleStock) return
+            for ((productId, line) in remoteLines) {
+                val quantity = requireNotNull(line["resultBalance"] as? Number).toLong()
+                val revision = requireNotNull(line["resultRevision"] as? Number).toLong()
+                check(applyConfirmedStock(datasetId, productId, quantity, revision, saleId,
+                    sessionCurrent = sessionCurrent))
+            }
+        }
+        if (dao.saleById(saleId) != null) {
+            settleBalances()
+            return@activeTransaction true
+        }
         val encodedLines = payload.getJSONArray("lines")
         require(encodedLines.length() > 0)
         val products = dao.products().associateBy { it.id }
@@ -1144,6 +1192,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             payload.getLong("totalRupees"), payload.getLong("cashRupees"), payload.getLong("changeRupees"))
         dao.insertSale(sale)
         dao.insertSaleLines(saleLines)
+        // A server-confirmed online checkout closes its original local cart after a restart.
+        dao.deleteCart(sale.cartId)
+        if (sale.id == sale.cartId) dao.acknowledgeStockSync(sale.id)
         saleLines.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
         val settledRevision = Math.addExact(saleRevision, 1)
         saleLines.forEach { line ->
@@ -1152,6 +1203,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.updateBalance(BalanceRow(line.productId, current.getValue(line.productId)))
         }
         dao.putState(state.copy(revision = settledRevision))
+        settleBalances()
         if (!sessionCurrent()) throw CancellationException("Shop membership changed during sale receipt")
         true
     }
@@ -1383,8 +1435,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         internal fun openDatabase(context: Context, name: String): ShopDatabase =
             Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
                 .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
-                    CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION)
-                .fallbackToDestructiveMigration(dropAllTables = true)
+                    CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION)
                 .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =

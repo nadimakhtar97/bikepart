@@ -4,6 +4,8 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+internal const val ONLINE_CHECKOUT_ATTEMPT = "online-checkout-attempt"
+
 /** Durable, device-local journal for stock operations awaiting Firestore confirmation. */
 @Entity(tableName = "stock_sync_outbox", indices = [Index(value = ["productId", "revision"])])
 internal data class StockSyncOutboxRow(

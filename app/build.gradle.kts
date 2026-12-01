@@ -122,7 +122,7 @@ abstract class ExportThemeFingerprint : DefaultTask() {
         val digest = MessageDigest.getInstance("SHA-256")
         sourcePaths.get().forEach { path ->
             digest.update((path + "\n").toByteArray())
-            digest.update(sources.files.single { it.path.endsWith(path) }.readBytes())
+            digest.update(sources.files.single { it.invariantSeparatorsPath.endsWith("/$path") }.readBytes())
             digest.update("\n".toByteArray())
         }
         outputDirectory.get().file("theme-source-sha256.txt").asFile.apply {

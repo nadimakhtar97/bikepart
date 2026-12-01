@@ -18,6 +18,7 @@ import com.nadim.bikepart.shop.AttributeValue
 import com.nadim.bikepart.shop.BarcodeTarget
 import com.nadim.bikepart.shop.BarcodeTargetKind
 import com.nadim.bikepart.shop.ConfirmedCatalog
+import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.ItemQr
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.sync.CatalogDecision
@@ -25,16 +26,21 @@ import com.nadim.bikepart.sync.RoomCatalogSync
 import com.nadim.bikepart.sync.RoomCatalogWire
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.StockSync
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.ui.ShopApp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +55,121 @@ import java.util.UUID
 
 class RoomCatalogEmulatorTest {
     @get:Rule val compose = createEmptyComposeRule()
+    @Test fun competingOnlineCheckoutsLeaveOneReceiptAndOneStockDeductionInRoom() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val authPort = InstrumentationRegistry.getArguments().getString("catalogAuthPort")?.toIntOrNull()
+        val storePort = InstrumentationRegistry.getArguments().getString("catalogFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires loopback Auth and Firestore emulators", authPort != null && storePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val root = "http://$host:$storePort/v1/projects/$project/databases/(default)/documents/shops/$fixture"
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+            .setProjectId(project).setApplicationId("1:123456789:android:123456789").build()
+        val apps = List(2) { FirebaseApp.initializeApp(context, options, "checkout-$fixture-$it") }
+        val names = List(2) { "checkout-$fixture-$it.db" }
+        try {
+            withTimeout(75_000) {
+                Shop.open(context, names[0]).use { first ->
+                    Shop.open(context, names[1]).use { second ->
+                        val phones = listOf(first, second)
+                        val category = first.snapshot().categories.first().id
+                        val productId = first.createProduct("Last brake pad", category, "", "1", "120")
+                        val catalog = ConfirmedCatalog.fromSnapshot(first.snapshot(), 1)
+                        first.applyConfirmedCatalog(catalog, adoptPristineDataset = false)
+                        second.applyConfirmedCatalog(catalog, adoptPristineDataset = true)
+                        publish(root, catalog)
+                        seed("$root/stockBalances/$productId", """
+                            {"datasetId":{"stringValue":"${catalog.datasetId}"},"onHand":{"integerValue":"1"},
+                            "revision":{"integerValue":"0"},"operationId":{"stringValue":""},
+                            "allocationDesignationId":{"stringValue":""},"allocatedQuantity":{"integerValue":"0"}}
+                        """.trimIndent())
+
+                        val clients = apps.mapIndexed { index, app ->
+                            val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                            val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                            val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(storePort)) }
+                            val role = if (index == 0) ShopRole.Owner else ShopRole.Admin
+                            val grants = setOf(ShopPermission.ReadSales, ShopPermission.ReceiveStock, ShopPermission.CorrectStock)
+                            val wireGrants = grants.joinToString(",") { """{"stringValue":"${it.wireName}"}""" }
+                            seed("$root/members/$uid", """
+                                {"active":{"booleanValue":true},"role":{"stringValue":"${role.name.lowercase()}"},
+                                "permissions":{"arrayValue":{"values":[$wireGrants]}}}
+                            """.trimIndent())
+                            val member = ShopMembership(uid, role, grants)
+                            StockSync(store.collection("shops").document(fixture), auth) to member
+                        }
+                        val carts = phones.map { phone ->
+                            phone.createCart().also { phone.saveCart(it, 0, "", mapOf(productId to "1")) }
+                        }
+                        val results = phones.indices.map { index ->
+                            async {
+                                val (sync, member) = clients[index]
+                                try {
+                                    sync.checkoutOnline(phones[index], carts[index], 1, "120", member.uid) { true }
+                                } catch (rejected: IllegalStateException) {
+                                    if (!rejected.message.orEmpty().contains("Stock changed before checkout")) throw rejected
+                                    null
+                                }
+                            }
+                        }.awaitAll()
+                        val sale = results.filterNotNull().single()
+                        assertTrue(first.stockSyncOutbox().isEmpty())
+                        assertTrue(second.stockSyncOutbox().isEmpty())
+
+                        val workers = clients.mapIndexed { index, (sync, member) ->
+                            launch { sync.run(phones[index], member) }
+                        }
+                        try {
+                            phones.forEach { phone ->
+                                val snapshot = phone.snapshots.first { state ->
+                                    state.products.single().quantity == 0L && state.sales.size == 1
+                                }
+                                assertEquals(sale.id, snapshot.sales.single().id)
+                                assertTrue(snapshot.carts.all { it.lines.isEmpty() })
+                            }
+
+                            val actor = clients.first().second.uid
+                            val arrivalId = UUID.randomUUID().toString()
+                            val correctionId = UUID.randomUUID().toString()
+                            val store = FirebaseFirestore.getInstance(apps.first())
+                            store.disableNetwork().awaitResult()
+                            try {
+                                first.receiveStock(arrivalId, productId, "2", "60", actorUid = actor)
+                                first.correctStock(correctionId, productId, CorrectionKind.Loss, "1", "Damaged", actor)
+                                assertEquals(1L, first.snapshot().products.single().quantity)
+                                assertEquals(0L, second.snapshot().products.single().quantity)
+                            } finally {
+                                store.enableNetwork().awaitResult()
+                            }
+                            val reconciled = withTimeoutOrNull(35_000) {
+                                second.snapshots.first { state ->
+                                    state.products.single().quantity == 1L &&
+                                        state.arrivals.size == 1 && state.corrections.size == 1
+                                }
+                            }
+                            val pending = first.stockSyncOutbox().map { it.kind to it.conflict }
+                            assertEquals("Pending movements after reconnect: $pending", 1, reconciled?.sales?.size)
+                            first.observeStockSyncOutbox().first { it.isEmpty() }
+                        } finally {
+                            workers.forEach { it.cancelAndJoin() }
+                        }
+                    }
+                }
+                names.forEach { name ->
+                    Shop.open(context, name).use { phone ->
+                        assertEquals(1L, phone.snapshot().products.single().quantity)
+                        assertEquals(1, phone.snapshot().sales.size)
+                    }
+                }
+            }
+        } finally {
+            apps.forEach(FirebaseApp::delete)
+            names.forEach(context::deleteDatabase)
+        }
+    }
+
     @Test fun staffReopensOfflineAndReceivesOnlyCompletePublicationsOnReconnect() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val arguments = InstrumentationRegistry.getArguments()

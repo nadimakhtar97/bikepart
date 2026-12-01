@@ -6,6 +6,8 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
+import com.nadim.bikepart.shop.ONLINE_CHECKOUT_ATTEMPT
+import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.StockSyncOutboxRow
 import kotlinx.coroutines.CancellationException
@@ -81,64 +83,81 @@ internal class StockSync(
 
     private suspend fun drain(shop: Shop, uid: String, datasetId: String, sessionCurrent: () -> Boolean) {
         shop.observeStockSyncOutbox().retryWhen { error, _ -> retry(error) }.collectLatest { rows ->
-            val activeRows = rows.filter { it.datasetId == datasetId }
-            val blockedProducts = mutableSetOf<String>()
-            for (row in activeRows) {
-                if (!authorized(uid, sessionCurrent)) return@collectLatest
-                val affectedProducts = if (row.kind == "sale") saleProductIds(row.payload) else setOf(row.productId)
-                if (affectedProducts.any { it in blockedProducts }) continue
-                if (row.conflict != null) {
-                    blockedProducts += affectedProducts
-                    continue
-                }
-                try {
-                    if (row.kind == "sale") {
-                        when (val result = uploadSale(row)) {
-                            is SaleUploadResult.Confirmed -> {
-                                var applied = shop.applyConfirmedSale(datasetId, row.payload, result.saleLines, sessionCurrent)
-                                for ((productId, stock) in result.balances) {
-                                    if (!shop.applyConfirmedStock(datasetId, productId, stock.balance, stock.revision,
-                                            row.operationId, stock.allocationDesignationId, stock.allocatedQuantity,
-                                            sessionCurrent)) { applied = false; break }
-                                }
-                                if (applied) {
-                                    shop.acknowledgeStockSync(row.operationId)
-                                    shop.acknowledgeOfflineSale(row.operationId)
-                                }
-                                else blockedProducts += affectedProducts
-                            }
-                            is SaleUploadResult.Conflict -> {
-                                shop.markStockSyncConflict(row.operationId, result.reason,
-                                    result.balances.values.minOfOrNull { it.balance } ?: -1)
-                                blockedProducts += affectedProducts
-                            }
-                        }
-                    } else {
-                        when (val result = upload(row)) {
-                            is UploadResult.Confirmed -> {
-                                if (shop.applyConfirmedStock(datasetId, row.productId, result.balance, result.revision,
-                                        row.operationId, sessionCurrent = sessionCurrent)) {
-                                    shop.acknowledgeStockSync(row.operationId)
-                                } else blockedProducts += affectedProducts
-                            }
-                            is UploadResult.Conflict -> {
-                                shop.markStockSyncConflict(row.operationId, result.reason, result.balance)
-                                blockedProducts += affectedProducts
-                            }
-                        }
+            val activeRows = rows.filter { it.datasetId == datasetId && it.kind != ONLINE_CHECKOUT_ATTEMPT }
+            do {
+                var retryPending = false
+                val blockedProducts = mutableSetOf<String>()
+                for (row in activeRows) {
+                    if (!authorized(uid, sessionCurrent)) return@collectLatest
+                    val affectedProducts = if (row.kind == "sale") saleProductIds(row.payload) else setOf(row.productId)
+                    if (affectedProducts.any { it in blockedProducts }) continue
+                    if (row.conflict != null) {
+                        blockedProducts += affectedProducts
+                        continue
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: FirebaseFirestoreException) {
-                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                        shop.markStockSyncConflict(row.operationId, "permission-revoked", -1)
-                    } else delay(RETRY_DELAY)
-                    blockedProducts += affectedProducts
-                } catch (_: Exception) {
-                    shop.markStockSyncConflict(row.operationId, "invalid-local-operation", -1)
-                    blockedProducts += affectedProducts
+                    if (row.actorUid != uid) {
+                        blockedProducts += affectedProducts
+                        continue
+                    }
+                    try {
+                        if (row.kind == "sale") {
+                            when (val result = retryAfterPermissionRace { uploadSale(row) }) {
+                                is SaleUploadResult.Confirmed -> {
+                                    var applied = shop.applyConfirmedSale(datasetId, row.payload, result.saleLines, sessionCurrent)
+                                    for ((productId, stock) in result.balances) {
+                                        if (!shop.applyConfirmedStock(datasetId, productId, stock.balance, stock.revision,
+                                                row.operationId, stock.allocationDesignationId, stock.allocatedQuantity,
+                                                sessionCurrent)) { applied = false; break }
+                                    }
+                                    if (applied) {
+                                        shop.acknowledgeStockSync(row.operationId)
+                                        shop.acknowledgeOfflineSale(row.operationId)
+                                    }
+                                    else {
+                                        retryPending = true
+                                        blockedProducts += affectedProducts
+                                    }
+                                }
+                                is SaleUploadResult.Conflict -> {
+                                    shop.markStockSyncConflict(row.operationId, result.reason,
+                                        result.balances.values.minOfOrNull { it.balance } ?: -1)
+                                    blockedProducts += affectedProducts
+                                }
+                            }
+                        } else {
+                            when (val result = retryAfterPermissionRace { upload(row) }) {
+                                is UploadResult.Confirmed -> {
+                                    if (shop.applyConfirmedStock(datasetId, row.productId, result.balance, result.revision,
+                                            row.operationId, sessionCurrent = sessionCurrent)) {
+                                        shop.acknowledgeStockSync(row.operationId)
+                                    } else {
+                                        retryPending = true
+                                        blockedProducts += affectedProducts
+                                    }
+                                }
+                                is UploadResult.Conflict -> {
+                                    if (result.reason == "missing-stock-head") {
+                                        initializeStockHead(datasetId, row.productId)
+                                        retryPending = true
+                                    } else shop.markStockSyncConflict(row.operationId, result.reason, result.balance)
+                                    blockedProducts += affectedProducts
+                                }
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: FirebaseFirestoreException) {
+                        if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                            shop.markStockSyncConflict(row.operationId, "permission-revoked", -1)
+                        } else retryPending = true
+                        blockedProducts += affectedProducts
+                    } catch (_: Exception) {
+                        shop.markStockSyncConflict(row.operationId, "invalid-local-operation", -1)
+                        blockedProducts += affectedProducts
+                    }
                 }
-            }
+                if (retryPending) delay(RETRY_DELAY)
+            } while (retryPending)
         }
     }
 
@@ -192,7 +211,9 @@ internal class StockSync(
                 val remote = runCatching { readSale(document) }.getOrNull() ?: continue
                 if (remote.datasetId != datasetId) continue
                 try {
-                    shop.applyConfirmedSale(datasetId, remote.payload, remote.stockLines, sessionCurrent)
+                    val onlineCheckout = JSONObject(remote.payload).optString("designationId").isEmpty()
+                    shop.applyConfirmedSale(datasetId, remote.payload, remote.stockLines, sessionCurrent,
+                        settleStock = onlineCheckout)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -227,6 +248,25 @@ internal class StockSync(
                 }
             }
         }
+    }
+
+    /** Products added after the initial seed get a head from their confirmed opening stock. */
+    private suspend fun initializeStockHead(datasetId: String, productId: String): Boolean {
+        val reference = balances.document(productId)
+        val active = shopDocument.collection("roomCatalog").document("active")
+        return shopDocument.firestore.runTransaction { transaction ->
+            if (transaction.get(reference).exists()) return@runTransaction true
+            val catalog = transaction.get(active)
+            if (catalog.getString("datasetId") != datasetId) return@runTransaction false
+            val generation = catalog.getString("generation") ?: return@runTransaction false
+            val product = transaction.get(shopDocument.collection("roomCatalogEdits").document(generation)
+                .collection("records").document("products-$productId"))
+            val opening = product.getLong("row.quantity") ?: return@runTransaction false
+            if (product.getBoolean("row.archived") != false) return@runTransaction false
+            transaction.set(reference, mapOf("datasetId" to datasetId, "onHand" to opening,
+                "revision" to 0L, "operationId" to "", "allocationDesignationId" to "", "allocatedQuantity" to 0L))
+            true
+        }.awaitResult()
     }
 
     private suspend fun upload(row: StockSyncOutboxRow): UploadResult {
@@ -312,7 +352,47 @@ internal class StockSync(
         }.awaitResult()
     }
 
-    private suspend fun uploadSale(row: StockSyncOutboxRow): SaleUploadResult {
+    suspend fun checkoutOnline(shop: Shop, cartId: String, expectedVersion: Long, cash: String,
+        actorUid: String, sessionCurrent: () -> Boolean): Sale {
+        check(authorized(actorUid, sessionCurrent))
+        val existingDocument = sales.document(cartId).get(Source.SERVER).awaitResult()
+        val existing = readSale(existingDocument)
+        check(!existingDocument.exists() || (existing != null && existingDocument.getString("actorUid") == actorUid))
+        val datasetId = shop.snapshot().datasetId
+        val remote = if (existing != null) {
+            existing
+        } else {
+            val draft = shop.prepareOnlineCheckout(cartId, expectedVersion, cash, actorUid)
+            check(authorized(actorUid, sessionCurrent))
+            val first = retryAfterPermissionRace { uploadSale(draft, onlineCheckout = true) }
+            val result = if (first is SaleUploadResult.Conflict && first.reason == "missing-stock-head" &&
+                saleProductIds(draft.payload).all { initializeStockHead(datasetId, it) }
+            ) retryAfterPermissionRace { uploadSale(draft, onlineCheckout = true) } else first
+            when (result) {
+                is SaleUploadResult.Confirmed -> RemoteSale(draft.datasetId, result.payload, result.saleLines)
+                is SaleUploadResult.Conflict -> {
+                    shop.acknowledgeStockSync(draft.operationId)
+                    error("Stock changed before checkout. Review the cart and try again.")
+                }
+            }
+        }
+        check(remote.datasetId == datasetId)
+        check(authorized(actorUid, sessionCurrent))
+        check(shop.applyConfirmedSale(datasetId, remote.payload, remote.stockLines, sessionCurrent, settleStock = true))
+        return checkNotNull(shop.receipt(cartId))
+    }
+
+    private suspend fun <T> retryAfterPermissionRace(upload: suspend () -> T): T {
+        return try {
+            upload()
+        } catch (error: FirebaseFirestoreException) {
+            if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
+            // Re-read the current stock and operation receipt after a competing commit.
+            upload()
+        }
+    }
+
+    private suspend fun uploadSale(row: StockSyncOutboxRow, onlineCheckout: Boolean = false): SaleUploadResult {
         val payload = JSONObject(row.payload)
         val designationId = payload.optString("designationId")
         val lines = payload.getJSONArray("lines")
@@ -347,7 +427,8 @@ internal class StockSync(
                 if (!savedSale.exists() || existingLines.size != lineInputs.size || result.size != lineInputs.size) {
                     return@runTransaction SaleUploadResult.Conflict("invalid-receipt", result)
                 }
-                return@runTransaction SaleUploadResult.Confirmed(result, existingLines)
+                return@runTransaction SaleUploadResult.Confirmed(result, existingLines,
+                    requireNotNull(savedSale.getString("payloadJson")))
             }
             if (savedSale.exists()) return@runTransaction SaleUploadResult.Conflict("sale-receipt-without-operation", emptyMap())
 
@@ -369,6 +450,9 @@ internal class StockSync(
                     designationId.isNotEmpty() && allocated < line.quantity -> conflict = "allocation-exhausted"
                     designationId.isEmpty() && quantity - allocated < line.quantity -> conflict = "insufficient-unallocated-stock"
                 }
+            }
+            if (onlineCheckout && conflict != null) {
+                return@runTransaction SaleUploadResult.Conflict(requireNotNull(conflict), heads)
             }
             val finalLines = lineInputs.associate { line ->
                 val current = heads[line.productId]
@@ -412,7 +496,7 @@ internal class StockSync(
                     "saleId" to sale.getString("saleId"), "primaryProductId" to lineInputs.first().productId))
             }
             transaction.set(receiptRef, receipt)
-            if (conflict == null) SaleUploadResult.Confirmed(results, finalLines)
+            if (conflict == null) SaleUploadResult.Confirmed(results, finalLines, row.payload)
             else SaleUploadResult.Conflict(requireNotNull(conflict), results)
         }.awaitResult()
     }
@@ -492,7 +576,8 @@ internal class StockSync(
     private data class StockResult(val balance: Long, val revision: Long,
         val allocationDesignationId: String = "", val allocatedQuantity: Long = 0)
     private sealed interface SaleUploadResult {
-        data class Confirmed(val balances: Map<String, StockResult>, val saleLines: Map<String, Map<String, Any>>) : SaleUploadResult
+        data class Confirmed(val balances: Map<String, StockResult>, val saleLines: Map<String, Map<String, Any>>,
+            val payload: String) : SaleUploadResult
         data class Conflict(val reason: String, val balances: Map<String, StockResult>) : SaleUploadResult
     }
     private sealed interface UploadResult {

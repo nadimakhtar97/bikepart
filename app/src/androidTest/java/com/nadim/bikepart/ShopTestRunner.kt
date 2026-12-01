@@ -24,6 +24,7 @@ class TestShopApplication : ShopApplication() {
 
     internal override suspend fun openShop() = Shop.open(this, testShopName)
     internal override fun roomCatalogSync() = catalogReceiver
+    internal override fun stockSync() = null
     internal override fun privateProductPhotoSync() = photoReceiver
 
     private val listeners = mutableSetOf<(ShopAccess) -> Unit>()

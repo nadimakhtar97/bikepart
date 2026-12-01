@@ -12,6 +12,51 @@ import org.junit.Test
 import java.util.UUID
 
 class StockSyncOutboxTest {
+    @Test fun schemaSixUpgradePreservesStockAndOfflineAllocation() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "stock-upgrade-${UUID.randomUUID()}.db"
+        try {
+            val assets = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().context.assets
+            val schema = assets.open("com.nadim.bikepart.shop.ShopDatabase/6.json").bufferedReader().use {
+                JSONObject(it.readText()).getJSONObject("database")
+            }
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { database ->
+                val entities = schema.getJSONArray("entities")
+                for (index in 0 until entities.length()) {
+                    val entity = entities.getJSONObject(index)
+                    val table = entity.getString("tableName")
+                    database.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", table))
+                    val indices = entity.optJSONArray("indices")
+                    for (i in 0 until (indices?.length() ?: 0)) {
+                        database.execSQL(requireNotNull(indices).getJSONObject(i)
+                            .getString("createSql").replace("\${TABLE_NAME}", table))
+                    }
+                }
+                val setup = schema.getJSONArray("setupQueries")
+                for (index in 0 until setup.length()) database.execSQL(setup.getString(index))
+                database.execSQL("INSERT INTO shop_state (id, datasetId, revision, appearance) VALUES (1, 'shop', 1, 'System')")
+                database.execSQL("INSERT INTO categories VALUES ('category', 'Nuts', 'nuts', 0)")
+                database.execSQL("""
+                    INSERT INTO products (id, sku, title, categoryId, description, priceRupees)
+                    VALUES ('product', 'N-1', 'Nut', 'category', '', 5)
+                """.trimIndent())
+                database.execSQL("INSERT INTO balances VALUES ('product', 2)")
+                database.execSQL("INSERT INTO opening_stock (productId, quantity, recordedAt) VALUES ('product', 2, 0)")
+                database.execSQL("INSERT INTO offline_allocations VALUES ('product', 'phone', 1)")
+                database.version = 6
+            }
+            Shop.open(context, name).use { shop ->
+                val snapshot = shop.snapshot()
+                assertEquals("shop", snapshot.datasetId)
+                assertEquals(2L, snapshot.products.single().quantity)
+                assertEquals(1L, snapshot.offlineStockAllocations.getValue("product").remaining)
+                assertEquals(emptyList<Any>(), shop.stockSyncOutbox())
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun remoteStockReceiptKeepsLocalOfflineSalesAppliedToRoom() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "stock-overlay-${UUID.randomUUID()}.db"

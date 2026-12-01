@@ -43,6 +43,5 @@ revision cursors. Each arrival, correction or sale is queued in the same Room
 transaction as its local stock change. The outbox retains operation identity
 and review state across restarts; cursors prevent late remote responses from
 rolling the local balance backward. Both tables are excluded from backup
-exports and restores. Before release, opening an older pre-release database
-recreates it from the current schema; Firebase's confirmed catalog is the
-recovery source for shared products and stock.
+exports and restores. The 6 → 7 migration creates both tables empty and preserves
+the existing shop dataset, stock, sales, carts, and offline allocations.

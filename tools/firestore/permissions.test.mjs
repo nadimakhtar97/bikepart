@@ -219,7 +219,9 @@ async function commitCatalog(uid, mutations, expected = 200) {
     headers: { Authorization: `Bearer ${emulatorUser(uid)}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ writes }), signal: AbortSignal.timeout(10_000),
   })
-  assert.equal(response.status, expected, await response.text())
+  const body = await response.text()
+  assert.ok([expected].flat().includes(response.status), body)
+  return response.status
 }
 
 test('an Admin can confirm a catalog conflict once and only as one atomic decision', async () => {
@@ -385,6 +387,61 @@ test('stock movements pair an authorized receipt with one atomic balance update'
   await commitCatalog('owner', [['stockOperations/' + invalidSaleId, invalidSale]])
   assert.equal((await read('admin', 'stockBalances/part')).fields.onHand.integerValue, '1')
   assert.equal((await read('admin', 'stockBalances/part-two')).fields.onHand.integerValue, '0')
+})
+
+test('a new product stock head starts at the confirmed opening stock', async () => {
+  const datasetId = 'opening-stock-test'
+  const generation = 'opening-stock-fixture'
+  const productId = 'opening-stock-product'
+  const head = { datasetId, onHand: 4, revision: 0, operationId: '',
+    allocationDesignationId: '', allocatedQuantity: 0 }
+  const path = 'stockBalances/' + productId
+
+  await write(null, 'roomCatalog/active', { datasetId, generation })
+  await denied('owner', path, head)
+  await write(null, 'roomCatalogEdits/' + generation + '/records/products-' + productId,
+    { revision: 1, row: { id: productId, quantity: 4, archived: false } })
+  await denied('owner', path, { ...head, onHand: 5 })
+  await write('owner', path, head)
+  assert.equal((await read('staff', path)).fields.onHand.integerValue, '4')
+})
+
+test('only one competing online sale can commit for the last piece', async () => {
+  const datasetId = 'stock-competition'
+  const productId = 'last-piece'
+  const productPath = 'stockBalances/' + productId
+  const initial = { datasetId, onHand: 1, revision: 0, operationId: '',
+    allocationDesignationId: '', allocatedQuantity: 0 }
+  await write(null, 'roomCatalog/active', { datasetId, generation: 'race-fixture' })
+  await write(null, member('second-owner'), membership('owner'))
+  await write(null, productPath, initial)
+  await request('owner', 'stockOperations/checkout-race-first', undefined, 404)
+  await denied('staff', 'stockOperations/checkout-race-first')
+
+  async function attempt(actorUid, saleId) {
+    const payloadJson = JSON.stringify({ saleId })
+    const lines = { [productId]: { quantity: 1, beforeBalance: 1, resultBalance: 0, resultRevision: 1 } }
+    return commitCatalog(actorUid, [
+      [productPath, { ...initial, onHand: 0, revision: 1, operationId: saleId }],
+      ['stockOperations/' + saleId, { actorUid, datasetId, kind: 'sale',
+        operationId: saleId, payloadJson, saleId, recordedAt: 100, designationId: '',
+        outcome: 'confirmed', conflict: '', lines }],
+      ['sales/' + saleId, { actorUid, datasetId, operationId: saleId, saleId, payloadJson,
+        stockLines: lines, outcome: 'confirmed', primaryProductId: productId }],
+    ], [200, 403])
+  }
+
+  const statuses = await Promise.all([
+    attempt('owner', 'checkout-race-first'),
+    attempt('second-owner', 'checkout-race-second'),
+  ])
+  assert.deepEqual(statuses.toSorted(), [200, 403])
+  const winner = statuses[0] === 200 ? 'checkout-race-first' : 'checkout-race-second'
+  const loser = statuses[0] === 200 ? 'checkout-race-second' : 'checkout-race-first'
+  assert.equal((await read('staff', productPath)).fields.onHand.integerValue, '0')
+  assert.equal((await read('admin', productPath)).fields.operationId.stringValue, winner)
+  await read('admin', 'sales/' + winner)
+  await request('admin', 'sales/' + loser, undefined, 404)
 })
 
 async function commitPhotoEdit(uid, root, operationId, version, photos, expected = 200) {

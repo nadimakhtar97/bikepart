@@ -616,9 +616,15 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
             }
         val online = capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         val commit: suspend Shop.() -> Unit = {
-            if (online) sale = checkoutNew(cart.id, version, cash, actorUid)
-            else sale = checkoutOffline(cart.id, version, cash,
-                com.nadim.bikepart.sync.OfflineDevice.designationId(context), actorUid)
+            val receiver = stockReceiver
+            sale = when {
+                receiver == null -> checkoutNew(cart.id, version, cash)
+                online -> receiver.checkoutOnline(this, cart.id, version, cash, actorUid) {
+                    access.value.membership?.let { it.uid == actorUid && it.allows(ShopPermission.Checkout) } == true
+                }
+                else -> checkoutOffline(cart.id, version, cash,
+                    com.nadim.bikepart.sync.OfflineDevice.designationId(context), actorUid)
+            }
         }
         write(ShopPermission.Checkout, commit, {
             _checkoutReceipt.value = sale

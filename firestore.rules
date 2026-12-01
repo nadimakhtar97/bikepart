@@ -424,7 +424,22 @@ service cloud.firestore {
               : change.allocationDesignationId.size() > 0);
         }
 
+        function validInitialStock() {
+          let next = request.resource.data;
+          let catalog = get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data;
+          let key = 'products-' + productId;
+          let product = get(/databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(catalog.generation)/records/$(key)).data.row;
+          return next.keys().hasOnly(['datasetId', 'onHand', 'revision', 'operationId',
+              'allocationDesignationId', 'allocatedQuantity'])
+            && next.datasetId == catalog.datasetId
+            && product.id == productId && !product.archived
+            && next.onHand is int && next.onHand == product.quantity
+            && next.revision == 0 && next.operationId == ''
+            && next.allocationDesignationId == '' && next.allocatedQuantity == 0;
+        }
+
         allow read: if activeMember(shopId);
+        allow create: if activeMember(shopId) && validInitialStock();
         allow update: if activeMember(shopId)
           && request.resource.data.keys().hasOnly(['datasetId', 'onHand', 'revision', 'operationId',
             'allocationDesignationId', 'allocatedQuantity'])
@@ -474,7 +489,9 @@ service cloud.firestore {
             && receipt.kind in ['arrival', 'correction']
             && (receipt.outcome == 'conflict'
               ? receipt.conflict.size() > 0
-              : receipt.conflict == '');
+              : receipt.conflict == ''
+                && resulting.operationId == operationId
+                && resulting.revision == get(balance).data.revision + 1);
         }
 
         function validSaleReceipt() {
@@ -500,7 +517,8 @@ service cloud.firestore {
         }
 
         allow get: if admin(shopId)
-          || (resource.data.actorUid == request.auth.uid && permissionFor(resource.data.kind));
+          || (resource == null && (permissionFor('arrival') || permissionFor('correction') || permissionFor('sale')))
+          || (resource != null && resource.data.actorUid == request.auth.uid && permissionFor(resource.data.kind));
         allow list: if admin(shopId);
         allow create: if request.auth != null
           && ((request.resource.data.kind in ['arrival', 'correction'] && validReceipt())
@@ -520,6 +538,7 @@ service cloud.firestore {
             && receipt.saleId == saleId && receipt.operationId == sale.operationId
             && receipt.outcome == 'confirmed' && receipt.datasetId == sale.datasetId
             && receipt.actorUid == request.auth.uid
+            && sale.stockLines == receipt.lines && sale.payloadJson == receipt.payloadJson
             && sale.primaryProductId is string
             && before.operationId != sale.operationId && after.operationId == sale.operationId
             && after.revision > before.revision
