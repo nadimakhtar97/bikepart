@@ -39,8 +39,13 @@ internal data class CatalogSyncOverview(
     val cutoverProductIds: Set<String> = emptySet(),
 )
 
-internal data class StockSyncOverview(val pending: Int = 0, val pendingOfflineSales: Int = 0,
-    val conflicts: List<StockSyncOutboxRow> = emptyList())
+internal data class StockSyncOverview(
+    val pending: Int = 0,
+    val pendingOfflineSales: Int = 0,
+    val conflicts: List<StockSyncOutboxRow> = emptyList(),
+    val activeOfflineDesignationId: String? = null,
+    val offlineSaleReviews: List<com.nadim.bikepart.sync.OfflineSaleReview> = emptyList(),
+)
 
 class ShopError(val message: String, val field: ProductField? = null, val similar: Boolean = false, val definitionId: String? = null)
 enum class DriveAction { Connect, Publish, ListRestorePoints, ValidateRestore, ReviewPhone, ActivatePhone, CheckPhone, InspectStorage, CleanupStorage }
@@ -445,29 +450,50 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
     }
 
     private fun observeStockSync() {
+        val receiver = stockReceiver
+        val shopSession = combine(readyShop, access) { current, account -> current to account }
         viewModelScope.launch {
-            readyShop.collectLatest { current ->
+            shopSession.collectLatest { (current, account) ->
                 if (current == null) {
                     _stockSync.value = StockSyncOverview()
                     return@collectLatest
                 }
-                current.observeStockSyncOutbox().collectLatest { rows ->
-                    _stockSync.value = StockSyncOverview(
-                        pending = rows.count { it.conflict == null },
-                        pendingOfflineSales = rows.count { it.kind == "sale" },
-                        conflicts = rows.filter { it.conflict != null },
-                    )
+                val member = account.membership
+                val adminState = if (receiver != null && member?.role == ShopRole.Admin
+                    && account.status == ShopAccess.Status.Verified
+                ) receiver.observeAdminState() else kotlinx.coroutines.flow.flowOf(
+                    com.nadim.bikepart.sync.StockSyncAdminState(),
+                )
+                try {
+                    combine(current.observeStockSyncOutbox(), adminState) { rows, remote ->
+                        StockSyncOverview(
+                            pending = rows.count { it.conflict == null },
+                            pendingOfflineSales = rows.count { it.kind == "sale" },
+                            conflicts = rows.filter { it.conflict != null },
+                            activeOfflineDesignationId = remote.activeDesignationId,
+                            offlineSaleReviews = remote.offlineSaleReviews,
+                        )
+                    }.collectLatest { _stockSync.value = it }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    android.util.Log.w("StockSync", "Could not observe stock review state", failure)
                 }
             }
         }
-        val receiver = stockReceiver ?: return
-        val shopSession = combine(readyShop, access) { current, account -> current to account }
+        if (receiver == null) return
         viewModelScope.launch {
             shopSession.collectLatest { (current, account) ->
-                val member = account.membership
-                if (current == null || member == null || account.status != ShopAccess.Status.Verified) return@collectLatest
+                if (current == null) return@collectLatest
                 val sessionRevision = accessRevision
                 fun active() = readyShop.value === current && access.value == account && accessRevision == sessionRevision
+                val member = account.membership
+                if (member == null || account.status != ShopAccess.Status.Verified) {
+                    if (account.status == ShopAccess.Status.Missing && account.uid != null) {
+                        runCatching { receiver.submitRevokedOfflineSales(current, account.uid, ::active) }
+                    }
+                    return@collectLatest
+                }
                 try { receiver.run(current, member, ::active) }
                 catch (_: ShopReplaced) { /* Reopen the active shop database. */ }
                 catch (failure: com.google.firebase.firestore.FirebaseFirestoreException) {
@@ -628,6 +654,25 @@ class ShopViewModel(application: android.app.Application) : AndroidViewModel(app
         val datasetId = state.value?.datasetId?.takeIf { it.isNotBlank() } ?: return
         writeAuthorized(isAdmin, {
             receiver.assignOfflineAllocation(datasetId, designationId, quantities, confirmReplacement)
+        }, done, failed)
+    }
+
+    internal fun reconcileOfflineSale(saleId: String, done: () -> Unit, failed: () -> Unit) {
+        if (readyShop.value == null) return
+        val member = access.value.membership?.takeIf { it.role == ShopRole.Admin } ?: return
+        val receiver = stockReceiver ?: return
+        writeAuthorized(true, {
+            receiver.reconcileOfflineSale(this, saleId, member.uid) {
+                access.value.membership?.uid == member.uid && access.value.membership?.role == ShopRole.Admin
+            }
+        }, done, failed)
+    }
+
+    internal fun retireOfflineCheckout(reconciliationConfirmed: Boolean, done: () -> Unit, failed: () -> Unit) {
+        val current = readyShop.value ?: return
+        val receiver = stockReceiver ?: return
+        writeAuthorized(isAdmin, {
+            receiver.retireOfflineCheckout(current.snapshot().datasetId, reconciliationConfirmed)
         }, done, failed)
     }
 

@@ -45,6 +45,8 @@ internal fun CatalogSyncRoute(
     deviceDesignationId: String,
     onAssignOfflineCheckout: (String, Map<String, Long>, Boolean, () -> Unit, () -> Unit) -> Unit,
     onRetryStockChange: (com.nadim.bikepart.shop.StockSyncOutboxRow) -> Unit,
+    onReconcileOfflineSale: (String, () -> Unit, () -> Unit) -> Unit,
+    onRetireOfflineCheckout: (Boolean, () -> Unit, () -> Unit) -> Unit,
     onDecision: (CatalogConflictReview, CatalogDecision) -> Unit,
 ) {
     Scaffold(
@@ -54,7 +56,8 @@ internal fun CatalogSyncRoute(
         ShopRouteColumn(contentPadding = padding) {
             val activeProducts = shop.products.filterNot { it.archived }.sortedBy { it.title.lowercase() }
             val context = LocalContext.current
-            val existingDesignation = shop.offlineStockAllocations.values.firstOrNull { it.designationId.isNotBlank() }?.designationId.orEmpty()
+            val existingDesignation = stockSync.activeOfflineDesignationId
+                ?: shop.offlineStockAllocations.values.firstOrNull { it.designationId.isNotBlank() }?.designationId.orEmpty()
             var targetDesignation by rememberSaveable(shop.datasetId, existingDesignation) { mutableStateOf(existingDesignation) }
             val quantities = remember(shop.revision) {
                 mutableStateMapOf<String, String>().apply {
@@ -64,6 +67,7 @@ internal fun CatalogSyncRoute(
                 }
             }
             var confirmReplacement by rememberSaveable { mutableStateOf(false) }
+            var confirmRetirement by rememberSaveable { mutableStateOf(false) }
             val conflicts = sync.reviews?.size ?: sync.localConflicts
             val lastSync = sync.lastSuccessfulSync?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
             ShopListGroup {
@@ -109,11 +113,53 @@ internal fun CatalogSyncRoute(
                     }
                 }
             }
+            if (stockSync.offlineSaleReviews.isNotEmpty()) ShopListGroup {
+                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    ShopSectionHeader(stringResource(R.string.stock_sync_offline_review_title))
+                    stockSync.offlineSaleReviews.forEach { review ->
+                        val payload = remember(review.saleId, review.payloadJson) {
+                            runCatching { JSONObject(review.payloadJson) }.getOrNull()
+                        }
+                        Text(stringResource(R.string.stock_sync_offline_review_receipt, review.saleId),
+                            style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.stock_sync_offline_review_actor, review.actorUid))
+                        payload?.optJSONArray("lines")?.let { lines ->
+                            for (index in 0 until lines.length()) {
+                                val line = lines.optJSONObject(index) ?: continue
+                                val productId = line.optString("productId")
+                                val title = shop.products.firstOrNull { it.id == productId }?.title ?: productId
+                                Text(stringResource(R.string.stock_sync_offline_review_line,
+                                    title, indianNumber(line.optLong("quantity"))))
+                            }
+                            Text(stringResource(R.string.stock_sync_offline_review_total,
+                                indianNumber(payload.optLong("totalRupees"))))
+                        }
+                        ShopPrimaryButton(stringResource(R.string.stock_sync_offline_review_confirm), enabled = !busy) {
+                            onReconcileOfflineSale(review.saleId, {}, {})
+                        }
+                    }
+                }
+            }
             ShopListGroup {
                 Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     ShopSectionHeader(stringResource(R.string.offline_stock_allocation_title))
                     Text(stringResource(R.string.offline_stock_allocation_help))
                     if (shop.products.size > 450) Text(stringResource(R.string.offline_stock_product_limit))
+                    when (val active = stockSync.activeOfflineDesignationId) {
+                        null -> Text(stringResource(R.string.offline_stock_active_loading))
+                        "" -> Text(stringResource(R.string.offline_stock_active_none))
+                        else -> {
+                            Text(stringResource(R.string.offline_stock_active_phone, active))
+                            ShopSecondaryButton(onClick = { confirmRetirement = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !busy && stockSync.offlineSaleReviews.isEmpty()) {
+                                Text(stringResource(R.string.offline_stock_retire_phone))
+                            }
+                            if (stockSync.offlineSaleReviews.isNotEmpty()) {
+                                Text(stringResource(R.string.offline_stock_review_before_retire))
+                            }
+                        }
+                    }
                     Text(stringResource(R.string.offline_stock_this_phone, deviceDesignationId))
                     TextButton(onClick = {
                         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -152,14 +198,30 @@ internal fun CatalogSyncRoute(
                         val reducesHeldStock = activeProducts.any { product ->
                             (shop.offlineStockAllocations[product.id]?.remaining ?: 0L) > values.getValue(product.id)
                         }
-                        if ((existingDesignation.isNotBlank() && existingDesignation != targetDesignation &&
-                                shop.offlineStockAllocations.values.any { it.remaining > 0 }) || reducesHeldStock
-                            || (stockSync.pendingOfflineSales > 0 && existingDesignation.isNotBlank())
+                        if (shop.offlineStockAllocations.values.any {
+                                it.remaining > 0 && it.designationId != targetDesignation
+                            } || reducesHeldStock || stockSync.pendingOfflineSales > 0
                         ) confirmReplacement = true
                         else onAssignOfflineCheckout(targetDesignation, values, false, {}, {})
                     }
                 }
             }
+            if (confirmRetirement) AlertDialog(
+                onDismissRequest = { if (!busy) confirmRetirement = false },
+                title = { Text(stringResource(R.string.offline_stock_retire_confirmation_title)) },
+                text = { Text(stringResource(R.string.offline_stock_retire_confirmation_help)) },
+                confirmButton = {
+                    TextButton(enabled = !busy, onClick = {
+                        confirmRetirement = false
+                        onRetireOfflineCheckout(true, {}, {})
+                    }) { Text(stringResource(R.string.offline_stock_retire_confirmation_confirm)) }
+                },
+                dismissButton = {
+                    TextButton(enabled = !busy, onClick = { confirmRetirement = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
+            )
             if (confirmReplacement) AlertDialog(
                 onDismissRequest = { if (!busy) confirmReplacement = false },
                 title = { Text(stringResource(R.string.offline_stock_replace_title)) },

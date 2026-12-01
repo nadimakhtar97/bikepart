@@ -3,6 +3,7 @@ package com.nadim.bikepart.sync
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
@@ -28,6 +29,18 @@ import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+internal data class OfflineSaleReview(
+    val saleId: String,
+    val actorUid: String,
+    val datasetId: String,
+    val payloadJson: String,
+)
+
+internal data class StockSyncAdminState(
+    val activeDesignationId: String? = null,
+    val offlineSaleReviews: List<OfflineSaleReview> = emptyList(),
+)
+
 /** Shares stock movements while Room remains the UI's source of truth. */
 internal class StockSync(
     private val shopDocument: DocumentReference = SharedShop.shop(),
@@ -38,12 +51,17 @@ internal class StockSync(
     private val balances = shopDocument.collection("stockBalances")
     private val operations = shopDocument.collection("stockOperations")
     private val sales = shopDocument.collection("sales")
+    private val offlineReviews = shopDocument.collection("offlineSaleReviews")
+    private val offlineDesignation = shopDocument.collection("offlineCheckout").document("current")
 
     /** Reassign the shared offline allowance only after the Admin confirms any previous phone was reconciled. */
     suspend fun assignOfflineAllocation(datasetId: String, designationId: String,
         quantities: Map<String, Long>, confirmReplacement: Boolean = false) {
         require(designationId.matches(Regex("[0-9a-f]{64}")) && quantities.values.all { it >= 0 })
         val uid = auth.currentUser?.uid ?: error("Sign in as an Admin to allocate offline stock")
+        require(offlineReviews.whereEqualTo("state", "pending").limit(1).get(Source.SERVER).awaitResult().isEmpty) {
+            "Review offline sales before changing the allocation"
+        }
         val documents = balances.get(Source.SERVER).awaitResult().documents
         require(documents.isNotEmpty() && documents.size <= MAX_BALANCES_PER_ALLOCATION)
         require(quantities.keys.all { id -> documents.any { it.id == id } })
@@ -58,6 +76,10 @@ internal class StockSync(
             check(auth.currentUser?.uid == uid) { "Account changed while allocating stock" }
             val activeDataset = transaction.get(shopDocument.collection("roomCatalog").document("active")).getString("datasetId")
             require(activeDataset == datasetId) { "The shared catalog changed. Refresh and try again." }
+            val active = transaction.get(offlineDesignation)
+            require(active.getString("designationId").isNullOrBlank()
+                || active.getString("designationId") == designationId
+            ) { "Retire the lost phone designation before assigning a replacement" }
             val heads = references.mapValues { (_, reference) -> transaction.get(reference) }
             val previousDesignations = heads.values.mapNotNull { snapshot ->
                 val oldDesignation = snapshot.getString("allocationDesignationId")
@@ -87,6 +109,104 @@ internal class StockSync(
                 ))
             }
         }.awaitResult()
+    }
+
+    suspend fun submitRevokedOfflineSales(shop: Shop, actorUid: String,
+        sessionCurrent: () -> Boolean = { true }) {
+        if (auth.currentUser?.uid != actorUid || !sessionCurrent()) return
+        for (row in shop.stockSyncOutbox().filter { it.kind == "sale" && it.actorUid == actorUid }) {
+            if (row.conflict == "awaiting-admin-review") continue
+            val submitted = runCatching {
+                stagedCheckout.submitOfflineSaleForReview(row, offlineDevice)
+            }.getOrDefault(false)
+            if (submitted && sessionCurrent()) {
+                shop.markStockSyncConflict(row.operationId, "awaiting-admin-review", -1)
+            }
+        }
+    }
+
+    suspend fun retireOfflineCheckout(datasetId: String, reconciliationConfirmed: Boolean) {
+        require(reconciliationConfirmed) { "Reconcile offline receipts and physical stock before retiring the phone" }
+        val uid = auth.currentUser?.uid ?: error("Sign in as an Admin to retire the offline phone")
+        require(offlineReviews.whereEqualTo("state", "pending").limit(1).get(Source.SERVER).awaitResult().isEmpty) {
+            "Review pending offline sales before retiring this phone"
+        }
+        shopDocument.firestore.runTransaction { transaction ->
+            check(auth.currentUser?.uid == uid) { "Account changed while retiring the offline phone" }
+            val activeDataset = transaction.get(shopDocument.collection("roomCatalog").document("active")).getString("datasetId")
+            require(activeDataset == datasetId) { "The shared catalog changed. Refresh and try again." }
+            val current = transaction.get(offlineDesignation)
+            require(current.getString("datasetId") == datasetId && !current.getString("designationId").isNullOrBlank()) {
+                "There is no active offline phone to retire"
+            }
+            transaction.update(offlineDesignation, mapOf(
+                "designationId" to "",
+                "retiredBy" to uid,
+                "retiredAt" to FieldValue.serverTimestamp(),
+            ))
+        }.awaitResult()
+    }
+
+    fun observeAdminState() = callbackFlow {
+        var designationId: String? = null
+        var pendingReviews = emptyList<OfflineSaleReview>()
+        fun publish() { trySend(StockSyncAdminState(designationId, pendingReviews)) }
+        val designationListener = offlineDesignation.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+            if (error != null) close(error)
+            else if (snapshot != null && !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()) {
+                designationId = snapshot.getString("designationId").orEmpty()
+                publish()
+            }
+        }
+        val reviewListener = offlineReviews.whereEqualTo("state", "pending")
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error != null) close(error)
+                else if (snapshot != null && !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()) {
+                    pendingReviews = snapshot.documents.mapNotNull { document ->
+                        val actor = document.getString("actorUid") ?: return@mapNotNull null
+                        val dataset = document.getString("datasetId") ?: return@mapNotNull null
+                        val payload = document.getString("payloadJson") ?: return@mapNotNull null
+                        OfflineSaleReview(document.id, actor, dataset, payload)
+                    }
+                    publish()
+                }
+            }
+        awaitClose { designationListener.remove(); reviewListener.remove() }
+    }
+
+    suspend fun reconcileOfflineSale(shop: Shop, saleId: String, reviewerUid: String,
+        sessionCurrent: () -> Boolean = { true }) {
+        check(auth.currentUser?.uid == reviewerUid && sessionCurrent()) { "Admin session changed during reconciliation" }
+        val review = offlineReviews.document(saleId).get(Source.SERVER).awaitResult()
+        check(review.exists() && review.getString("state") == "pending") { "Offline sale is no longer awaiting review" }
+        val datasetId = requireNotNull(review.getString("datasetId"))
+        check(datasetId == shop.snapshot().datasetId) { "The offline sale belongs to another shop dataset" }
+        val actorUid = requireNotNull(review.getString("actorUid"))
+        val payload = requireNotNull(review.getString("payloadJson"))
+        val salePayload = JSONObject(payload)
+        check(salePayload.getString("saleId") == saleId) { "Offline receipt identity does not match" }
+        val productIds = checkoutProductIds(salePayload)
+        val firstProduct = productIds.firstOrNull() ?: error("The offline sale has no product lines")
+        val row = StockSyncOutboxRow(
+            operationId = saleId,
+            productId = firstProduct,
+            actorUid = actorUid,
+            datasetId = datasetId,
+            kind = "sale",
+            payload = payload,
+            revision = 0,
+        )
+        when (val result = stagedCheckout.upload(row, online = false,
+            reconciliationId = saleId, reviewerUid = reviewerUid)) {
+            is SaleUploadResult.Conflict -> error("The sale could not be reconciled: ${result.reason}")
+            is SaleUploadResult.Confirmed -> {
+                check(sessionCurrent()) { "Admin session changed during reconciliation" }
+                check(shop.applyConfirmedSale(datasetId, result.payload, result.saleLines,
+                    sessionCurrent, settleStock = true, acknowledgeQueuedSale = true)) {
+                    "The sale was recorded, but Room is still waiting for the confirmed stock"
+                }
+            }
+        }
     }
 
     suspend fun run(shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean = { true }) {
@@ -168,7 +288,11 @@ internal class StockSync(
                         blockedProducts += affectedProducts
                     } catch (error: FirebaseFirestoreException) {
                         if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                            shop.markStockSyncConflict(row.operationId, "permission-revoked", -1)
+                            val payload = runCatching { JSONObject(row.payload) }.getOrNull()
+                            val reviewSubmitted = row.kind == "sale" && !payload?.optString("designationId").isNullOrBlank()
+                                && runCatching { stagedCheckout.submitOfflineSaleForReview(row, offlineDevice) }.getOrDefault(false)
+                            shop.markStockSyncConflict(row.operationId,
+                                if (reviewSubmitted) "awaiting-admin-review" else "permission-revoked", -1)
                         } else retryPending = true
                         blockedProducts += affectedProducts
                     } catch (_: Exception) {
@@ -248,7 +372,8 @@ internal class StockSync(
                 try {
                     val onlineCheckout = JSONObject(remote.payload).optString("designationId").isEmpty()
                     shop.applyConfirmedSale(datasetId, remote.payload, remote.stockLines, sessionCurrent,
-                        settleStock = onlineCheckout || remote.stockLines.values.all { it.containsKey("allocationDesignationAfter") })
+                        settleStock = onlineCheckout || remote.stockLines.values.all { it.containsKey("allocationDesignationAfter") },
+                        acknowledgeQueuedSale = true)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

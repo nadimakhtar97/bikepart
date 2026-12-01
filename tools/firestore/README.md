@@ -184,11 +184,19 @@ to retry. Stock readers can access the marker while receipt details require the
 appropriate sales permissions.
 
 An online sale uses unallocated stock. An offline sale deducts its quantities
-from the designated phone’s shared allocation when it syncs. Room applies confirmed
-quantities so Stock, search, scanning and product details agree. See
+from the designated phone’s shared allocation when it syncs. If the actor loses
+checkout access before sync, the designated phone can submit a proof-backed
+review proposal without changing stock. Admin confirmation commits the sale
+through staged checkout; allocation remains held until the review is complete.
+An Admin must explicitly confirm that recovered receipts and physical stock
+have been reconciled before retiring a designation. The retirement records the
+Admin and server time, blocks later proposals and commits, and preserves the
+allocation hold until replacement assignment is confirmed. Room applies
+confirmed quantities so Stock, search, scanning and product details agree. See
 [ADR 0006](../../docs/adr/0006-allocate-stock-for-offline-checkout.md).
 
-The permissions suite covers staged checkout and a 24-product cart. Run
+The permissions suite covers proof-backed review submission, retirement, staged
+checkout and a 24-product cart. Run
 `RoomCatalogEmulatorTest` with the loopback Auth and Firestore ports to verify
 competing checkout, queued movements, interruption during staging, and a lost
 commit response.

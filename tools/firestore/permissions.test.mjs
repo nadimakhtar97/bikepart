@@ -295,6 +295,7 @@ const attemptPath = (attempt) => 'stockCheckoutAttempts/' + attempt.saleId
 const salePath = (saleId) => 'sales/' + saleId
 const offlineDesignationPath = 'offlineCheckout/current'
 const offlineProofPath = (saleId) => 'stockCheckoutProofs/' + saleId
+const offlineReviewPath = (saleId) => 'offlineSaleReviews/' + saleId
 
 function offlineDevice() {
   const secret = randomBytes(32).toString('hex')
@@ -311,7 +312,7 @@ async function beginCheckout(actorUid, datasetId, requested, {
 } = {}) {
   const fingerprint = createHash('sha256').update(JSON.stringify({ saleId })).digest('hex')
   const attempt = { actorUid, datasetId, saleId, attemptId: randomUUID(),
-    fingerprint, designationId, requested, lines: {}, totalRupees: 0, lastProductId: '', state: 'pending' }
+    fingerprint, designationId, reconciliationId: '', requested, lines: {}, totalRupees: 0, lastProductId: '', state: 'pending' }
   const writes = [[attemptPath(attempt), attempt, { start: true }]]
   if (secret !== undefined) {
     writes.push([offlineProofPath(saleId), { actorUid, attemptId: attempt.attemptId, secret }])
@@ -540,6 +541,50 @@ test('offline staging and commit revalidate the selected installation', async ()
   await finishCheckout(attempt, 403)
   await request('admin', salePath(attempt.saleId), undefined, 404)
   assert.equal((await read('staff', stockPath(products[0]))).fields.allocatedQuantity.integerValue, '1')
+})
+
+test('a revoked designated phone can submit a sale for Admin review only until its designation is retired', async () => {
+  const datasetId = 'revoked-offline-review'
+  const saleId = randomUUID()
+  const device = offlineDevice()
+  const productId = randomUUID()
+  await write(null, 'roomCatalog/active', { datasetId, generation: 'review-fixture' })
+  await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
+  await write(null, stockPath(productId), {
+    ...stockHead(datasetId, 1), allocationDesignationId: device.designationId, allocatedQuantity: 1,
+  })
+  await write('admin', member('owner'), membership('owner', [], false))
+
+  const attemptId = randomUUID()
+  const payloadJson = JSON.stringify({ saleId, productId, quantity: 1, recordedAt: 100 })
+  const review = {
+    actorUid: 'owner', datasetId, saleId, attemptId,
+    fingerprint: createHash('sha256').update(payloadJson).digest('hex'),
+    designationId: device.designationId, payloadJson, state: 'pending',
+  }
+  await request('owner', offlineReviewPath(saleId), undefined, 404)
+  await commitCatalog('owner', [
+    [offlineReviewPath(saleId), review],
+    [offlineProofPath(saleId), { actorUid: 'owner', attemptId, secret: device.secret }],
+  ])
+  assert.equal((await read('admin', offlineReviewPath(saleId))).fields.state.stringValue, 'pending')
+  await denied('admin', offlineProofPath(saleId))
+
+  await write('admin', offlineDesignationPath, {
+    datasetId, designationId: '', retiredBy: 'admin', retiredAt: new Date(),
+  })
+  const lateSaleId = randomUUID()
+  const latePayload = JSON.stringify({ saleId: lateSaleId })
+  const lateAttemptId = randomUUID()
+  const lateReview = {
+    ...review, saleId: lateSaleId, attemptId: lateAttemptId,
+    fingerprint: createHash('sha256').update(latePayload).digest('hex'), payloadJson: latePayload,
+  }
+  await commitCatalog('owner', [
+    [offlineReviewPath(lateSaleId), lateReview],
+    [offlineProofPath(lateSaleId), { actorUid: 'owner', attemptId: lateAttemptId, secret: device.secret }],
+  ], 403)
+  await write('admin', member('owner'), membership('owner'))
 })
 
 test('only a checkout past the server deadline can expire and release its hold', async () => {

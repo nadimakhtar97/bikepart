@@ -87,6 +87,9 @@ The single phone designated for current shop work and backups. Replacing it requ
 **Offline stock allocation**:
 The quantity of a stocked product held for sales on the designated offline checkout phone. Other phones cannot sell the held units.
 
+**Offline sale review**:
+A completed cash sale awaiting Admin review because the designated phone could not sync it after access changed. The shared stock deduction remains uncommitted until the Admin records the receipt.
+
 **Admin**:
 The shop role with full access, including control over memberships, permissions, and offline stock allocations.
 

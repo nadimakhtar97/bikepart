@@ -669,7 +669,9 @@ private fun AuthorizedShopApp(
                                             val sync by model.catalogSync.collectAsStateWithLifecycle()
                                             val stockSync by model.stockSync.collectAsStateWithLifecycle()
                                             CatalogSyncRoute(shop, sync, stockSync, busy, model.offlineDeviceDesignationId,
-                                                model::assignOfflineCheckout, model::retryStockChange, model::resolveCatalogConflict)
+                                                model::assignOfflineCheckout, model::retryStockChange,
+                                                model::reconcileOfflineSale, model::retireOfflineCheckout,
+                                                model::resolveCatalogConflict)
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()

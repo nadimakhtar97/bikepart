@@ -39,6 +39,7 @@ internal class StagedStockCheckout(
     private val balances = shop.collection("stockBalances")
     private val attempts = shop.collection("stockCheckoutAttempts")
     private val proofs = shop.collection("stockCheckoutProofs")
+    private val reviews = shop.collection("offlineSaleReviews")
     private val sales = shop.collection("sales")
 
     fun observePendingAttempts() = callbackFlow<Map<String, String>> {
@@ -51,8 +52,47 @@ internal class StagedStockCheckout(
         awaitClose { registration.remove() }
     }.distinctUntilChanged()
 
+    suspend fun submitOfflineSaleForReview(row: StockSyncOutboxRow,
+        offlineDevice: OfflineCheckoutDevice?): Boolean {
+        val payload = JSONObject(row.payload)
+        val designation = payload.optString("designationId")
+        if (designation.isBlank() || offlineDevice?.designationId != designation) return false
+        val saleId = row.operationId
+        val fingerprint = LocalBackup.hash(row.payload.toByteArray(Charsets.UTF_8))
+        val reviewRef = reviews.document(saleId)
+        val proofRef = proofs.document(saleId)
+        return firestore.runTransaction { transaction ->
+            val existing = transaction.get(reviewRef)
+            if (existing.exists()) {
+                check(existing.getString("actorUid") == row.actorUid
+                    && existing.getString("datasetId") == row.datasetId
+                    && existing.getString("fingerprint") == fingerprint
+                    && existing.getString("state") == "pending")
+                return@runTransaction true
+            }
+            val attemptId = UUID.randomUUID().toString()
+            transaction.set(reviewRef, mapOf(
+                "actorUid" to row.actorUid,
+                "datasetId" to row.datasetId,
+                "saleId" to saleId,
+                "attemptId" to attemptId,
+                "fingerprint" to fingerprint,
+                "designationId" to designation,
+                "payloadJson" to row.payload,
+                "state" to "pending",
+            ))
+            transaction.set(proofRef, mapOf(
+                "actorUid" to row.actorUid,
+                "attemptId" to attemptId,
+                "secret" to offlineDevice.secret,
+            ))
+            true
+        }.awaitResult()
+    }
+
     suspend fun upload(row: StockSyncOutboxRow, online: Boolean,
-        offlineDevice: OfflineCheckoutDevice? = null): SaleUploadResult {
+        offlineDevice: OfflineCheckoutDevice? = null, reconciliationId: String? = null,
+        reviewerUid: String? = null): SaleUploadResult {
         val payload = JSONObject(row.payload)
         val designation = payload.optString("designationId")
         val lines = payload.getJSONArray("lines")
@@ -71,12 +111,22 @@ internal class StagedStockCheckout(
         val attemptRef = attempts.document(saleId)
         val proofRef = proofs.document(saleId)
         val saleRef = sales.document(saleId)
+        val reviewRef = reviews.document(saleId)
         val fingerprint = LocalBackup.hash(row.payload.toByteArray(Charsets.UTF_8))
+        require(reconciliationId == null || (reconciliationId == saleId && !reviewerUid.isNullOrBlank()))
 
         while (true) {
             val start = firestore.runTransaction { transaction ->
                 val sale = transaction.get(saleRef)
                 if (sale.exists()) return@runTransaction Start.Committed(sale)
+                val review = if (reconciliationId != null) transaction.get(reviewRef) else null
+                if (review != null) {
+                    check(review.getString("state") == "pending"
+                        && review.getString("actorUid") == row.actorUid
+                        && review.getString("datasetId") == row.datasetId
+                        && review.getString("fingerprint") == fingerprint
+                        && review.getString("designationId") == designation)
+                }
                 val current = transaction.get(attemptRef)
                 if (current.exists()) {
                     require(current.getString("actorUid") == row.actorUid &&
@@ -84,9 +134,12 @@ internal class StagedStockCheckout(
                     if (current.getString("state") == "pending") {
                         val id = requireNotNull(current.getString("attemptId"))
                         if (current.getString("fingerprint") == fingerprint) {
-                            if (designation.isNotEmpty() && offlineDevice?.designationId != designation) {
+                            if (reconciliationId != null && current.getString("reconciliationId") != reconciliationId) {
                                 return@runTransaction Start.DeviceUnavailable
                             }
+                            if (reconciliationId == null && designation.isNotEmpty()
+                                && offlineDevice?.designationId != designation
+                            ) return@runTransaction Start.DeviceUnavailable
                             return@runTransaction Start.Pending(id)
                         }
                         transaction.update(attemptRef, "state", "canceled")
@@ -94,18 +147,19 @@ internal class StagedStockCheckout(
                     }
                     check(current.getString("state") in setOf("canceled", "expired"))
                 }
-                if (designation.isNotEmpty() && offlineDevice?.designationId != designation) {
-                    return@runTransaction Start.DeviceUnavailable
-                }
-                val attemptId = UUID.randomUUID().toString()
+                if (reconciliationId == null && designation.isNotEmpty()
+                    && offlineDevice?.designationId != designation
+                ) return@runTransaction Start.DeviceUnavailable
+                val attemptId = review?.getString("attemptId") ?: UUID.randomUUID().toString()
                 transaction.set(attemptRef, mapOf(
                     "actorUid" to row.actorUid, "datasetId" to row.datasetId, "saleId" to saleId,
                     "attemptId" to attemptId, "fingerprint" to fingerprint, "designationId" to designation,
+                    "reconciliationId" to reconciliationId.orEmpty(),
                     "requested" to requested.mapValues { it.value.quantity }, "lines" to emptyMap<String, Any>(),
                     "lastProductId" to "", "totalRupees" to 0L,
                     "state" to "pending", "startedAt" to FieldValue.serverTimestamp(),
                 ))
-                if (designation.isNotEmpty()) {
+                if (designation.isNotEmpty() && reconciliationId == null) {
                     transaction.set(proofRef, mapOf(
                         "actorUid" to row.actorUid,
                         "attemptId" to attemptId,
@@ -124,7 +178,8 @@ internal class StagedStockCheckout(
                 Start.DeviceUnavailable -> return SaleUploadResult.Conflict("offline-device-unavailable")
                 is Start.Pending -> {
                     try {
-                        return finish(row, start.id, requested, designation, attemptRef, saleRef, online)
+                        return finish(row, start.id, requested, designation, attemptRef, saleRef, online,
+                            reconciliationId, reviewerUid)
                     } catch (error: FirebaseFirestoreException) {
                         if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED ||
                             !expireIfDue(attemptRef, start.id)
@@ -136,7 +191,8 @@ internal class StagedStockCheckout(
     }
 
     private suspend fun finish(row: StockSyncOutboxRow, attemptId: String, requested: Map<String, CheckoutLine>,
-        designation: String, attemptRef: DocumentReference, saleRef: DocumentReference, online: Boolean): SaleUploadResult {
+        designation: String, attemptRef: DocumentReference, saleRef: DocumentReference, online: Boolean,
+        reconciliationId: String?, reviewerUid: String?): SaleUploadResult {
         try {
             for ((productId, line) in requested.toSortedMap()) {
                 stage(row.datasetId, attemptId, productId, line, designation, attemptRef)
@@ -155,7 +211,10 @@ internal class StagedStockCheckout(
             val committed = transaction.get(saleRef)
             if (committed.exists()) return@runTransaction committed
             val attempt = transaction.get(attemptRef)
+            val review = if (reconciliationId != null) transaction.get(reviews.document(reconciliationId)) else null
             check(attempt.getString("attemptId") == attemptId && attempt.getString("state") == "pending")
+            if (review != null) check(review.getString("state") == "pending"
+                && review.getString("fingerprint") == attempt.getString("fingerprint"))
             val lines = requireNotNull(attempt.get("lines"))
             val payload = JSONObject(row.payload)
             val total = requireNotNull(attempt.getLong("totalRupees"))
@@ -171,6 +230,9 @@ internal class StagedStockCheckout(
                 "actorUid" to row.actorUid, "datasetId" to row.datasetId, "operationId" to row.operationId,
                 "payloadJson" to row.payload, "stockLines" to lines, "outcome" to "confirmed",
                 "saleId" to row.operationId, "primaryProductId" to requested.keys.first(), "receipt" to receipt,
+            ))
+            if (review != null) transaction.update(requireNotNull(reconciliationId).let(reviews::document), mapOf(
+                "state" to "confirmed", "reviewedBy" to requireNotNull(reviewerUid),
             ))
             null
         }.awaitResult() ?: saleRef.get(Source.SERVER).awaitResult()

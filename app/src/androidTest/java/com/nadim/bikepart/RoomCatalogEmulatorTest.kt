@@ -366,6 +366,183 @@ class RoomCatalogEmulatorTest {
         }
     }
 
+    @Test fun revokedOfflineSaleCanBeReviewedOnceAndRetiredPhoneCannotUploadLateSale() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val authPort = InstrumentationRegistry.getArguments().getString("catalogAuthPort")?.toIntOrNull()
+        val storePort = InstrumentationRegistry.getArguments().getString("catalogFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires loopback Auth and Firestore emulators", authPort != null && storePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val root = "http://$host:$storePort/v1/projects/$project/databases/(default)/documents/shops/$fixture"
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+            .setProjectId(project).setApplicationId("1:123456789:android:123456789").build()
+        val apps = List(2) { FirebaseApp.initializeApp(context, options, "offline-review-$fixture-$it") }
+        val names = List(2) { "offline-review-$fixture-$it.db" }
+        var phase = "starting emulator clients"
+        try {
+            withTimeout(120_000) {
+                val clients = apps.mapIndexed { index, app ->
+                    val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                    val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                    val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(storePort)) }
+                    val role = if (index == 0) "owner" else "admin"
+                    val permissions = if (index == 0) listOf("checkout") else emptyList()
+                    val grants = permissions.joinToString(",") { """{"stringValue":"$it"}""" }
+                    seed("$root/members/$uid", """
+                        {"active":{"booleanValue":true},"role":{"stringValue":"$role"},
+                        "permissions":{"arrayValue":{"values":[$grants]}}}
+                    """.trimIndent())
+                    val membership = if (index == 0) {
+                        ShopMembership(uid, ShopRole.Owner, setOf(ShopPermission.Checkout))
+                    } else ShopMembership(uid, ShopRole.Admin, emptySet())
+                    Triple(auth, store, membership)
+                }
+                phase = "creating shop databases"
+                val (authA, storeA, memberA) = clients[0]
+                val (authB, storeB, memberB) = clients[1]
+                val remoteA = storeA.collection("shops").document(fixture)
+                val remoteB = storeB.collection("shops").document(fixture)
+                val oldDevice = com.nadim.bikepart.sync.OfflineCheckoutDevice("c".repeat(64))
+                val replacement = com.nadim.bikepart.sync.OfflineCheckoutDevice("d".repeat(64))
+
+                Shop.open(context, names[0]).use { phoneA ->
+                    Shop.open(context, names[1]).use { phoneB ->
+                        val category = phoneA.snapshot().categories.first().id
+                        val productId = phoneA.createProduct("Reconcile brake pad", category, "", "2", "120")
+                        val catalog = ConfirmedCatalog.fromSnapshot(phoneA.snapshot(), 1)
+                        phoneA.applyConfirmedCatalog(catalog, adoptPristineDataset = false)
+                        phoneB.applyConfirmedCatalog(catalog, adoptPristineDataset = true)
+                        publish(root, catalog)
+                        seed("$root/stockBalances/$productId", """
+                            {"datasetId":{"stringValue":"${catalog.datasetId}"},"onHand":{"integerValue":"2"},
+                            "revision":{"integerValue":"0"},"operationId":{"stringValue":""},
+                            "allocationDesignationId":{"stringValue":""},"allocatedQuantity":{"integerValue":"0"}}
+                        """.trimIndent())
+
+                        phase = "assigning initial allocation"
+                        val syncA = StockSync(remoteA, authA, offlineDevice = oldDevice)
+                        val syncB = StockSync(remoteB, authB)
+                        syncB.assignOfflineAllocation(catalog.datasetId, oldDevice.designationId, mapOf(productId to 2L))
+                        phase = "synchronizing allocation to the designated phone"
+                        val workers = listOf(launch { syncA.run(phoneA, memberA) })
+                        val initialHead = remoteB.collection("stockBalances").document(productId)
+                            .get(Source.SERVER).awaitResult()
+                        assertTrue(phoneB.applyConfirmedStock(catalog.datasetId, productId,
+                            requireNotNull(initialHead.getLong("onHand")),
+                            requireNotNull(initialHead.getLong("revision")),
+                            requireNotNull(initialHead.getString("operationId")),
+                            requireNotNull(initialHead.getString("allocationDesignationId")),
+                            requireNotNull(initialHead.getLong("allocatedQuantity"))))
+                        try {
+                            phase = "waiting for phone A allocation"
+                            phoneA.snapshots.first {
+                                it.offlineStockAllocations[productId]?.remaining == 2L
+                            }
+                            assertEquals(2L, phoneB.snapshot().offlineStockAllocations.getValue(productId).remaining)
+                            storeA.disableNetwork().awaitResult()
+                            val cart = phoneA.createCart()
+                            phoneA.saveCart(cart, 0, "Customer", mapOf(productId to "1"))
+                            val completed = phoneA.checkoutOffline(cart, 1, "120", oldDevice.designationId, memberA.uid)
+                            val queued = phoneA.stockSyncOutbox().single { it.operationId == completed.id }
+                            assertEquals(1L, phoneA.snapshot().products.single().quantity)
+                            assertEquals(1L, phoneA.snapshot().offlineStockAllocations.getValue(productId).remaining)
+
+                            seed("$root/members/${memberA.uid}", """
+                                {"active":{"booleanValue":false},"role":{"stringValue":"owner"},
+                                "permissions":{"arrayValue":{"values":[{"stringValue":"checkout"}]}}}
+                            """.trimIndent())
+                            storeA.enableNetwork().awaitResult()
+
+                            phase = "waiting for revoked sale review"
+                            phoneA.observeStockSyncOutbox().first { rows ->
+                                rows.singleOrNull { it.operationId == completed.id }?.conflict == "awaiting-admin-review"
+                            }
+                            phase = "waiting for Admin review"
+                            val adminState = syncB.observeAdminState().first { state ->
+                                state.offlineSaleReviews.any { it.saleId == completed.id }
+                            }
+                            assertEquals(oldDevice.designationId, adminState.activeDesignationId)
+                            val admin = adminState.offlineSaleReviews.single { it.saleId == completed.id }
+                            assertTrue(admin.payloadJson.contains("Customer"))
+
+                            phase = "reconciling offline sale"
+                            syncB.reconcileOfflineSale(phoneB, completed.id, memberB.uid)
+                            val sale = remoteB.collection("sales").document(completed.id).get(Source.SERVER).awaitResult()
+                            assertTrue(sale.exists())
+                            assertEquals("confirmed", sale.getString("outcome"))
+                            val review = remoteB.collection("offlineSaleReviews").document(completed.id)
+                                .get(Source.SERVER).awaitResult()
+                            assertEquals("confirmed", review.getString("state"))
+                            assertEquals(memberB.uid, review.getString("reviewedBy"))
+                            var balance = remoteB.collection("stockBalances").document(productId)
+                                .get(Source.SERVER).awaitResult()
+                            assertEquals(1L, balance.getLong("onHand"))
+                            assertEquals(1L, balance.getLong("allocatedQuantity"))
+
+                            val replay = StagedStockCheckout(remoteB).upload(
+                                queued, online = false, reconciliationId = completed.id, reviewerUid = memberB.uid,
+                            )
+                            assertTrue(replay is com.nadim.bikepart.sync.SaleUploadResult.Confirmed)
+                            assertEquals(1, remoteB.collection("sales").get(Source.SERVER).awaitResult().size())
+
+                            phase = "creating late offline sale"
+                            storeA.disableNetwork().awaitResult()
+                            val lateCart = phoneA.createCart()
+                            phoneA.saveCart(lateCart, 0, "", mapOf(productId to "1"))
+                            val lateSale = phoneA.checkoutOffline(lateCart, 1, "120", oldDevice.designationId, memberA.uid)
+                            val lateRow = phoneA.stockSyncOutbox().single { it.operationId == lateSale.id }
+                            phase = "retiring phone"
+                            assertTrue(runCatching {
+                                syncB.retireOfflineCheckout(catalog.datasetId, reconciliationConfirmed = false)
+                            }.isFailure)
+                            syncB.retireOfflineCheckout(catalog.datasetId, reconciliationConfirmed = true)
+                            balance = remoteB.collection("stockBalances").document(productId).get(Source.SERVER).awaitResult()
+                            assertEquals(1L, balance.getLong("allocatedQuantity"))
+                            assertEquals(oldDevice.designationId, balance.getString("allocationDesignationId"))
+                            val retiredDesignation = remoteB.collection("offlineCheckout").document("current")
+                                .get(Source.SERVER).awaitResult()
+                            assertEquals("", retiredDesignation.getString("designationId"))
+                            assertEquals(memberB.uid, retiredDesignation.getString("retiredBy"))
+                            assertTrue(retiredDesignation.getTimestamp("retiredAt") != null)
+
+                            val lateUpload = runCatching {
+                                StagedStockCheckout(remoteA).submitOfflineSaleForReview(lateRow, oldDevice)
+                            }
+                            assertTrue(lateUpload.isFailure || lateUpload.getOrNull() == false)
+                            assertEquals(1, remoteB.collection("sales").get(Source.SERVER).awaitResult().size())
+
+                            phase = "assigning replacement phone"
+                            syncB.assignOfflineAllocation(catalog.datasetId, replacement.designationId,
+                                mapOf(productId to 1L), confirmReplacement = true)
+                            val active = remoteB.collection("offlineCheckout").document("current")
+                                .get(Source.SERVER).awaitResult()
+                            assertEquals(replacement.designationId, active.getString("designationId"))
+                            balance = remoteB.collection("stockBalances").document(productId).get(Source.SERVER).awaitResult()
+                            assertEquals(1L, balance.getLong("allocatedQuantity"))
+                            assertEquals(replacement.designationId, balance.getString("allocationDesignationId"))
+                            val retiredPhoneRetry = runCatching {
+                                StagedStockCheckout(remoteA).submitOfflineSaleForReview(lateRow, oldDevice)
+                            }
+                            assertTrue(retiredPhoneRetry.isFailure || retiredPhoneRetry.getOrNull() == false)
+                            assertEquals(1, remoteB.collection("sales").get(Source.SERVER).awaitResult().size())
+                        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                            throw AssertionError("Timed out during phase: $phase", error)
+                        } finally {
+                            workers.forEach { it.cancelAndJoin() }
+                        }
+                    }
+                }
+            }
+        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+            throw AssertionError("Timed out during phase: $phase", error)
+        } finally {
+            apps.forEach(FirebaseApp::delete)
+            names.forEach(context::deleteDatabase)
+        }
+    }
+
     private class InterruptedCheckout : IllegalStateException()
 
     @Test fun competingOnlineCheckoutsLeaveOneReceiptAndOneStockDeductionInRoom() = runBlocking {

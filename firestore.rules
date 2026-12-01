@@ -353,7 +353,14 @@ service cloud.firestore {
       }
 
       function checkoutActor(attempt) {
-        return hasPermission(shopId, 'checkout') && attempt.actorUid == request.auth.uid;
+        let reviewPath = offlineSaleReviewPath(attempt.saleId);
+        let review = get(reviewPath).data;
+        return (hasPermission(shopId, 'checkout') && attempt.actorUid == request.auth.uid)
+          || (admin(shopId) && attempt.reconciliationId == attempt.saleId
+            && exists(reviewPath) && review.state == 'pending' && review.saleId == attempt.saleId
+            && review.actorUid == attempt.actorUid && review.datasetId == attempt.datasetId
+            && review.fingerprint == attempt.fingerprint
+            && review.designationId == attempt.designationId);
       }
 
       function offlineCheckoutPath() {
@@ -362,6 +369,10 @@ service cloud.firestore {
 
       function checkoutProofPath(saleId) {
         return /databases/$(database)/documents/shops/$(shopId)/stockCheckoutProofs/$(saleId);
+      }
+
+      function offlineSaleReviewPath(saleId) {
+        return /databases/$(database)/documents/shops/$(shopId)/offlineSaleReviews/$(saleId);
       }
 
       function currentOfflineDesignation(datasetId, designationId) {
@@ -385,9 +396,13 @@ service cloud.firestore {
         function validDesignation() {
           let next = request.resource.data;
           return admin(shopId)
-            && next.keys().hasOnly(['datasetId', 'designationId'])
+            && next.keys().hasOnly(['datasetId', 'designationId', 'retiredBy', 'retiredAt'])
             && next.datasetId == checkoutDataset()
-            && next.designationId is string && next.designationId.matches('^[a-f0-9]{64}$');
+            && next.designationId is string
+            && (next.designationId == '' || next.designationId.matches('^[a-f0-9]{64}$'))
+            && (next.designationId == ''
+              ? next.retiredBy == request.auth.uid && next.retiredAt is timestamp
+              : !('retiredBy' in next) && !('retiredAt' in next));
         }
 
         allow read: if activeMember(shopId);
@@ -406,7 +421,59 @@ service cloud.firestore {
             && validCheckoutProof(request.resource.data, attempt);
         }
 
-        allow create, update: if startingAttemptWithProof();
+        function startingReviewWithProof() {
+          let path = offlineSaleReviewPath(saleId);
+          let review = getAfter(path).data;
+          return request.auth != null && existsAfter(path) && review.actorUid == request.auth.uid
+            && review.state == 'pending' && review.designationId != ''
+            && validCheckoutProof(request.resource.data, {
+              'actorUid': review.actorUid, 'attemptId': review.attemptId,
+              'designationId': review.designationId
+            });
+        }
+
+        allow create, update: if startingAttemptWithProof() || startingReviewWithProof();
+      }
+
+      match /offlineSaleReviews/{saleId} {
+        function validOfflineSaleReview() {
+          let review = request.resource.data;
+          let proof = getAfter(checkoutProofPath(saleId)).data;
+          return request.auth != null && review.keys().hasAll(['actorUid', 'datasetId', 'saleId',
+              'attemptId', 'fingerprint', 'designationId', 'payloadJson', 'state'])
+            && review.keys().hasOnly(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
+              'designationId', 'payloadJson', 'state'])
+            && review.actorUid == request.auth.uid && review.datasetId == checkoutDataset()
+            && review.saleId == saleId && review.attemptId is string
+            && review.attemptId.matches('^[A-Za-z0-9_-]{1,128}$')
+            && review.fingerprint is string && review.fingerprint.matches('^[a-f0-9]{64}$')
+            && review.designationId is string
+            && currentOfflineDesignation(review.datasetId, review.designationId)
+            && review.payloadJson is string && review.payloadJson.size() > 0
+            && hashing.sha256(review.payloadJson.toUtf8()).toHexString().lower() == review.fingerprint
+            && review.state == 'pending' && !exists(checkoutSalePath(saleId))
+            && proof.actorUid == review.actorUid && proof.attemptId == review.attemptId
+            && proof.secret is string
+            && hashing.sha256(proof.secret.toUtf8()).toHexString().lower() == review.designationId;
+        }
+
+        function confirmedByAdmin() {
+          let next = request.resource.data;
+          let attempt = getAfter(checkoutAttemptPath(saleId)).data;
+          let sale = getAfter(checkoutSalePath(saleId)).data;
+          return admin(shopId) && resource.data.state == 'pending'
+            && next.state == 'confirmed' && next.reviewedBy == request.auth.uid
+            && next.diff(resource.data).affectedKeys().hasOnly(['state', 'reviewedBy'])
+            && attempt.state == 'committed' && attempt.reconciliationId == saleId
+            && sale.saleId == saleId && sale.actorUid == resource.data.actorUid
+            && sale.payloadJson == resource.data.payloadJson;
+        }
+
+        allow get: if admin(shopId) || (request.auth != null
+          && (!exists(offlineSaleReviewPath(saleId)) || resource.data.actorUid == request.auth.uid));
+        allow list: if admin(shopId);
+        allow create: if validOfflineSaleReview();
+        allow update: if confirmedByAdmin();
       }
 
       function checkoutExpired(attempt) {
@@ -478,14 +545,16 @@ service cloud.firestore {
         function validAttemptStart() {
           let next = request.resource.data;
           return next.keys().hasAll(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
-                'designationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
+                'designationId', 'reconciliationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
             && next.keys().hasOnly(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
-                'designationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
+                'designationId', 'reconciliationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
             && checkoutActor(next) && next.datasetId == checkoutDataset()
             && next.saleId == saleId
             && next.attemptId is string && next.attemptId.matches('^[A-Za-z0-9_-]{1,128}$')
             && next.fingerprint is string && next.fingerprint.matches('^[a-f0-9]{64}$')
             && next.designationId is string
+            && next.reconciliationId is string
+            && (next.reconciliationId == '' || next.reconciliationId == saleId)
             && (next.designationId == ''
               || (currentOfflineDesignation(next.datasetId, next.designationId)
                 && validCheckoutProof(getAfter(checkoutProofPath(saleId)).data, next)))
