@@ -38,6 +38,16 @@ internal fun StockSyncOutboxRow.affectedProducts(): Set<String> {
     }.getOrDefault(emptySet())
 }
 
+internal data class ConfirmedStockUpdate(
+    val datasetId: String,
+    val productId: String,
+    val quantity: Long,
+    val revision: Long,
+    val operationId: String,
+    val allocationDesignationId: String?,
+    val allocatedQuantity: Long?,
+)
+
 /** Last accepted Firestore revision per product; prevents a late response from rolling Room backward. */
 @Entity(tableName = "stock_sync_heads")
 internal data class StockSyncHead(

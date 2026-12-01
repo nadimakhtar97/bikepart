@@ -340,33 +340,161 @@ service cloud.firestore {
         allow read: if activeMember(shopId);
       }
 
-      // Stock heads are seeded by the verified pre-release cutover. Every
-      // client change is paired atomically with one immutable operation receipt.
+      function checkoutAttemptPath(saleId) {
+        return /databases/$(database)/documents/shops/$(shopId)/stockCheckoutAttempts/$(saleId);
+      }
+
+      function checkoutSalePath(saleId) {
+        return /databases/$(database)/documents/shops/$(shopId)/sales/$(saleId);
+      }
+
+      function checkoutDataset() {
+        return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId;
+      }
+
+      function checkoutActor(attempt) {
+        return hasPermission(shopId, 'checkout') && attempt.actorUid == request.auth.uid;
+      }
+
+      function checkoutExpired(attempt) {
+        return request.time >= attempt.startedAt + duration.value(10, 'm');
+      }
+
+      function validStockLine(head, line, designation, quantity) {
+        let reserved = head.allocatedQuantity;
+        let after = line.allocatedAfter;
+        return line.keys().hasAll(['quantity', 'beforeBalance', 'resultBalance', 'resultRevision',
+              'allocatedBefore', 'allocatedAfter', 'allocationDesignationAfter'])
+          && line.keys().hasOnly(['quantity', 'beforeBalance', 'resultBalance', 'resultRevision',
+              'allocatedBefore', 'allocatedAfter', 'allocationDesignationAfter'])
+          && quantity is int && quantity > 0 && line.quantity is int && line.quantity == quantity
+          && line.beforeBalance is int && line.beforeBalance == head.onHand
+          && line.resultRevision is int && line.resultRevision == head.revision + 1
+          && line.resultBalance is int && line.resultBalance == head.onHand - quantity && line.resultBalance >= 0
+          && line.allocatedBefore is int && line.allocatedBefore == reserved && after is int
+          && (designation == ''
+            ? after == reserved && line.resultBalance >= reserved
+                && line.allocationDesignationAfter == head.allocationDesignationId
+            : designation == head.allocationDesignationId && reserved >= quantity
+                && after == reserved - quantity
+                && line.allocationDesignationAfter == (after == 0 ? '' : designation));
+      }
+
+      function matchesCommittedSale(sale, attempt, saleId) {
+        return sale.keys().hasAll(['actorUid', 'datasetId', 'operationId', 'payloadJson',
+              'stockLines', 'outcome', 'saleId', 'primaryProductId'])
+          && sale.keys().hasOnly(['actorUid', 'datasetId', 'operationId', 'payloadJson',
+              'stockLines', 'outcome', 'saleId', 'primaryProductId'])
+          && sale.actorUid == attempt.actorUid && sale.datasetId == attempt.datasetId
+          && sale.saleId == saleId && sale.operationId == saleId
+          && sale.outcome == 'confirmed'
+          && sale.payloadJson is string && sale.payloadJson.size() > 0
+          && hashing.sha256(sale.payloadJson.toUtf8()).toHexString().lower() == attempt.fingerprint
+          && sale.stockLines == attempt.lines
+          && sale.primaryProductId in attempt.lines;
+      }
+
+      // Each pending stage verifies one stock hold. The marker makes every
+      // verified deduction effective when the immutable receipt is published.
+      match /stockCheckoutAttempts/{saleId} {
+        function validAttemptStart() {
+          let next = request.resource.data;
+          return next.keys().hasAll(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
+                'designationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt'])
+            && next.keys().hasOnly(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
+                'designationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt'])
+            && checkoutActor(next) && next.datasetId == checkoutDataset()
+            && next.saleId == saleId
+            && next.attemptId is string && next.attemptId.matches('^[A-Za-z0-9_-]{1,128}$')
+            && next.fingerprint is string && next.fingerprint.matches('^[a-f0-9]{64}$')
+            && next.designationId is string && next.designationId.size() <= 128
+            && next.requested is map && next.requested.size() > 0
+            && next.lines == {} && next.lastProductId == ''
+            && next.state == 'pending' && next.startedAt == request.time
+            && !exists(checkoutSalePath(saleId));
+        }
+
+        function stageAttemptProduct(next, before, productId) {
+          let path = /databases/$(database)/documents/shops/$(shopId)/stockBalances/$(productId);
+          let head = get(path).data;
+          let line = next.lines[productId];
+          let hold = getAfter(path).data.get('checkoutHold', {});
+          return checkoutActor(before) && before.datasetId == checkoutDataset() && !checkoutExpired(before)
+            && next.state == 'pending'
+            && next.diff(before).affectedKeys().hasOnly(['lines', 'lastProductId'])
+            && !(productId in before.lines)
+            && next.lines.diff(before.lines).affectedKeys().hasOnly([productId])
+            && head.datasetId == before.datasetId && !('checkoutHold' in head)
+            && validStockLine(head, line, before.designationId, before.requested[productId])
+            && hold == {'saleId': saleId, 'attemptId': before.attemptId, 'line': line};
+        }
+
+        function commitAttempt(next, before) {
+          return checkoutActor(before) && before.datasetId == checkoutDataset() && !checkoutExpired(before)
+            && next.state == 'committed' && next.diff(before).affectedKeys().hasOnly(['state'])
+            && before.lines.keys().hasAll(before.requested.keys())
+            && before.lines.size() == before.requested.size()
+            && !exists(checkoutSalePath(saleId))
+            && matchesCommittedSale(getAfter(checkoutSalePath(saleId)).data, before, saleId);
+        }
+
+        function cancelAttempt(next, before) {
+          return next.state == 'canceled' && next.diff(before).affectedKeys().hasOnly(['state'])
+            && (checkoutActor(before) || (activeMember(shopId) && checkoutExpired(before)));
+        }
+
+        allow read: if activeMember(shopId);
+        allow create: if validAttemptStart();
+        allow update: if (resource.data.state == 'canceled'
+            && request.resource.data.actorUid == resource.data.actorUid
+            && request.resource.data.datasetId == resource.data.datasetId
+            && request.resource.data.attemptId != resource.data.attemptId && validAttemptStart())
+          || (resource.data.state == 'pending'
+            && (request.resource.data.state == 'committed'
+              ? commitAttempt(request.resource.data, resource.data)
+              : request.resource.data.state == 'canceled'
+                ? cancelAttempt(request.resource.data, resource.data)
+                : request.resource.data.lastProductId is string
+                  && request.resource.data.lastProductId.matches('^[A-Za-z0-9_-]{1,128}$')
+                  && stageAttemptProduct(request.resource.data, resource.data, request.resource.data.lastProductId)));
+      }
+
+      // Stock heads are seeded by the verified pre-release cutover. A
+      // checkout hold pins the head until its attempt reaches a terminal state.
       match /stockBalances/{productId} {
         function receiptPath(operationId) {
           return /databases/$(database)/documents/shops/$(shopId)/stockOperations/$(operationId);
         }
 
-        function validSaleChange(change, receipt) {
-          let saleLine = receipt.get('lines', {}).get(productId, {});
-          let reserved = resource.data.get('allocatedQuantity', 0);
-          let reservedAfter = change.get('allocatedQuantity', 0);
-          let designation = receipt.get('designationId', '');
-          return receipt.kind == 'sale' && receipt.outcome == 'confirmed'
-            && saleLine.quantity is int && saleLine.quantity > 0
-            && saleLine.beforeBalance == resource.data.onHand
-            && saleLine.resultBalance == change.onHand
-            && saleLine.resultRevision == change.revision
-            && resource.data.onHand >= saleLine.quantity
-            && change.onHand == resource.data.onHand - saleLine.quantity
-            && (designation == ''
-              ? change.allocationDesignationId == resource.data.allocationDesignationId
-                && reservedAfter == reserved && change.onHand >= reservedAfter
-              : designation == resource.data.allocationDesignationId
-                && reserved >= saleLine.quantity && reservedAfter == reserved - saleLine.quantity
-                && (reservedAfter == 0
-                  ? change.allocationDesignationId == ''
-                  : change.allocationDesignationId == resource.data.allocationDesignationId));
+        function stageCheckoutHold(change, head, hold) {
+          let path = checkoutAttemptPath(hold.saleId);
+          let before = get(path).data;
+          let next = getAfter(path).data;
+          return change.diff(head).affectedKeys().hasOnly(['checkoutHold'])
+            && !('checkoutHold' in head)
+            && checkoutActor(before) && !checkoutExpired(before)
+            && before.state == 'pending' && next.state == 'pending'
+            && before.attemptId == hold.attemptId && next.attemptId == hold.attemptId
+            && before.datasetId == head.datasetId
+            && !(productId in before.lines) && next.lastProductId == productId
+            && next.lines[productId] == hold.line
+            && hold.keys().hasOnly(['saleId', 'attemptId', 'line']);
+        }
+
+        function settleCheckoutHold(change, head, hold) {
+          let attempt = get(checkoutAttemptPath(hold.saleId)).data;
+          let line = hold.line;
+          return !('checkoutHold' in change) && attempt.datasetId == head.datasetId
+            && (attempt.attemptId != hold.attemptId || attempt.state == 'canceled'
+                || attempt.lines.get(productId, null) != line
+              ? change.diff(head).affectedKeys().hasOnly(['checkoutHold'])
+              : attempt.state == 'committed'
+                && change.onHand == line.resultBalance && change.revision == line.resultRevision
+                && change.operationId == hold.saleId && change.allocatedQuantity is int
+                && change.allocatedQuantity == line.allocatedAfter
+                && change.allocationDesignationId == line.allocationDesignationAfter
+                && change.diff(head).affectedKeys().hasOnly(['checkoutHold', 'onHand', 'revision',
+                    'operationId', 'allocatedQuantity', 'allocationDesignationId']));
         }
 
         function validArrivalChange(change, receipt) {
@@ -402,9 +530,7 @@ service cloud.firestore {
             && change.datasetId == resource.data.datasetId
             && change.revision == resource.data.revision + 1
             && change.operationId is string
-            && (validSaleChange(change, receipt)
-              || validArrivalChange(change, receipt)
-              || validCorrectionChange(change, receipt));
+            && (validArrivalChange(change, receipt) || validCorrectionChange(change, receipt));
         }
 
         function validAllocationUpdate() {
@@ -442,11 +568,15 @@ service cloud.firestore {
         allow create: if activeMember(shopId) && validInitialStock();
         allow update: if activeMember(shopId)
           && request.resource.data.keys().hasOnly(['datasetId', 'onHand', 'revision', 'operationId',
-            'allocationDesignationId', 'allocatedQuantity'])
+            'allocationDesignationId', 'allocatedQuantity', 'checkoutHold'])
           && request.resource.data.onHand is int && request.resource.data.onHand >= 0
           && request.resource.data.revision is int
-          && ((!exists(receiptPath(request.resource.data.operationId)) && validOperationPair())
-            || validAllocationUpdate());
+          && ('checkoutHold' in resource.data
+            ? settleCheckoutHold(request.resource.data, resource.data, resource.data.checkoutHold)
+            : 'checkoutHold' in request.resource.data
+              ? stageCheckoutHold(request.resource.data, resource.data, request.resource.data.checkoutHold)
+              : ((!exists(receiptPath(request.resource.data.operationId)) && validOperationPair())
+                || validAllocationUpdate()));
       }
 
       match /stockOperations/{operationId} {
@@ -494,71 +624,28 @@ service cloud.firestore {
                 && resulting.revision == get(balance).data.revision + 1);
         }
 
-        function validSaleReceipt() {
-          let receipt = request.resource.data;
-          let salePath = /databases/$(database)/documents/shops/$(shopId)/sales/$(receipt.saleId);
-          let sale = getAfter(salePath).data;
-          return receipt.keys().hasAll(['actorUid', 'datasetId', 'kind', 'operationId',
-              'payloadJson', 'outcome', 'conflict', 'lines', 'saleId', 'recordedAt', 'designationId'])
-            && receipt.keys().hasOnly(['actorUid', 'datasetId', 'kind', 'operationId',
-              'payloadJson', 'outcome', 'conflict', 'lines', 'saleId', 'recordedAt', 'designationId'])
-            && receipt.actorUid == request.auth.uid
-            && receipt.datasetId == activeDataset()
-            && receipt.kind == 'sale' && hasPermission(shopId, 'checkout')
-            && receipt.operationId == operationId && receipt.saleId is string
-            && receipt.payloadJson is string && receipt.recordedAt is int
-            && receipt.designationId is string
-            && receipt.lines is map && receipt.lines.size() > 0
-            && receipt.outcome in ['confirmed', 'conflict'] && receipt.conflict is string
-            && (receipt.outcome == 'conflict'
-              ? receipt.conflict.size() > 0
-              : receipt.conflict == '' && sale.operationId == operationId
-                && sale.saleId == receipt.saleId && sale.datasetId == receipt.datasetId);
-        }
-
         allow get: if admin(shopId)
           || (resource == null && (permissionFor('arrival') || permissionFor('correction') || permissionFor('sale')))
           || (resource != null && resource.data.actorUid == request.auth.uid && permissionFor(resource.data.kind));
         allow list: if admin(shopId);
         allow create: if request.auth != null
-          && ((request.resource.data.kind in ['arrival', 'correction'] && validReceipt())
-            || validSaleReceipt());
+          && request.resource.data.kind in ['arrival', 'correction'] && validReceipt();
       }
 
       match /sales/{saleId} {
         function validSaleDocument() {
-          let sale = request.resource.data;
-          let receiptPath = /databases/$(database)/documents/shops/$(shopId)/stockOperations/$(sale.operationId);
-          let receipt = getAfter(receiptPath).data;
-          let balancePath = /databases/$(database)/documents/shops/$(shopId)/stockBalances/$(sale.primaryProductId);
-          let before = get(balancePath).data;
-          let after = getAfter(balancePath).data;
-          let line = receipt.get('lines', {}).get(sale.primaryProductId, {});
-          return sale.saleId == saleId && sale.operationId is string
-            && receipt.saleId == saleId && receipt.operationId == sale.operationId
-            && receipt.outcome == 'confirmed' && receipt.datasetId == sale.datasetId
-            && receipt.actorUid == request.auth.uid
-            && sale.stockLines == receipt.lines && sale.payloadJson == receipt.payloadJson
-            && sale.primaryProductId is string
-            && before.operationId != sale.operationId && after.operationId == sale.operationId
-            && after.revision > before.revision
-            && line.beforeBalance == before.onHand && line.resultBalance == after.onHand
-            && line.resultRevision == after.revision;
+          let path = checkoutAttemptPath(saleId);
+          let before = get(path).data;
+          let after = getAfter(path).data;
+          return checkoutActor(before) && before.state == 'pending' && after.state == 'committed'
+            && before.attemptId == after.attemptId
+            && matchesCommittedSale(request.resource.data, after, saleId);
         }
 
         allow read: if hasPermission(shopId, 'readSales')
           || (hasPermission(shopId, 'checkout')
             && (resource == null || resource.data.actorUid == request.auth.uid));
-        allow create: if request.auth != null && hasPermission(shopId, 'checkout')
-          && request.resource.data.keys().hasAll(['actorUid', 'datasetId', 'operationId', 'payloadJson', 'stockLines', 'outcome', 'saleId', 'primaryProductId'])
-          && request.resource.data.keys().hasOnly(['actorUid', 'datasetId', 'operationId', 'payloadJson', 'stockLines', 'outcome', 'saleId', 'primaryProductId'])
-          && request.resource.data.actorUid == request.auth.uid
-          && request.resource.data.datasetId == get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId
-          && request.resource.data.saleId == saleId
-          && request.resource.data.payloadJson is string
-          && request.resource.data.stockLines is map && request.resource.data.stockLines.size() > 0
-          && request.resource.data.outcome == 'confirmed'
-          && validSaleDocument();
+        allow create: if request.auth != null && validSaleDocument();
       }
 
       match /photoSync/{datasetId} {

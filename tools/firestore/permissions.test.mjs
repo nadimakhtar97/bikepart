@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
 import { before, test } from 'node:test'
 
 const project = 'demo-bikepart-permissions'
@@ -63,8 +64,6 @@ before(async () => {
     write(null, member('inactive'), membership('staff', ['readSales', 'checkout'], false)),
     write(null, 'catalog/part', { title: 'Brake pads', sku: 'PART-1', priceRupees: 100, onHand: 2, locationNames: ['Shelf 1'] }),
     write(null, 'roomCatalog/active', { datasetId: 'test-dataset', generation: 'g1' }),
-    write(null, 'stockBalances/part', { datasetId: 'test-dataset', onHand: 2, revision: 0, operationId: '', allocationDesignationId: '', allocatedQuantity: 0 }),
-    write(null, 'stockBalances/part-two', { datasetId: 'test-dataset', onHand: 1, revision: 0, operationId: '', allocationDesignationId: '', allocatedQuantity: 0 }),
     write(null, 'privateProducts/part', { buyingPriceRupees: 65 }),
     write(null, 'sales/admin-receipt', { actorUid: 'admin', cashRupees: 100 }),
     write(null, 'sales/owner-receipt', { actorUid: 'owner', cashRupees: 100 }),
@@ -211,8 +210,10 @@ test('catalog changes require a current grant and an atomic revision, row and re
 })
 
 async function commitCatalog(uid, mutations, expected = 200) {
-  const writes = mutations.map(([path, data]) => ({
+  const writes = mutations.map(([path, data, options]) => ({
     update: { name: new URL(`${database}/${shop}/${path}`).pathname.slice(4), fields: firestoreFields(data) },
+    ...(options?.mask ? { updateMask: { fieldPaths: Object.keys(data) } } : {}),
+    ...(options?.start ? { updateTransforms: [{ fieldPath: 'startedAt', setToServerValue: 'REQUEST_TIME' }] } : {}),
   }))
   const response = await fetch(`${database}:commit`, {
     method: 'POST',
@@ -288,105 +289,91 @@ test('private photo folder and references require the active Admin who owns the 
   finally { await write(null, member('admin'), membership('admin')) }
 })
 
-test('stock movements pair an authorized receipt with one atomic balance update', async () => {
-  await write(null, member('owner'), membership('owner'))
-  await write(null, 'roomCatalog/active', { datasetId: 'test-dataset', generation: 'stock-test' })
-  const saleId = 'sale-once'
-  const saleReceipt = {
-    actorUid: 'owner', datasetId: 'test-dataset', kind: 'sale',
-    operationId: saleId, payloadJson: '{"saleId":"sale-once"}', saleId, recordedAt: 100, designationId: '',
-    outcome: 'confirmed', conflict: '', lines: {
-      part: { quantity: 2, beforeBalance: 2, resultBalance: 0, resultRevision: 1 },
-      'part-two': { quantity: 1, beforeBalance: 1, resultBalance: 0, resultRevision: 1 },
-    },
-  }
-  const balance = { datasetId: 'test-dataset', onHand: 0, revision: 1, operationId: saleId,
+const stockPath = (id) => 'stockBalances/' + id
+const attemptPath = (attempt) => 'stockCheckoutAttempts/' + attempt.saleId
+const salePath = (saleId) => 'sales/' + saleId
+
+function stockHead(datasetId, onHand) {
+  return { datasetId, onHand, revision: 0, operationId: '',
     allocationDesignationId: '', allocatedQuantity: 0 }
-  const saleDocument = { actorUid: 'owner', datasetId: 'test-dataset', operationId: saleId,
-    payloadJson: '{"saleId":"sale-once"}', stockLines: saleReceipt.lines, outcome: 'confirmed',
-    saleId, primaryProductId: 'part' }
-  await commitCatalog('owner', [
-    ['stockBalances/part', balance], ['stockBalances/part-two', balance],
-    ['stockOperations/' + saleId, saleReceipt], ['sales/' + saleId, saleDocument],
-  ])
-  assert.equal((await read('staff', 'stockBalances/part')).fields.onHand.integerValue, '0')
-  assert.equal((await read('staff', 'stockBalances/part-two')).fields.onHand.integerValue, '0')
-  await denied('staff', 'stockOperations/' + saleId)
-  await read('admin', 'stockOperations/' + saleId)
-  await read('admin', 'sales/' + saleId)
-  await denied('staff', 'sales/' + saleId)
-  await denied('owner', 'stockOperations/' + saleId, saleReceipt)
+}
 
-  const unpairedSaleId = 'sale-without-stock-change'
-  const unpairedReceipt = { ...saleReceipt, operationId: unpairedSaleId, saleId: unpairedSaleId,
-    payloadJson: '{"saleId":"sale-without-stock-change"}' }
-  const unpairedDocument = { ...saleDocument, operationId: unpairedSaleId, saleId: unpairedSaleId,
-    payloadJson: unpairedReceipt.payloadJson }
-  await commitCatalog('owner', [
-    ['stockOperations/' + unpairedSaleId, unpairedReceipt], ['sales/' + unpairedSaleId, unpairedDocument],
-  ], 403)
+async function beginCheckout(actorUid, datasetId, requested, designationId = '', saleId = randomUUID()) {
+  const fingerprint = createHash('sha256').update(JSON.stringify({ saleId })).digest('hex')
+  const attempt = { actorUid, datasetId, saleId, attemptId: randomUUID(),
+    fingerprint, designationId, requested, lines: {}, lastProductId: '', state: 'pending' }
+  await commitCatalog(actorUid, [[attemptPath(attempt), attempt, { start: true }]])
+  return attempt
+}
 
-  const arrivalId = 'arrival-denied'
-  const arrival = { actorUid: 'owner', datasetId: 'test-dataset', productId: 'part', kind: 'arrival',
-    operationId: arrivalId, payloadJson: '{"quantity":1}', quantity: 1,
+async function stageCheckout(attempt, productId, head, expected = 200) {
+  const quantity = attempt.requested[productId]
+  const allocatedAfter = head.allocatedQuantity - (attempt.designationId ? quantity : 0)
+  const line = { quantity, beforeBalance: head.onHand, resultBalance: head.onHand - quantity,
+    resultRevision: head.revision + 1, allocatedBefore: head.allocatedQuantity, allocatedAfter,
+    allocationDesignationAfter: allocatedAfter === 0 ? '' : head.allocationDesignationId }
+  const lines = { ...attempt.lines, [productId]: line }
+  const checkoutHold = { saleId: attempt.saleId, attemptId: attempt.attemptId, line }
+  const status = await commitCatalog(attempt.actorUid, [
+    [attemptPath(attempt), { lines, lastProductId: productId }, { mask: true }],
+    [stockPath(productId), { ...head, checkoutHold }],
+  ], expected)
+  if (status === 200) attempt.lines = lines
+  return status
+}
+
+async function finishCheckout(attempt, expected = 200) {
+  const { actorUid, datasetId, lines, saleId, requested } = attempt
+  const primaryProductId = Object.keys(requested)[0]
+  const payloadJson = JSON.stringify({ saleId })
+  const receipt = { actorUid, datasetId, saleId, operationId: saleId,
+    payloadJson, stockLines: lines, outcome: 'confirmed', primaryProductId }
+  await commitCatalog(actorUid, [
+    [attemptPath(attempt), { state: 'committed' }, { mask: true }],
+    [salePath(saleId), receipt],
+  ], expected)
+}
+
+async function materializeCheckout(attempt, productId, head, expected = 200) {
+  const line = attempt.lines[productId]
+  await commitCatalog('staff', [[stockPath(productId), {
+    ...head, onHand: line.resultBalance, revision: line.resultRevision, operationId: attempt.saleId,
+    allocationDesignationId: line.allocationDesignationAfter, allocatedQuantity: line.allocatedAfter,
+  }]], expected)
+}
+
+test('stock movements pair an authorized receipt with one atomic balance update', async () => {
+  const datasetId = 'stock-movements'
+  const productId = randomUUID()
+  const initial = stockHead(datasetId, 0)
+  await write(null, 'roomCatalog/active', { datasetId, generation: 'stock-test' })
+  await write(null, stockPath(productId), initial)
+  const arrivalId = randomUUID()
+  const arrival = { actorUid: 'admin', datasetId, productId, kind: 'arrival',
+    operationId: arrivalId, payloadJson: '{"quantity":3}', quantity: 3,
     expectedBefore: 0, beforeBalance: 0, correctionKind: '', reason: '', saleId: '', designationId: '',
-    outcome: 'confirmed', conflict: '', resultBalance: 1, resultRevision: 2 }
+    outcome: 'confirmed', conflict: '', resultBalance: 3, resultRevision: 1 }
+  const added = { ...initial, onHand: 3, revision: 1, operationId: arrivalId }
   await commitCatalog('owner', [
-    ['stockBalances/part', { ...balance, onHand: 1, revision: 2, operationId: arrivalId }],
-    ['stockOperations/' + arrivalId, arrival],
+    [stockPath(productId), added], ['stockOperations/' + arrivalId, { ...arrival, actorUid: 'owner' }],
   ], 403)
+  await commitCatalog('admin', [['stockOperations/' + arrivalId, arrival]], 403)
+  await commitCatalog('admin', [[stockPath(productId), added], ['stockOperations/' + arrivalId, arrival]])
+  await commitCatalog('admin', [[stockPath(productId), added], ['stockOperations/' + arrivalId, arrival]], 403)
+  assert.equal((await read('staff', stockPath(productId))).fields.onHand.integerValue, '3')
 
-  const acceptedArrivalId = 'arrival-accepted'
-  const acceptedArrival = { ...arrival, actorUid: 'admin', operationId: acceptedArrivalId,
-    quantity: 3, beforeBalance: 0, resultBalance: 3, resultRevision: 2 }
+  const correctionId = randomUUID()
+  const correction = { ...arrival, kind: 'correction', operationId: correctionId,
+    payloadJson: '{"quantity":1}', quantity: 1, expectedBefore: 3, beforeBalance: 3,
+    correctionKind: 'Loss', reason: 'Missing', resultBalance: 2, resultRevision: 2 }
+  const corrected = { ...added, onHand: 2, revision: 2, operationId: correctionId }
   await commitCatalog('admin', [
-    ['stockBalances/part', { datasetId: 'test-dataset', onHand: 3, revision: 2, operationId: acceptedArrivalId,
-      allocationDesignationId: '', allocatedQuantity: 0 }],
-    ['stockOperations/' + acceptedArrivalId, acceptedArrival],
+    [stockPath(productId), corrected], ['stockOperations/' + correctionId, correction],
   ])
-  assert.equal((await read('staff', 'stockBalances/part')).fields.onHand.integerValue, '3')
-
-  const designatedBalance = { datasetId: 'test-dataset', onHand: 3, revision: 2,
-    operationId: acceptedArrivalId, allocationDesignationId: 'offline-phone', allocatedQuantity: 2 }
-  await commitCatalog('owner', [['stockBalances/part', { ...designatedBalance,
-    allocationDesignationId: 'owner-phone', allocatedQuantity: 1 }]], 403)
-  await commitCatalog('admin', [['stockBalances/part', designatedBalance]])
-  await commitCatalog('admin', [['stockBalances/part', { ...designatedBalance, allocatedQuantity: 4 }]], 403)
-  const onlineSaleId = 'sale-reserved-stock-denied'
-  const onlineSaleReceipt = { ...saleReceipt, operationId: onlineSaleId, saleId: onlineSaleId,
-    payloadJson: '{"saleId":"sale-reserved-stock-denied"}', lines: { part: {
-      quantity: 2, beforeBalance: 3, resultBalance: 1, resultRevision: 3,
-    } } }
-  const onlineSaleDocument = { actorUid: 'owner', datasetId: 'test-dataset', operationId: onlineSaleId,
-    payloadJson: onlineSaleReceipt.payloadJson, stockLines: onlineSaleReceipt.lines, outcome: 'confirmed',
-    saleId: onlineSaleId, primaryProductId: 'part' }
-  await commitCatalog('owner', [
-    ['stockBalances/part', { ...designatedBalance, onHand: 1, revision: 3, operationId: onlineSaleId }],
-    ['stockOperations/' + onlineSaleId, onlineSaleReceipt], ['sales/' + onlineSaleId, onlineSaleDocument],
+  await commitCatalog('admin', [
+    [stockPath(productId), corrected], ['stockOperations/' + correctionId, correction],
   ], 403)
-
-  const offlineSaleId = 'sale-designated-phone'
-  const offlineSaleReceipt = { ...onlineSaleReceipt, operationId: offlineSaleId, saleId: offlineSaleId,
-    payloadJson: '{"saleId":"sale-designated-phone","designationId":"offline-phone"}', designationId: 'offline-phone',
-    lines: { part: { quantity: 2, beforeBalance: 3, resultBalance: 1, resultRevision: 3,
-      allocatedBefore: 2, allocatedAfter: 0 } } }
-  const offlineSaleDocument = { actorUid: 'owner', datasetId: 'test-dataset', operationId: offlineSaleId,
-    payloadJson: offlineSaleReceipt.payloadJson, stockLines: offlineSaleReceipt.lines, outcome: 'confirmed',
-    saleId: offlineSaleId, primaryProductId: 'part' }
-  await commitCatalog('owner', [
-    ['stockBalances/part', { ...designatedBalance, onHand: 1, revision: 3, operationId: offlineSaleId,
-      allocationDesignationId: '', allocatedQuantity: 0 }],
-    ['stockOperations/' + offlineSaleId, offlineSaleReceipt], ['sales/' + offlineSaleId, offlineSaleDocument],
-  ])
-
-  const invalidSaleId = 'sale-oversell'
-  const invalidSale = { ...saleReceipt, operationId: invalidSaleId, saleId: invalidSaleId,
-    outcome: 'conflict', conflict: 'insufficient-stock', lines: { part: {
-      quantity: 1, beforeBalance: 0, resultBalance: 0, resultRevision: 1,
-    }, 'part-two': { quantity: 1, beforeBalance: 0, resultBalance: 0, resultRevision: 1 } } }
-  await commitCatalog('owner', [['stockOperations/' + invalidSaleId, invalidSale]])
-  assert.equal((await read('admin', 'stockBalances/part')).fields.onHand.integerValue, '1')
-  assert.equal((await read('admin', 'stockBalances/part-two')).fields.onHand.integerValue, '0')
+  assert.equal((await read('staff', stockPath(productId))).fields.onHand.integerValue, '2')
 })
 
 test('a new product stock head starts at the confirmed opening stock', async () => {
@@ -408,40 +395,87 @@ test('a new product stock head starts at the confirmed opening stock', async () 
 
 test('only one competing online sale can commit for the last piece', async () => {
   const datasetId = 'stock-competition'
-  const productId = 'last-piece'
-  const productPath = 'stockBalances/' + productId
-  const initial = { datasetId, onHand: 1, revision: 0, operationId: '',
-    allocationDesignationId: '', allocatedQuantity: 0 }
+  const productId = randomUUID()
+  const initial = stockHead(datasetId, 1)
   await write(null, 'roomCatalog/active', { datasetId, generation: 'race-fixture' })
+  await write(null, member('owner'), membership('owner'))
   await write(null, member('second-owner'), membership('owner'))
-  await write(null, productPath, initial)
-  await request('owner', 'stockOperations/checkout-race-first', undefined, 404)
-  await denied('staff', 'stockOperations/checkout-race-first')
-
-  async function attempt(actorUid, saleId) {
-    const payloadJson = JSON.stringify({ saleId })
-    const lines = { [productId]: { quantity: 1, beforeBalance: 1, resultBalance: 0, resultRevision: 1 } }
-    return commitCatalog(actorUid, [
-      [productPath, { ...initial, onHand: 0, revision: 1, operationId: saleId }],
-      ['stockOperations/' + saleId, { actorUid, datasetId, kind: 'sale',
-        operationId: saleId, payloadJson, saleId, recordedAt: 100, designationId: '',
-        outcome: 'confirmed', conflict: '', lines }],
-      ['sales/' + saleId, { actorUid, datasetId, operationId: saleId, saleId, payloadJson,
-        stockLines: lines, outcome: 'confirmed', primaryProductId: productId }],
-    ], [200, 403])
-  }
-
-  const statuses = await Promise.all([
-    attempt('owner', 'checkout-race-first'),
-    attempt('second-owner', 'checkout-race-second'),
+  await write(null, stockPath(productId), initial)
+  const requested = { [productId]: 1 }
+  const attempts = await Promise.all([
+    beginCheckout('owner', datasetId, requested),
+    beginCheckout('second-owner', datasetId, requested),
   ])
+  const statuses = await Promise.all(attempts.map(attempt => stageCheckout(attempt, productId, initial, [200, 403])))
   assert.deepEqual(statuses.toSorted(), [200, 403])
-  const winner = statuses[0] === 200 ? 'checkout-race-first' : 'checkout-race-second'
-  const loser = statuses[0] === 200 ? 'checkout-race-second' : 'checkout-race-first'
-  assert.equal((await read('staff', productPath)).fields.onHand.integerValue, '0')
-  assert.equal((await read('admin', productPath)).fields.operationId.stringValue, winner)
-  await read('admin', 'sales/' + winner)
-  await request('admin', 'sales/' + loser, undefined, 404)
+  const winner = attempts[statuses.indexOf(200)]
+  const loser = attempts[statuses.indexOf(403)]
+  await finishCheckout(loser, 403)
+  await finishCheckout(winner)
+  await finishCheckout(winner, 403)
+  await materializeCheckout(winner, productId, initial)
+  assert.equal((await read('staff', stockPath(productId))).fields.onHand.integerValue, '0')
+  assert.equal((await read('admin', stockPath(productId))).fields.operationId.stringValue, winner.saleId)
+  await read('admin', salePath(winner.saleId))
+  await denied('staff', salePath(winner.saleId))
+  await read('staff', attemptPath(winner))
+  await request('admin', salePath(loser.saleId), undefined, 404)
+})
+
+test('checkout stages every line of a large cart before one receipt can commit', async () => {
+  const datasetId = 'large-checkout'
+  const products = Array.from({ length: 24 }, () => randomUUID())
+  const initial = stockHead(datasetId, 2)
+  await write(null, 'roomCatalog/active', { datasetId, generation: 'large-fixture' })
+  await Promise.all(products.map(productId => write(null, stockPath(productId), initial)))
+  const attempt = await beginCheckout('owner', datasetId,
+    Object.fromEntries(products.map(productId => [productId, 1])))
+  await stageCheckout(attempt, products[0], initial)
+  await stageCheckout(attempt, products[0], initial, 403)
+  await finishCheckout(attempt, 403)
+  await materializeCheckout(attempt, products[0], initial, 403)
+  assert.equal((await read('staff', stockPath(products[0]))).fields.onHand.integerValue, '2')
+  for (const productId of products.slice(1)) {
+    await stageCheckout(attempt, productId, initial)
+  }
+  await write('admin', member('owner'), membership('owner', [], false))
+  try {
+    await finishCheckout(attempt, 403)
+  } finally {
+    await write('admin', member('owner'), membership('owner'))
+  }
+  await finishCheckout(attempt)
+  const receipt = await read('owner', salePath(attempt.saleId))
+  assert.deepEqual(Object.keys(receipt.fields.stockLines.mapValue.fields).sort(), products.toSorted())
+  for (const productId of products) {
+    await materializeCheckout(attempt, productId, initial)
+    assert.equal((await read('staff', stockPath(productId))).fields.onHand.integerValue, '1')
+  }
+})
+
+test('cancelled checkout releases its hold and leaves the shared offline allocation intact', async () => {
+  const datasetId = 'allocated-checkout'
+  const productId = randomUUID()
+  const allocated = { ...stockHead(datasetId, 2), allocationDesignationId: 'offline-phone', allocatedQuantity: 2 }
+  await write(null, 'roomCatalog/active', { datasetId, generation: 'allocation-fixture' })
+  await write(null, stockPath(productId), allocated)
+  const requested = { [productId]: 1 }
+  const online = await beginCheckout('owner', datasetId, requested)
+  await stageCheckout(online, productId, allocated, 403)
+  const first = await beginCheckout('owner', datasetId, requested, 'offline-phone')
+  await stageCheckout(first, productId, allocated)
+  await commitCatalog('owner', [[attemptPath(first), { state: 'canceled' }, { mask: true }]])
+  await finishCheckout(first, 403)
+  const retry = await beginCheckout('owner', datasetId, requested, 'offline-phone', first.saleId)
+  assert.notEqual(retry.attemptId, first.attemptId)
+  await commitCatalog('staff', [[stockPath(productId), allocated]])
+  assert.equal((await read('staff', stockPath(productId))).fields.allocatedQuantity.integerValue, '2')
+  await stageCheckout(retry, productId, allocated)
+  await finishCheckout(retry)
+  await materializeCheckout(retry, productId, allocated)
+  const settled = (await read('staff', stockPath(productId))).fields
+  assert.equal(settled.onHand.integerValue, '1')
+  assert.equal(settled.allocatedQuantity.integerValue, '1')
 })
 
 async function commitPhotoEdit(uid, root, operationId, version, photos, expected = 200) {

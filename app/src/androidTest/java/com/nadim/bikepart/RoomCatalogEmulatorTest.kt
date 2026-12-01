@@ -13,6 +13,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.AttributeType
 import com.nadim.bikepart.shop.AttributeValue
 import com.nadim.bikepart.shop.BarcodeTarget
@@ -28,6 +29,8 @@ import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.StagedCheckoutBoundary
+import com.nadim.bikepart.sync.StagedStockCheckout
 import com.nadim.bikepart.sync.StockSync
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.visibleTo
@@ -55,6 +58,111 @@ import java.util.UUID
 
 class RoomCatalogEmulatorTest {
     @get:Rule val compose = createEmptyComposeRule()
+    @Test fun aLargeCheckoutResumesAfterAStagedHoldAndRecoversItsCommittedReceipt() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val authPort = InstrumentationRegistry.getArguments().getString("catalogAuthPort")?.toIntOrNull()
+        val storePort = InstrumentationRegistry.getArguments().getString("catalogFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires loopback Auth and Firestore emulators", authPort != null && storePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val root = "http://$host:$storePort/v1/projects/$project/databases/(default)/documents/shops/$fixture"
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+            .setProjectId(project).setApplicationId("1:123456789:android:123456789").build()
+        val app = FirebaseApp.initializeApp(context, options, "staged-checkout-$fixture")
+        val readerApp = FirebaseApp.initializeApp(context, options, "staged-stock-$fixture")
+        val name = "staged-checkout-$fixture.db"
+        val otherName = "staged-stock-$fixture.db"
+        try {
+            withTimeout(75_000) {
+                val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(storePort)) }
+                val remote = store.collection("shops").document(fixture)
+                seed("$root/members/$uid", """
+                    {"active":{"booleanValue":true},"role":{"stringValue":"owner"},
+                    "permissions":{"arrayValue":{"values":[{"stringValue":"readSales"}]}}}
+                """.trimIndent())
+                val readerAuth = FirebaseAuth.getInstance(readerApp).apply { useEmulator(host, requireNotNull(authPort)) }
+                val readerUid = requireNotNull(readerAuth.signInAnonymously().awaitResult().user).uid
+                seed("$root/members/$readerUid", """
+                    {"active":{"booleanValue":true},"role":{"stringValue":"staff"},
+                    "permissions":{"arrayValue":{}}}
+                """.trimIndent())
+                val readerStore = FirebaseFirestore.getInstance(readerApp).apply { useEmulator(host, requireNotNull(storePort)) }
+                val readerRemote = readerStore.collection("shops").document(fixture)
+                lateinit var catalog: ConfirmedCatalog
+                lateinit var cartId: String
+                val cash = "240"
+                Shop.open(context, name).use { shop ->
+                    val category = shop.snapshot().categories.first().id
+                    val products = List(24) { index ->
+                        shop.createProduct("Fixture product ${index + 1}", category, "", "1", "10")
+                    }
+                    catalog = ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
+                    shop.applyConfirmedCatalog(catalog, adoptPristineDataset = false)
+                    publish(root, catalog)
+                    for (productId in products) {
+                        seed("$root/stockBalances/$productId", """
+                            {"datasetId":{"stringValue":"${catalog.datasetId}"},"onHand":{"integerValue":"1"},
+                            "revision":{"integerValue":"0"},"operationId":{"stringValue":""},
+                            "allocationDesignationId":{"stringValue":""},"allocatedQuantity":{"integerValue":"0"}}
+                        """.trimIndent())
+                    }
+                    cartId = shop.createCart()
+                    shop.saveCart(cartId, 0, "", products.associateWith { "1" })
+                    val stopped = StockSync(remote, auth, StagedStockCheckout(remote) { boundary ->
+                        if (boundary == StagedCheckoutBoundary.HoldStaged) throw InterruptedCheckout()
+                    })
+                    val failure = runCatching { stopped.checkoutOnline(shop, cartId, 1, cash, uid) { true } }
+                    assertTrue(failure.exceptionOrNull() is InterruptedCheckout)
+                    assertTrue(shop.snapshot().products.all { it.quantity == 1L })
+                    assertTrue(shop.snapshot().sales.isEmpty())
+                }
+
+                Shop.open(context, name).use { shop ->
+                    val lostReply = StockSync(remote, auth, StagedStockCheckout(remote) { boundary ->
+                        if (boundary == StagedCheckoutBoundary.ReceiptCommitted) throw InterruptedCheckout()
+                    })
+                    val failure = runCatching { lostReply.checkoutOnline(shop, cartId, 1, cash, uid) { true } }
+                    assertTrue(failure.exceptionOrNull() is InterruptedCheckout)
+                    assertTrue(shop.snapshot().sales.isEmpty())
+                }
+
+                val heldHeads = remote.collection("stockBalances").get(Source.SERVER).awaitResult().documents
+                assertEquals(24, heldHeads.size)
+                assertTrue(heldHeads.all { it.getLong("onHand") == 1L && it.get("checkoutHold") != null })
+                Shop.open(context, otherName).use { other ->
+                    other.applyConfirmedCatalog(catalog, adoptPristineDataset = true)
+                    val reader = StockSync(readerRemote, readerAuth)
+                    val receiver = launch { reader.run(other, ShopMembership(readerUid, ShopRole.Staff, emptySet())) }
+                    try {
+                        val received = other.snapshots.first { state -> state.products.all { it.quantity == 0L } }
+                        assertTrue(received.sales.isEmpty())
+                    } finally {
+                        receiver.cancelAndJoin()
+                    }
+                    Shop.open(context, name).use { shop ->
+                        val recovered = StockSync(remote, auth).checkoutOnline(shop, cartId, 1, cash, uid) { true }
+                        assertEquals(cartId, recovered.id)
+                        assertEquals(24, recovered.lines.size)
+                        assertEquals(1, shop.snapshot().sales.size)
+                        assertTrue(shop.snapshot().products.all { it.quantity == 0L })
+                        assertTrue(shop.stockSyncOutbox().isEmpty())
+                    }
+                }
+            }
+        } finally {
+            app.delete()
+            readerApp.delete()
+            context.deleteDatabase(name)
+            context.deleteDatabase(otherName)
+        }
+    }
+
+    private class InterruptedCheckout : IllegalStateException()
+
     @Test fun competingOnlineCheckoutsLeaveOneReceiptAndOneStockDeductionInRoom() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

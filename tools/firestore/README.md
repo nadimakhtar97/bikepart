@@ -169,15 +169,26 @@ with the local Auth and Firestore ports configured as described above.
 
 ## Shared stock operations
 
-Arrival, correction and sale changes enter the device-local Room outbox in the
-same transaction as the business record. Firestore stores current shared
-quantities in `stockBalances/{productId}` and immutable operation receipts in
-`stockOperations/{operationId}`. A multi-product sale updates all affected
-balance documents and writes one receipt in one transaction. Retries reuse the
-same operation ID; a stock mismatch holds that operation for Admin review.
-Room applies remote quantities through stock confirmation rows so the Stock,
-search, scan and details screens continue to read the same local balance.
-Each stock head also carries its designated offline phone and remaining
-allocation. Only an Admin can change that reservation; online sales must leave
-it intact, while a sale from the designated phone consumes it atomically with
-the shared on-hand quantity.
+Arrivals, corrections and completed offline sales enter the device-local Room
+outbox with their business records. Online checkout saves a durable attempt and
+commits the Room sale after Firestore confirms it. Retries reuse the operation
+or sale ID, and stock conflicts stay available for Admin review.
+
+Arrivals and corrections update `stockBalances/{productId}` with an immutable
+`stockOperations/{operationId}` receipt. Checkout stages a verified hold for
+each product against `stockCheckoutAttempts/{saleId}`. The final transaction
+publishes `sales/{saleId}` and commits the marker after all declared lines have
+holds. The marker makes on-hand and allocation deductions effective immediately.
+Stock readers use the marker until the stock heads are updated. Cleanup is safe
+to retry. Stock readers can access the marker while receipt details require the
+appropriate sales permissions.
+
+An online sale uses unallocated stock. An offline sale deducts its quantities
+from the designated phone’s shared allocation when it syncs. Room applies confirmed
+quantities so Stock, search, scanning and product details agree. See
+[ADR 0006](../../docs/adr/0006-allocate-stock-for-offline-checkout.md).
+
+The permissions suite covers staged checkout and a 24-product cart. Run
+`RoomCatalogEmulatorTest` with the loopback Auth and Firestore ports to verify
+competing checkout, queued movements, interruption during staging, and a lost
+commit response.

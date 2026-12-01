@@ -1074,6 +1074,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         activeTransaction { dao.markStockSyncConflict(operationId, conflict, remoteBalance) }
     internal suspend fun retryStockSync(operationId: String) = activeTransaction { dao.retryStockSync(operationId) }
 
+    internal suspend fun applyConfirmedStockUpdates(updates: List<ConfirmedStockUpdate>,
+        sessionCurrent: () -> Boolean) = activeTransaction {
+        for (stock in updates) {
+            applyConfirmedStock(stock.datasetId, stock.productId, stock.quantity, stock.revision, stock.operationId,
+                stock.allocationDesignationId, stock.allocatedQuantity, sessionCurrent)
+        }
+        if (!sessionCurrent()) throw CancellationException("Shop membership changed during stock receipt")
+    }
+
     internal suspend fun applyConfirmedStock(datasetId: String, productId: String, quantity: Long, revision: Long,
         operationId: String, allocationDesignationId: String? = null, allocatedQuantity: Long? = null,
         sessionCurrent: () -> Boolean = { true }): Boolean = activeTransaction {
@@ -1169,7 +1178,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     /** Add a receipt from another phone while preserving this Room file's valid stock history. */
     internal suspend fun applyConfirmedSale(datasetId: String, payloadJson: String,
         remoteLines: Map<String, Map<String, Any>>, sessionCurrent: () -> Boolean = { true },
-        settleStock: Boolean = false): Boolean = activeTransaction {
+        settleStock: Boolean = false, acknowledgeQueuedSale: Boolean = false): Boolean = activeTransaction {
         if (!sessionCurrent()) return@activeTransaction false
         val state = requireNotNull(dao.state())
         if (state.datasetId != datasetId) return@activeTransaction false
@@ -1180,8 +1189,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             for ((productId, line) in remoteLines) {
                 val quantity = requireNotNull(line["resultBalance"] as? Number).toLong()
                 val revision = requireNotNull(line["resultRevision"] as? Number).toLong()
-                check(applyConfirmedStock(datasetId, productId, quantity, revision, saleId,
-                    sessionCurrent = sessionCurrent))
+                val applied = applyConfirmedStock(datasetId, productId, quantity, revision, saleId,
+                    line["allocationDesignationAfter"] as? String, (line["allocatedAfter"] as? Number)?.toLong()
+                        ?.takeIf { line.containsKey("allocationDesignationAfter") },
+                    sessionCurrent)
+                if (!applied) throw SaleStockNotReady()
+            }
+            if (acknowledgeQueuedSale) {
+                dao.acknowledgeOfflineSale(saleId)
+                dao.acknowledgeStockSync(saleId)
             }
         }
         if (dao.saleById(saleId) != null) {
@@ -1475,6 +1491,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             Shop(database, ProductPhotos(java.io.File(directory, "blobs"), context), directory, directory, context)
     }
 }
+
+internal class SaleStockNotReady : IllegalStateException()
 
 class SimilarProduct(message: String) : IllegalArgumentException(message)
 
