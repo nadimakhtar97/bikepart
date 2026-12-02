@@ -200,3 +200,96 @@ checkout and a 24-product cart. Run
 `RoomCatalogEmulatorTest` with the loopback Auth and Firestore ports to verify
 competing checkout, queued movements, interruption during staging, and a lost
 commit response.
+
+## Step-by-step two-phone stock sync check
+
+These automated checks act like two phones: they use two Firebase clients and
+two separate Room database files on one Android device. They connect only to
+the local emulators and create a fresh, random shop for each run. They do not
+read or change live Firebase data. No app sign-in or pre-release cutover is
+needed.
+
+### Before you start
+
+- Install Node.js, the Firebase CLI, and the Android toolchain listed in
+  [SETUP.md](../../SETUP.md).
+- Use an Android emulator or a USB-connected Android phone with USB debugging
+  enabled. Keep the phone awake while instrumentation tests run.
+- Run these commands from the repository root in PowerShell. The emulator
+  project name must stay `demo-bikepart-permissions`; the configured Auth and
+  Firestore ports are `9099` and `8080`.
+
+### 1. Start local Firebase
+
+Open a terminal and leave this running:
+
+```powershell
+npx -y firebase-tools@latest emulators:start --only auth,firestore --project demo-bikepart-permissions
+```
+
+Wait until the output says both Auth and Firestore are ready.
+
+### 2. Connect the Android device to the local emulators
+
+In a second terminal, check the device serial and forward both local ports.
+Replace `emulator-5554` with the serial shown by `adb devices`:
+
+```powershell
+adb devices
+adb -s emulator-5554 reverse tcp:9099 tcp:9099
+adb -s emulator-5554 reverse tcp:8080 tcp:8080
+```
+
+### 3. Run the two-phone scenarios
+
+Run each command from the repository root. Keep the Firebase emulator running
+until Gradle finishes. The explicit port arguments matter: without them these
+instrumentation tests are skipped.
+
+**Two online checkouts race for the last item; only one sale wins.** Both Room
+copies must end with one receipt and stock at zero. This scenario also checks
+that queued arrivals and corrections reach the other Room copy.
+
+```powershell
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.RoomCatalogEmulatorTest#competingOnlineCheckoutsLeaveOneReceiptAndOneStockDeductionInRoom" "-Pandroid.testInstrumentationRunnerArguments.catalogAuthPort=9099" "-Pandroid.testInstrumentationRunnerArguments.catalogFirestorePort=8080"
+```
+
+**The allocated phone sells its last item while offline.** The other phone
+cannot spend that allocation. After reconnecting and reopening Room, the sale
+receipt is applied once and both stock copies show the updated quantity and
+allocation.
+
+```powershell
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.RoomCatalogEmulatorTest#designatedPhoneSellsItsLastAllocatedUnitOfflineAndAppliesTheReceiptOnceAfterRestart" "-Pandroid.testInstrumentationRunnerArguments.catalogAuthPort=9099" "-Pandroid.testInstrumentationRunnerArguments.catalogFirestorePort=8080"
+```
+
+**A revoked phone submits its completed offline sale for Admin review.** The
+Admin reconciles it once, retires the old phone, and a late upload from that
+phone is rejected. The old allocation stays held until replacement is
+confirmed.
+
+```powershell
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.RoomCatalogEmulatorTest#revokedOfflineSaleCanBeReviewedOnceAndRetiredPhoneCannotUploadLateSale" "-Pandroid.testInstrumentationRunnerArguments.catalogAuthPort=9099" "-Pandroid.testInstrumentationRunnerArguments.catalogFirestorePort=8080"
+```
+
+For the interrupted staged-checkout and lost-response recovery check, replace
+the test method above with
+`aLargeCheckoutResumesAfterAStagedHoldAndRecoversItsCommittedReceipt` and run
+the same two port arguments.
+
+### 4. Check Firestore rule permissions
+
+With the local emulator available, run this in another terminal. It checks
+that allowed writes succeed and unauthorized or duplicate writes are rejected.
+
+```powershell
+npx -y firebase-tools@latest emulators:exec --only firestore --project demo-bikepart-permissions "node --test tools/firestore/permissions.test.mjs"
+```
+
+### 5. Confirm the result and stop
+
+Gradle should report the selected test as **passed**, not **skipped**. The
+connected-test results are also saved under
+`app/build/outputs/androidTest-results/connected/debug/`. When finished, stop
+the emulator process with Ctrl+C. The emulator data is local test data and can
+be discarded.
