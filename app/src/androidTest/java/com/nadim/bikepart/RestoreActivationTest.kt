@@ -79,38 +79,27 @@ class RestoreActivationTest {
         }
     }
 
-    @Test fun supportedSchemaMigratesBeforeActivationAndMigrationIoFailureNeverReplacesTheShop() = runBlocking {
+    @Test fun stagedDatabaseIoFailureNeverReplacesTheShop() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val name = "activation-migration-${UUID.randomUUID()}.db"
+        val name = "activation-staging-${UUID.randomUUID()}.db"
         Shop.open(context, name).use { shop ->
-            shop.createProduct("Old schema", shop.snapshot().categories.first().id, "", "4", "50")
+            shop.createProduct("Staged product", shop.snapshot().categories.first().id, "", "4", "50")
             val expected = shop.snapshot()
             val capture = shop.captureLocalBackup()
-            val tables = LocalBackup.read(context, capture.file).tables
-            val historical = rewriteCapture(capture.file, File(context.cacheDir, "$name.zip")) { entries, manifest, schema ->
-                removeBackupColumns(entries, schema, "shop_state", tables.getValue("shop_state"), setOf("labelMedia", "labelCopies"))
-                removeBackupColumns(entries, schema, "product_photos", tables.getValue("product_photos"), setOf("position"))
-                removeBackupColumns(entries, schema, "products", tables.getValue("products"), setOf("buyingPriceRupees"))
-                removeBackupColumns(entries, schema, "opening_stock", tables.getValue("opening_stock"), setOf("buyingPriceRupees"))
-                removeBackupColumns(entries, schema, "stock_arrivals", tables.getValue("stock_arrivals"), setOf("requestedSellingPriceRupees"))
-                val trusted = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/13.json").bufferedReader().use { org.json.JSONObject(it.readText()).getJSONObject("database") }
-                schema.put("roomVersion", 13).put("roomIdentity", trusted.getString("identityHash"))
-                manifest.put("roomVersion", 13)
-            }
             shop.setSellingPrice(expected.products.single().id, "60")
             val before = shop.snapshot()
-            shop.validateLocalRestore(historical).use { staged ->
+            shop.validateLocalRestore(capture.file).use { staged ->
                 try {
                     shop.activateRestore(staged, true) { boundary ->
-                        if (boundary == RestoreBoundary.MigrationsStarting) {
-                            // Real filesystem failure when Room opens the historical staging DB.
+                        if (boundary == RestoreBoundary.StagedDatabaseOpening) {
+                            // Real filesystem failure when Room opens the staging database.
                             staged.directory.parentFile!!.listFiles()!!.filter { it != staged.directory && File(it, "shop.db").isFile }.forEach {
                                 val file = File(it, "shop.db")
                                 check(file.delete()); check(file.mkdir())
                             }
                         }
                     }
-                    fail("Staged migration I/O failure accepted")
+                    fail("Staged database I/O failure accepted")
                 } catch (_: IllegalArgumentException) { }
                 assertEquals(before, shop.snapshot())
                 shop.activateRestore(staged, true)

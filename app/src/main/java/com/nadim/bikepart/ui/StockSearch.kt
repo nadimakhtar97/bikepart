@@ -239,13 +239,28 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
         Text(stringResource(R.string.matching_products, found.size), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (found.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.search_no_matching_desc), R.drawable.ic_stock)
         else ShopListGroup {
-            found.take(limit).forEach { product -> StockProductRow(shop, product, loadPhoto, enabled = !busy,
-                menu = { ShopOverflowMenu(stringResource(R.string.actions_for_2, product.title), listOf(
-                    ShopMenuAction(stringResource(R.string.product_edit_details), R.drawable.ic_edit) { onProductAction(product, "edit") },
-                    ShopMenuAction(stringResource(R.string.product_receive_stock), R.drawable.ic_inventory) { onProductAction(product, "receive") },
-                    ShopMenuAction(stringResource(R.string.scanner_copy_catalog), R.drawable.ic_content_copy) { onProductAction(product, "copy") },
-                    ShopMenuAction(stringResource(R.string.product_preview_labels), R.drawable.ic_qr_code_scanner) { onProductAction(product, "labels") }
-                ), enabled = !busy) }) { onOpen(product.id) } }
+            val access = LocalShopMembership.current
+            found.take(limit).forEach { product ->
+                val actions = buildList {
+                    if (access.allows(Screen.Edit)) add("edit")
+                    if (access.allows(Screen.Arrival)) add("receive")
+                    if (access.allows(Screen.Create)) add("copy")
+                    if (access.allows(Screen.Labels)) add("labels")
+                }
+                val menu: (@Composable () -> Unit)? = if (actions.isEmpty()) null else ({
+                    val items = actions.map { action ->
+                        val (label, icon) = when (action) {
+                            "edit" -> R.string.product_edit_details to R.drawable.ic_edit
+                            "receive" -> R.string.product_receive_stock to R.drawable.ic_inventory
+                            "copy" -> R.string.scanner_copy_catalog to R.drawable.ic_content_copy
+                            else -> R.string.product_preview_labels to R.drawable.ic_qr_code_scanner
+                        }
+                        ShopMenuAction(stringResource(label), icon) { onProductAction(product, action) }
+                    }
+                    ShopOverflowMenu(stringResource(R.string.actions_for_2, product.title), items, enabled = !busy)
+                })
+                StockProductRow(shop, product, loadPhoto, enabled = !busy, menu = menu) { onOpen(product.id) }
+            }
         }
         if (found.size > limit) ShopSecondaryButton(onClick = { limit += 40 },
             modifier = Modifier

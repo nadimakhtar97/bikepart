@@ -1,6 +1,10 @@
 package com.nadim.bikepart.ui
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation3.runtime.NavKey
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopRole
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -13,6 +17,10 @@ sealed class Screen : NavKey, java.io.Serializable {
     data object Carts : Screen()
     @Serializable
     data object More : Screen()
+    @Serializable
+    data object GoogleAccount : Screen()
+    @Serializable
+    data object CatalogSync : Screen()
     @Serializable
     data object AppearanceSettings : Screen()
     @Serializable
@@ -65,3 +73,23 @@ sealed class Screen : NavKey, java.io.Serializable {
     @Serializable
     data class CategoryDetail(val categoryId: String) : Screen()
 }
+
+internal fun ShopMembership?.allows(screen: Screen): Boolean {
+    if (screen == Screen.GoogleAccount) return true
+    if (this == null) return false
+    return when (screen) {
+        Screen.Home, Screen.Stock, Screen.More, Screen.AppearanceSettings, Screen.Scan,
+        Screen.CatalogSearch, Screen.Detail, Screen.ArchivedProducts -> true
+        Screen.Carts, Screen.Cart, Screen.CartProducts, Screen.Checkout -> allows(ShopPermission.Checkout)
+        Screen.Sales, Screen.Receipt -> allows(ShopPermission.ReadSales)
+        Screen.ReceiveProducts, Screen.Arrival -> allows(ShopPermission.ReceiveStock)
+        Screen.Correction -> allows(ShopPermission.CorrectStock)
+        Screen.Create, Screen.Edit, Screen.Fields, Screen.Templates, Screen.TemplateDetail,
+        Screen.TemplateForm, Screen.Categories, is Screen.CategoryDetail, Screen.FindingLookups ->
+            allows(ShopPermission.EditProducts)
+        Screen.DeveloperOption, Screen.Backups, Screen.Labels, Screen.CatalogSync -> role == ShopRole.Admin
+        Screen.GoogleAccount -> true
+    }
+}
+
+internal val LocalShopMembership = staticCompositionLocalOf<ShopMembership?> { null }

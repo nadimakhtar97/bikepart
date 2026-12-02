@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    id("com.google.gms.google-services")
 }
 
 android {
@@ -19,7 +20,7 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.nadim.bikepart.ShopTestRunner"
     }
 
     sourceSets.getByName("androidTest").assets.directories.add("$projectDir/schemas")
@@ -58,6 +59,15 @@ android {
 }
 
 dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-auth") {
+        // Auth 25.0.0 uses Kotlin 2.4 metadata. The app currently compiles with Kotlin 2.2.
+        version { strictly("24.0.1") }
+    }
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation("com.google.firebase:firebase-firestore")
     implementation(libs.fluentui.android)
     implementation("com.microsoft.fluentui:fluentui_core:0.3.11")
     implementation("com.microsoft.fluentui:fluentui_controls:0.3.3")
@@ -112,7 +122,7 @@ abstract class ExportThemeFingerprint : DefaultTask() {
         val digest = MessageDigest.getInstance("SHA-256")
         sourcePaths.get().forEach { path ->
             digest.update((path + "\n").toByteArray())
-            digest.update(sources.files.single { it.path.endsWith(path) }.readBytes())
+            digest.update(sources.files.single { it.invariantSeparatorsPath.endsWith("/$path") }.readBytes())
             digest.update("\n".toByteArray())
         }
         outputDirectory.get().file("theme-source-sha256.txt").asFile.apply {

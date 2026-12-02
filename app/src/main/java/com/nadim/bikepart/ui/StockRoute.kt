@@ -31,7 +31,7 @@ internal fun StockRoute(
         modifier = ShopRouteScaffoldModifier,
         topBar = { ShopRouteAppBar(title = stringResource(R.string.dest_stock), showBack = false, enabled = !busy) },
         floatingActionButton = {
-            if (!busy) {
+            if (!busy && LocalShopMembership.current.allows(Screen.Create)) {
                 FluentFloatingActionButton(
                     onClick = onAdd,
                     state = FABState.Expanded,

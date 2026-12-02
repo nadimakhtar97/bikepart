@@ -28,7 +28,7 @@ internal fun CheckoutRoute(
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             when {
-                sale != null -> SaleReceipt(sale, onOpenSales)
+                sale != null -> SaleReceipt(sale, LocalShopMembership.current.allows(Screen.Sales), onOpenSales)
                 cart != null -> CashCheckout(
                     shop, cart, busy, error, onChange,
                     edit = { onEdit(cart) },

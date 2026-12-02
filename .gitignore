@@ -25,3 +25,5 @@ node_modules/
 /keystore.properties
 .env
 .env.*
+/app/google-services.json
+/app/src/*/google-services.json

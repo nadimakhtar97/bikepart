@@ -42,6 +42,7 @@ internal data class ProductFormInput(
     val catalog: CatalogDraft, val openingPieces: String, val priceRupees: String, val buyingPriceRupees: String,
     val allowSimilar: Boolean, val categoryMappings: Map<String, String>, val locationIds: Set<String>,
     val photoUris: List<String>, val photoRemoved: Boolean,
+    val baseSellingPriceRupees: Long?, val baseSellingPriceOperationId: String?,
 )
 
 @Composable
@@ -58,6 +59,7 @@ internal fun ProductForm(
     templateMode: Boolean = false,
     save: (ProductFormInput) -> Unit
 ) {
+    val canReadBuyingPrices = LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin
     val context = androidx.compose.ui.platform.LocalContext.current
     var photoUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val multiplePhotos = product == null && !templateMode
@@ -70,6 +72,8 @@ internal fun ProductForm(
     var category by rememberSaveable { mutableStateOf(product?.categoryId ?: initialCatalog?.categoryId ?: "") }
     var description by rememberSaveable { mutableStateOf(product?.description ?: initialCatalog?.description ?: "") }
     var quantity by rememberSaveable { mutableStateOf(if (initialCatalog != null && !templateMode) "" else "0") }
+    val baseSellingPriceRupees by rememberSaveable { mutableStateOf(product?.priceRupees) }
+    val baseSellingPriceOperationId by rememberSaveable { mutableStateOf(product?.sellingPriceOperationId) }
     var price by rememberSaveable { mutableStateOf(product?.priceRupees?.toString() ?: "") }
     var buyingPrice by rememberSaveable { mutableStateOf((product?.buyingPriceRupees ?: 0L).toString()) }
     var distinct by rememberSaveable { mutableStateOf(false) }
@@ -83,7 +87,7 @@ internal fun ProductForm(
             stringResource(R.string.form_catalog_only_note),
             style = MaterialTheme.typography.bodyMedium
         )
-        PhotoField(
+        if (canReadBuyingPrices) PhotoField(
             product?.photo ?: initialCatalog?.photo,
             photoUris.firstOrNull(),
             photoRemoved,
@@ -186,7 +190,7 @@ internal fun ProductForm(
         )
     }
     if (product != null && !product.archived && !templateMode) ShopSection(stringResource(R.string.form_prices)) {
-        buyingPriceField()
+        if (canReadBuyingPrices) buyingPriceField()
         ProductTextField(
             price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
             error?.takeIf { it.field == ProductField.SellingPrice }, number = true
@@ -203,7 +207,7 @@ internal fun ProductForm(
         }
         val priceFields: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                buyingPriceField()
+                if (canReadBuyingPrices) buyingPriceField()
                 ProductTextField(price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
                     error?.takeIf { it.field == ProductField.SellingPrice }, number = true)
             }
@@ -218,7 +222,7 @@ internal fun ProductForm(
                 priceFields()
             }
         }
-        Text(stringResource(R.string.form_stock_price_note), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(if (canReadBuyingPrices) R.string.form_stock_price_note else R.string.form_stock_note), style = MaterialTheme.typography.bodyMedium)
     }
     if (error?.similar == true) Row(
         Modifier
@@ -249,7 +253,8 @@ internal fun ProductForm(
                     }
         }
         save(ProductFormInput(CatalogDraft(title, category, description, applicable, customFields, models, initialCatalog?.photo),
-            quantity, price, buyingPrice, distinct, mappings, locations, photoUris, photoRemoved))
+            quantity, price, buyingPrice, distinct, mappings, locations, photoUris, photoRemoved,
+            baseSellingPriceRupees, baseSellingPriceOperationId))
     }
 }
 

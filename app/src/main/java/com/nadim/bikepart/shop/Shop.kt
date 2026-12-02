@@ -4,20 +4,26 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
 import com.nadim.bikepart.R
+import com.nadim.bikepart.sync.RoomCatalogWire
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 data class Category(val id: String, val name: String)
-data class Product(val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val quantity: Long, val attributes: Map<String, AttributeValue> = emptyMap(), val historicalAttributes: List<HistoricalAttribute> = emptyList(), val modelIds: Set<String> = emptySet(), val locationIds: Set<String> = emptySet(), val photo: PhotoReference? = null, val lowStockThreshold: Long? = null, val archived: Boolean = false, val additionalPhotos: List<PhotoReference> = emptyList(), val buyingPriceRupees: Long = 0)
+data class Product(val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val quantity: Long, val attributes: Map<String, AttributeValue> = emptyMap(), val historicalAttributes: List<HistoricalAttribute> = emptyList(), val modelIds: Set<String> = emptySet(), val locationIds: Set<String> = emptySet(), val photo: PhotoReference? = null, val lowStockThreshold: Long? = null, val archived: Boolean = false, val additionalPhotos: List<PhotoReference> = emptyList(), val buyingPriceRupees: Long = 0, internal val sellingPriceOperationId: String = "")
 data class HistoricalAttribute(val id: String, val definitionId: String, val value: AttributeValue)
 
 data class OpeningStock(val quantity: Long, val recordedAt: Long, val buyingPriceRupees: Long = 0)
+data class OfflineStockAllocation(val designationId: String, val remaining: Long)
 enum class Appearance(@param:androidx.annotation.StringRes val label: Int) {
     System(R.string.system), Light(R.string.light), Dark(R.string.dark)
 }
-data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val corrections: List<StockCorrection> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val sales: List<Sale> = emptyList(), val arrivals: List<StockArrival> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val barcodeHistory: List<BarcodeAssignment> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences())
+data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val corrections: List<StockCorrection> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val sales: List<Sale> = emptyList(), val arrivals: List<StockArrival> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val barcodeHistory: List<BarcodeAssignment> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap())
 enum class ProductField(@param:androidx.annotation.StringRes val label: Int) { Title(R.string.title), Category(R.string.category_2), OpeningStock(R.string.opening_stock), SellingPrice(R.string.selling_price_2), Attribute(R.string.category_field), DefinitionName(R.string.field_name_label), DefinitionType(R.string.field_type), Fitment(R.string.finding_fitment_only), Location(R.string.location_2), Photo(R.string.photo), CorrectionQuantity(R.string.correction_quantity), CorrectionReason(R.string.correction_reason), LowStockThreshold(R.string.threshold_field_label), CartQuantity(R.string.cart_quantity), CashReceived(R.string.cash_received_3), ArrivalQuantity(R.string.arrival_quantity), PurchaseCost(R.string.buying_price), LabelCopies(R.string.label_copies_label) }
 class ShopValidation(val field: ProductField, message: String, val definitionId: String? = null) : IllegalArgumentException(message)
 
@@ -101,9 +107,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val locations = dao.productLocations().groupBy { it.productId }
         val cartLines = dao.cartLines().groupBy { it.cartId }
         val saleLines = dao.saleLines().groupBy { it.saleId }
+        val confirmedPrices = dao.confirmedSellingPrices().associateBy { it.productId }
+        val pendingPrices = dao.allPendingSellingPrices().associateBy { it.productId }
         ShopSnapshot(dao.categories().map { Category(it.id, it.name) }, dao.products().map {
             val productPhotos = photoRows[it.id].orEmpty().map { row -> PhotoReference(row.sha256, row.sizeBytes) }
-            Product(it.id, it.sku, it.title, it.categoryId, it.description, it.priceRupees, requireNotNull(balances[it.id]).quantity, values[it.id].orEmpty().filter { it.historyId.isEmpty() }.associate { value -> value.definitionId to decodeValue(value) }, values[it.id].orEmpty().filter { it.historyId.isNotEmpty() }.map { value -> HistoricalAttribute(value.historyId, value.definitionId, decodeValue(value)) }, fitments[it.id].orEmpty().map { row -> row.modelId }.toSet(), locations[it.id].orEmpty().map { row -> row.locationId }.toSet(), productPhotos.firstOrNull(), it.lowStockThreshold, it.archived, productPhotos.drop(1), it.buyingPriceRupees)
+            Product(it.id, it.sku, it.title, it.categoryId, it.description, it.priceRupees, requireNotNull(balances[it.id]).quantity, values[it.id].orEmpty().filter { it.historyId.isEmpty() }.associate { value -> value.definitionId to decodeValue(value) }, values[it.id].orEmpty().filter { it.historyId.isNotEmpty() }.map { value -> HistoricalAttribute(value.historyId, value.definitionId, decodeValue(value)) }, fitments[it.id].orEmpty().map { row -> row.modelId }.toSet(), locations[it.id].orEmpty().map { row -> row.locationId }.toSet(), productPhotos.firstOrNull(), it.lowStockThreshold, it.archived, productPhotos.drop(1), it.buyingPriceRupees, pendingPrices[it.id]?.operationId ?: confirmedPrices[it.id]?.operationId.orEmpty())
         }, state.revision, Appearance.valueOf(state.appearance),
             dao.attributes().map { CategoryAttribute(it.id, it.categoryId, it.name, AttributeType.valueOf(it.type), it.required, it.unit, it.productId, it.retired) },
             dao.options().map { AttributeOption(it.id, it.definitionId, it.name, it.retired) }, state.datasetId,
@@ -113,7 +121,154 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.templates().map { ProductTemplate(it.id, decodeCatalog(it.catalog), it.retired) }, dao.corrections().map { it.toCorrection() }, dao.allOpenings().associate { it.productId to OpeningStock(it.quantity, it.recordedAt, it.buyingPriceRupees) },
             dao.carts().map { cart -> Cart(cart.id, cart.number, cart.customer, cart.editVersion, cartLines[cart.id].orEmpty().map { CartLine(it.productId, it.quantity, it.quotedPriceRupees) },
                 cart.readStockReductions()) },
-            dao.sales().map { it.toSale(saleLines[it.id].orEmpty()) }, dao.arrivals().map { it.toArrival() }, dao.barcodeAliases().map { it.toAlias() }, dao.barcodeAssignments().map { it.toAssignment() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies))
+            dao.sales().map { it.toSale(saleLines[it.id].orEmpty()) }, dao.arrivals().map { it.toArrival() }, dao.barcodeAliases().map { it.toAlias() }, dao.barcodeAssignments().map { it.toAssignment() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies),
+            dao.offlineAllocations().associate { it.productId to OfflineStockAllocation(it.designationId, it.remaining) })
+    }
+
+    internal suspend fun <T> writeCatalog(actorUid: String, action: suspend Shop.() -> T): T = activeTransaction {
+        if (dao.catalogCheckpoint() == null) return@activeTransaction action()
+        val before = snapshot()
+        val result = action()
+        val after = snapshot()
+        val changes = catalogRecordEdits(before, after)
+        if (changes.isNotEmpty()) {
+            dao.insertCatalogMutation(CatalogMutation(UUID.randomUUID().toString(), after.revision,
+                actorUid, changes.encodeCatalogEdits()))
+        }
+        dao.deleteLegacyCatalogChangesAfter(before.revision)
+        result
+    }
+
+    internal fun validateSyncCatalog(catalog: ConfirmedCatalog) = catalog.validate(context)
+
+    internal fun observeCatalogReady() = dao.observeCatalogReady()
+
+    private val catalogSyncTimes get() = context.getSharedPreferences("catalog_sync_times", Context.MODE_PRIVATE)
+
+    internal fun lastSuccessfulCatalogSync(datasetId: String): Long? =
+        catalogSyncTimes.getLong(datasetId, 0).takeIf { it > 0 }
+
+    internal fun recordSuccessfulCatalogSync(datasetId: String): Long =
+        System.currentTimeMillis().also { catalogSyncTimes.edit().putLong(datasetId, it).apply() }
+
+    internal fun observeCatalogMutations() = dao.observeCatalogMutations()
+
+    internal suspend fun catalogMutations() = activeTransaction { dao.catalogMutations() }
+
+    internal suspend fun appliedCatalogSequence(datasetId: String): Long? = activeTransaction {
+        if (dao.state()?.datasetId == datasetId) dao.appliedCatalogSequence() else null
+    }
+
+    internal suspend fun applyConfirmedCatalog(catalog: ConfirmedCatalog, adoptPristineDataset: Boolean,
+        liveRevision: Long = 0,
+        confirmedOperations: List<String> = emptyList(),
+        conflictedOperations: Map<String, String> = emptyMap(),
+        cutover: CatalogCutoverReceipt? = null,
+        sessionCurrent: () -> Boolean = { true },
+    ): Boolean {
+        withContext(Dispatchers.Default) { catalog.validate(context) }
+        return activeTransaction {
+            if (!sessionCurrent()) return@activeTransaction false
+            val state = requireNotNull(dao.state())
+            val initialCutover = cutover?.takeIf { dao.appliedCatalogSequence() == null }
+            if (initialCutover != null && (state.datasetId == catalog.datasetId ||
+                    state.datasetId == initialCutover.secondaryDatasetId && state.revision == initialCutover.secondaryRevision)) {
+                dao.preserveCutoverLookups(snapshot(), catalog)
+                val retained = retainedCutoverEdits(snapshot(), catalog)
+                if (retained.isNotEmpty()) {
+                    dao.insertCatalogMutation(CatalogMutation(UUID.randomUUID().toString(), state.revision,
+                        "", retained.encodeCatalogEdits(), CUTOVER_LOCAL_RECORDS))
+                }
+            } else if (state.datasetId != catalog.datasetId) {
+                if (!adoptPristineDataset || state.revision != 0L || dao.appliedCatalogSequence() != null) {
+                    throw CatalogReceiveConflict("Catalog belongs to a different shop dataset")
+                }
+                dao.deletePristineOptions()
+                dao.deletePristineAttributes()
+                dao.deletePristineCategories()
+                dao.putState(state.copy(datasetId = catalog.datasetId))
+            }
+            val checkpoint = dao.catalogCheckpoint()
+            if (checkpoint != null &&
+                (catalog.sequence < checkpoint.sequence ||
+                    catalog.sequence == checkpoint.sequence && liveRevision < checkpoint.liveRevision)
+            ) return@activeTransaction false
+            if (checkpoint?.sequence == catalog.sequence && checkpoint.liveRevision == liveRevision &&
+                confirmedOperations.isEmpty() && conflictedOperations.isEmpty()
+            ) return@activeTransaction false
+            if (checkpoint != null) {
+                val ids = catalog.products.map { it.id }.toSet()
+                if (dao.confirmedSellingPrices().any { it.productId !in ids }) {
+                    throw CatalogReceiveConflict("A stocked product is missing from the complete catalog")
+                }
+            }
+
+            if (checkpoint == null) retireSeededLegacyProductEdits(catalog)
+            if (confirmedOperations.isNotEmpty()) dao.deleteCatalogMutations(confirmedOperations)
+            conflictedOperations.forEach { (operation, conflict) -> dao.markCatalogMutationConflict(operation, conflict) }
+            val mutations = dao.catalogMutations()
+            val pending = mutations.filter { it.conflict == null }.flatMap(CatalogMutation::edits)
+                .groupBy(CatalogRecordEdit::key)
+            val conflictedKeys = mutations.filter { it.conflict != null }
+                .flatMap(CatalogMutation::edits).map(CatalogRecordEdit::key).toSet()
+            val previousBalances = dao.balances().associateBy { it.productId }
+            val prices = dao.applyCatalogRecords(catalog, pending)
+            advanceRevision()
+            val stockRevision = requireNotNull(dao.state()).revision
+            for (product in catalog.products) {
+                val balance = BalanceRow(product.id, product.quantity)
+                val previous = previousBalances[product.id]
+                if (previous == null) dao.insertBalance(balance)
+                else if (previous != balance) dao.updateBalance(balance)
+                if (product.quantity != (previous?.quantity ?: 0L)) {
+                    dao.insertCatalogStockConfirmation(CatalogStockConfirmation(product.id, stockRevision, product.quantity))
+                }
+            }
+            if (reduceOverstockedCarts(catalog.products.associate { it.id to it.quantity })) advanceRevision()
+            if (repriceUnfinishedCarts(prices)) advanceRevision()
+
+            val localAliases = dao.barcodeAliases().associateBy { it.namespace to it.code }
+            val confirmedAliases = dao.confirmedCatalogAliases().associateBy { it.namespace to it.code }
+            for (alias in catalog.aliases) {
+                val key = alias.namespace to alias.code
+                val recordKey = "aliases-" + RoomCatalogWire.aliasId(alias.namespace, alias.code)
+                if (recordKey in pending) continue
+                val previous = localAliases[key]
+                val confirmed = confirmedAliases[key]
+                val target = ConfirmedCatalogAlias(alias.namespace, alias.code, alias.target.kind.name, alias.target.id)
+                if (previous?.toAlias()?.target != alias.target) {
+                    // Preserve an independently changed assignment for later reconciliation.
+                    if (previous != null && recordKey !in conflictedKeys &&
+                        (confirmed?.kind != previous.kind || confirmed.targetId != previous.targetId)
+                    ) {
+                        throw CatalogReceiveConflict("Barcode ownership differs for ${alias.code}")
+                    }
+                    val revision = Math.addExact(requireNotNull(dao.state()).revision, 1)
+                    dao.putBarcodeAlias(BarcodeAliasRow(alias.namespace, alias.code, target.kind, target.targetId, revision))
+                    dao.insertBarcodeAssignment(BarcodeAssignmentRow(revision, alias.namespace, alias.code,
+                        previous?.kind, previous?.targetId, target.kind, target.targetId, System.currentTimeMillis()))
+                    advanceRevision()
+                }
+                if (confirmed != target) dao.putConfirmedCatalogAlias(target)
+            }
+            dao.putCatalogCheckpoint(CatalogReceiveCheckpoint(sequence = catalog.sequence, liveRevision = liveRevision))
+            if (!sessionCurrent()) throw CancellationException("Shop membership changed during catalog receipt")
+            true
+        }
+    }
+
+    private suspend fun retireSeededLegacyProductEdits(seed: ConfirmedCatalog) {
+        val editedProducts = dao.pendingCatalogSync().filter { it.beforeJson != null }.map { it.productId }.toSet()
+        if (editedProducts.isEmpty()) return
+        val publication = RoomCatalogWire.rows(seed)
+        val local = RoomCatalogWire.rows(ConfirmedCatalog.fromSnapshot(snapshot(), seed.sequence))
+        val stockAndRevision = setOf("quantity", "priceVersion", "priceOperationId")
+        val seeded = editedProducts.filter { id ->
+            val key = "products-$id"
+            val expected = publication[key] ?: return@filter false
+            local[key]?.minus(stockAndRevision) == expected.minus(stockAndRevision)
+        }
+        seeded.chunked(500).forEach { dao.retireSeededLegacyProductEdits(it) }
     }
 
     /** Add a visibly labeled demo batch through the normal stock and checkout paths. */
@@ -148,7 +303,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         checkout(completedCart, version, "1500")
     }
 
-    suspend fun createProduct(title: String, categoryId: String, description: String, openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(), locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String = "0"): String {
+    suspend fun createProduct(title: String, categoryId: String, description: String, openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(), locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         return activeTransaction {
             validateProduct(title, categoryId)
@@ -161,21 +316,31 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.insertProduct(ProductRow(id, "BP-${id.uppercase(Locale.ROOT)}", title.trim(), categoryId, description.trim(), price, buyingPriceRupees = buyingPrice))
             dao.insertValues(values.map { it.copy(productId = id) })
             saveFindingDetails(id, modelIds, locationIds)
-            if (imported != null) dao.putPhoto(ProductPhotoRow(id, imported.sha256, imported.sizeBytes))
+            if (imported != null) {
+                dao.putPhoto(ProductPhotoRow(id, imported.sha256, imported.sizeBytes))
+                if (photoActorUid != null) dao.queueProductPhotos(id, photoActorUid)
+            }
             dao.insertBalance(BalanceRow(id, quantity))
             if (quantity > 0) dao.insertOpening(OpeningRow(id, quantity, System.currentTimeMillis(), buyingPrice))
             advanceRevision()
+            dao.queueCatalogProduct(id, null)
             id
         }
     }
 
-    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null) {
+    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, actorUid: String? = null, baseSellingPriceRupees: Long? = null, baseSellingPriceOperationId: String? = null, photoActorUid: String? = null) {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         activeTransaction {
             validateProduct(title, categoryId)
             val product = requireActiveProduct(id)
+            val before = dao.catalogProductState(id)
             val buyingPrice = buyingPriceRupees?.let { parseWhole(context, it, ProductField.PurchaseCost) } ?: product.buyingPriceRupees
-            val sellingPrice = sellingPriceRupees?.let { parseWhole(context, it, ProductField.SellingPrice) } ?: product.priceRupees
+            val proposedPrice = sellingPriceRupees?.let { parseWhole(context, it, ProductField.SellingPrice) }
+            val priceBase = if (actorUid != null && proposedPrice != null) {
+                if (baseSellingPriceRupees == null) dao.sellingPriceBase(product)
+                else SellingPriceBase(baseSellingPriceRupees, requireNotNull(baseSellingPriceOperationId))
+            } else null
+            val sellingPrice = proposedPrice?.takeUnless { it == priceBase?.rupees } ?: product.priceRupees
             val previous = dao.values().filter { it.productId == id }
             val existing = previous.filter { it.historyId.isEmpty() }.associate { it.definitionId to decodeValue(it) }
             val definitions = dao.attributes()
@@ -205,13 +370,117 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     dao.putPhoto(ProductPhotoRow(id, requireNotNull(imported).sha256, imported.sizeBytes))
                 }
             }
+            if (photoActorUid != null && photo != PhotoChange.Keep) dao.queueProductPhotos(id, photoActorUid)
             repriceUnfinishedCarts(product, sellingPrice)
             dao.updateProduct(product.copy(title = title.trim(), categoryId = categoryId, description = description.trim(),
                 priceRupees = sellingPrice, buyingPriceRupees = buyingPrice))
             advanceRevision()
+            val changedPriceBase = priceBase?.takeIf { it.rupees != proposedPrice }
+            dao.queueCatalogProduct(id, before, actorUid.takeIf { changedPriceBase != null }, changedPriceBase)
         }
     }
+    internal suspend fun pendingCatalogSync() = activeTransaction { dao.pendingCatalogSync() }
+
+    internal fun observeSellingPriceEdits(actorUid: String) =
+        dao.pendingSellingPrices(actorUid).map { entries -> entries.map(CatalogSyncRow::sellingPriceEdit) }
+
+    internal fun sellingPriceStatuses(actorUid: String, admin: Boolean) =
+        combine(dao.sellingPriceStatuses(actorUid, admin), dao.observeCatalogMutations()) { legacy, live ->
+            val statuses = mutableMapOf<String, SellingPriceSyncStatus>()
+            fun mark(id: String, pending: Boolean) {
+                if (pending) statuses[id] = SellingPriceSyncStatus.Pending
+                else statuses.putIfAbsent(id, SellingPriceSyncStatus.Conflict)
+            }
+            legacy.forEach { mark(it.productId, it.priceSyncState == "pending") }
+            for (mutation in live) {
+                if (!admin && mutation.actorUid != actorUid) continue
+                mutation.edits().filter { it.key.startsWith("products-") && "price" in it.fields() }
+                    .forEach { mark(it.key.removePrefix("products-"), mutation.conflict == null) }
+            }
+            statuses.toMap()
+        }
+
+    internal suspend fun applyConfirmedSellingPrice(price: ConfirmedSellingPrice, resolution: SellingPriceResolution? = null) = activeTransaction {
+        val product = dao.product(price.productId) ?: return@activeTransaction
+        if (product.sku != price.sku) return@activeTransaction
+        val known = dao.confirmedSellingPrice(price.productId)
+        val newVersion = known == null || known.version < price.version
+        if (resolution == null && !newVersion) return@activeTransaction
+        val latest = if (newVersion) {
+            dao.putConfirmedSellingPrice(price)
+            price
+        } else requireNotNull(known)
+        val resolved = resolution != null && dao.resolveSellingPrice(price.productId, resolution.operationId,
+            if (resolution.conflict) "conflict" else "confirmed") != 0
+        if (!newVersion && !resolved) return@activeTransaction
+        val pending = dao.latestPendingSellingPrice(price.productId)
+        val visiblePrice = when {
+            pending == null -> latest.priceRupees
+            resolved -> pending.sellingPriceEdit().priceRupees
+            else -> product.priceRupees
+        }
+        if (visiblePrice != product.priceRupees) {
+            repriceUnfinishedCarts(product, visiblePrice)
+            dao.updateProduct(product.copy(priceRupees = visiblePrice))
+        }
+        advanceRevision()
+    }
+
     suspend fun readPhoto(reference: PhotoReference): ByteArray? = photos.read(reference)
+
+    internal suspend fun cacheSyncedPhoto(reference: PhotoReference, bytes: ByteArray) {
+        require(bytes.size.toLong() == reference.sizeBytes && LocalBackup.hash(bytes) == reference.sha256)
+        check(photos.import(PhotoChange.Import { bytes.inputStream() }, repairCorrupt = true) == reference)
+    }
+
+    internal suspend fun photoSyncRows(datasetId: String) = activeTransaction {
+        if (dao.state()?.datasetId == datasetId) dao.photoSyncRows().associateBy { it.productId } else emptyMap()
+    }
+
+    internal suspend fun pendingProductPhotos(datasetId: String, id: String, actorUid: String) = activeTransaction {
+        if (dao.state()?.datasetId != datasetId) return@activeTransaction null
+        val row = dao.photoSyncRow(id)?.takeIf { it.pendingId != null && it.actorUid == actorUid && it.conflictVersion == null }
+        row?.let { PendingProductPhotos(it, dao.photosForProduct(id).map { photo -> PhotoReference(photo.sha256, photo.sizeBytes) }) }
+    }
+
+    internal suspend fun recordPhotoUpload(id: String, operationId: String, reference: PhotoReference, upload: PhotoUpload,
+        sessionCurrent: () -> Boolean,
+    ) = activeTransaction {
+        val row = dao.photoSyncRow(id)
+        if (!sessionCurrent() || row?.pendingId != operationId) return@activeTransaction false
+        dao.putPhotoSyncRow(row.withUpload(reference, upload))
+        true
+    }
+
+    internal suspend fun settleProductPhotos(id: String, operationId: String, version: Long, conflict: Boolean,
+        sessionCurrent: () -> Boolean,
+    ) = activeTransaction {
+        val row = dao.photoSyncRow(id) ?: return@activeTransaction
+        if (!sessionCurrent() || version <= row.version) return@activeTransaction
+        if (row.pendingId == operationId) {
+            dao.putPhotoSyncRow(if (conflict) row.copy(conflictVersion = version) else
+                ProductPhotoSyncRow(id, version))
+        } else if (!conflict) {
+            // A newer local edit may have committed while this edit was being published.
+            dao.putPhotoSyncRow(row.copy(version = version))
+        }
+        advanceRevision()
+    }
+
+    internal suspend fun applyProductPhotos(datasetId: String, id: String, version: Long,
+        references: List<PhotoReference>, sessionCurrent: () -> Boolean,
+    ) = activeTransaction {
+        if (!sessionCurrent() || dao.state()?.datasetId != datasetId || dao.product(id) == null) return@activeTransaction
+        val row = dao.photoSyncRow(id)
+        if (row?.pendingId != null || version <= (row?.version ?: 0)) return@activeTransaction
+        val before = dao.photosForProduct(id).map { PhotoReference(it.sha256, it.sizeBytes) }
+        if (before != references) {
+            dao.deleteAllProductPhotos(id)
+            references.forEachIndexed { position, photo -> dao.putPhoto(ProductPhotoRow(id, photo.sha256, photo.sizeBytes, position)) }
+        }
+        dao.putPhotoSyncRow(ProductPhotoSyncRow(id, version))
+        advanceRevision()
+    }
 
     /** Recheck live stock and cart references in the same transaction as the archive write. */
     suspend fun archiveProduct(id: String) = activeTransaction {
@@ -223,16 +492,20 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         require(dao.cartLines().none { it.productId == id }) {
             context.getString(R.string.cannot_archive_while_an_unfinished_cart)
         }
+        val before = dao.catalogProductState(id)
         dao.updateProduct(product.copy(archived = true))
         advanceRevision()
+        dao.queueCatalogProduct(id, before)
     }
 
     suspend fun setLowStockThreshold(id: String, pieces: String) = activeTransaction {
         val threshold = pieces.takeIf { it.isNotBlank() }?.let { parseWhole(context, it, ProductField.LowStockThreshold) }
         val product = requireActiveProduct(id)
         if (product.lowStockThreshold != threshold) {
+            val before = dao.catalogProductState(id)
             dao.updateProduct(product.copy(lowStockThreshold = threshold))
             advanceRevision()
+            dao.queueCatalogProduct(id, before)
         }
     }
 
@@ -266,7 +539,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     suspend fun createFromCatalog(catalog: CatalogDraft, openingPieces: String, priceRupees: String,
         allowSimilar: Boolean = false, locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep,
-        additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0"): String {
+        additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         val importedAdditional = additionalPhotos.map { photos.import(it) }
         return activeTransaction {
@@ -287,10 +560,13 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val values = validateAttributes(draft.categoryId, draft.attributes, id)
             dao.deleteValues(id)
             dao.insertValues(values.map { it.copy(productId = id) })
-            (listOfNotNull(draft.photo) + importedAdditional).distinct().forEachIndexed { position, reference ->
+            val references = (listOfNotNull(draft.photo) + importedAdditional).distinct()
+            references.forEachIndexed { position, reference ->
                 dao.putPhoto(ProductPhotoRow(id, reference.sha256, reference.sizeBytes, position))
             }
-            // createProduct advanced the revision inside this same enclosing transaction.
+            if (photoActorUid != null && references.isNotEmpty()) dao.queueProductPhotos(id, photoActorUid)
+            // Replace the creation payload with the final product-owned values in the same transaction.
+            dao.queueCatalogProduct(id, null)
             id
         }
     }
@@ -546,7 +822,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     /** Retry with the same operation identity and inputs; reuse for a different command is rejected. */
-    suspend fun correctStock(operationId: String, productId: String, kind: CorrectionKind, quantity: String, reason: String) = activeTransaction {
+    suspend fun correctStock(operationId: String, productId: String, kind: CorrectionKind, quantity: String, reason: String, actorUid: String? = null) = activeTransaction {
         require(operationId.isNotBlank()) { context.getString(R.string.a_correction_operation_identity_is_required) }
         val amount = parseWhole(context, quantity, ProductField.CorrectionQuantity)
         if (kind != CorrectionKind.PhysicalCount && amount == 0L) throw ShopValidation(ProductField.CorrectionQuantity, context.getString(R.string.enter_a_positive_whole_quantity_to))
@@ -565,13 +841,18 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             Math.subtractExact(balance.quantity, amount)
         }
         val difference = Math.subtractExact(result, balance.quantity)
-        dao.insertCorrection(CorrectionRow(operationId, productId, kind.name, amount, explanation, balance.quantity, result, difference.takeIf { it != 0L }, System.currentTimeMillis(), Math.addExact(requireNotNull(dao.state()).revision, 1)))
+        val recordedAt = System.currentTimeMillis()
+        val revision = Math.addExact(requireNotNull(dao.state()).revision, 1)
+        dao.insertCorrection(CorrectionRow(operationId, productId, kind.name, amount, explanation, balance.quantity, result, difference.takeIf { it != 0L }, recordedAt, revision))
         dao.updateBalance(balance.copy(quantity = result))
+        actorUid?.let { enqueueStockSync(operationId, productId, it, "correction", revision,
+            org.json.JSONObject().put("kind", kind.name).put("quantity", amount).put("reason", explanation)
+                .put("before", balance.quantity).put("after", result).put("recordedAt", recordedAt)) }
         if (result < balance.quantity) reduceOverstockedCarts(mapOf(productId to result))
         advanceRevision()
     }
 
-    suspend fun receiveStock(operationId: String, productId: String, pieces: String, unitCostRupees: String, sellingPriceRupees: String? = null) = activeTransaction {
+    suspend fun receiveStock(operationId: String, productId: String, pieces: String, unitCostRupees: String, sellingPriceRupees: String? = null, actorUid: String? = null, sharePrivateCost: Boolean = false) = activeTransaction {
         require(operationId.isNotBlank()) { context.getString(R.string.an_arrival_operation_identity_is_required) }
         val quantity = parseWhole(context, pieces, ProductField.ArrivalQuantity)
         if (quantity == 0L) throw ShopValidation(ProductField.ArrivalQuantity, context.getString(R.string.enter_a_positive_whole_piece_quantity))
@@ -592,9 +873,17 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val sellingPrice = requestedSellingPrice ?: product.priceRupees
         repriceUnfinishedCarts(product, sellingPrice)
         dao.updateProduct(product.copy(priceRupees = sellingPrice, buyingPriceRupees = cost))
+        val recordedAt = System.currentTimeMillis()
+        val revision = Math.addExact(requireNotNull(dao.state()).revision, 1)
         dao.insertArrival(ArrivalRow(operationId, productId, quantity, cost, balance.quantity, result,
-            System.currentTimeMillis(), Math.addExact(requireNotNull(dao.state()).revision, 1), requestedSellingPrice))
+            recordedAt, revision, requestedSellingPrice))
         dao.updateBalance(balance.copy(quantity = result))
+        actorUid?.let {
+            val payload = org.json.JSONObject().put("quantity", quantity).put("before", balance.quantity)
+                .put("after", result).put("recordedAt", recordedAt)
+            if (sharePrivateCost) payload.put("unitCostRupees", cost)
+            enqueueStockSync(operationId, productId, it, "arrival", revision, payload)
+        }
         advanceRevision()
     }
 
@@ -603,8 +892,42 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     /** The cart is the retry identity. A committed sale wins even over stale/invalid retry inputs. */
-    suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String): Sale = activeTransaction {
-        receipt(cartId)?.let { return@activeTransaction it }
+    suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String): Sale =
+        checkout(cartId, expectedVersion, cashReceived, null)
+
+    /** A cashier checking out an open cart must not retrieve an earlier cashier's receipt. */
+    internal suspend fun checkoutNew(cartId: String, expectedVersion: Long, cashReceived: String, actorUid: String? = null): Sale =
+        checkout(cartId, expectedVersion, cashReceived, null, includeExistingReceipt = false, actorUid = actorUid)
+
+    internal suspend fun checkoutOffline(cartId: String, expectedVersion: Long, cashReceived: String,
+        designationId: String, actorUid: String): Sale {
+        require(designationId.isNotBlank() && actorUid.isNotBlank())
+        return checkout(cartId, expectedVersion, cashReceived, designationId to actorUid)
+    }
+
+    internal suspend fun installOfflineAllocation(designationId: String, quantities: Map<String, Long>) =
+        activeTransaction {
+            require(designationId.isNotBlank() && quantities.values.all { it >= 0 })
+            check(dao.queuedOfflineSales().isEmpty())
+            dao.clearOfflineAllocations()
+            dao.putOfflineAllocations(quantities.map { (id, quantity) ->
+                OfflineAllocationRow(id, designationId, quantity)
+            })
+        }
+
+    internal suspend fun queuedOfflineSales() = activeTransaction { dao.queuedOfflineSales() }
+
+    internal suspend fun acknowledgeOfflineSale(saleId: String) =
+        activeTransaction { dao.acknowledgeOfflineSale(saleId) }
+
+    private data class PreparedCheckout(
+        val sale: SaleRow,
+        val snapshots: List<SaleLineRow>,
+        val allocations: Map<String, OfflineAllocationRow>,
+    )
+
+    private suspend fun prepareCheckout(cartId: String, expectedVersion: Long, cashReceived: String,
+        saleId: String, offline: Pair<String, String>?): PreparedCheckout {
         val cart = requireCurrentCart(cartId, expectedVersion)
         val lines = dao.cartLines().filter { it.cartId == cartId }
         require(lines.isNotEmpty()) { context.getString(R.string.add_products_before_checkout) }
@@ -613,8 +936,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (cash < total) throw ShopValidation(ProductField.CashReceived, context.getString(R.string.cash_received_must_cover_the_whole))
         val products = dao.products().associateBy { it.id }
         val balances = dao.balances().associateBy { it.productId }
+        val allocations = dao.offlineAllocations().associateBy { it.productId }
         val shortages = lines.mapNotNull { line ->
-            val balance = balances.getValue(line.productId).quantity
+            val onHand = balances.getValue(line.productId).quantity
+            val allocation = allocations[line.productId]
+            val balance = if (offline == null) {
+                Math.subtractExact(onHand, allocation?.remaining ?: 0L)
+            } else if (allocation?.designationId == offline.first) {
+                minOf(onHand, allocation.remaining)
+            } else 0L
             if (line.quantity > balance) StockShortage(line.productId, products.getValue(line.productId).title, line.quantity, balance) else null
         }
         if (shortages.isNotEmpty()) {
@@ -627,7 +957,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val makes = dao.makes().associateBy { it.id }
         val models = dao.models().associateBy { it.id }
         val fitments = dao.fitments().groupBy { it.productId }
-        val sale = SaleRow(UUID.randomUUID().toString(), cartId, cart.number, cart.customer, System.currentTimeMillis(),
+        val sale = SaleRow(saleId, cartId, cart.number, cart.customer, System.currentTimeMillis(),
             Math.addExact(requireNotNull(dao.state()).revision, 1), total, cash, Math.subtractExact(cash, total))
         val snapshots = lines.map { line ->
             val product = products.getValue(line.productId)
@@ -638,14 +968,349 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 product.description, fitment, line.quantity, line.quotedPriceRupees, before,
                 Math.subtractExact(before, line.quantity), Math.negateExact(line.quantity))
         }
+        return PreparedCheckout(sale, snapshots, allocations)
+    }
+
+    internal suspend fun prepareOnlineCheckout(cartId: String, expectedVersion: Long, cashReceived: String,
+        actorUid: String): StockSyncOutboxRow = activeTransaction {
+        val datasetId = requireNotNull(dao.state()).datasetId
+        val queue = dao.stockSyncOutbox()
+        val pending = queue.find { it.operationId == cartId }
+        if (pending != null) {
+            require(pending.actorUid == actorUid && pending.datasetId == datasetId &&
+                pending.kind == ONLINE_CHECKOUT_ATTEMPT) { context.getString(R.string.online_checkout_pending) }
+        }
+        val (sale, snapshots) = prepareCheckout(cartId, expectedVersion, cashReceived, cartId, null)
+        val payload = checkoutPayload(sale, snapshots, null)
+        val products = snapshots.mapTo(mutableSetOf()) { it.productId }
+        val previousProducts = pending?.affectedProducts().orEmpty()
+        val earlier = queue.takeWhile { it.operationId != cartId }
+        val later = queue.drop(earlier.size + 1)
+        val newlyAdded = products - previousProducts
+        val blockedByEarlier = earlier.any { row ->
+            row.datasetId == datasetId && row.affectedProducts().any { it in products }
+        }
+        val blockedByNewDependency = later.any { row ->
+            row.datasetId == datasetId && row.affectedProducts().any { it in newlyAdded }
+        }
+        require(!blockedByEarlier && !blockedByNewDependency) {
+            context.getString(R.string.checkout_wait_for_stock_sync)
+        }
+        if (pending != null) {
+            // A request using an earlier cart may still be settling on the server.
+            val removed = previousProducts - products
+            if (removed.isNotEmpty()) payload.put("previousProductIds", org.json.JSONArray(removed.sorted()))
+            val previousRecordedAt = JSONObject(pending.payload).getLong("recordedAt")
+            if (payload.put("recordedAt", previousRecordedAt).toString() == pending.payload) {
+                return@activeTransaction pending
+            }
+            payload.put("recordedAt", sale.recordedAt)
+            dao.acknowledgeStockSync(cartId)
+        }
+        StockSyncOutboxRow(cartId, "__sale__", actorUid, datasetId, ONLINE_CHECKOUT_ATTEMPT,
+            payload.toString(), pending?.revision ?: sale.revision).also {
+            dao.enqueueStockSync(it)
+            if (pending == null) advanceRevision()
+        }
+    }
+
+    private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
+        offline: Pair<String, String>?, includeExistingReceipt: Boolean = true, actorUid: String? = null): Sale = activeTransaction {
+        if (includeExistingReceipt) receipt(cartId)?.let { return@activeTransaction it }
+        check(dao.stockSyncOutbox().none { it.operationId == cartId && it.kind == ONLINE_CHECKOUT_ATTEMPT }) {
+            context.getString(R.string.online_checkout_pending)
+        }
+        val (sale, snapshots, allocations) = prepareCheckout(cartId, expectedVersion, cashReceived,
+            UUID.randomUUID().toString(), offline)
         dao.insertSale(sale)
         dao.insertSaleLines(snapshots)
+        if (offline != null) {
+            dao.putOfflineAllocations(snapshots.map { line ->
+                val allocation = allocations.getValue(line.productId)
+                allocation.copy(remaining = allocation.remaining - line.quantity)
+            })
+            dao.enqueueOfflineSale(OfflineSaleRow(sale.id, offline.first, offline.second, sale.revision))
+        }
         snapshots.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
+        (actorUid ?: offline?.second)?.let { actor ->
+            enqueueStockSync(sale.id, "__sale__", actor, "sale", sale.revision,
+                checkoutPayload(sale, snapshots, offline?.first))
+        }
         // Removing the open cart is its completion; the unique sale retains its identity forever.
         dao.deleteCart(cartId)
         reduceOverstockedCarts(snapshots.associate { it.productId to it.resultingBalance })
         advanceRevision()
         sale.toSale(snapshots)
+    }
+
+    private fun checkoutPayload(sale: SaleRow, snapshots: List<SaleLineRow>, designationId: String?): JSONObject {
+        val salePayload = org.json.JSONObject().put("saleId", sale.id).put("cartId", sale.cartId)
+            .put("cartNumber", sale.cartNumber).put("customer", sale.customer).put("recordedAt", sale.recordedAt)
+            .put("totalRupees", sale.totalRupees).put("cashRupees", sale.cashRupees)
+            .put("changeRupees", sale.changeRupees)
+        if (designationId != null) salePayload.put("designationId", designationId)
+        val saleLines = org.json.JSONArray()
+        snapshots.forEach { line -> saleLines.put(org.json.JSONObject().put("productId", line.productId)
+            .put("sku", line.sku).put("title", line.title).put("category", line.category)
+            .put("description", line.description).put("fitment", line.fitment)
+            .put("quantity", line.quantity).put("quotedPriceRupees", line.quotedPriceRupees)
+            .put("previousBalance", line.previousBalance).put("resultingBalance", line.resultingBalance)
+            .put("movement", line.movement)) }
+        salePayload.put("lines", saleLines)
+        return salePayload
+    }
+
+    private suspend fun enqueueStockSync(operationId: String, productId: String, actorUid: String, kind: String,
+        revision: Long, payload: org.json.JSONObject) {
+        val state = requireNotNull(dao.state())
+        dao.enqueueStockSync(StockSyncOutboxRow(operationId, productId, actorUid, state.datasetId, kind,
+            payload.toString(), revision))
+    }
+
+    internal suspend fun observeStockSyncOutbox() = dao.observeStockSyncOutbox()
+    internal suspend fun stockSyncOutbox() = activeTransaction { dao.stockSyncOutbox() }
+    internal suspend fun acknowledgeStockSync(operationId: String) = activeTransaction { dao.acknowledgeStockSync(operationId) }
+    internal suspend fun markStockSyncConflict(operationId: String, conflict: String, remoteBalance: Long) =
+        activeTransaction { dao.markStockSyncConflict(operationId, conflict, remoteBalance) }
+    internal suspend fun retryStockSync(operationId: String) = activeTransaction { dao.retryStockSync(operationId) }
+
+    internal suspend fun applyConfirmedStockUpdates(updates: List<ConfirmedStockUpdate>,
+        sessionCurrent: () -> Boolean, atomic: Boolean = false) = activeTransaction {
+        for (stock in updates) {
+            val applied = applyConfirmedStock(stock.datasetId, stock.productId, stock.quantity, stock.revision,
+                stock.operationId, stock.allocationDesignationId, stock.allocatedQuantity, sessionCurrent)
+            if (!applied && atomic) throw SaleStockNotReady()
+        }
+        if (!sessionCurrent()) throw CancellationException("Shop membership changed during stock receipt")
+    }
+
+    internal suspend fun applyConfirmedStock(datasetId: String, productId: String, quantity: Long, revision: Long,
+        operationId: String, allocationDesignationId: String? = null, allocatedQuantity: Long? = null,
+        sessionCurrent: () -> Boolean = { true }): Boolean = activeTransaction {
+        if (!sessionCurrent()) return@activeTransaction false
+        val state = requireNotNull(dao.state())
+        val hasAllocation = allocationDesignationId != null || allocatedQuantity != null
+        val previousRemote = dao.stockSyncHead(productId)
+        if (previousRemote?.datasetId == datasetId && revision < previousRemote.remoteRevision) return@activeTransaction true
+        val projectedQuantity = projectPendingStock(datasetId, productId, quantity, operationId)
+            ?: return@activeTransaction false
+        val pendingAllocationUse = if (hasAllocation && !allocationDesignationId.isNullOrBlank() && allocatedQuantity != null) {
+            pendingOfflineAllocationUse(state.datasetId, productId, allocationDesignationId, operationId)
+        } else 0L
+        val allocation = (allocatedQuantity ?: 0L) - pendingAllocationUse
+        if (state.datasetId != datasetId || quantity < 0 || revision < 0 || allocation < 0 ||
+            allocation > quantity || allocation > projectedQuantity ||
+            (allocation > 0 && allocationDesignationId.isNullOrBlank()) ||
+            (hasAllocation && (allocationDesignationId.isNullOrBlank() && allocation > 0))
+        ) return@activeTransaction false
+        val product = dao.product(productId) ?: return@activeTransaction false
+        val previous = dao.balances().singleOrNull { it.productId == productId } ?: return@activeTransaction false
+        val currentAllocation = dao.offlineAllocations().singleOrNull { it.productId == productId }
+        if (projectedQuantity == previous.quantity && (!hasAllocation ||
+            (currentAllocation?.designationId == allocationDesignationId &&
+                (currentAllocation?.remaining ?: 0) == allocation))
+        ) {
+            dao.putStockSyncHead(StockSyncHead(productId, datasetId, revision))
+            return@activeTransaction true
+        }
+        if (product.archived && quantity != 0L) return@activeTransaction false
+        dao.updateBalance(previous.copy(quantity = projectedQuantity))
+        if (hasAllocation) {
+            if (allocation == 0L) dao.deleteOfflineAllocation(productId)
+            else dao.putOfflineAllocation(OfflineAllocationRow(productId, requireNotNull(allocationDesignationId), allocation))
+        }
+        advanceRevision()
+        dao.insertCatalogStockConfirmation(CatalogStockConfirmation(productId,
+            requireNotNull(dao.state()).revision, quantity))
+        dao.putStockSyncHead(StockSyncHead(productId, datasetId, revision))
+        reduceOverstockedCarts(mapOf(productId to projectedQuantity))
+        if (!sessionCurrent()) throw CancellationException("Shop membership changed during stock receipt")
+        true
+    }
+
+    private suspend fun projectPendingStock(datasetId: String, productId: String, remoteQuantity: Long,
+        exceptOperationId: String): Long? = runCatching {
+        var projected = remoteQuantity
+        for (row in dao.stockSyncOutbox()) {
+            if (row.datasetId != datasetId || row.operationId == exceptOperationId) continue
+            if (row.productId == productId && row.conflict != null) break
+            val payload = JSONObject(row.payload)
+            when (row.kind) {
+                "arrival" -> if (row.productId == productId) {
+                    projected = Math.addExact(projected, payload.getLong("quantity"))
+                }
+                "correction" -> if (row.productId == productId) {
+                    projected = if (payload.getString("kind") == CorrectionKind.PhysicalCount.name)
+                        payload.getLong("after") else Math.subtractExact(projected, payload.getLong("quantity"))
+                }
+                "sale" -> {
+                    val lines = payload.getJSONArray("lines")
+                    for (index in 0 until lines.length()) {
+                        val line = lines.getJSONObject(index)
+                        if (line.getString("productId") == productId) {
+                            projected = Math.subtractExact(projected, line.getLong("quantity"))
+                        }
+                    }
+                }
+            }
+            require(projected >= 0)
+        }
+        projected
+    }.getOrNull()
+
+    private suspend fun pendingOfflineAllocationUse(datasetId: String, productId: String, designationId: String,
+        exceptOperationId: String): Long {
+        var used = 0L
+        for (row in dao.stockSyncOutbox()) {
+            if (row.datasetId != datasetId || row.operationId == exceptOperationId || row.kind != "sale") continue
+            val payload = JSONObject(row.payload)
+            if (payload.optString("designationId") != designationId) continue
+            val lines = payload.optJSONArray("lines") ?: continue
+            for (index in 0 until lines.length()) {
+                val line = lines.optJSONObject(index) ?: continue
+                if (line.optString("productId") == productId) {
+                    used = Math.addExact(used, line.getLong("quantity"))
+                }
+            }
+        }
+        return used
+    }
+
+    /** Add a receipt from another phone while preserving this Room file's valid stock history. */
+    internal suspend fun applyConfirmedSale(datasetId: String, payloadJson: String,
+        remoteLines: Map<String, Map<String, Any>>, sessionCurrent: () -> Boolean = { true },
+        settleStock: Boolean = false, acknowledgeQueuedSale: Boolean = false): Boolean = activeTransaction {
+        if (!sessionCurrent()) return@activeTransaction false
+        val state = requireNotNull(dao.state())
+        if (state.datasetId != datasetId) return@activeTransaction false
+        val payload = JSONObject(payloadJson)
+        val saleId = payload.getString("saleId")
+        suspend fun settleBalances() {
+            if (!settleStock) return
+            for ((productId, line) in remoteLines) {
+                val quantity = requireNotNull(line["resultBalance"] as? Number).toLong()
+                val revision = requireNotNull(line["resultRevision"] as? Number).toLong()
+                val head = dao.stockSyncHead(productId)
+                val alreadyApplied = head?.datasetId == datasetId && head.remoteRevision >= revision
+                val designation = (line["allocationDesignationAfter"] as? String).takeUnless { alreadyApplied }
+                val allocated = (line["allocatedAfter"] as? Number)?.toLong()?.takeIf { designation != null }
+                val applied = applyConfirmedStock(datasetId, productId, quantity, revision, saleId,
+                    designation, allocated, sessionCurrent)
+                if (!applied) throw SaleStockNotReady()
+            }
+            if (acknowledgeQueuedSale) {
+                dao.acknowledgeOfflineSale(saleId)
+                dao.acknowledgeStockSync(saleId)
+            }
+        }
+        if (dao.saleById(saleId) != null) {
+            settleBalances()
+            return@activeTransaction true
+        }
+        val encodedLines = payload.getJSONArray("lines")
+        require(encodedLines.length() > 0)
+        val products = dao.products().associateBy { it.id }
+        val localBalances = dao.balances().associateBy { it.productId }
+        val saleLines = buildList {
+            for (index in 0 until encodedLines.length()) {
+                val item = encodedLines.getJSONObject(index)
+                val productId = item.getString("productId")
+                val product = requireNotNull(products[productId])
+                require(item.getString("sku") == product.sku)
+                val remote = requireNotNull(remoteLines[productId])
+                val before = (remote["beforeBalance"] as? Number)?.toLong() ?: error("Invalid stock receipt")
+                val after = (remote["resultBalance"] as? Number)?.toLong() ?: error("Invalid stock receipt")
+                require(before >= 0 && after >= 0)
+                val quantity = item.getLong("quantity")
+                require(quantity > 0 && before >= quantity && after == before - quantity)
+                add(SaleLineRow(saleId, productId, item.getString("sku"), item.getString("title"),
+                    item.getString("category"), item.getString("description"), item.getString("fitment"),
+                    quantity, item.getLong("quotedPriceRupees"), before, after, -quantity))
+            }
+        }
+        require(saleLines.map { it.productId }.toSet() == remoteLines.keys)
+        val current = saleLines.associate { line -> line.productId to requireNotNull(localBalances[line.productId]).quantity }
+        val baselineRevision = Math.addExact(state.revision, 1)
+        saleLines.forEach { line ->
+            dao.insertCatalogStockConfirmation(CatalogStockConfirmation(line.productId, baselineRevision, line.previousBalance))
+            dao.updateBalance(BalanceRow(line.productId, line.previousBalance))
+        }
+        val saleRevision = Math.addExact(baselineRevision, 1)
+        val sale = SaleRow(saleId, payload.getString("cartId"), payload.getLong("cartNumber"),
+            payload.getString("customer"), payload.getLong("recordedAt"), saleRevision,
+            payload.getLong("totalRupees"), payload.getLong("cashRupees"), payload.getLong("changeRupees"))
+        dao.insertSale(sale)
+        dao.insertSaleLines(saleLines)
+        // Online checkout uses the cart ID as the sale ID, including after restart.
+        if (sale.id == sale.cartId) {
+            dao.deleteCart(sale.cartId)
+            dao.acknowledgeStockSync(sale.id)
+        }
+        saleLines.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
+        val settledRevision = Math.addExact(saleRevision, 1)
+        saleLines.forEach { line ->
+            dao.insertCatalogStockConfirmation(CatalogStockConfirmation(line.productId, settledRevision,
+                current.getValue(line.productId)))
+            dao.updateBalance(BalanceRow(line.productId, current.getValue(line.productId)))
+        }
+        dao.putState(state.copy(revision = settledRevision))
+        settleBalances()
+        if (!sessionCurrent()) throw CancellationException("Shop membership changed during sale receipt")
+        true
+    }
+
+    internal suspend fun applyConfirmedStockOperation(datasetId: String, operationId: String, actorUid: String,
+        kind: String, productId: String, payloadJson: String, before: Long, after: Long,
+        sessionCurrent: () -> Boolean = { true }): Boolean = activeTransaction {
+        if (!sessionCurrent()) return@activeTransaction false
+        val state = requireNotNull(dao.state())
+        if (state.datasetId != datasetId || before < 0 || after < 0) return@activeTransaction false
+        val payload = JSONObject(payloadJson)
+        val current = dao.balances().singleOrNull { it.productId == productId } ?: return@activeTransaction false
+        val eventRevision: Long
+        when (kind) {
+            "arrival" -> {
+                if (dao.arrival(operationId) != null) return@activeTransaction true
+                val quantity = payload.getLong("quantity")
+                require(quantity > 0 && after == Math.addExact(before, quantity))
+                val cost = payload.optLong("unitCostRupees", 0).also { require(it >= 0) }
+                val recordedAt = payload.getLong("recordedAt")
+                if (payload.has("unitCostRupees")) {
+                    dao.updateProduct(requireNotNull(dao.product(productId)).copy(buyingPriceRupees = cost))
+                }
+                val baselineRevision = Math.addExact(state.revision, 1)
+                dao.insertCatalogStockConfirmation(CatalogStockConfirmation(productId, baselineRevision, before))
+                eventRevision = Math.addExact(baselineRevision, 1)
+                dao.insertArrival(ArrivalRow(operationId, productId, quantity, cost, before, after,
+                    recordedAt, eventRevision))
+            }
+            "correction" -> {
+                if (dao.correction(operationId) != null) return@activeTransaction true
+                val correctionKind = CorrectionKind.valueOf(payload.getString("kind"))
+                val quantity = payload.getLong("quantity")
+                val reason = payload.getString("reason")
+                val movement = Math.subtractExact(after, before)
+                when (correctionKind) {
+                    CorrectionKind.PhysicalCount -> require(quantity == after)
+                    CorrectionKind.Damage, CorrectionKind.Loss -> require(quantity > 0 && movement == -quantity)
+                }
+                require(reason.isNotBlank())
+                val baselineRevision = Math.addExact(state.revision, 1)
+                dao.insertCatalogStockConfirmation(CatalogStockConfirmation(productId, baselineRevision, before))
+                eventRevision = Math.addExact(baselineRevision, 1)
+                dao.insertCorrection(CorrectionRow(operationId, productId, correctionKind.name, quantity,
+                    reason, before, after, movement.takeIf { it != 0L }, payload.getLong("recordedAt"), eventRevision))
+            }
+            else -> return@activeTransaction false
+        }
+        dao.updateBalance(BalanceRow(productId, before))
+        dao.updateBalance(BalanceRow(productId, after))
+        val settledRevision = Math.addExact(eventRevision, 1)
+        dao.insertCatalogStockConfirmation(CatalogStockConfirmation(productId, settledRevision, current.quantity))
+        dao.updateBalance(current)
+        dao.putState(state.copy(revision = settledRevision))
+        if (!sessionCurrent()) throw CancellationException("Shop membership changed during stock history receipt")
+        true
     }
 
     suspend fun createCart(): String = activeTransaction {
@@ -732,6 +1397,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     suspend fun discardCart(id: String, expectedVersion: Long) = activeTransaction {
+        require(dao.stockSyncOutbox().none { it.operationId == id && it.kind == ONLINE_CHECKOUT_ATTEMPT }) {
+            context.getString(R.string.online_checkout_pending)
+        }
         requireCurrentCart(id, expectedVersion)
         dao.deleteCart(id)
         advanceRevision()
@@ -743,39 +1411,45 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return cart
     }
 
-    suspend fun setSellingPrice(id: String, rupees: String) = activeTransaction {
+    suspend fun setSellingPrice(id: String, rupees: String, actorUid: String? = null) = activeTransaction {
         val price = parseWhole(context, rupees, ProductField.SellingPrice)
         val product = requireActiveProduct(id)
         if (product.priceRupees != price) {
+            val before = dao.catalogProductState(id)
+            val priceBase = actorUid?.let { dao.sellingPriceBase(product) }
             repriceUnfinishedCarts(product, price)
             dao.updateProduct(product.copy(priceRupees = price))
             advanceRevision()
+            dao.queueCatalogProduct(id, before, actorUid, priceBase)
         }
     }
 
     private suspend fun repriceUnfinishedCarts(product: ProductRow, price: Long) {
-        if (product.priceRupees == price) return
-        val id = product.id
-        val lines = dao.cartLines()
-        val affected = lines.filter { it.productId == id }.groupBy { it.cartId }
+        if (product.priceRupees != price) repriceUnfinishedCarts(mapOf(product.id to price))
+    }
+
+    private suspend fun repriceUnfinishedCarts(prices: Map<String, Long>): Boolean {
+        if (prices.isEmpty()) return false
+        val lines = dao.cartLines().groupBy { it.cartId }
+        val affected = lines.filterValues { cart -> cart.any { it.productId in prices } }
         try {
-            affected.forEach { (cartId, _) ->
-                lines.asSequence().filter { it.cartId == cartId }.fold(0L) { total, line ->
-                    val linePrice = if (line.productId == id) price else line.quotedPriceRupees
+            affected.values.forEach { cart ->
+                cart.fold(0L) { total, line ->
+                    val linePrice = prices[line.productId] ?: line.quotedPriceRupees
                     Math.addExact(total, Math.multiplyExact(line.quantity, linePrice))
                 }
             }
         } catch (_: ArithmeticException) {
             throw ShopValidation(ProductField.SellingPrice, context.getString(R.string.selling_price_makes_an_unfinished_cart))
         }
-        if (affected.isNotEmpty()) {
-            dao.repriceCartLines(id, price)
-            val carts = dao.carts().associateBy { it.id }
-            affected.keys.forEach { cartId ->
-                val cart = requireNotNull(carts[cartId])
-                dao.updateCart(cart.copy(editVersion = Math.addExact(cart.editVersion, 1)))
-            }
+        if (affected.isEmpty()) return false
+        prices.forEach { (id, price) -> dao.repriceCartLines(id, price) }
+        val carts = dao.carts().associateBy { it.id }
+        affected.keys.forEach { cartId ->
+            val cart = carts.getValue(cartId)
+            dao.updateCart(cart.copy(editVersion = Math.addExact(cart.editVersion, 1)))
         }
+        return true
     }
 
     suspend fun correctionHistory(productId: String): List<StockCorrection> = dao.corrections().filter { it.productId == productId }.map { it.toCorrection() }
@@ -813,12 +1487,17 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             }
         }
         internal fun openDatabase(context: Context, name: String): ShopDatabase =
-            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17).build()
+            Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
+                .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
+                    CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION)
+                .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =
             Shop(database, ProductPhotos(java.io.File(directory, "blobs"), context), directory, directory, context)
     }
 }
+
+internal class SaleStockNotReady : IllegalStateException()
 
 class SimilarProduct(message: String) : IllegalArgumentException(message)
 

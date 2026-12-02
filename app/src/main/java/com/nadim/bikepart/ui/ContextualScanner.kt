@@ -23,6 +23,7 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
     camera: ScanCameraContent, manual: () -> Unit, onChange: () -> Unit, add: (String, String) -> Unit,
     receive: (String) -> Unit, open: (String) -> Unit, copy: (CatalogDraft) -> Unit, cart: Cart? = null,
     link: (String, BarcodeTarget, Long?, () -> Unit) -> Unit) {
+    val canEdit = LocalShopMembership.current.allows(Screen.Edit)
     var raw by rememberSaveable { mutableStateOf<String?>(null) }
     var transportError by rememberSaveable { mutableStateOf<String?>(null) }
     // Opening any contextual scan route starts the camera; cancel/pause still requires an explicit resume.
@@ -33,7 +34,7 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
     var linking by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { running = false; attempt++ } }
     val resolution = raw?.let { runCatching { shop.resolveScan(it) } }
-    if (linking && raw != null) {
+    if (canEdit && linking && raw != null) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val scrollableModifier = if (maxHeight != androidx.compose.ui.unit.Dp.Unspecified) Modifier.verticalScroll(rememberScrollState()) else Modifier
             Column(Modifier
@@ -80,7 +81,7 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
             ErrorSnackbar(message)
         }
         raw?.takeIf { it.isNotEmpty() && !it.startsWith("bikepart:", ignoreCase = true) }?.let { code ->
-            ShopSecondaryButton(onClick = { linking = true; onChange() }, enabled = !busy,
+            if (canEdit) ShopSecondaryButton(onClick = { linking = true; onChange() }, enabled = !busy,
                 modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget)) { Text(stringResource(R.string.scanner_link_barcode)) }
             for (assignment in shop.barcodeHistory.filter { it.namespace == "external" && it.code == code }) {
                 Text(stringResource(R.string.barcode_history_revision, assignment.revision, assignment.previousTarget?.let { shop.barcodeTargetLabel(it) } ?: stringResource(R.string.unassigned), shop.barcodeTargetLabel(assignment.target)))
@@ -109,7 +110,7 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
                     ScanPurpose.Receiving -> ShopPrimaryButton(stringResource(R.string.scanner_enter_qty_cost), enabled = !busy) { attempt++; receive(target.product.id) }
                     ScanPurpose.Catalog -> {
                         ShopPrimaryButton(stringResource(R.string.scanner_open_existing), enabled = !busy) { attempt++; open(target.product.id) }
-                        ShopSecondaryButton(modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget), onClick = { attempt++; copy(shop.copyCatalog(target.product.id)) }, enabled = !busy) { Text(stringResource(R.string.scanner_copy_catalog)) }
+                        if (canEdit) ShopSecondaryButton(modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget), onClick = { attempt++; copy(shop.copyCatalog(target.product.id)) }, enabled = !busy) { Text(stringResource(R.string.scanner_copy_catalog)) }
                     }
                     ScanPurpose.ProductDetail -> {
                         //TODO
@@ -118,7 +119,7 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
             }
             is ScanTarget.Template -> if (purpose == ScanPurpose.Catalog) ShopSection(stringResource(R.string.scanner_scanned_template)) {
                 Text(target.template.catalog.title)
-                ShopPrimaryButton(stringResource(R.string.scanner_use_template), enabled = !busy) { attempt++; copy(shop.prefillTemplate(target.template.id)) }
+                if (canEdit) ShopPrimaryButton(stringResource(R.string.scanner_use_template), enabled = !busy) { attempt++; copy(shop.prefillTemplate(target.template.id)) }
             } else ErrorSnackbar(stringResource(R.string.scanner_template_only_note))
             null -> Unit
         }

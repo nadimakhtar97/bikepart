@@ -87,13 +87,122 @@ internal data class SaleLineRow(val saleId: String, val productId: String, val s
     val category: String, val description: String, val fitment: String, val quantity: Long,
     val quotedPriceRupees: Long, val previousBalance: Long, val resultingBalance: Long, val movement: Long)
 
+@Entity(tableName = "offline_allocations")
+internal data class OfflineAllocationRow(
+    @PrimaryKey val productId: String,
+    val designationId: String,
+    val remaining: Long,
+)
+
+@Entity(tableName = "offline_sale_queue")
+internal data class OfflineSaleRow(
+    @PrimaryKey val saleId: String,
+    val designationId: String,
+    val actorUid: String,
+    val revision: Long,
+)
+
 @Dao
 internal interface ShopDao {
+    @Query("SELECT sequence FROM catalog_receive_checkpoint WHERE id = 1") suspend fun appliedCatalogSequence(): Long?
+    @Query("SELECT * FROM catalog_receive_checkpoint WHERE id = 1")
+    suspend fun catalogCheckpoint(): CatalogReceiveCheckpoint?
+    @Query("SELECT EXISTS (SELECT 1 FROM catalog_receive_checkpoint WHERE id = 1)")
+    fun observeCatalogReady(): kotlinx.coroutines.flow.Flow<Boolean>
+    @Upsert suspend fun putCatalogCheckpoint(row: CatalogReceiveCheckpoint)
+    @Upsert suspend fun putConfirmedCatalogAlias(alias: ConfirmedCatalogAlias)
+    @Query("SELECT * FROM catalog_confirmed_aliases") suspend fun confirmedCatalogAliases(): List<ConfirmedCatalogAlias>
+    @Insert suspend fun insertCatalogStockConfirmation(row: CatalogStockConfirmation)
+    @Query("SELECT * FROM catalog_stock_confirmations ORDER BY revision") suspend fun catalogStockConfirmations(): List<CatalogStockConfirmation>
+    @Query("DELETE FROM attribute_options") suspend fun deletePristineOptions()
+    @Query("DELETE FROM category_attributes") suspend fun deletePristineAttributes()
+    @Query("DELETE FROM categories") suspend fun deletePristineCategories()
+
+
+    @Query("SELECT * FROM products WHERE id = :id") suspend fun product(id: String): ProductRow?
+    @Query("SELECT modelId FROM product_fitments WHERE productId = :id ORDER BY modelId")
+    suspend fun productModelIds(id: String): List<String>
+    @Query("SELECT locationId FROM product_locations WHERE productId = :id ORDER BY locationId")
+    suspend fun productLocationIds(id: String): List<String>
+    @Query("SELECT * FROM attribute_values WHERE productId = :id ORDER BY definitionId, historyId")
+    suspend fun catalogValues(id: String): List<AttributeValueRow>
+    @Query("SELECT SUM(quantity) FROM opening_stock WHERE productId = :id")
+    suspend fun catalogOpeningStock(id: String): Long?
+    @Upsert suspend fun putCatalogSyncRow(row: CatalogSyncRow)
+    @Insert suspend fun insertCatalogMutation(mutation: CatalogMutation)
+
+    @Query("SELECT * FROM catalog_mutations ORDER BY revision, operationId")
+    fun observeCatalogMutations(): kotlinx.coroutines.flow.Flow<List<CatalogMutation>>
+
+    @Query("SELECT * FROM catalog_mutations ORDER BY revision, operationId")
+    suspend fun catalogMutations(): List<CatalogMutation>
+
+    @Query("DELETE FROM catalog_mutations WHERE operationId IN (:operations)")
+    suspend fun deleteCatalogMutations(operations: List<String>)
+
+    @Query("UPDATE catalog_mutations SET conflict = :conflict WHERE operationId = :operationId")
+    suspend fun markCatalogMutationConflict(operationId: String, conflict: String)
+
+    @Query("DELETE FROM catalog_sync_outbox WHERE beforeJson IS NOT NULL AND productId IN (:products)")
+    suspend fun retireSeededLegacyProductEdits(products: List<String>)
+
+    @Query("DELETE FROM catalog_sync_outbox WHERE revision > :previousRevision")
+    suspend fun deleteLegacyCatalogChangesAfter(previousRevision: Long)
+
+    @Query("SELECT * FROM catalog_sync_outbox ORDER BY revision, operationId")
+    suspend fun pendingCatalogSync(): List<CatalogSyncRow>
+
+    @Query("SELECT * FROM catalog_sync_outbox WHERE priceActorUid = :actorUid AND priceSyncState = 'pending' ORDER BY revision, operationId")
+    fun pendingSellingPrices(actorUid: String): kotlinx.coroutines.flow.Flow<List<CatalogSyncRow>>
+    @Query("SELECT * FROM catalog_sync_outbox WHERE productId = :productId AND priceSyncState = 'pending' ORDER BY revision DESC LIMIT 1")
+    suspend fun latestPendingSellingPrice(productId: String): CatalogSyncRow?
+    @Query("SELECT * FROM catalog_sync_outbox WHERE priceSyncState IN ('pending', 'conflict') AND (priceActorUid = :actorUid OR :admin)")
+    fun sellingPriceStatuses(actorUid: String, admin: Boolean): kotlinx.coroutines.flow.Flow<List<CatalogSyncRow>>
+    @Query("UPDATE catalog_sync_outbox SET priceSyncState = :state WHERE productId = :productId AND operationId = :operationId AND priceSyncState = 'pending'")
+    suspend fun resolveSellingPrice(productId: String, operationId: String, state: String): Int
+    @Query("SELECT * FROM catalog_confirmed_prices WHERE productId = :productId")
+    suspend fun confirmedSellingPrice(productId: String): ConfirmedSellingPrice?
+    @Query("SELECT * FROM catalog_confirmed_prices")
+    suspend fun confirmedSellingPrices(): List<ConfirmedSellingPrice>
+    @Query("SELECT * FROM catalog_sync_outbox WHERE priceSyncState = 'pending' ORDER BY revision, operationId")
+    suspend fun allPendingSellingPrices(): List<CatalogSyncRow>
+    @Upsert suspend fun putConfirmedSellingPrice(price: ConfirmedSellingPrice)
+
+    @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
+    @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
+    @Query("DELETE FROM offline_allocations WHERE productId = :productId") suspend fun deleteOfflineAllocation(productId: String)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putOfflineAllocations(rows: List<OfflineAllocationRow>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putOfflineAllocation(row: OfflineAllocationRow)
+    @Insert suspend fun enqueueOfflineSale(row: OfflineSaleRow)
+    @Query("SELECT * FROM offline_sale_queue ORDER BY revision")
+    suspend fun queuedOfflineSales(): List<OfflineSaleRow>
+    @Query("DELETE FROM offline_sale_queue WHERE saleId = :saleId")
+    suspend fun acknowledgeOfflineSale(saleId: String)
+
+    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, kind != '$ONLINE_CHECKOUT_ATTEMPT', operationId")
+    fun observeStockSyncOutbox(): Flow<List<StockSyncOutboxRow>>
+    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, kind != '$ONLINE_CHECKOUT_ATTEMPT', operationId")
+    suspend fun stockSyncOutbox(): List<StockSyncOutboxRow>
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun enqueueStockSync(row: StockSyncOutboxRow)
+    @Query("DELETE FROM stock_sync_outbox WHERE operationId = :operationId")
+    suspend fun acknowledgeStockSync(operationId: String)
+    @Query("UPDATE stock_sync_outbox SET conflict = :conflict, remoteBalance = :remoteBalance WHERE operationId = :operationId")
+    suspend fun markStockSyncConflict(operationId: String, conflict: String, remoteBalance: Long)
+    @Query("UPDATE stock_sync_outbox SET conflict = NULL, remoteBalance = NULL WHERE operationId = :operationId")
+    suspend fun retryStockSync(operationId: String)
+    @Query("SELECT * FROM stock_sync_heads WHERE productId = :productId")
+    suspend fun stockSyncHead(productId: String): StockSyncHead?
+    @Upsert suspend fun putStockSyncHead(row: StockSyncHead)
+
     @Query("SELECT * FROM stock_arrivals ORDER BY revision") suspend fun arrivals(): List<ArrivalRow>
     @Query("SELECT * FROM stock_arrivals WHERE operationId = :id") suspend fun arrival(id: String): ArrivalRow?
     @Insert suspend fun insertArrival(row: ArrivalRow)
     @Query("SELECT * FROM sales ORDER BY revision DESC") suspend fun sales(): List<SaleRow>
     @Query("SELECT * FROM sales WHERE cartId = :cartId") suspend fun saleForCart(cartId: String): SaleRow?
+    @Query("SELECT * FROM sales WHERE id = :id") suspend fun saleById(id: String): SaleRow?
     @Query("SELECT * FROM sale_lines ORDER BY saleId, productId") suspend fun saleLines(): List<SaleLineRow>
     @Insert suspend fun insertSale(row: SaleRow)
     @Insert suspend fun insertSaleLines(rows: List<SaleLineRow>)
@@ -119,6 +228,11 @@ internal interface ShopDao {
     @Insert suspend fun insertTemplate(row: TemplateRow)
     @Update suspend fun updateTemplate(row: TemplateRow)
     @Query("SELECT * FROM product_photos ORDER BY productId, position") suspend fun productPhotos(): List<ProductPhotoRow>
+    @Query("SELECT * FROM product_photos WHERE productId = :id ORDER BY position") suspend fun photosForProduct(id: String): List<ProductPhotoRow>
+    @Query("DELETE FROM product_photos WHERE productId = :id") suspend fun deleteAllProductPhotos(id: String)
+    @Query("SELECT * FROM product_photo_sync WHERE productId = :id") suspend fun photoSyncRow(id: String): ProductPhotoSyncRow?
+    @Query("SELECT * FROM product_photo_sync") suspend fun photoSyncRows(): List<ProductPhotoSyncRow>
+    @Upsert suspend fun putPhotoSyncRow(row: ProductPhotoSyncRow)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putPhoto(row: ProductPhotoRow)
     @Query("DELETE FROM product_photos WHERE productId = :id AND position = (SELECT MIN(position) FROM product_photos WHERE productId = :id)") suspend fun deletePhoto(id: String)
     @Query("SELECT * FROM motorcycle_makes ORDER BY name, id") suspend fun makes(): List<MakeRow>
@@ -165,7 +279,9 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class], version = 17, exportSchema = true)
+internal const val SHOP_SCHEMA_VERSION = 7
+
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

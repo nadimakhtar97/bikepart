@@ -8,6 +8,7 @@ import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.shop.SellingPriceSyncStatus
 
 @Composable
 internal fun ProductDetailRoute(
@@ -16,6 +17,7 @@ internal fun ProductDetailRoute(
     busy: Boolean,
     error: ShopError?,
     loadPhoto: PhotoLoader,
+    sellingPriceStatus: SellingPriceSyncStatus?,
     onEdit: () -> Unit,
     onManageFields: () -> Unit,
     onCopy: () -> Unit,
@@ -36,6 +38,7 @@ internal fun ProductDetailRoute(
                 ProductDetails(
                     shop = shop,
                     product = product,
+                    sellingPriceStatus = sellingPriceStatus,
                     onEdit = onEdit,
                     onManage = onManageFields,
                     loadPhoto = loadPhoto,
@@ -47,11 +50,11 @@ internal fun ProductDetailRoute(
                     onReceive = onReceive,
                     onLabels = onLabels,
                 )
-                if (!product.archived) {
+                if (!product.archived && LocalShopMembership.current.allows(Screen.Edit)) {
                     ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
                 }
-                SaleStockHistory(shop, product.id)
-                ArrivalHistory(shop.arrivals.filter { it.productId == product.id })
+                if (LocalShopMembership.current.allows(Screen.Sales)) SaleStockHistory(shop, product.id)
+                if (LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin) ArrivalHistory(shop.arrivals.filter { it.productId == product.id })
             }
         }
     }

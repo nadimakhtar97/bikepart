@@ -36,17 +36,18 @@ object LocalBackup {
         }
     }
     // Explicit coverage: a future entity must be classified before this codec can capture it.
+    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "catalog_sync_outbox", "catalog_confirmed_prices", "catalog_receive_checkpoint", "catalog_confirmed_aliases", "catalog_mutations", "product_photo_sync", "stock_sync_outbox", "stock_sync_heads")
     internal val businessTables = setOf("categories", "products", "balances", "opening_stock", "shop_state",
         "category_attributes", "attribute_options", "attribute_values", "motorcycle_makes", "motorcycle_models",
         "storage_locations", "product_fitments", "product_locations", "product_photos", "product_templates",
         "stock_corrections", "carts", "cart_lines", "cart_sequence", "sales", "sale_lines", "stock_arrivals",
-        "barcode_aliases", "barcode_assignments")
+        "barcode_aliases", "barcode_assignments", "catalog_stock_confirmations")
 
     fun read(context: android.content.Context, file: File): BackupContents = readContents(context, file, includeBlobs = true)
 
-    internal fun readForRestore(context: android.content.Context, file: File): BackupContents = readContents(context, file, includeBlobs = true, historicalSchema = true)
+    internal fun readForRestore(context: android.content.Context, file: File): BackupContents = read(context, file)
 
-    private fun readContents(context: android.content.Context, file: File, includeBlobs: Boolean, historicalSchema: Boolean = false): BackupContents = ZipFile(file).use { zip ->
+    private fun readContents(context: android.content.Context, file: File, includeBlobs: Boolean): BackupContents = ZipFile(file).use { zip ->
         val names = zip.entries().asSequence().map { it.name }.toList()
         require(names.size == names.toSet().size) { context.getString(R.string.duplicate_backup_file) }
         val manifest = JSONObject(utf8(zip.getInputStream(requireNotNull(zip.getEntry("manifest.json")) { context.getString(R.string.missing_backup_manifest) }).use { it.readBytes() }))
@@ -100,7 +101,8 @@ object LocalBackup {
             require((rows.size - 1).toLong() == integer(context, metadata, "rowCount")) { context.getString(R.string.invalid_row_count, name) }
             tables[name] = BackupTable(columns, rows.drop(1).map { row -> require(row.size == columns.size); columns.zip(row).toMap() })
         }
-        require(historicalSchema || tables.keys == businessTables)
+        val expectedTables = if (schema.getInt("roomVersion") < 4) businessTables - "catalog_stock_confirmations" else businessTables
+        require(tables.keys == expectedTables)
         require(verified.keys == tables.keys.map { "tables/$it.csv" }.toSet() + "schema.json" + verified.keys.filter { it.startsWith("blobs/") }) { context.getString(R.string.unexpected_files_outside_the_declared_schema) }
         val state = tables.getValue("shop_state").records.single()
         require(state["datasetId"] == manifest.getString("datasetId") && state["revision"] == manifest.getString("revision"))
@@ -177,7 +179,7 @@ internal suspend fun captureBackup(context: android.content.Context, database: S
         val actual = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata', 'room_master_table')").use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
         }
-        check(actual == LocalBackup.businessTables) { context.getString(R.string.update_backup_coverage_for_the_current) }
+        check(actual == LocalBackup.businessTables + LocalBackup.deviceTables) { context.getString(R.string.update_backup_coverage_for_the_current) }
         val state = requireNotNull(database.dao().state())
         val metadata = JSONArray()
         val data = LocalBackup.businessTables.sorted().associateWith { name ->

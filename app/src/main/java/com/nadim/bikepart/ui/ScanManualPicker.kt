@@ -23,10 +23,11 @@ internal fun ScanManualPicker(shop: ShopSnapshot, catalog: Boolean, busy: Boolea
     var limit by rememberSaveable(query) { mutableIntStateOf(30) }
     val search = remember(shop) { CatalogSearch(shop) }
     val results = remember(search, query) { search.find(ProductFilter(query = query)) }
-    val templates = if (catalog) shop.templates.filter { !it.retired && it.catalog.title.contains(query, ignoreCase = true) } else emptyList()
+    val canEdit = catalog && LocalShopMembership.current.allows(Screen.Create)
+    val templates = if (canEdit) shop.templates.filter { !it.retired && it.catalog.title.contains(query, ignoreCase = true) } else emptyList()
     ShopSearchField(query, { query = it }, stringResource(R.string.manual_search_products), enabled = !busy,
         scanLabel = if (catalog) stringResource(R.string.btn_scan_catalog_details) else stringResource(R.string.manual_scan_receiving), onScan = onScan)
-    if (catalog) ShopSecondaryButton(modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget), onClick = create, enabled = !busy) { Text(stringResource(R.string.manual_continue_product)) }
+    if (canEdit) ShopSecondaryButton(modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget), onClick = create, enabled = !busy) { Text(stringResource(R.string.manual_continue_product)) }
     if (results.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.manual_no_matching_desc), com.nadim.bikepart.R.drawable.ic_stock)
     else ShopListGroup(showDividers = true) {
         results.take(limit).forEach { product ->

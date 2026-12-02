@@ -1,5 +1,10 @@
 package com.nadim.bikepart.ui
 
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -104,6 +109,38 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     updater: @Composable () -> AppUpdater = { viewModel<UpdateViewModel>().updater },
     reminders: @Composable () -> UpdateReminders = { viewModel<UpdateViewModel>().reminders },
     installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer }) {
+    val access by model.access.collectAsStateWithLifecycle()
+    val membership = access.membership
+    val customization by model.themePreferences.state.collectAsStateWithLifecycle()
+    val configuration = remember(customization.brand, customization.accent) {
+        com.nadim.bikepart.ui.theme.ShopThemeConfiguration(aliasTokens = customization.brand.aliasTokens,
+            style = if (customization.accent) com.microsoft.fluentui.theme.token.FluentStyle.Brand else com.microsoft.fluentui.theme.token.FluentStyle.Neutral)
+    }
+    key(access.uid, membership) {
+        if (membership == null) {
+            BikepartTheme(configuration = configuration) {
+                GoogleAccountRoute(null, access, model::refreshAccess, showBack = false)
+            }
+        } else {
+            CompositionLocalProvider(LocalShopMembership provides membership) {
+                AuthorizedShopApp(model, membership, camera, labelUsb, updater, reminders, installer)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthorizedShopApp(
+    model: ShopViewModel,
+    membership: ShopMembership,
+    camera: ScanCameraContent,
+    labelUsb: (android.content.Context, () -> Boolean) -> com.nadim.bikepart.printing.LabelUsbAccess,
+    updater: @Composable () -> AppUpdater,
+    reminders: @Composable () -> UpdateReminders,
+    installer: @Composable () -> AppInstaller,
+) {
+    val availableDestinations = destinations.filter { membership.allows(it.screen) }
     val updateService = updater()
     val reminderService = reminders()
     val installService = installer()
@@ -164,7 +201,13 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     var stockSession by rememberSaveable { mutableIntStateOf(0) }
     var destination by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
     var route by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
+    var selectedId by rememberSaveable { mutableStateOf("") }
+    val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
+    fun mayOpen(screen: Screen): Boolean = membership.allows(screen) ||
+        (screen == Screen.Receipt && model.checkoutReceipt.value?.cartId == selectedId)
+
     fun selectTab(screen: Screen) {
+        if (!mayOpen(screen)) return
         model.error.value = null
         destination = screen
         route = screen
@@ -172,6 +215,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
         backStack.add(screen)
     }
     fun navigateTo(targetRoute: Screen) {
+        if (!mayOpen(targetRoute)) return
         model.error.value = null
         route = targetRoute
         if (backStack.lastOrNull() != targetRoute) {
@@ -185,15 +229,28 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     val currentDownloadState by rememberUpdatedState(downloadState)
     var correctionKind by rememberSaveable { mutableStateOf(CorrectionKind.PhysicalCount.name) }
     var correctionOperation by rememberSaveable { mutableStateOf("") }
-    var selectedId by rememberSaveable { mutableStateOf("") }
     var newCartId by rememberSaveable { mutableStateOf("") }
     var scanPurpose by rememberSaveable { mutableStateOf(ScanPurpose.Catalog.name) }
     var scanReturn by rememberSaveable { mutableStateOf<Screen>(Screen.Create) }
     var arrivalOperation by rememberSaveable { mutableStateOf("") }
-    fun scan(purpose: ScanPurpose, returnRoute: Screen) { scanPurpose = purpose.name; scanReturn = returnRoute; navigateTo(Screen.Scan) }
+    fun canScan(purpose: ScanPurpose) = when (purpose) {
+        ScanPurpose.Sale -> membership.allows(ShopPermission.Checkout)
+        ScanPurpose.Receiving -> membership.allows(ShopPermission.ReceiveStock)
+        ScanPurpose.Catalog, ScanPurpose.ProductDetail -> true
+    }
+    fun scan(purpose: ScanPurpose, returnRoute: Screen) {
+        if (!canScan(purpose)) return
+        scanPurpose = purpose.name
+        scanReturn = returnRoute
+        navigateTo(Screen.Scan)
+    }
     fun receive(id: String) { selectedId = id; arrivalOperation = java.util.UUID.randomUUID().toString(); navigateTo(Screen.Arrival) }
     var checkoutVersion by rememberSaveable { mutableLongStateOf(0L) }
     val selectedSale = state?.sales?.find { it.cartId == selectedId }
+        ?: checkoutReceipt?.takeIf { it.cartId == selectedId }
+    LaunchedEffect(route, selectedSale) {
+        if (!mayOpen(route) || route == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))) selectTab(Screen.Home)
+    }
     LaunchedEffect(state?.revision, route, selectedId) {
         if (route in listOf(Screen.Cart, Screen.Checkout) && selectedSale != null) { navigateTo(Screen.Receipt) }
     }
@@ -225,7 +282,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
             val isUntouchedNewCart = newCartId == selectedId && draft != null &&
                 draft.cart.editVersion == 0L && draft.customer.isBlank() && draft.quantities.isEmpty()
             if (isUntouchedNewCart) {
-                model.write({ discardCart(draft.cart.id, draft.cart.editVersion) }, {
+                model.write(ShopPermission.Checkout, { discardCart(draft.cart.id, draft.cart.editVersion) }, {
                     newCartId = ""; selectTab(Screen.Carts)
                 })
             } else {
@@ -249,7 +306,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
         model.error.value = null
         route = backStack.lastOrNull() ?: target
     }
-    fun newCart() { model.write({ selectedId = createCart() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
+    fun newCart() { model.write(ShopPermission.Checkout, { selectedId = createCart() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
     fun addProduct() { catalogPayload = null; formSession++; navigateTo(Screen.Create) }
     fun openStock(health: StockHealth?, query: String = "") {
         stockState.removeState("stock:$stockSession")
@@ -301,7 +358,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && !useRail) {
-                        val tabs = destinations.map { item ->
+                        val tabs = availableDestinations.map { item ->
                             TabData(
                                 title = stringResource(item.label),
                                 icon = shopIconVector(item.outlined),
@@ -314,7 +371,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                 .background(surface)
                                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
                             tabDataList = tabs,
-                            selectedIndex = destinations.indexOfFirst { it.screen == destination }.coerceAtLeast(0),
+                            selectedIndex = availableDestinations.indexOfFirst { it.screen == destination }.coerceAtLeast(0),
                             showIndicator = false,
                         )
                     }
@@ -326,7 +383,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                     .consumeWindowInsets(padding)
                     .imePadding()) {
                     if (useRail) {
-                        val tabs = destinations.map { item ->
+                        val tabs = availableDestinations.map { item ->
                             TabData(
                                 title = stringResource(item.label),
                                 icon = shopIconVector(item.outlined),
@@ -336,7 +393,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                         }
                         SideRail(
                             topTabDataList = tabs,
-                            topTabSelectedIndex = destinations.indexOfFirst { it.screen == destination }.coerceAtLeast(0),
+                            topTabSelectedIndex = availableDestinations.indexOfFirst { it.screen == destination }.coerceAtLeast(0),
                             showIconText = true,
                         )
                     }
@@ -395,7 +452,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                 routeKey = "$route:$selectedId:$catalogPayload",
                                 lookups = ProductLookups(
                                     option = { definition, name, selected ->
-                                        model.write({ selected(createOption(definition, name)) })
+                                        model.write(ShopPermission.EditProducts, { selected(createOption(definition, name)) })
                                     },
                                 ),
                                 loadPhoto = model::readPhoto,
@@ -424,8 +481,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                     } else {
                                         com.nadim.bikepart.shop.PhotoChange.Keep
                                     }
-                                    model.write(
-                                        {
+                                    model.writeProduct(
+                                        { actor ->
                                             when (mode) {
                                                 ProductFormMode.Template -> {
                                                     templateId = saveTemplate(
@@ -447,8 +504,12 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                         input.catalog.modelIds,
                                                         input.locationIds,
                                                         photo,
-                                                        buyingPriceRupees = input.buyingPriceRupees,
+                                                        buyingPriceRupees = input.buyingPriceRupees.takeIf { actor.role == ShopRole.Admin },
                                                         sellingPriceRupees = input.priceRupees,
+                                                        actorUid = actor.uid,
+                                                        baseSellingPriceRupees = input.baseSellingPriceRupees,
+                                                        baseSellingPriceOperationId = input.baseSellingPriceOperationId,
+                                                        photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
                                                     )
                                                 }
 
@@ -461,7 +522,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                         input.locationIds,
                                                         photo,
                                                         additionalPhotos = if (keepCatalogPhoto) selectedPhotos else selectedPhotos.drop(1),
-                                                        buyingPriceRupees = input.buyingPriceRupees,
+                                                        buyingPriceRupees = if (actor.role == ShopRole.Admin) input.buyingPriceRupees else "0",
+                                                        photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
                                                     )
                                                 }
                                             }
@@ -486,6 +548,9 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                     onBack = { if (backStack.size > 1) back() },
                                     modifier = Modifier.fillMaxSize(),
                                     content = { key ->
+                                    if (!mayOpen(key) || key == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))) {
+                                        return@ShopNavigationDisplay
+                                    }
                                     when (key) {
                                         is Screen.Home -> {
                                             HomeRoute(
@@ -559,6 +624,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                     shop = shop,
                                                     busy = busy,
                                                     onOpenAppearance = { navigateTo(Screen.AppearanceSettings) },
+                                                    onGoogleAccount = { navigateTo(Screen.GoogleAccount) },
+                                                    onCatalogSync = { navigateTo(Screen.CatalogSync) },
                                                     onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
                                                     onCategories = { navigateTo(Screen.Categories) },
                                                     onFindingLookups = { navigateTo(Screen.FindingLookups) },
@@ -603,10 +670,24 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 appearance = shop.appearance,
                                                 busy = busy,
                                                 customization = customization,
-                                                onAppearance = { model.write({ setAppearance(it) }) },
+                                                onAppearance = model::changeAppearance,
                                                 onBrand = model.themePreferences::setBrand,
                                                 onAccent = model.themePreferences::setAccent,
                                             )
+                                        }
+                                        is Screen.CatalogSync -> {
+                                            val sync by model.catalogSync.collectAsStateWithLifecycle()
+                                            val stockSync by model.stockSync.collectAsStateWithLifecycle()
+                                            CatalogSyncRoute(shop, sync, stockSync, busy, model.offlineDeviceDesignationId,
+                                                model::assignOfflineCheckout, model::retryStockChange,
+                                                model::reconcileOfflineSale, model::retireOfflineCheckout,
+                                                model::resolveCatalogConflict)
+                                        }
+                                        is Screen.GoogleAccount -> {
+                                            val access by model.access.collectAsStateWithLifecycle()
+                                            GoogleAccountRoute(shop, access, model::refreshAccess, photoControls = { uid, email ->
+                                                PrivatePhotoDriveControls(model, uid, email, shop.datasetId)
+                                            })
                                         }
                                         is Screen.DeveloperOption -> {
                                             DeveloperOptionRoute(busy = busy) { onAdded ->
@@ -645,6 +726,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 add = { id, pieces ->
                                                     cartDraft?.let { draft ->
                                                         model.write(
+                                                            ShopPermission.Checkout,
                                                             {
                                                                 addCartProduct(
                                                                     draft.cart.id,
@@ -668,7 +750,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 copy = { beginCatalog(it, Screen.Create) },
                                                 cart = cartDraft?.cart,
                                                 link = { code, target, revision, done ->
-                                                    model.write({
+                                                    model.write(ShopPermission.EditProducts, {
                                                         linkBarcode(
                                                             code,
                                                             target,
@@ -736,6 +818,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 onChange = { model.error.value = null },
                                                 save = { pieces, cost, sellingPrice ->
                                                     model.write(
+                                                        ShopPermission.ReceiveStock,
                                                         {
                                                             receiveStock(
                                                                 arrivalOperation,
@@ -743,6 +826,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                                 pieces,
                                                                 cost,
                                                                 sellingPrice,
+                                                                model.access.value.membership?.uid,
+                                                                model.access.value.membership?.role == ShopRole.Admin,
                                                             )
                                                         },
                                                         { navigateTo(Screen.Detail) },
@@ -774,6 +859,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 dismissStockNotice = {
                                                     cartDraft?.let { draft ->
                                                         model.write(
+                                                            ShopPermission.Checkout,
                                                             { dismissCartStockNotice(draft.cart.id, draft.cart.editVersion) },
                                                             { model.openCart(draft.cart.id) },
                                                         )
@@ -782,6 +868,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 discard = {
                                                     cartDraft?.let { draft ->
                                                         model.write(
+                                                            ShopPermission.Checkout,
                                                             {
                                                                 discardCart(
                                                                     draft.cart.id,
@@ -811,13 +898,9 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 )
                                                 },
                                                 onComplete = { cart, cash ->
-                                                    model.write({
-                                                        checkout(
-                                                            cart.id,
-                                                            checkoutVersion,
-                                                            cash
-                                                        )
-                                                    }, { navigateTo(Screen.Receipt) })
+                                                    model.completeCheckout(cart, checkoutVersion, cash) {
+                                                        navigateTo(Screen.Receipt)
+                                                    }
                                                 },
                                                 onOpenSales = {
                                                     model.error.value = null
@@ -833,9 +916,12 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                             }
                                         }
                                         is Screen.Receipt -> {
-                                            ReceiptRoute(selectedSale) {
+                                            ReceiptRoute(
+                                                selectedSale,
+                                                showSales = membership.allows(Screen.Sales),
+                                            ) {
                                                 model.error.value = null
-                                                navigateTo(Screen.Sales)
+                                                if (membership.allows(Screen.Sales)) navigateTo(Screen.Sales) else selectTab(Screen.Carts)
                                             }
                                         }
                                         is Screen.CartProducts -> {
@@ -856,6 +942,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                     val draft =
                                                         cartDraft ?: return@CartProductsRoute
                                                     model.write(
+                                                        ShopPermission.Checkout,
                                                         {
                                                             addCartProduct(
                                                                 draft.cart.id,
@@ -937,7 +1024,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                                 onRetire = {
                                                     template?.let { selected ->
-                                                        model.write({
+                                                        model.write(ShopPermission.EditProducts, {
                                                             retireTemplate(
                                                                 selected.id
                                                             )
@@ -957,6 +1044,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 save = { quantity, reason ->
                                                     product?.let { selected ->
                                                         model.write(
+                                                            ShopPermission.CorrectStock,
                                                             {
                                                                 correctStock(
                                                                     correctionOperation,
@@ -965,7 +1053,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                                         correctionKind
                                                                     ),
                                                                     quantity,
-                                                                    reason
+                                                                    reason,
+                                                                    model.access.value.membership?.uid,
                                                                 )
                                                             },
                                                             { navigateTo(Screen.Detail) },
@@ -984,12 +1073,14 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                             LabelsRoute(shop, product, busy, error, labelUsb, model)
                                         }
                                         is Screen.Detail -> {
+                                            val priceStatuses by model.sellingPriceStatuses.collectAsStateWithLifecycle()
                                             ProductDetailRoute(
                                                 shop = shop,
                                                 product = product,
                                                 busy = busy,
                                                 error = error,
                                                 loadPhoto = model::readPhoto,
+                                                sellingPriceStatus = priceStatuses[product?.id],
                                                 onEdit = { navigateTo(Screen.Edit) },
                                                 onManageFields = { navigateTo(Screen.Fields) },
                                                 onCopy = {
@@ -1019,7 +1110,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 },
                                                 onArchive = {
                                                     product?.let {
-                                                        model.write({
+                                                        model.write(ShopPermission.EditProducts, {
                                                             archiveProduct(
                                                                 it.id
                                                             )
@@ -1031,7 +1122,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 onChange = { model.error.value = null },
                                                 onThresholdSave = { pieces ->
                                                     product?.let {
-                                                        model.write({
+                                                        model.write(ShopPermission.EditProducts, {
                                                             setLowStockThreshold(
                                                                 it.id,
                                                                 pieces
@@ -1051,7 +1142,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 actions = CatalogActions(
                                                     custom = { input, done ->
                                                         product?.let { selected ->
-                                                            model.write({
+                                                            model.write(ShopPermission.EditProducts, {
                                                                 createCustomAttribute(
                                                                     selected.id,
                                                                     input.name,
@@ -1062,12 +1153,12 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                             }, done)
                                                         }
                                                     },
-                                                    promote = { id, name -> model.write({ promoteCustomAttribute(id, name) }) },
-                                                    retire = { id -> model.write({ retireAttribute(id) }) },
-                                                    retireOption = { id -> model.write({ retireOption(id) }) },
-                                                    required = { id, required -> model.write({ setAttributeRequired(id, required) }) },
+                                                    promote = { id, name -> model.write(ShopPermission.EditProducts, { promoteCustomAttribute(id, name) }) },
+                                                    retire = { id -> model.write(ShopPermission.EditProducts, { retireAttribute(id) }) },
+                                                    retireOption = { id -> model.write(ShopPermission.EditProducts, { retireOption(id) }) },
+                                                    required = { id, required -> model.write(ShopPermission.EditProducts, { setAttributeRequired(id, required) }) },
                                                     replace = { id, input, done ->
-                                                        model.write({
+                                                        model.write(ShopPermission.EditProducts, {
                                                             replaceAttribute(
                                                                 id,
                                                                 input.name,
@@ -1084,19 +1175,19 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                             FindingLookupsRoute(
                                                 shop = shop,
                                                 busy = busy,
-                                                onRetireMake = { model.write({ retireMake(it) }) },
-                                                onRetireModel = { model.write({ retireModel(it) }) },
-                                                onRetireLocation = { model.write({ retireLocation(it) }) },
-                                                onCreateMake = { model.write({ createMake(it) }) },
+                                                onRetireMake = { model.write(ShopPermission.EditProducts, { retireMake(it) }) },
+                                                onRetireModel = { model.write(ShopPermission.EditProducts, { retireModel(it) }) },
+                                                onRetireLocation = { model.write(ShopPermission.EditProducts, { retireLocation(it) }) },
+                                                onCreateMake = { model.write(ShopPermission.EditProducts, { createMake(it) }) },
                                                 onCreateModel = { make, name ->
-                                                    model.write({
+                                                    model.write(ShopPermission.EditProducts, {
                                                         createModel(
                                                             make,
                                                             name
                                                         )
                                                     })
                                                 },
-                                                onCreateLocation = { model.write({ createLocation(it) }) },
+                                                onCreateLocation = { model.write(ShopPermission.EditProducts, { createLocation(it) }) },
                                             )
                                         }
                                         is Screen.Categories -> {
@@ -1108,10 +1199,10 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                     navigateTo(Screen.CategoryDetail(id))
                                                 },
                                                 onRename = { id, name ->
-                                                    model.write({ renameCategory(id, name) })
+                                                    model.write(ShopPermission.EditProducts, { renameCategory(id, name) })
                                                 },
                                                 onCreate = { name ->
-                                                    model.write({
+                                                    model.write(ShopPermission.EditProducts, {
                                                         createCategory(
                                                             name
                                                         )
@@ -1129,7 +1220,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                 onChange = { model.error.value = null },
                                                 actions = CategoryFieldActions(
                                                     create = { input, done ->
-                                                        model.write({
+                                                        model.write(ShopPermission.EditProducts, {
                                                             createAttribute(
                                                                 categoryId = input.categoryId,
                                                                 name = input.name,
@@ -1141,14 +1232,15 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                     },
                                                     createOption = { fieldId, name, done ->
                                                         model.write(
+                                                            ShopPermission.EditProducts,
                                                             { createOption(fieldId, name) },
                                                             done
                                                         )
                                                     },
-                                                    retire = { model.write({ retireAttribute(it) }) },
-                                                    retireOption = { model.write({ retireOption(it) }) },
+                                                    retire = { model.write(ShopPermission.EditProducts, { retireAttribute(it) }) },
+                                                    retireOption = { model.write(ShopPermission.EditProducts, { retireOption(it) }) },
                                                     required = { id, required ->
-                                                        model.write({
+                                                        model.write(ShopPermission.EditProducts, {
                                                             setAttributeRequired(
                                                                 id,
                                                                 required
@@ -1156,7 +1248,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                                                         })
                                                     },
                                                     replace = { id, input, done ->
-                                                        model.write({
+                                                        model.write(ShopPermission.EditProducts, {
                                                             replaceAttribute(
                                                                 id,
                                                                 input.name,
