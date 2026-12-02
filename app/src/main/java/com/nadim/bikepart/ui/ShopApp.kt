@@ -601,12 +601,22 @@ private fun AuthorizedShopApp(
                                             )
                                         }
                                         is Screen.Carts -> {
-                                            CartsRoute(shop, busy, ::newCart) {
-                                                newCartId = ""
-                                                selectedId = it
-                                                model.openCart(it)
-                                                navigateTo(Screen.Cart)
-                                            }
+                                            CartsRoute(
+                                                shop = shop,
+                                                busy = busy,
+                                                onNewCart = ::newCart,
+                                                onOpenCart = { cartId ->
+                                                    newCartId = ""
+                                                    selectedId = cartId
+                                                    model.openCart(cartId)
+                                                    navigateTo(Screen.Cart)
+                                                },
+                                                onDeleteCarts = { versions ->
+                                                    model.write({
+                                                        versions.forEach { (id, version) -> discardCart(id, version) }
+                                                    })
+                                                },
+                                            )
                                         }
                                         is Screen.More -> {
                                             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {

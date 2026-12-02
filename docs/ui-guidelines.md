@@ -135,9 +135,13 @@ When adapting an external platform design:
 - Use Android navigation, app bars, switches, radio buttons, checkboxes, fields,
   pickers, dialogs and sheets. Keep primary navigation on parent destinations;
   use tabs for sibling content, Up for the parent and close for a modal.
-- Use sparse list dividers and avoid redundant disclosure indicators. Apply
-  the shared Fluent icon/type choices, touch feedback and Android transition patterns;
-  avoid lateral transitions between primary destinations.
+- Use sparse list dividers and avoid redundant disclosure indicators. When
+  adjacent items share a card or container and spacing alone does not clearly
+  separate them, add a thin, low-emphasis divider between items. Inset it to the
+  content edges, including any leading icon, as in the approved list reference;
+  do not add rules along the container's outer edges. Apply the shared Fluent
+  icon/type choices, touch feedback and Android transition patterns; avoid
+  lateral transitions between primary destinations.
 - Review margins, resizing, modal behavior and the rewired prototype before
   handoff. Keep a shared style guide and document platform adaptations.
 
@@ -383,6 +387,14 @@ Source: [Images and graphics](https://developer.android.com/design/ui/mobile/gui
   groups use the reference's primary-at-8%-over-surface treatment. Group titles
   use title-medium, supporting text uses body-medium, and important stock/price
   values use title or headline roles.
+- Build lists with Fluent UI V2 `ListItem.Item` rows in the screen's list
+  container, following
+  Microsoft's [V2 List Item demo](https://github.com/microsoft/fluentui-android/blob/master/FluentUI.Demo/src/main/java/com/microsoft/fluentuidemo/demos/V2ListItemActivity.kt).
+  Reuse `ShopListRow` from `ui/ShopCollections.kt` for shop list items so
+  supporting text, accessories, metadata, interaction semantics and Fluent
+  tokens stay consistent. Put related rows in `ShopListGroup`; use sparse,
+  inset Fluent-token dividers between rows and keep each row's interactive
+  target at least 48dp.
 - Use the reference's neutral inverse-surface filled button for the main action;
   outlined buttons are secondary. Buttons grow for wrapped text and have at
   least 48dp targets. Reuse `ShopPrimaryButton` in `ui/ShopScreens.kt` and the

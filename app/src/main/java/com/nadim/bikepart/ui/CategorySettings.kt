@@ -48,7 +48,7 @@ internal fun CategorySettings(
     )
     ShopSectionHeader(stringResource(R.string.more_catalog))
     ShopListGroup {
-        shop.categories.forEach { category ->
+        shop.categories.forEachIndexed { index, category ->
             key(category.id) {
                 var editing by rememberSaveable(category.id) { mutableStateOf(false) }
                 var name by rememberSaveable(category.name) { mutableStateOf(category.name) }
@@ -73,6 +73,7 @@ internal fun CategorySettings(
                     enabled = !busy,
                     actionLabel = stringResource(R.string.manage_fields_for, category.name),
                     onClick = { onOpen(category.id) },
+                    dividerAbove = index > 0,
                 )
                 if (editing) AlertDialog(
                     onDismissRequest = { if (!busy) editing = false },

@@ -244,6 +244,18 @@
     <string name="cart_list_header">Unfinished carts</string>
     <string name="cart_list_subtitle">Carts do not reserve stock. Product price changes update matching lines in every unfinished cart.</string>
     <string name="cart_no_carts_title">No unfinished carts</string>
+    <string name="cart_select_carts">Select</string>
+    <string name="cart_select_all">Select all</string>
+    <string name="cart_deselect_all">Deselect all</string>
+    <string name="cart_selection_cancel">Cancel</string>
+    <plurals name="cart_unfinished_count">
+        <item quantity="one">%1$d unfinished cart</item>
+        <item quantity="other">%1$d unfinished carts</item>
+    </plurals>
+    <string name="cart_delete_selected">Delete selected (%1$d)</string>
+    <string name="cart_delete_selected_title">Delete %1$d carts?</string>
+    <string name="cart_delete">Delete</string>
+    <string name="cart_remove_line">Remove line</string>
     <string name="cart_no_carts_desc">Start a sale to create an automatically saved customer bill.</string>
     <string name="cart_customer_label">Customer label (optional)</string>
     <string name="cart_saving">Saving cart…</string>

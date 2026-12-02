@@ -1,6 +1,18 @@
 package com.nadim.bikepart.shop
 
-import androidx.room.*
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.RoomDatabase
+import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "categories", indices = [Index(value = ["normalizedName"], unique = true)])
@@ -60,7 +72,7 @@ internal data class CartRow(@PrimaryKey val id: String, val number: Long, val cu
 @Entity(tableName = "cart_lines", primaryKeys = ["cartId", "productId"], foreignKeys = [ForeignKey(entity = CartRow::class, parentColumns = ["id"], childColumns = ["cartId"], onDelete = ForeignKey.CASCADE), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class CartLineRow(val cartId: String, val productId: String, val quantity: Long, val quotedPriceRupees: Long)
 
-// A durable counter prevents name reuse after discarding the most recent cart.
+// The high-water mark validates cart numbers retained in carts and receipts.
 @Entity(tableName = "cart_sequence")
 internal data class CartSequenceRow(@PrimaryKey val id: Int = 1, val lastNumber: Long)
 

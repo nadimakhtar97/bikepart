@@ -53,17 +53,17 @@ internal fun MoreScreen(
     ShopSectionHeader(stringResource(R.string.more_shop))
     ShopListGroup {
         if (access.allows(Screen.Sales)) ShopListRow(stringResource(R.string.more_sales_history), supporting = stringResource(R.string.more_sales_history_supporting), icon = R.drawable.ic_receipt,
-            enabled = !busy, onClick = onSales)
+            enabled = !busy, onClick = onSales, showChevron = true)
         if (access.allows(Screen.Templates)) ShopListRow(stringResource(R.string.more_product_templates), supporting = stringResource(R.string.more_product_templates_supporting), icon = R.drawable.ic_template,
-            enabled = !busy, onClick = onTemplates)
+            enabled = !busy, onClick = onTemplates, showChevron = true, dividerAbove = true)
         ShopListRow(stringResource(R.string.more_archived_products), supporting = stringResource(R.string.more_archived_products_supporting), icon = R.drawable.ic_archive,
-            enabled = !busy, onClick = onArchived)
+            enabled = !busy, onClick = onArchived, showChevron = true, dividerAbove = true)
     }
     if (access.allows(Screen.Backups)) {
         ShopSectionHeader(stringResource(R.string.more_backup_recovery))
         ShopListGroup {
             if (access.allows(Screen.Backups)) ShopListRow(stringResource(R.string.more_shop_backups), supporting = stringResource(R.string.more_shop_backups_supporting), icon = R.drawable.ic_cloud,
-                enabled = !busy, onClick = onBackups)
+                enabled = !busy, onClick = onBackups, showChevron = true)
         }
     }
     if (access.allows(Screen.Categories)) {
@@ -73,9 +73,9 @@ internal fun MoreScreen(
                 stringResource(R.string.more_edit_categories),
                 supporting = stringResource(R.string.categories_shared_fields_and_options, shop.categories.size),
                 icon = R.drawable.ic_category,
-                enabled = !busy, onClick = onCategories)
+                enabled = !busy, onClick = onCategories, showChevron = true)
             if (access.allows(Screen.FindingLookups)) ShopListRow(stringResource(R.string.more_manage_fitment), supporting = stringResource(R.string.makes_locations, shop.makes.size, shop.locations.size),
-                icon = R.drawable.ic_two_wheeler, enabled = !busy, onClick = onFindingLookups)
+                icon = R.drawable.ic_two_wheeler, enabled = !busy, onClick = onFindingLookups, showChevron = true, dividerAbove = true)
         }
     }
     if (access.allows(Screen.DeveloperOption)) ShopListGroup {
