@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -52,13 +53,14 @@ internal fun shopBarcodeScanner() = BarcodeScanning.getClient(
 @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
     val context = LocalContext.current
+    val resources by rememberUpdatedState(LocalResources.current)
     val owner = LocalLifecycleOwner.current
     val payload by rememberUpdatedState(onPayload)
     val failure by rememberUpdatedState(onFailure)
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
-        if (!it) failure(context.getString(R.string.camera_permission_denied_use_manual_search))
+        if (!it) failure(resources.getString(R.string.camera_permission_denied_use_manual_search))
     }
     LaunchedEffect(Unit) { if (!granted) permission.launch(Manifest.permission.CAMERA) }
     if (!granted) return
@@ -89,7 +91,7 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
                 }, ContextCompat.getMainExecutor(context))
             }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                 .background(Color.Black.copy(alpha = .6f), androidx.compose.foundation.shape.CircleShape)
-                .semantics { stateDescription = if (torchEnabled) context.getString(R.string.camera_flash_on) else context.getString(R.string.camera_flash_off) }) {
+                .semantics { stateDescription = if (torchEnabled) resources.getString(R.string.camera_flash_on) else resources.getString(R.string.camera_flash_off) }) {
                 Icon(painterResource(R.drawable.ic_flash), contentDescription = stringResource(R.string.camera_flash), tint = Color.White)
             }
         }
@@ -107,7 +109,7 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
         var provider: ProcessCameraProvider? = null
         var cameraState: LiveData<CameraState>? = null
         val observer = Observer<CameraState> { state ->
-            if (state.error != null && !disposed.get()) failure(context.getString(R.string.camera_unavailable_use_manual_search_or))
+            if (state.error != null && !disposed.get()) failure(resources.getString(R.string.camera_unavailable_use_manual_search_or))
         }
         analysis.setAnalyzer(executor) { proxy ->
             if (disposed.get() || !processing.compareAndSet(false, true)) { proxy.close(); return@setAnalyzer }
@@ -119,15 +121,15 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
                     .addOnSuccessListener { codes ->
                         if (!disposed.get()) {
                             val values = codes.mapNotNull { it.rawValue }.distinct()
-                            if (values.size > 1) failure(context.getString(R.string.more_than_one_code_is_visible))
+                            if (values.size > 1) failure(resources.getString(R.string.more_than_one_code_is_visible))
                             else values.singleOrNull()?.let { payload(it) }
                         }
                     }
-                    .addOnFailureListener { if (!disposed.get()) failure(context.getString(R.string.recognition_failed_use_manual_search_or)) }
+                    .addOnFailureListener { if (!disposed.get()) failure(resources.getString(R.string.recognition_failed_use_manual_search_or)) }
                     .addOnCompleteListener { processing.set(false); proxy.close() }
             } catch (_: Exception) {
                 processing.set(false); proxy.close()
-                if (!disposed.get()) failure(context.getString(R.string.recognition_failed_use_manual_search_or))
+                if (!disposed.get()) failure(resources.getString(R.string.recognition_failed_use_manual_search_or))
             }
         }
         future.addListener({
@@ -137,7 +139,7 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
                 boundCamera = camera
                 cameraState = camera.cameraInfo.cameraState
                 cameraState?.observe(owner, observer)
-            } catch (_: Exception) { if (!disposed.get()) failure(context.getString(R.string.camera_unavailable_use_manual_search_or)) }
+            } catch (_: Exception) { if (!disposed.get()) failure(resources.getString(R.string.camera_unavailable_use_manual_search_or)) }
         }, executor)
         onDispose {
             disposed.set(true)

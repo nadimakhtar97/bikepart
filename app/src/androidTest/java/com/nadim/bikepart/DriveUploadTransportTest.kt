@@ -64,19 +64,27 @@ class DriveUploadTransportTest {
     }
     @Test fun productPhotosRequireOwnerOnlyDrivePermissionsAndTheConfiguredParent() = runBlocking {
         var shared = false
+        var extraFileMetadata = ""
+        var extraPermissionMetadata = ""
         var parent = "private-folder"
         val transport = GoogleDriveTransport(context, "fixture-token", privateUploads = true) { url, _, _, _ ->
             val response = when {
                 url.contains("/permissions?") -> if (shared) {
                     """{"permissions":[{"type":"user","role":"owner"},{"type":"user","role":"reader"}]}"""
-                } else """{"permissions":[{"type":"user","role":"owner"}]}"""
+                } else """{"permissions":[{"type":"user","role":"owner"}]$extraPermissionMetadata}"""
                 url.contains("/files/private-folder?") -> """{"id":"private-folder","mimeType":"application/vnd.google-apps.folder","ownedByMe":true}"""
-                else -> """{"id":"photo-file","mimeType":"application/octet-stream","ownedByMe":true,"parents":["$parent"]}"""
+                else -> """{"id":"photo-file","mimeType":"application/octet-stream","ownedByMe":true,"parents":["$parent"]$extraFileMetadata}"""
             }
             DriveHttpResponse(200, response.toByteArray(), null, null)
         }
         transport.verifyPrivatePhotoFolder("private-folder")
         transport.verifyPrivatePhotoFile("photo-file", "private-folder")
+        extraFileMetadata = ""","driveId":null"""
+        assertThrows(IOException::class.java) { runBlocking { transport.verifyPrivatePhotoFile("photo-file", "private-folder") } }
+        extraFileMetadata = ""
+        extraPermissionMetadata = ""","nextPageToken":null"""
+        assertThrows(IOException::class.java) { runBlocking { transport.verifyPrivatePhotoFolder("private-folder") } }
+        extraPermissionMetadata = ""
         shared = true
         assertThrows(IOException::class.java) { runBlocking { transport.verifyPrivatePhotoFolder("private-folder") } }
         assertThrows(IOException::class.java) { runBlocking { transport.verifyPrivatePhotoFile("photo-file", "private-folder") } }
@@ -127,6 +135,9 @@ class DriveUploadTransportTest {
                 method == "POST" -> {
                     val metadata = org.json.JSONObject(body!!.toString(Charsets.UTF_8))
                     assertEquals("stable-id", metadata.getString("id"))
+                    assertEquals("table", metadata.getString("name"))
+                    assertEquals("folder", metadata.getJSONArray("parents").getString(0))
+                    assertEquals("application/octet-stream", metadata.getString("mimeType"))
                     DriveHttpResponse(200, byteArrayOf(), "https://www.googleapis.com/upload/replacement", null)
                 }
                 headers["Content-Range"] == "bytes */3" -> DriveHttpResponse(410, byteArrayOf(), null, null)

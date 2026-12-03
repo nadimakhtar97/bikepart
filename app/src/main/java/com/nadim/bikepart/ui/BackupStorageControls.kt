@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -29,7 +30,7 @@ import java.util.Date
 
 @Composable
 internal fun BackupStorageControls(model: ShopViewModel, onInspect: () -> Unit, onCleanup: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = LocalResources.current
     val storage by model.backupStorage.collectAsState()
     val status by model.driveStatus.collectAsState()
     val busy by model.driveBusy.collectAsState()
@@ -37,7 +38,7 @@ internal fun BackupStorageControls(model: ShopViewModel, onInspect: () -> Unit, 
     val progress by model.storageProgress.collectAsState()
     var confirm by rememberSaveable(storage?.fingerprint) { mutableStateOf(false) }
     val canInspect = !busy && status?.target != null && status?.phoneState != ActivePhoneState.Retired
-    fun bytes(value: Long) = context.getString(R.string.bytes, NumberFormat.getIntegerInstance().format(value))
+    fun bytes(value: Long) = resources.getString(R.string.bytes, NumberFormat.getIntegerInstance().format(value))
     ShopSection(stringResource(R.string.storage_section)) {
         Text(stringResource(R.string.keep_the_latest_seven_complete_captures_plus), style = MaterialTheme.typography.bodyMedium)
         Text(stringResource(R.string.google_will_ask_for_read_only_drive), style = MaterialTheme.typography.bodyMedium)

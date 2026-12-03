@@ -1,7 +1,12 @@
 package com.nadim.bikepart.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -9,7 +14,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -35,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -43,19 +45,11 @@ import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.microsoft.fluentui.theme.FluentTheme
-import com.microsoft.fluentui.theme.token.FluentAliasTokens.NeutralStrokeColorTokens.Stroke2
-import com.microsoft.fluentui.theme.token.StateBrush
-import com.microsoft.fluentui.theme.token.controlTokens.ListItemInfo
-import com.microsoft.fluentui.theme.token.controlTokens.ListItemTokens
-import com.microsoft.fluentui.tokenized.listitem.ListItem
-import com.microsoft.fluentui.tokenized.menu.Menu
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
 
@@ -87,17 +81,7 @@ internal fun ShopListGroup(
     }
 }
 
-/** Fluent list-item tokens preserve the quiet grouped-row surface. */
-private class ShopRowListItemTokens(private val background: Color) : ListItemTokens() {
-    @Composable
-    override fun backgroundBrush(listItemInfo: ListItemInfo): StateBrush =
-        StateBrush(rest = SolidColor(background), pressed = SolidColor(background))
-}
-
-/**
- * One product, order or settings row: Fluent V2 ListItem owns its typography,
- * interaction and list semantics; caller slots retain shop-specific metadata.
- */
+/** A shared Material list row with space for shop-specific metadata and actions. */
 @Composable
 internal fun ShopListRow(title: String, modifier: Modifier = Modifier, supporting: String? = null,
     meta: String? = null, icon: Int? = null, leading: (@Composable () -> Unit)? = null,
@@ -110,8 +94,11 @@ internal fun ShopListRow(title: String, modifier: Modifier = Modifier, supportin
     val metaStyle = MaterialTheme.typography.titleMedium
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val rowColor = if (LocalShopListGroup.current) Color.Transparent else containerColor
-    val tokens = remember(rowColor) { ShopRowListItemTokens(rowColor) }
+    val rowColor = when {
+        selected == true -> MaterialTheme.colorScheme.secondaryContainer
+        LocalShopListGroup.current -> Color.Transparent
+        else -> containerColor
+    }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val metaMax = (maxWidth - 96.dp).coerceAtLeast(48.dp) * 0.45f
         val stackedMeta = meta != null && (density.fontScale >= 1.5f ||
@@ -174,41 +161,39 @@ internal fun ShopListRow(title: String, modifier: Modifier = Modifier, supportin
             } else null
         Column(Modifier.fillMaxWidth()) {
             if (dividerAbove && LocalShopListGroupDividers.current) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(1.dp)
-                        .background(
-                            FluentTheme.aliasTokens.neutralStrokeColor[Stroke2].value(FluentTheme.themeMode)
-                        )
-                )
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
             }
-            ListItem.Item(
-                text = title,
-                modifier = Modifier.heightIn(min = minHeight),
-                subText = supporting,
-                textMaxLines = 2,
-                subTextMaxLines = 2,
-                onClick = onClick,
-                enabled = enabled,
-                leadingAccessoryContent = leading ?: icon?.let { { ShopIconTile(it) } },
-                trailingAccessoryContent = trailingContent,
-                bottomContent = bottomContent,
-                textAccessibilityProperties = if (actionLabel != null || selected != null || role != null) {
-                    ({
+            ListItem(
+                headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.heightIn(min = minHeight)
+                    .then(if (onClick != null) Modifier.clickable(
+                        enabled = enabled,
+                        onClickLabel = actionLabel,
+                        role = role,
+                        onClick = onClick,
+                    ) else Modifier)
+                    .semantics {
                         actionLabel?.let { contentDescription = it }
                         selected?.let { this.selected = it }
                         role?.let { this.role = it }
-                    })
+                    },
+                supportingContent = if (supporting != null || bottomContent != null) {
+                    {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (supporting != null) Text(supporting, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            bottomContent?.invoke()
+                        }
+                    }
                 } else null,
-                listItemTokens = tokens,
+                leadingContent = leading ?: icon?.let { { ShopIconTile(it) } },
+                trailingContent = trailingContent,
+                colors = ListItemDefaults.colors(containerColor = rowColor),
             )
         }
     }
 }
 
-/** Outlined form input using the shared Fluent-derived Material theme. */
+/** Outlined form input using the shared Material theme. */
 @Composable
 internal fun ShopTextField(
     value: String,
@@ -267,19 +252,17 @@ internal fun ShopOverflowMenu(
                 Icon(painterResource(icon), contentDescription = label)
             }
         }
-        Menu(opened = expanded, onDismissRequest = { expanded = false }) {
-            Column(Modifier.widthIn(min = 200.dp)) {
-                actions.forEach { action ->
-                    ListItem.Item(
-                        text = action.label, textMaxLines = 2, enabled = enabled && action.enabled,
-                        leadingAccessoryContent = {
-                            Icon(
-                                painterResource(action.icon),
-                                contentDescription = null
-                            )
-                        },
-                        onClick = { expanded = false; action.onClick() })
-                }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            actions.forEach { action ->
+                DropdownMenuItem(
+                    text = { Text(action.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    enabled = enabled && action.enabled,
+                    leadingIcon = { Icon(painterResource(action.icon), contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        action.onClick()
+                    },
+                )
             }
         }
     }

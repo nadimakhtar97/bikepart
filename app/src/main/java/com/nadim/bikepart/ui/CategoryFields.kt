@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -219,12 +220,12 @@ internal fun FieldCreator(categoryId: String, busy: Boolean, error: ShopError? =
 
 @Composable
 internal fun attributeDisplay(shop: ShopSnapshot, value: AttributeValue?): String {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val resources = LocalResources.current
     return when (value) {
         is AttributeValue.Text -> value.text
         is AttributeValue.Decimal -> value.exact
         is AttributeValue.Choices -> shop.options.filter { it.id in value.optionIds }.joinToString {
-            if (it.retired) context.getString(R.string.retired_suffix_2, it.name) else it.name
+            if (it.retired) resources.getString(R.string.retired_suffix_2, it.name) else it.name
         }
         null -> stringResource(R.string.not_provided)
     }

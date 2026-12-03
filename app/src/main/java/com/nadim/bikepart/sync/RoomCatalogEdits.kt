@@ -1,6 +1,5 @@
 package com.nadim.bikepart.sync
 
-import android.util.Log
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -21,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
+import timber.log.Timber
 
 /** Each generation has a revisioned overlay. A transaction publishes all rows of one catalog edit. */
 internal class RoomCatalogEdits(
@@ -64,10 +64,10 @@ internal class RoomCatalogEdits(
                         throw replaced
                     } catch (failure: FirebaseFirestoreException) {
                         if (failure.code != FirebaseFirestoreException.Code.UNAVAILABLE) {
-                            Log.w("RoomCatalogEdits", "Catalog server rejected synchronization", failure)
+                            Timber.w("Catalog server rejected synchronization (%s)", failure.code)
                         }
                     } catch (failure: Exception) {
-                        Log.w("RoomCatalogEdits", "Catalog changes could not be applied in Room", failure)
+                        Timber.w("Catalog changes could not be applied in Room (%s)", failure.javaClass.simpleName)
                     }
                     delay(RETRY_DELAY)
                 }

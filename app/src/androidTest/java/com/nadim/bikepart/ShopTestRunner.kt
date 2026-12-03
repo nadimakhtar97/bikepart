@@ -22,15 +22,18 @@ class TestShopApplication : ShopApplication() {
     internal var photoReceiver: PrivateProductPhotoSync? = null
     internal var testShopName = "shop.db"
 
-    internal override suspend fun openShop() = Shop.open(this, testShopName)
-    internal override fun roomCatalogSync() = catalogReceiver
-    internal override fun stockSync() = null
-    internal override fun privateProductPhotoSync() = photoReceiver
+    internal override val shopSessionOverride: ShopSession = object : ShopSession {
+        override suspend fun openShop() = Shop.open(this@TestShopApplication, testShopName)
+        override fun roomCatalogSync() = catalogReceiver
+        override fun stockSync() = null
+        override fun privateProductPhotoSync() = photoReceiver
+        override fun observeShopAccess(update: (ShopAccess) -> Unit) = observeTestAccess(update)
+    }
 
     private val listeners = mutableSetOf<(ShopAccess) -> Unit>()
     private var current = adminAccess
 
-    internal override fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription {
+    private fun observeTestAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription {
         listeners.add(update)
         update(current)
         return object : ShopAccessSubscription {

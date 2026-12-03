@@ -30,7 +30,6 @@ internal fun CategorySettings(
     onRename: (String, String) -> Unit,
     onCreate: (String) -> Unit,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     var creating by rememberSaveable { mutableStateOf(false) }
     ShopPageHeader(stringResource(R.string.title_categories), stringResource(R.string.open_a_category_to_manage_its))
     ShopSecondaryButton(
@@ -63,7 +62,7 @@ internal fun CategorySettings(
                         IconButton(onClick = { editing = true }, enabled = !busy) {
                             Icon(
                                 painterResource(R.drawable.ic_edit),
-                                contentDescription = context.getString(R.string.rename, category.name),
+                                contentDescription = stringResource(R.string.rename, category.name),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )

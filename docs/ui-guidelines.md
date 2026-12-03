@@ -1,81 +1,38 @@
 # Android UI guidelines
 
-Approved 2026-11-15: Microsoft Fluent UI Android is the visual authority under
-[specification #22](https://github.com/nadimakhtar97/bikepart/issues/22). The former
-Now in Android reference is historical. Android accessibility, safe areas and system behavior apply throughout. Fluent
-supplies visual tokens and native control defaults. Document shop adaptations
-when a native control cannot preserve readable labels, accessible semantics or
-existing workflow contracts. Platform-owned surfaces retain Android behavior.
+Google's Material Design 3 governs BikePart's in-app Android UI. Use public
+Jetpack Compose Material 3 APIs from the project's Compose BOM. Android
+accessibility, safe areas and system behavior apply across the app.
 
 ## Reference and precedence
 
-Prefer published Fluent V2 Compose APIs, starting with pinned
-`fluentui_core:0.3.11` and `fluentui_controls:0.3.3`. The
-`libs.fluentui.android` umbrella also exposes independently versioned component
-modules; audit each published API and resolved version before using it, and keep
-runtime compatibility as a separate gate. If no suitable V2 control preserves the
-workflow, use an isolated Fluent V1 Android View through Compose interop; then use
-a Fluent-token Compose fallback. See the
-[compatibility evidence](fluent/compatibility.md) and Microsoft Fluent UI Android
-sources. Do not copy a second palette or use historical Figma variables to
-override Fluent. BikePart rendering and behavior require separate actual-app
-checks.
+Follow [Google's Material Design 3](https://m3.material.io/) for visual roles
+and interaction patterns and the [Compose Material 3 API](https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary)
+for implementation. Shared shop components compose these APIs and retain shop
+workflow, labels and semantics. Use platform behavior for system-owned surfaces.
 
 ## Theme and tokens
 
-`BikepartTheme` owns the effective Fluent scope, temporary Material bridge and
-system-bar brightness. Existing `Appearance.System`, `Light`, `Dark` persistence
-maps to SDK `Auto`, `Light`, `Dark`. System follows configuration changes;
-explicit choices override device brightness. Stored names/schema are unchanged.
-`ShopThemeConfiguration` accepts complete alias/control tokens, shared shapes,
-icons and a scoped `FluentStyle`. More opens a dedicated Appearance screen with
-System, Light and Dark modes, Accent, and the demo's seven fixed brands under
-the accepted [scope amendment](fluent-scope-amendment.md). Brand and Accent
-are app-local preferences; Appearance retains its existing Shop/Room and
-backup contract. Turning Accent off changes applicable chrome to Neutral and
-retains the chosen brand. Native controls without a style parameter keep their
-brand tokens. These controls feed the same scope so native controls, bridge roles
-and fallbacks update together. Do not mutate the SDK singleton alongside fixed local
-tokens. Wallpaper-derived color is not enabled.
+`BikepartTheme` applies a fixed BikePart Material 3 color scheme with light and
+dark variants, standard Material typography and shapes, and matching system bar
+icons. Appearance offers System, Light and Dark. System follows device
+configuration changes. Explicit choices use the existing Shop/Room persistence
+and backup contract.
 
-`ui/theme/ShopTokens.kt` maps Fluent typography and global corner radii into the
-Material compatibility interface. Use `FluentTheme.aliasTokens` directly when a
-surface or control does not require Material roles; use `MaterialTheme.colorScheme`
-for Material components and APIs that require the bridge. Resolve direct Fluent
-tokens from the active scoped aliases and `FluentTheme.themeMode`, rather than
-creating a parallel palette. `ShopSpacing` expresses shop layout and 48dp
-touch constraints. Screens consume semantic roles rather than local color/font
-constants. Amounts retain whole rupees and Indian grouping. Semantic `ic_*`
-resource names and `ShopThemeConfiguration.icons` supply the centralized icon
-substitution boundary during migration;
-remaining Material Symbols consumers retain their provenance and license until
-replaced. Fluent icon adoption requires its own module/API and asset-term check.
+Use semantic roles from `MaterialTheme.colorScheme`, `typography` and `shapes`.
+Pair container and foreground roles. Use `ShopSpacing` for layout and 48dp
+interactive targets. Amounts retain whole rupees and Indian grouping. Use the
+locally bundled Material Symbols through semantic `ic_*` resources.
 
-The old Figma generator is retired. Run the runtime theme export and
-`node tools/theme/validate.mjs` as documented in [theme tooling](../tools/theme/README.md).
-The validator checks all 28 brand/style/appearance scopes, including resolved
-bridge/control and actual chrome/system-bar pairs, and
-rejects exports whose source fingerprint is stale. Rendered screenshots and
-behavioral checks remain required; numeric tokens do not prove usable screens.
-
-Shared primary/secondary buttons use a documented wrapping Compose fallback
-styled by the scoped Fluent ButtonTokens. The native string-only button has
-one-line ellipsis and editable-text semantics and cannot retain multiline
-restore summaries. Callbacks, caller modifiers, selected semantics, custom
-shape/colors, busy labels and disabled state remain supported. See
-[the pilot](fluent/theme-pilot.md) for scope and evidence. Appearance uses one
-labelled selectable radio row with a passive Fluent-token indicator, avoiding
-nested independent row/radio actions. Accent is one labelled 48dp switch row;
-the native inner switch has no separate semantics or keyboard focus. New brand
-rows expose selected state and a keyboard focus ring. The measured switch,
-M365 foreground and custom-fill secondary boundary adaptations are documented in
-[dynamic themes](fluent/dynamic-theme.md). Full copied demo licenses are retained
-in `third_party` and packaged in the APK's `assets/third_party` directory.
+Use Material 3 buttons with wrapping labels, navigation bar and rail items
+with visible text labels, and a selectable Appearance row with a passive
+`RadioButton`. Shared components support screen-specific accessibility labels,
+long text, disabled states and keyboard navigation.
 
 ## Platform foundations and visual styles
 
 Use `ShopTextField` for form inputs. It wraps Compose Material 3's
-`OutlinedTextField` with the Fluent-derived theme and supports each field's
+`OutlinedTextField` with the shared Material theme and supports each field's
 keyboard, line mode and validation. Search bars use `ShopSearchField`.
 
 ### Accessibility
@@ -139,8 +96,8 @@ When adapting an external platform design:
   adjacent items share a card or container and spacing alone does not clearly
   separate them, add a thin, low-emphasis divider between items. Inset it to the
   content edges, including any leading icon, as in the approved list reference;
-  do not add rules along the container's outer edges. Apply the shared Fluent
-  icon/type choices, touch feedback and Android transition patterns; avoid
+  do not add rules along the container's outer edges. Apply shared Material
+  icon and typography roles, touch feedback and Android transition patterns; avoid
   lateral transitions between primary destinations.
 - Review margins, resizing, modal behavior and the rewired prototype before
   handoff. Keep a shared style guide and document platform adaptations.
@@ -156,11 +113,11 @@ Source: [Android color for mobile design](https://developer.android.com/design/u
   alone to communicate availability, errors or actions. Test foreground and
   background combinations, including opacity and disabled states.
 - HCT separates hue, chroma and tone; accessible contrast depends on tone, not
-  merely different hues. Use Fluent semantic token mappings rather than deriving a separate Material palette.
+  merely different hues. Use the shared Material 3 color roles.
 - Limit competing color sources and decorative or custom semantic colors.
   Content-derived color, if introduced, should use a clear dominant source.
 - Maintain light and dark schemes and assess contrast preferences. Dynamic color
-  normally needs a static fallback; this shop uses the effective shared Fluent configuration. Check real displays because calibration and settings
+  normally needs a static fallback; this shop uses a fixed Material 3 scheme. Check real displays because calibration and settings
   affect perceived colors.
 
 ### Themes
@@ -178,7 +135,7 @@ Source: [Themes](https://developer.android.com/design/ui/mobile/guides/styles/th
   shapes through shared tokens rather than screen-specific overrides.
 - If a WebView is justified, its light/dark behavior must agree with the app.
   Manufacturer themes can affect system UI and should not break legibility.
-- Theme changes must use the shared Fluent configuration and effective contrast exporter.
+- Theme changes use the shared Material 3 scheme and its contrast test.
 
 ## Layout and content
 
@@ -377,36 +334,27 @@ Source: [Images and graphics](https://developer.android.com/design/ui/mobile/gui
 
 ## Shop component and screen patterns
 
-- Use centered 22/28 bold app titles. Preserve labelled Home, Stock, Carts and
-  More navigation with 24dp icons, filled/outlined selection variants, a tonal
-  selected indicator and 12/16 bold labels. Navigation uses the surface role.
+- Use `CenterAlignedTopAppBar` for route titles. Preserve labelled Home, Stock,
+  Carts and More destinations with `NavigationBar` on compact windows and
+  `NavigationRail` from 600dp. Use filled and outlined icon variants to reinforce
+  the Material selection indicator.
 - Phone content uses 16dp margins, 8–16dp internal spacing and 16dp between
   grouped sections. Forms constrain width on larger windows. Content scrolls
   safely above the keyboard and system bars.
-- Use 16dp rounded grouped surfaces and 8dp compact stock rows. Settings/form
-  groups use the reference's primary-at-8%-over-surface treatment. Group titles
-  use title-medium, supporting text uses body-medium, and important stock/price
-  values use title or headline roles.
-- Build lists with Fluent UI V2 `ListItem.Item` rows in the screen's list
-  container, following
-  Microsoft's [V2 List Item demo](https://github.com/microsoft/fluentui-android/blob/master/FluentUI.Demo/src/main/java/com/microsoft/fluentuidemo/demos/V2ListItemActivity.kt).
-  Reuse `ShopListRow` from `ui/ShopCollections.kt` for shop list items so
-  supporting text, accessories, metadata, interaction semantics and Fluent
-  tokens stay consistent. Put related rows in `ShopListGroup`; use sparse,
-  inset Fluent-token dividers between rows and keep each row's interactive
-  target at least 48dp.
-- Use the reference's neutral inverse-surface filled button for the main action;
-  outlined buttons are secondary. Buttons grow for wrapped text and have at
-  least 48dp targets. Reuse `ShopPrimaryButton` in `ui/ShopScreens.kt` and the
-  shared page, group, row and field primitives in `ui/ShopLayout.kt`.
+- Use Material surface container roles and theme shapes for grouped content.
+  Use title and headline roles for important stock and price values.
+- Build shop list rows with Material `ListItem` through `ShopListRow`. Use
+  `ShopListGroup` for related rows and inset `HorizontalDivider` between rows
+  where useful. Keep row actions accessible and independently operable.
+- Use a filled Material `Button` for the primary action and `OutlinedButton`
+  for secondary actions. Allow labels to wrap and support 48dp touch targets.
 - Sub-screens show their contextual title in the centred app bar with a 48dp
   arrow back button. Generic page headers do not repeat the app bar label; a
   detail screen may repeat the item name it was opened for, because the app bar
   truncates long names. Stat and action tiles reserve two label lines so
   neighbours keep equal heights.
-- Removable lookup chips on New product use the Fluent-derived accent container
-  and its matching foreground when Accent is enabled. Category chips wrap and
-  retain the required single-category selection. Once a
+- Use Material `InputChip` for removable lookup selections and `FilterChip`
+  for filters. Category chips wrap and retain the required single-category selection. Once a
   category is selected, show every applicable category field directly without a
   secondary field-search control. Keep retired fields visible only when the
   product already has a value for them. Product and template forms search and
@@ -427,12 +375,8 @@ Source: [Images and graphics](https://developer.android.com/design/ui/mobile/gui
   moves under the title instead, and detail headers stack the photo above the
   summary.
 
-The shop keeps its domain-specific destinations, inventory controls and bundled
-Material Symbols. Reference news illustrations, avatars, account data, content
-photos and news actions are not shop content. There are no runtime Figma asset
-URLs. For new assets, inspect the approved Fluent source and applicable asset terms,
-then verify native size, placement and the bundled local file before shipping.
-See [Fluent provenance](../third_party/fluent-android-sources.md).
+Bundle official Material Symbols locally and record their provenance and terms
+under `third_party`. Verify icon size, placement and contrast on the device.
 
 ## Components
 
@@ -738,8 +682,7 @@ model.
   Date ranges include both endpoints. Search matches receipt, cart or customer.
   Completed cash receipts remain immutable.
 - Bundle official Material Symbols locally and record provenance under
-  `third_party`; replace families through the shared scoped icon configuration
-  after checking the new assets’ terms, and retain semantic theme colors.
+  `third_party`, and use semantic theme colors.
 
 ## Verification
 
@@ -762,8 +705,7 @@ checks from Accessibility when controls or navigation change. For optional
 system surfaces, verify their actual host, permissions, entry/exit and empty
 states; an in-app screenshot alone does not validate a notification or widget.
 
-Run `node tools/theme/validate.mjs` for normal-text contrast of at least 4.5:1
-and essential outlines of at least 3:1. Token checks complement rendered-screen
+Run `:app:testDebugUnitTest` to check Material theme text and outline contrast. Token checks complement rendered-screen
 inspection. Keep UI inspection helpers idle while instrumentation tests run;
 Android's UI automation connection is shared. Finish with unit/instrumentation
 tests and Android lint, and report physical-device or screen-reader checks

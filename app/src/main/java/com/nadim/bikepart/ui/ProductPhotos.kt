@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -112,6 +113,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
     load: PhotoLoader, select: (List<String>) -> Unit, remove: () -> Unit,
     multipleUris: List<String>?, removeSelected: (String) -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { selected -> selected?.let { select(listOf(it.toString())) } }
     val multiplePicker = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { selected ->
         if (selected.isNotEmpty()) select(selected.map(Uri::toString))
@@ -185,7 +187,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             }
             cameraLauncher.launch(intent)
         } catch (e: Exception) {
-            cameraError = context.getString(R.string.could_not_open_camera, e.localizedMessage ?: context.getString(R.string.unknown_error))
+            cameraError = resources.getString(R.string.could_not_open_camera, e.localizedMessage ?: resources.getString(R.string.unknown_error))
         }
     }
 
@@ -193,7 +195,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         if (granted) {
             launchCamera()
         } else {
-            cameraError = context.getString(R.string.camera_permission_is_required_to_take)
+            cameraError = resources.getString(R.string.camera_permission_is_required_to_take)
         }
     }
 

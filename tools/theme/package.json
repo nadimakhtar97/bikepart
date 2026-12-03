@@ -1,5 +1,0 @@
-{
-  "private": true,
-  "description": "Runtime Fluent contrast validator (Node built-ins only)",
-  "scripts": { "validate": "node validate.mjs" }
-}

@@ -1,14 +1,17 @@
 package com.nadim.bikepart.ui
 
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.ui.Modifier
-import com.microsoft.fluentui.compose.Scaffold
-import com.microsoft.fluentui.theme.token.controlTokens.FABSize
-import com.microsoft.fluentui.theme.token.controlTokens.FABState
-import com.microsoft.fluentui.tokenized.controls.FloatingActionButton as FluentFloatingActionButton
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.ui.theme.shopIconVector
@@ -27,23 +30,24 @@ internal fun StockRoute(
     onScan: () -> Unit,
     onProductAction: (com.nadim.bikepart.shop.Product, String) -> Unit,
 ) {
+    val showFab = !busy && LocalShopMembership.current.allows(Screen.Create)
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = { ShopRouteAppBar(title = stringResource(R.string.dest_stock), showBack = false, enabled = !busy) },
         floatingActionButton = {
-            if (!busy && LocalShopMembership.current.allows(Screen.Create)) {
-                FluentFloatingActionButton(
+            if (showFab) {
+                ExtendedFloatingActionButton(
                     onClick = onAdd,
-                    state = FABState.Expanded,
-                    size = FABSize.Large,
-                    icon = shopIconVector(R.drawable.ic_add),
-                    text = stringResource(R.string.fab_add_product),
                     modifier = Modifier.imePadding(),
-                )
+                ) {
+                    Icon(shopIconVector(R.drawable.ic_add), contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.fab_add_product))
+                }
             }
         },
     ) { padding ->
-        ShopRouteColumn(contentPadding = padding) {
+        ShopRouteColumn(contentPadding = padding, bottomSpacing = if (showFab) 72.dp else 0.dp) {
             stateHolder.SaveableStateProvider("stock:$session") {
                 StockScreen(
                     shop = shop,

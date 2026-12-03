@@ -21,7 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import com.microsoft.fluentui.compose.Scaffold
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.CatalogSyncOverview
 import com.nadim.bikepart.StockSyncOverview
 import com.nadim.bikepart.R

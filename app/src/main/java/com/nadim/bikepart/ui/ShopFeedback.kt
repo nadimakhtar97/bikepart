@@ -6,11 +6,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import com.microsoft.fluentui.tokenized.notification.NotificationDuration
-import com.microsoft.fluentui.tokenized.notification.Snackbar
-import com.microsoft.fluentui.tokenized.notification.SnackbarState
 import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
@@ -29,24 +27,24 @@ internal fun ShopEmptyState(title: String, description: String, icon: Int) {
     }
 }
 
-private val LocalErrorSnackbar = compositionLocalOf<SnackbarState?> { null }
+private val LocalErrorSnackbar = compositionLocalOf<SnackbarHostState?> { null }
 
 @Composable
 internal fun BoxScope.ErrorSnackbarHost(screen: Any = Unit, content: @Composable () -> Unit) {
-    val state = remember(screen) { SnackbarState() }
+    val state = remember(screen) { SnackbarHostState() }
     CompositionLocalProvider(LocalErrorSnackbar provides state, content = content)
-    Snackbar(
-        snackbarState = state,
-        enableSwipeToDismiss = false,
+    SnackbarHost(
+        hostState = state,
         modifier = Modifier.align(Alignment.BottomCenter)
             .widthIn(max = 560.dp)
             .fillMaxWidth()
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
             )
-            .padding(ShopSpacing.content)
-            .semantics { liveRegion = LiveRegionMode.Polite },
-    )
+            .padding(ShopSpacing.content),
+    ) { data ->
+        Snackbar(snackbarData = data, modifier = Modifier.testTag("shop-error-snackbar"))
+    }
 }
 
 @Composable
@@ -56,8 +54,8 @@ internal fun ErrorSnackbar(message: String?, blocking: Boolean = false, attempt:
         if (!message.isNullOrBlank()) {
             state.showSnackbar(
                 message = message,
-                enableDismiss = !blocking,
-                duration = if (blocking) NotificationDuration.INDEFINITE else NotificationDuration.LONG,
+                withDismissAction = !blocking,
+                duration = if (blocking) SnackbarDuration.Indefinite else SnackbarDuration.Long,
             )
         }
     }

@@ -3,9 +3,14 @@ package com.nadim.bikepart.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -14,10 +19,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.LookupNames
+import com.nadim.bikepart.shop.ProductField
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.ui.theme.ShopSpacing
@@ -35,6 +44,11 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
                            showLocations: Boolean = true
 ) {
     var make by rememberSaveable { mutableStateOf("") }
+    val fitmentError = error?.takeIf { it.field == ProductField.Fitment }
+    val fitmentHint = remember { BringIntoViewRequester() }
+    LaunchedEffect(fitmentError) {
+        if (fitmentError != null) fitmentHint.bringIntoView()
+    }
     ShopSection(if (showLocations) stringResource(R.string.title_fitment_locations) else stringResource(R.string.finding_fitment_only)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
             ShopChoiceChip(
@@ -107,7 +121,16 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
                     }
                 }
             }
-            if (models.isEmpty()) Text(stringResource(R.string.finding_choose_model_note), style = MaterialTheme.typography.bodyMedium)
+            if (models.isEmpty()) {
+                Text(
+                    text = fitmentError?.message ?: stringResource(R.string.finding_choose_model_note),
+                    color = if (fitmentError != null) MaterialTheme.colorScheme.error else LocalContentColor.current,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.bringIntoViewRequester(fitmentHint).semantics {
+                        if (fitmentError != null) liveRegion = LiveRegionMode.Polite
+                    },
+                )
+            }
         }
         if (showLocations) {
             Text(stringResource(R.string.finding_locations_note), style = MaterialTheme.typography.bodyMedium)

@@ -3,7 +3,7 @@ package com.nadim.bikepart.ui
 import com.nadim.bikepart.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
-import com.microsoft.fluentui.compose.Scaffold
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.shop.Product
@@ -31,6 +31,7 @@ internal fun LabelsRoute(
                     busy = busy,
                     error = error,
                     usbAccess = labelUsb,
+                    createPrinter = model::createLabelPrinter,
                     onChange = { model.error.value = null },
                     save = { media, copies -> model.write({ setLabelPreferences(media, copies) }) },
                 )

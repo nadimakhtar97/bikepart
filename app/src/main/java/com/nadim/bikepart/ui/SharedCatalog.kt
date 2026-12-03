@@ -20,7 +20,7 @@ import com.nadim.bikepart.sync.SharedProduct
 import com.nadim.bikepart.sync.SharedShop
 
 @Composable
-internal fun SharedCatalog(uid: String, openImmediately: Boolean = false) {
+internal fun SharedCatalog(uid: String, sharedShop: SharedShop, openImmediately: Boolean = false) {
     var opened by remember(uid, openImmediately) { mutableStateOf(openImmediately) }
     if (!opened) {
         ShopSecondaryButton(onClick = { opened = true }) { Text(stringResource(R.string.shared_catalog_open)) }
@@ -33,8 +33,8 @@ internal fun SharedCatalog(uid: String, openImmediately: Boolean = false) {
     var products by remember(uid, after, attempt) { mutableStateOf<List<SharedProduct>?>(null) }
     var failed by remember(uid, after, attempt) { mutableStateOf(false) }
     var fromCache by remember(uid, after, attempt) { mutableStateOf(false) }
-    DisposableEffect(uid, after, attempt) {
-        val subscription = SharedShop.catalogQuery(after).addSnapshotListener(MetadataChanges.INCLUDE) { response, error ->
+    DisposableEffect(uid, after, attempt, sharedShop) {
+        val subscription = sharedShop.catalogQuery(after).addSnapshotListener(MetadataChanges.INCLUDE) { response, error ->
             if (response == null || error != null) {
                 products = null
                 next = null
@@ -45,7 +45,7 @@ internal fun SharedCatalog(uid: String, openImmediately: Boolean = false) {
             } else {
                 fromCache = false
                 val documents = response.documents
-                val page = runCatching { documents.map(SharedShop::product) }.getOrNull()
+                val page = runCatching { documents.map(sharedShop::product) }.getOrNull()
                 products = page
                 failed = page == null
                 next = documents.lastOrNull()?.id?.takeIf { documents.size.toLong() == SharedShop.PAGE_SIZE }

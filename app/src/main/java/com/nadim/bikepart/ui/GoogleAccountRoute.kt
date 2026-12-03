@@ -29,10 +29,11 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
-import com.microsoft.fluentui.compose.Scaffold
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.SharedShop
 import com.nadim.bikepart.sync.ShopAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -45,13 +46,15 @@ internal fun GoogleAccountRoute(
     shop: ShopSnapshot?,
     access: ShopAccess,
     refresh: () -> Unit,
+    auth: FirebaseAuth,
+    sharedShop: SharedShop,
     showBack: Boolean = true,
     photoControls: (@Composable (uid: String, email: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val webClientId = stringResource(R.string.default_web_client_id)
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
-    val auth = remember { FirebaseAuth.getInstance() }
     val credentials = remember(context) { CredentialManager.create(context) }
     var user by remember(auth) { mutableStateOf(auth.currentUser) }
     var busy by remember { mutableStateOf(false) }
@@ -79,7 +82,7 @@ internal fun GoogleAccountRoute(
                     message = null
                     scope.launch {
                         try {
-                            val option = GetSignInWithGoogleOption.Builder(context.getString(R.string.default_web_client_id)).build()
+                            val option = GetSignInWithGoogleOption.Builder(webClientId).build()
                             val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
                             val credential = credentials.getCredential(checkNotNull(activity), request).credential
                             check(credential is CustomCredential &&
@@ -104,7 +107,7 @@ internal fun GoogleAccountRoute(
                 SelectionContainer {
                     Text(account.email ?: account.displayName ?: account.uid)
                 }
-                ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, refresh)
+                ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, refresh, auth, sharedShop)
                 val email = account.email
                 if (email != null && access.uid == account.uid && access.status == ShopAccess.Status.Verified &&
                     access.membership?.role == ShopRole.Admin) {
@@ -143,7 +146,14 @@ internal fun GoogleAccountRoute(
 }
 
 @Composable
-private fun ShopMembershipStatus(access: ShopAccess, shop: ShopSnapshot?, accountBusy: Boolean, refresh: () -> Unit) {
+private fun ShopMembershipStatus(
+    access: ShopAccess,
+    shop: ShopSnapshot?,
+    accountBusy: Boolean,
+    refresh: () -> Unit,
+    auth: FirebaseAuth,
+    sharedShop: SharedShop,
+) {
     val member = access.membership
     val status = when (member?.role) {
         ShopRole.Admin -> R.string.shop_membership_admin
@@ -165,10 +175,11 @@ private fun ShopMembershipStatus(access: ShopAccess, shop: ShopSnapshot?, accoun
         }
     }
     if (member?.role == ShopRole.Admin && shop != null) {
-        MemberGrants(member.uid, accountBusy)
+        MemberGrants(member.uid, accountBusy, sharedShop)
     }
     if (member != null) LegacyCatalogControls(
         member.uid, shop, access.status == ShopAccess.Status.Verified && member.role == ShopRole.Admin, accountBusy,
+        auth, sharedShop,
     )
 }
 

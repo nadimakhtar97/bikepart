@@ -1,6 +1,5 @@
 package com.nadim.bikepart.sync
 
-import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -23,14 +22,15 @@ import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
+import timber.log.Timber
 
 /**
  * Applies the trusted seed for a shop before uploading or receiving live edits.
  * Shops without an active generation continue to use their existing local catalog.
  */
 internal class RoomCatalogSync(
-    private val remoteShop: DocumentReference = SharedShop.shop(),
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val remoteShop: DocumentReference,
+    private val auth: FirebaseAuth,
     private val adoptPristineDataset: Boolean = false,
 ) {
     private val active = remoteShop.collection("roomCatalog").document("active")
@@ -99,7 +99,7 @@ internal class RoomCatalogSync(
             } catch (replaced: ShopReplaced) {
                 throw replaced
             } catch (failure: Exception) {
-                Log.w("RoomCatalogSync", "The confirmed catalog download could not be applied", failure)
+                Timber.w("Could not apply confirmed catalog download (%s)", failure.javaClass.simpleName)
             }
         }
     }

@@ -28,7 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun MemberGrants(uid: String, accountBusy: Boolean) {
+internal fun MemberGrants(uid: String, accountBusy: Boolean, sharedShop: SharedShop) {
     val scope = rememberCoroutineScope()
     var members by remember(uid) { mutableStateOf<List<ShopMember>?>(null) }
     var selected by remember(uid) { mutableStateOf<ShopMember?>(null) }
@@ -57,8 +57,8 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean) {
     ShopSection(stringResource(R.string.shop_members)) {
         ShopSecondaryButton(enabled = enabled, onClick = {
             submit {
-                val result = SharedShop.memberships().awaitResult()
-                members = result.documents.mapNotNull(SharedShop::member)
+                val result = sharedShop.memberships().awaitResult()
+                members = result.documents.mapNotNull(sharedShop::member)
                     .filter { it.uid != uid && it.role != ShopRole.Admin }
                 selected = null
             }
@@ -101,7 +101,7 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean) {
                 ShopPrimaryButton(stringResource(R.string.shop_member_save), enabled = enabled && draft != member) {
                     val updated = draft
                     submit {
-                        SharedShop.updateMembership(uid, member, updated)
+                        sharedShop.updateMembership(uid, member, updated)
                         members = members?.map { if (it.uid == updated.uid) updated else it }
                         selected = null
                         saved = true

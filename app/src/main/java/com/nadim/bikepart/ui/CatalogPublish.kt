@@ -23,7 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun CatalogPublish(uid: String, shop: ShopSnapshot, accountBusy: Boolean) {
+internal fun CatalogPublish(uid: String, shop: ShopSnapshot, accountBusy: Boolean, sharedShop: SharedShop) {
     val scope = rememberCoroutineScope()
     var complete by remember(uid) { mutableStateOf(false) }
     var preview by remember(uid) { mutableStateOf<ShopSnapshot?>(null) }
@@ -31,9 +31,9 @@ internal fun CatalogPublish(uid: String, shop: ShopSnapshot, accountBusy: Boolea
     var saved by remember(uid) { mutableStateOf(0) }
     var error by remember(uid) { mutableStateOf<Int?>(null) }
 
-    DisposableEffect(uid) {
+    DisposableEffect(uid, sharedShop) {
         var active = true
-        SharedShop.getCatalogImport().addOnSuccessListener {
+        sharedShop.getCatalogImport().addOnSuccessListener {
             if (active && it.getBoolean("complete") == true) complete = true
         }
         onDispose { active = false }
@@ -53,7 +53,7 @@ internal fun CatalogPublish(uid: String, shop: ShopSnapshot, accountBusy: Boolea
         return
     }
 
-    val count = remember(selected) { SharedShop.initialCatalog(selected).size }
+    val count = remember(selected) { sharedShop.initialCatalog(selected).size }
     Text(pluralStringResource(R.plurals.catalog_publish_preview, count, count))
     if (publishing) {
         Text(
@@ -71,7 +71,7 @@ internal fun CatalogPublish(uid: String, shop: ShopSnapshot, accountBusy: Boolea
         saved = 0
         scope.launch {
             try {
-                SharedShop.publishInitialCatalog(uid, selected) { saved = it }
+                sharedShop.publishInitialCatalog(uid, selected) { saved = it }
                 complete = true
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -31,10 +31,17 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 @Composable
-internal fun LegacyCatalogControls(uid: String, shop: ShopSnapshot?, adminVerified: Boolean, busy: Boolean) {
+internal fun LegacyCatalogControls(
+    uid: String,
+    shop: ShopSnapshot?,
+    adminVerified: Boolean,
+    busy: Boolean,
+    auth: FirebaseAuth,
+    sharedShop: SharedShop,
+) {
     var phase by remember(uid) { mutableStateOf<String?>(null) }
-    DisposableEffect(uid) {
-        val listener = SharedShop.cutoverDocument().addSnapshotListener(MetadataChanges.INCLUDE) { document, _ ->
+    DisposableEffect(uid, sharedShop) {
+        val listener = sharedShop.cutoverDocument().addSnapshotListener(MetadataChanges.INCLUDE) { document, _ ->
             if (document?.exists() == true && !document.metadata.hasPendingWrites()) {
                 phase = document.getString("phase")
             } else if (document != null && !document.metadata.isFromCache) {
@@ -45,14 +52,14 @@ internal fun LegacyCatalogControls(uid: String, shop: ShopSnapshot?, adminVerifi
     }
     if (phase == "retired") return
     if (adminVerified && shop != null) {
-        if (phase == null) CatalogPublish(uid, shop, busy)
-        if (phase !in setOf("activated", "retired")) CatalogCutoverExport(uid, shop, busy)
+        if (phase == null) CatalogPublish(uid, shop, busy, sharedShop)
+        if (phase !in setOf("activated", "retired")) CatalogCutoverExport(uid, shop, busy, auth)
     }
-    SharedCatalog(uid)
+    SharedCatalog(uid, sharedShop)
 }
 
 @Composable
-private fun CatalogCutoverExport(uid: String, shop: ShopSnapshot, busy: Boolean) {
+private fun CatalogCutoverExport(uid: String, shop: ShopSnapshot, busy: Boolean, auth: FirebaseAuth) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selected by remember(uid) { mutableStateOf<ShopSnapshot?>(null) }
@@ -66,12 +73,12 @@ private fun CatalogCutoverExport(uid: String, shop: ShopSnapshot, busy: Boolean)
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    check(FirebaseAuth.getInstance().currentUser?.uid == uid)
+                    check(auth.currentUser?.uid == uid)
                     val seed = ConfirmedCatalog.fromSnapshot(snapshot, 1).also { it.validate(context) }
                     val payload = RoomCatalogWire.encode(seed).decodeToString()
                     val bundle = JSONObject().put("datasetId", snapshot.datasetId)
                         .put("revision", snapshot.revision.toString()).put("payload", payload)
-                    check(FirebaseAuth.getInstance().currentUser?.uid == uid)
+                    check(auth.currentUser?.uid == uid)
                     checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use {
                         it.write(bundle.toString())
                     }

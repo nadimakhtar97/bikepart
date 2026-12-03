@@ -24,6 +24,18 @@ class UpdateWorkflowTest {
     private fun await(text: String) { compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
     private fun click(text: String) { val node = compose.onNodeWithText(text); if (text !in listOf("Home", "More", "Stock")) node.performScrollTo(); node.performClick() }
 
+    @Test fun appUpdateSectionLoadsWithProductionBindings() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            await("Stock")
+            click("More")
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val version = info.versionName ?: info.longVersionCode.toString()
+            compose.onNodeWithText(context.getString(R.string.installed_version, version, info.longVersionCode))
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+    }
+
     @Test fun manualChecksShowCheckingFailureRetryAndNoUpdateWithoutChangingShop() {
         var seededCartId = ""
         runBlocking { Shop.open(context).use { shop ->

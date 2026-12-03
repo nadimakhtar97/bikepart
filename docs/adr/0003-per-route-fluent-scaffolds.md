@@ -1,5 +1,7 @@
 # Give each route its own Fluent scaffold
 
+The design-system and component choices in this decision were superseded by the [Material 3 UI guidelines](../ui-guidelines.md).
+
 Each screen route owns and calls its own Fluent Compose Scaffold. The route owns its app bar, screen
 actions, content window insets, snackbar and floating action button configuration. Shared route
 helpers may provide consistent app-bar and content behavior, but must not wrap or own the route
