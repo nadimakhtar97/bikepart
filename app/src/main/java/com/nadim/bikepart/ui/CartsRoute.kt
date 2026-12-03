@@ -1,20 +1,23 @@
 package com.nadim.bikepart.ui
 
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.microsoft.fluentui.compose.Scaffold
-import com.microsoft.fluentui.theme.token.controlTokens.FABSize
-import com.microsoft.fluentui.theme.token.controlTokens.FABState
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.ui.theme.shopIconVector
-import com.microsoft.fluentui.tokenized.controls.FloatingActionButton as FluentFloatingActionButton
 
 @Composable
 internal fun CartsRoute(
@@ -25,23 +28,24 @@ internal fun CartsRoute(
     onDeleteCarts: (Map<String, Long>) -> Unit,
 ) {
     var selectionMode by rememberSaveable { mutableStateOf(false) }
+    val showFab = !busy && !selectionMode
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = { ShopRouteAppBar(title = stringResource(R.string.dest_carts), showBack = false, enabled = !busy) },
         floatingActionButton = {
-            if (!busy && !selectionMode) {
-                FluentFloatingActionButton(
+            if (showFab) {
+                ExtendedFloatingActionButton(
                     onClick = onNewCart,
-                    state = FABState.Expanded,
-                    size = FABSize.Large,
-                    icon = shopIconVector(R.drawable.ic_add),
-                    text = stringResource(R.string.fab_new_sale),
                     modifier = Modifier.imePadding(),
-                )
+                ) {
+                    Icon(shopIconVector(R.drawable.ic_add), contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.fab_new_sale))
+                }
             }
         },
     ) { padding ->
-        ShopRouteColumn(contentPadding = padding) {
+        ShopRouteColumn(contentPadding = padding, bottomSpacing = if (showFab) 72.dp else 0.dp) {
             CartList(
                 shop,
                 busy,

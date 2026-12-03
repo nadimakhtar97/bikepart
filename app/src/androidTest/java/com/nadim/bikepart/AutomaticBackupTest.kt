@@ -63,6 +63,7 @@ class AutomaticBackupTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "schedule-${UUID.randomUUID()}.db"
         val manager = WorkManager.getInstance(context)
+        val backup = AutomaticBackup { manager }
         try {
             Shop.open(context, name).use { shop ->
                 shop.driveBackup.connect(DriveTarget("owner@example.com", "folder", "Shop"))
@@ -71,14 +72,14 @@ class AutomaticBackupTest {
             }
             Shop.open(context, name).use { shop ->
                 val before = shop.snapshot()
-                AutomaticBackup.reconcile(context, shop)
+                backup.reconcile(shop)
                 val first = manager.getWorkInfosForUniqueWork(AutomaticBackup.WORK).get().filter { !it.state.isFinished }.single()
-                AutomaticBackup.reconcile(context, shop)
+                backup.reconcile(shop)
                 val second = manager.getWorkInfosForUniqueWork(AutomaticBackup.WORK).get().filter { !it.state.isFinished }.single()
                 assertEquals(first.id, second.id)
                 assertEquals(NetworkType.UNMETERED, second.constraints.requiredNetworkType)
                 shop.driveBackup.setAllowMobileData(true)
-                AutomaticBackup.reconcile(context, shop, policyChanged = true)
+                backup.reconcile(shop, policyChanged = true)
                 val mobile = manager.getWorkInfosForUniqueWork(AutomaticBackup.WORK).get().filter { !it.state.isFinished }.single()
                 assertEquals(NetworkType.CONNECTED, mobile.constraints.requiredNetworkType)
                 assertEquals(before, shop.snapshot())

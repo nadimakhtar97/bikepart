@@ -60,7 +60,7 @@ internal fun ProductForm(
     save: (ProductFormInput) -> Unit
 ) {
     val canReadBuyingPrices = LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val fitmentRequired = stringResource(R.string.choose_at_least_one_motorcycle_model)
     var photoUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val multiplePhotos = product == null && !templateMode
     var photoRemoved by rememberSaveable { mutableStateOf(false) }
@@ -240,7 +240,7 @@ internal fun ProductForm(
     }
     ShopPrimaryButton(if (busy) stringResource(R.string.form_saving) else if (templateMode) stringResource(R.string.form_save_template) else stringResource(R.string.form_save_product), enabled = !busy) {
         if (assigned && models.isEmpty()) {
-            findingError = ShopError(context.getString(R.string.choose_at_least_one_motorcycle_model), ProductField.Fitment)
+            findingError = ShopError(fitmentRequired, ProductField.Fitment)
             return@ShopPrimaryButton
         }
         val applicable = values.filterKeys { id ->

@@ -98,6 +98,7 @@ internal fun renderProductLabel(product: Product, payload: String, media: LabelM
 internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, error: ShopError?,
     onChange: () -> Unit,
     usbAccess: (android.content.Context, () -> Boolean) -> com.nadim.bikepart.printing.LabelUsbAccess,
+    createPrinter: () -> com.nadim.bikepart.printing.LabelPrinter,
     save: (LabelMedia, String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var mediaName by rememberSaveable(product.id) { mutableStateOf(shop.labelPreferences.media.name) }
@@ -168,7 +169,7 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
             Text(stringResource(R.string.sku, product.sku))
             Text(stringResource(R.string.label_artwork_note))
             key(selected, previewCopies, bitmap) {
-                LabelPrintControls(selected, previewCopies, product.sku, bitmap, usbAccess) { copies = ""; changed() }
+                LabelPrintControls(selected, previewCopies, product.sku, bitmap, usbAccess, createPrinter) { copies = ""; changed() }
             }
         }
     }

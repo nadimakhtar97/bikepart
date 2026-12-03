@@ -37,9 +37,9 @@ internal object RestoreValidation {
             val contents = LocalBackup.readForRestore(context, copy)
             val schema = ZipFile(copy).use { zip -> JSONObject(zip.getInputStream(zip.getEntry("schema.json")).bufferedReader(Charsets.UTF_8).readText()) }
             val version = schema.getInt("roomVersion")
-            require(version in 1..SHOP_SCHEMA_VERSION) { context.getString(R.string.unsupported_shop_schema_version_update_the, version) }
+            require(version in 1..SHOP_SCHEMA_VERSION) { context.getString(R.string.unsupported_shop_schema_version_update_the, version.toString()) }
             val trusted = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/$version.json").bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
-            require(schema.getString("roomIdentity") == trusted.getString("identityHash")) { context.getString(R.string.shop_schema_identity_does_not_match, version) }
+            require(schema.getString("roomIdentity") == trusted.getString("identityHash")) { context.getString(R.string.shop_schema_identity_does_not_match, version.toString()) }
             val entities = trusted.getJSONArray("entities")
             val expectedNames = (0 until entities.length()).map { entities.getJSONObject(it).getString("tableName") }.toSet() - LocalBackup.deviceTables
             require(contents.tables.keys == expectedNames) { context.getString(R.string.missing_or_unexpected_shop_tables) }

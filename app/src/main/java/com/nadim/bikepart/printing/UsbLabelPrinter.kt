@@ -11,9 +11,14 @@ import android.hardware.usb.*
 import android.util.AtomicFile
 import com.nadim.bikepart.shop.LabelMedia
 import java.io.File
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
+import javax.inject.Inject
 
-class DevicePrintJournal(context: Context) : PrintJournal {
+class DevicePrintJournal @Inject constructor(@ApplicationContext context: Context) : PrintJournal {
     companion object { private val lock = Any() }
     private val file = AtomicFile(File(context.noBackupFilesDir, "label-output"))
     override fun pending(): String? = synchronized(lock) {
@@ -63,7 +68,15 @@ interface LabelUsbAccess {
 
 interface LabelConnection : CopyTransport, AutoCloseable
 
-class UsbLabelPrinter(private val context: Context, private val cancelled: () -> Boolean = { false }) : LabelUsbAccess {
+class UsbLabelPrinter @AssistedInject constructor(
+    @param:ApplicationContext private val context: Context,
+    @Assisted private val cancelled: () -> Boolean,
+) : LabelUsbAccess {
+    @AssistedFactory
+    interface Factory {
+        fun create(cancelled: () -> Boolean): UsbLabelPrinter
+    }
+
     private val manager = context.getSystemService(UsbManager::class.java)
     override val permissionAction = "${context.packageName}.LABEL_USB_PERMISSION"
 

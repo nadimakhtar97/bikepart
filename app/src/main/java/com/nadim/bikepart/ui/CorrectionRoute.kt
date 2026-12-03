@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import com.microsoft.fluentui.compose.Scaffold
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Product

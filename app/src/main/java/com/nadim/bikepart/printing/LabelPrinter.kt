@@ -3,6 +3,7 @@ package com.nadim.bikepart.printing
 
 import com.nadim.bikepart.R
 import java.io.IOException
+import javax.inject.Inject
 
 /** External USB boundary: one call submits exactly one label, with no retries. */
 fun interface CopyTransport { fun send(bytes: ByteArray) }
@@ -16,7 +17,7 @@ interface PrintJournal {
 data class PrintResult(@param:androidx.annotation.StringRes val messageRes: Int, val copiesSent: Long = 0)
 
 /** This device-local journal is independent of shop stock, revisions and cash checkout. */
-class LabelPrinter(private val journal: PrintJournal) {
+class LabelPrinter @Inject constructor(private val journal: PrintJournal) {
     companion object { private val active = java.util.concurrent.atomic.AtomicBoolean(false) }
     fun pending(): String? = journal.pending()
 

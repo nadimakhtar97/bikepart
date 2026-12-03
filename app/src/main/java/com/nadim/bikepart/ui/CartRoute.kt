@@ -13,14 +13,13 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import com.microsoft.fluentui.compose.Scaffold
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.CartDraft
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.ui.theme.ShopSpacing
-import com.nadim.bikepart.ui.theme.shopAppBarColors
 
 @Composable
 internal fun CartRoute(
@@ -51,7 +50,6 @@ internal fun CartRoute(
                         ShopOverflowMenu(
                             label = stringResource(R.string.cart_actions),
                             enabled = !busy,
-                            triggerColor = shopAppBarColors().navigation,
                             actions = listOf(
                                 ShopMenuAction(stringResource(R.string.cart_save_return), R.drawable.ic_check, onClick = pause),
                                 ShopMenuAction(stringResource(R.string.cart_discard), R.drawable.ic_close, enabled = !draft.dirty) {
@@ -100,7 +98,6 @@ internal fun CartRoute(
 
 @Composable
 private fun CartCheckoutBar(totalRupees: Long, enabled: Boolean, checkout: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -111,7 +108,7 @@ private fun CartCheckoutBar(totalRupees: Long, enabled: Boolean, checkout: () ->
                 val totalStyle = MaterialTheme.typography.titleMedium
                 val density = LocalDensity.current
                 val halfWidth = (maxWidth - ShopSpacing.content) / 2
-                val amountWidth = rememberTextMeasurer().measure(context.getString(R.string.rupee_amount, indianNumber(totalRupees)), totalStyle, softWrap = false).size.width
+                val amountWidth = rememberTextMeasurer().measure(stringResource(R.string.rupee_amount, indianNumber(totalRupees)), totalStyle, softWrap = false).size.width
                 val stack = maxWidth < 320.dp || density.fontScale >= 1.5f || amountWidth > with(density) { halfWidth.toPx() }
                 val total: @Composable (Modifier) -> Unit = { modifier ->
                     Text(

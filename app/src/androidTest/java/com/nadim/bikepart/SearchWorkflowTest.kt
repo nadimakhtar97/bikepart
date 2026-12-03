@@ -2,6 +2,7 @@ package com.nadim.bikepart
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,9 @@ class SearchWorkflowTest {
                 shop.createProduct(title, category, "", "1", "100")
             }
         }
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            context.packageName, android.Manifest.permission.CAMERA,
+        )
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val search = compose.onNodeWithContentDescription("Search products")
             compose.waitUntil(15_000) {
@@ -37,6 +41,9 @@ class SearchWorkflowTest {
                 .assertWidthIsAtLeast(48.dp)
                 .assertHeightIsAtLeast(48.dp)
                 .performClick()
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithText("Scan Barcode").fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText("Scan Barcode").assertIsDisplayed()
             compose.onNodeWithContentDescription("Back").performClick()
             search.assertTextContains(token).performClick()
@@ -92,9 +99,13 @@ class SearchWorkflowTest {
             }
         }
         fun click(text: String) {
-            // Tap the visible product title, rather than the centre of its tall
-            // merged row, which can sit beneath the FAB at 200% text size.
-            compose.onNodeWithText(text, useUnmergedTree = text == title).performScrollTo().performClick()
+            val action = compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
+            if (text == title) {
+                compose.onNodeWithText(text, useUnmergedTree = true).performScrollTo()
+            } else {
+                action.performScrollTo()
+            }
+            action.performSemanticsAction(SemanticsActions.OnClick) { it() }
         }
         fun choose(label: String, choice: String) {
             androidx.test.espresso.Espresso.closeSoftKeyboard()
@@ -127,12 +138,14 @@ class SearchWorkflowTest {
                 choose("Model", "$makeName · Touring")
                 choose("Location", locationName)
                 choose("Decimal field", "Diameter · mm · $categoryName")
+                awaitSearch("Exact decimal value")
                 compose.onNodeWithContentDescription("Exact decimal value").performTextInput("1e3")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
                 androidx.test.espresso.Espresso.pressBack()
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("Catalog filters").fetchSemanticsNodes().isEmpty() }
                 await("Enter a plain exact decimal, without grouping or exponent")
                 click("More filters")
+                awaitSearch("Exact decimal value")
                 compose.onNodeWithContentDescription("Exact decimal value").performScrollTo().performTextReplacement("8.000")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
                 click("Show results")
@@ -168,8 +181,8 @@ class SearchWorkflowTest {
                 await("1 matching products"); click(title)
                 compose.onNodeWithContentDescription("Low-stock threshold").performScrollTo().performTextClearance()
                 click("Save threshold"); await("Threshold: Not set")
-                compose.waitUntil(15_000) { compose.onAllNodes(hasText("Back") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("Back").performClick(); awaitSearch("Search products")
+                compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Back") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("Back").performClick(); awaitSearch("Search products")
                 click("Clear search and filters")
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextInput(token)
                 compose.onAllNodesWithText("Out of stock").onFirst().performScrollTo().performClick()

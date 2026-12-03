@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import com.microsoft.fluentui.compose.Scaffold
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.BarcodeTarget
 import com.nadim.bikepart.shop.Cart

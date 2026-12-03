@@ -3,7 +3,7 @@ package com.nadim.bikepart.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import com.microsoft.fluentui.compose.Scaffold
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.Sale
 

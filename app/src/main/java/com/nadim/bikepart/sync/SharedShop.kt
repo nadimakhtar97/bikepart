@@ -8,6 +8,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.ShopSnapshot
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import kotlin.coroutines.resume
@@ -22,12 +24,18 @@ internal data class SharedProduct(
     val locationNames: List<String>,
 )
 
-internal object SharedShop {
-    private const val SHOP_ID = "bikepart-shop"
-    private const val IMPORT_BATCH_SIZE = 8
-    const val PAGE_SIZE = 50L
+@Singleton
+internal class SharedShop @Inject constructor(
+    private val auth: FirebaseAuth,
+    private val firestore: FirebaseFirestore,
+) {
+    companion object {
+        private const val SHOP_ID = "bikepart-shop"
+        private const val IMPORT_BATCH_SIZE = 8
+        const val PAGE_SIZE = 50L
+    }
 
-    fun shop() = FirebaseFirestore.getInstance().collection("shops").document(SHOP_ID)
+    fun shop() = firestore.collection("shops").document(SHOP_ID)
 
     fun membershipDocument(uid: String) = shop().collection("members").document(uid)
 
@@ -35,10 +43,10 @@ internal object SharedShop {
 
     suspend fun updateMembership(actorUid: String, current: ShopMember, updated: ShopMember) {
         require(current.uid != actorUid && updated.uid == current.uid && updated.role == current.role)
-        check(FirebaseAuth.getInstance().currentUser?.uid == actorUid)
+        check(auth.currentUser?.uid == actorUid)
         val target = membershipDocument(current.uid)
-        FirebaseFirestore.getInstance().runTransaction { transaction ->
-            check(FirebaseAuth.getInstance().currentUser?.uid == actorUid)
+        firestore.runTransaction { transaction ->
+            check(auth.currentUser?.uid == actorUid)
             check(member(transaction.get(target)) == current)
             transaction.update(target, mapOf(
                 "active" to updated.active,
@@ -83,10 +91,9 @@ internal object SharedShop {
         val fingerprint = LocalBackup.hash(signature.toString().toByteArray(Charsets.UTF_8))
         val marker = catalogImport()
         val catalog = shop().collection("catalog")
-        val store = FirebaseFirestore.getInstance()
 
-        check(FirebaseAuth.getInstance().currentUser?.uid == uid)
-        val finished = store.runTransaction { transaction ->
+        check(auth.currentUser?.uid == uid)
+        val finished = firestore.runTransaction { transaction ->
             val existing = transaction.get(marker)
             if (existing.exists()) {
                 if (existing.getBoolean("complete") == true) return@runTransaction true
@@ -104,8 +111,8 @@ internal object SharedShop {
 
         var saved = 0
         for (page in products.entries.chunked(IMPORT_BATCH_SIZE)) {
-            check(FirebaseAuth.getInstance().currentUser?.uid == uid)
-            store.runTransaction { transaction ->
+            check(auth.currentUser?.uid == uid)
+            firestore.runTransaction { transaction ->
                 val existing = transaction.get(marker)
                 if (existing.getBoolean("complete") != true) {
                     requireMatchingImport(existing, snapshot.datasetId, fingerprint)
@@ -125,8 +132,8 @@ internal object SharedShop {
             saved += page.size
             progress(saved)
         }
-        check(FirebaseAuth.getInstance().currentUser?.uid == uid)
-        store.runTransaction { transaction ->
+        check(auth.currentUser?.uid == uid)
+        firestore.runTransaction { transaction ->
             val existing = transaction.get(marker)
             if (existing.getBoolean("complete") != true) {
                 requireMatchingImport(existing, snapshot.datasetId, fingerprint)

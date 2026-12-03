@@ -27,9 +27,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 internal fun LabelPrintControls(media: LabelMedia, copies: Long, sku: String, artwork: android.graphics.Bitmap,
-    usbAccess: (Context, () -> Boolean) -> LabelUsbAccess, inspected: () -> Unit) {
+    usbAccess: (Context, () -> Boolean) -> LabelUsbAccess, createPrinter: () -> LabelPrinter, inspected: () -> Unit) {
     val context = LocalContext.current.applicationContext
-    val printer = remember { LabelPrinter(DevicePrintJournal(context)) }
+    val printer = remember { createPrinter() }
     val scope = rememberCoroutineScope()
     val cancelled = remember { AtomicBoolean(false) }
     val usb = remember { usbAccess(context) { cancelled.get() } }
@@ -85,7 +85,7 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, sku: String, ar
                         if (connection == null) {
                             context.getString(R.string.usb_permission_requested_nothing_has_been)
                         } else connection.use { transport ->
-                            val result = printer.send(context.getString(R.string.copies_2, sku, context.getString(media.label), copies), copies, TsplLabel.encode(media, artwork), transport) { cancelled.get() }
+                            val result = printer.send(context.getString(R.string.copies_2, sku, context.getString(media.label), copies.toString()), copies, TsplLabel.encode(media, artwork), transport) { cancelled.get() }
                             context.getString(result.messageRes, result.copiesSent)
                         }
                     }

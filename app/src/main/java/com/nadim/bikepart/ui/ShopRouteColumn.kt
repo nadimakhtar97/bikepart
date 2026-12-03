@@ -6,31 +6,33 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.microsoft.fluentui.theme.FluentTheme
-import com.microsoft.fluentui.theme.token.FluentAliasTokens.NeutralBackgroundColorTokens.CanvasBackground
-import com.microsoft.fluentui.theme.token.FluentAliasTokens.NeutralForegroundColorTokens.Foreground1
-import com.microsoft.fluentui.theme.token.FluentStyle
-import com.microsoft.fluentui.theme.token.controlTokens.AppBarSize
-import com.microsoft.fluentui.tokenized.AppBar
-import com.nadim.bikepart.ui.theme.LocalShopFluentStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.ui.theme.ShopSpacing
-import com.nadim.bikepart.ui.theme.shopAppBarColors
 
 internal val LocalShopRouteBack = compositionLocalOf<() -> Unit> { {} }
 
@@ -40,27 +42,27 @@ internal val ShopRouteScaffoldModifier: Modifier = Modifier.fillMaxSize()
 internal fun ShopRouteColumn(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
+    bottomSpacing: Dp = 0.dp,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    val themeMode = FluentTheme.themeMode
-    val canvas = FluentTheme.aliasTokens.neutralBackgroundColor[CanvasBackground].value(themeMode)
-    val onBackground = FluentTheme.aliasTokens.neutralForegroundColor[Foreground1].value(themeMode)
+    val colors = MaterialTheme.colorScheme
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(canvas)
+            .background(colors.surface)
             .padding(contentPadding)
             .consumeWindowInsets(contentPadding),
         contentAlignment = Alignment.TopCenter,
     ) {
-        CompositionLocalProvider(LocalContentColor provides onBackground) {
+        CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
             Column(
                 modifier
                     .fillMaxWidth()
                     .widthIn(max = ShopSpacing.formWidth)
                     .verticalScroll(rememberScrollState())
-                    .padding(ShopSpacing.content),
+                    .padding(ShopSpacing.content)
+                    .padding(bottom = bottomSpacing),
                 verticalArrangement = Arrangement.spacedBy(ShopSpacing.content),
                 content = content,
             )
@@ -68,6 +70,7 @@ internal fun ShopRouteColumn(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ShopRouteAppBar(
     title: String,
@@ -77,30 +80,19 @@ internal fun ShopRouteAppBar(
     searchBar: (@Composable RowScope.() -> Unit)? = null,
     actions: (@Composable () -> Unit)? = null,
 ) {
-    val colors = shopAppBarColors()
     val back = LocalShopRouteBack.current
-    val style: FluentStyle = LocalShopFluentStyle.current
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .background(colors.background)
-            .statusBarsPadding(),
-    ) {
-        AppBar(
-            title = title,
-            appBarSize = AppBarSize.Medium,
-            style = style,
-            searchMode = searchMode,
-            searchBar = searchBar,
-            centerAlignAppBar = true,
-            rightAccessoryView = if (actions != null) {
-                { actions() }
-            } else if (showBack) {
-                { Spacer(Modifier.width(ShopSpacing.touchTarget + ShopSpacing.small)) }
-            } else null,
-            logo = if (showBack) {
-                { ShopBackButton(onClick = back, enabled = enabled) }
-            } else null,
+    if (searchMode && searchBar != null) {
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+            verticalAlignment = Alignment.CenterVertically,
+            content = searchBar,
+        )
+    } else {
+        CenterAlignedTopAppBar(
+            title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { if (showBack) ShopBackButton(onClick = back, enabled = enabled) },
+            actions = { actions?.invoke() },
         )
     }
 }

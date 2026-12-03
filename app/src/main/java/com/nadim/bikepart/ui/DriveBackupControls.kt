@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -35,6 +36,7 @@ import java.util.Date
 @Composable
 internal fun DriveBackupControls(model: ShopViewModel, revision: Long) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val status by model.driveStatus.collectAsState()
     val busy by model.driveBusy.collectAsState()
     val uploading by model.driveUploading.collectAsState()
@@ -45,17 +47,17 @@ internal fun DriveBackupControls(model: ShopViewModel, revision: Long) {
     val account by model.driveAccount.collectAsState()
     var selectedAccount by rememberSaveable { mutableStateOf("") }
     var action by rememberSaveable { mutableStateOf(DriveAction.Connect) }
-    var folderName by rememberSaveable { mutableStateOf(context.getString(R.string.bikepart_shop_backups)) }
+    var folderName by rememberSaveable { mutableStateOf(resources.getString(R.string.bikepart_shop_backups)) }
     val client = remember(context) { Identity.getAuthorizationClient(context) }
     fun accept(result: com.google.android.gms.auth.api.identity.AuthorizationResult) {
         val token = result.accessToken
-        if (token == null) model.driveFailure(context.getString(R.string.google_did_not_grant_drive_access))
+        if (token == null) model.driveFailure(resources.getString(R.string.google_did_not_grant_drive_access))
         else model.authorizedDrive(selectedAccount, token, action,
             fullMetadataAccess = result.grantedScopes.contains("https://www.googleapis.com/auth/drive.metadata.readonly"))
     }
     val resolution = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         try { accept(client.getAuthorizationResultFromIntent(result.data)) }
-        catch (_: Exception) { model.driveFailure(context.getString(R.string.drive_authorization_was_cancelled_or_failed)) }
+        catch (_: Exception) { model.driveFailure(resources.getString(R.string.drive_authorization_was_cancelled_or_failed)) }
     }
     fun authorize(email: String, requested: DriveAction) {
         selectedAccount = email; action = requested
@@ -67,11 +69,11 @@ internal fun DriveBackupControls(model: ShopViewModel, revision: Long) {
             .setRequestedScopes(scopes).build()
         client.authorize(request).addOnSuccessListener { result ->
             if (result.hasResolution()) resolution.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build()) else accept(result)
-        }.addOnFailureListener { model.driveFailure(context.getString(R.string.google_authorization_failed_check_google_play)) }
+        }.addOnFailureListener { model.driveFailure(resources.getString(R.string.google_authorization_failed_check_google_play)) }
     }
     val chooseAccount = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
-        if (email != null) authorize(email, DriveAction.Connect) else model.driveFailure(context.getString(R.string.no_google_account_selected))
+        if (email != null) authorize(email, DriveAction.Connect) else model.driveFailure(resources.getString(R.string.no_google_account_selected))
     }
     ShopSection(stringResource(R.string.drive_backup_section)) {
         Text(status?.target?.let { stringResource(R.string.account_nfolder_nfolder_id, it.account, it.folderName, it.folderId) } ?: stringResource(R.string.choose_the_owner_s_google_account), style = MaterialTheme.typography.bodyMedium)

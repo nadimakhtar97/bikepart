@@ -46,10 +46,11 @@ internal interface ShopAccessSubscription : AutoCloseable {
 /** Firestore cache events and local writes cannot establish an offline grant. */
 internal class ShopAccessObserver(
     context: Context,
+    private val auth: FirebaseAuth,
+    private val sharedShop: SharedShop,
     private val onAccess: (ShopAccess) -> Unit,
 ) : ShopAccessSubscription {
     private val cache = context.getSharedPreferences(OFFLINE_MEMBERSHIPS, Context.MODE_PRIVATE)
-    private val auth = FirebaseAuth.getInstance()
     private var uid: String? = null
     private var registration: ListenerRegistration? = null
     private var generation = 0
@@ -75,7 +76,7 @@ internal class ShopAccessObserver(
         }
         val cached = readCached(account)
         onAccess(ShopAccess(account, cached, if (cached == null) ShopAccess.Status.Checking else ShopAccess.Status.Offline))
-        registration = SharedShop.membershipDocument(account).addSnapshotListener(MetadataChanges.INCLUDE) { document, error ->
+        registration = sharedShop.membershipDocument(account).addSnapshotListener(MetadataChanges.INCLUDE) { document, error ->
             if (attempt != generation || auth.currentUser?.uid != account) return@addSnapshotListener
             if (error != null) {
                 val denied = error.code in setOf(
@@ -85,7 +86,7 @@ internal class ShopAccessObserver(
                 val offline = if (denied) null else readCached(account)
                 onAccess(ShopAccess(account, offline, if (offline == null) ShopAccess.Status.Failed else ShopAccess.Status.Offline))
             } else if (document != null && !document.metadata.isFromCache && !document.metadata.hasPendingWrites()) {
-                val membership = SharedShop.member(document)?.membership()
+                val membership = sharedShop.member(document)?.membership()
                 store(account, membership)
                 onAccess(ShopAccess(account, membership, if (membership == null) ShopAccess.Status.Missing else ShopAccess.Status.Verified))
             } else if (document?.metadata?.isFromCache == true) {

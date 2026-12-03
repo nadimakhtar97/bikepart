@@ -17,19 +17,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,14 +61,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.microsoft.fluentui.compose.Scaffold
-import com.microsoft.fluentui.theme.FluentTheme
-import com.microsoft.fluentui.theme.token.FluentAliasTokens.NeutralBackgroundColorTokens.Background1
-import com.microsoft.fluentui.theme.token.FluentAliasTokens.NeutralBackgroundColorTokens.CanvasBackground
-import com.microsoft.fluentui.theme.token.FluentAliasTokens.NeutralForegroundColorTokens.Foreground2
-import com.microsoft.fluentui.tokenized.navigation.SideRail
-import com.microsoft.fluentui.tokenized.navigation.TabBar
-import com.microsoft.fluentui.tokenized.navigation.TabData
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.shop.Appearance
@@ -103,23 +97,18 @@ private val destinations = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { result, failed -> ScanCamera(result, failed) },
-    labelUsb: (android.content.Context, () -> Boolean) -> com.nadim.bikepart.printing.LabelUsbAccess = { context, cancelled ->
-        com.nadim.bikepart.printing.UsbLabelPrinter(context, cancelled)
+    labelUsb: (android.content.Context, () -> Boolean) -> com.nadim.bikepart.printing.LabelUsbAccess = { _, cancelled ->
+        model.usbLabelPrinterFactory.create(cancelled)
     },
     updater: @Composable () -> AppUpdater = { viewModel<UpdateViewModel>().updater },
     reminders: @Composable () -> UpdateReminders = { viewModel<UpdateViewModel>().reminders },
     installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer }) {
     val access by model.access.collectAsStateWithLifecycle()
     val membership = access.membership
-    val customization by model.themePreferences.state.collectAsStateWithLifecycle()
-    val configuration = remember(customization.brand, customization.accent) {
-        com.nadim.bikepart.ui.theme.ShopThemeConfiguration(aliasTokens = customization.brand.aliasTokens,
-            style = if (customization.accent) com.microsoft.fluentui.theme.token.FluentStyle.Brand else com.microsoft.fluentui.theme.token.FluentStyle.Neutral)
-    }
     key(access.uid, membership) {
         if (membership == null) {
-            BikepartTheme(configuration = configuration) {
-                GoogleAccountRoute(null, access, model::refreshAccess, showBack = false)
+            BikepartTheme {
+                GoogleAccountRoute(null, access, model::refreshAccess, model.auth, model.sharedShop, showBack = false)
             }
         } else {
             CompositionLocalProvider(LocalShopMembership provides membership) {
@@ -154,6 +143,7 @@ private fun AuthorizedShopApp(
     var installError by remember { mutableStateOf<String?>(null) }
     var installing by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val photoUnavailable = stringResource(R.string.photo_unavailable_choose_it_again_or)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, updateService, reminderService) {
         val observer = LifecycleEventObserver { _, event ->
@@ -174,11 +164,6 @@ private fun AuthorizedShopApp(
     }
     val stockState = rememberSaveableStateHolder()
     val resolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
-    val customization by model.themePreferences.state.collectAsStateWithLifecycle()
-    val themeConfiguration = remember(customization.brand, customization.accent) {
-        com.nadim.bikepart.ui.theme.ShopThemeConfiguration(aliasTokens = customization.brand.aliasTokens,
-            style = if (customization.accent) com.microsoft.fluentui.theme.token.FluentStyle.Brand else com.microsoft.fluentui.theme.token.FluentStyle.Neutral)
-    }
     val state by model.state.collectAsStateWithLifecycle()
     val error by model.error.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
@@ -334,22 +319,8 @@ private fun AuthorizedShopApp(
         )
     }
 
-    BikepartTheme(appearance = state?.appearance ?: Appearance.System, configuration = themeConfiguration) {
-        val themeMode = FluentTheme.themeMode
-        val surface = FluentTheme.aliasTokens.neutralBackgroundColor[Background1].value(themeMode)
-        val canvas =
-            FluentTheme.aliasTokens.neutralBackgroundColor[CanvasBackground].value(themeMode)
-        val appBarColors = com.nadim.bikepart.ui.theme.shopAppBarColors()
-        com.nadim.bikepart.ui.theme.ShopSystemBarAppearance(
-            statusBackground = if (route in listOf(
-                    Screen.Home,
-                    Screen.Stock,
-                    Screen.Carts,
-                    Screen.More
-                )
-            ) surface else appBarColors.background,
-            navigationBackground = surface
-        )
+    BikepartTheme(appearance = state?.appearance ?: Appearance.System) {
+        val canvas = MaterialTheme.colorScheme.surface
         BoxWithConstraints(Modifier
             .fillMaxSize()
             .background(canvas)) {
@@ -358,22 +329,18 @@ private fun AuthorizedShopApp(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && !useRail) {
-                        val tabs = availableDestinations.map { item ->
-                            TabData(
-                                title = stringResource(item.label),
-                                icon = shopIconVector(item.outlined),
-                                selectedIcon = shopIconVector(item.filled),
-                                onClick = { if (!busy) { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) } },
-                            )
+                        NavigationBar {
+                            availableDestinations.forEach { item ->
+                                val selected = item.screen == destination
+                                NavigationBarItem(
+                                    selected = selected,
+                                    enabled = !busy,
+                                    onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
+                                    icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
+                                    label = { Text(stringResource(item.label)) },
+                                )
+                            }
                         }
-                        TabBar(
-                            modifier = Modifier
-                                .background(surface)
-                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
-                            tabDataList = tabs,
-                            selectedIndex = availableDestinations.indexOfFirst { it.screen == destination }.coerceAtLeast(0),
-                            showIndicator = false,
-                        )
                     }
                 },
             ) { padding ->
@@ -383,19 +350,18 @@ private fun AuthorizedShopApp(
                     .consumeWindowInsets(padding)
                     .imePadding()) {
                     if (useRail) {
-                        val tabs = availableDestinations.map { item ->
-                            TabData(
-                                title = stringResource(item.label),
-                                icon = shopIconVector(item.outlined),
-                                selectedIcon = shopIconVector(item.filled),
-                                onClick = { if (!busy) { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) } },
-                            )
+                        NavigationRail {
+                            availableDestinations.forEach { item ->
+                                val selected = item.screen == destination
+                                NavigationRailItem(
+                                    selected = selected,
+                                    enabled = !busy,
+                                    onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
+                                    icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
+                                    label = { Text(stringResource(item.label)) },
+                                )
+                            }
                         }
-                        SideRail(
-                            topTabDataList = tabs,
-                            topTabSelectedIndex = availableDestinations.indexOfFirst { it.screen == destination }.coerceAtLeast(0),
-                            showIconText = true,
-                        )
                     }
                     Box(
                         Modifier
@@ -429,9 +395,7 @@ private fun AuthorizedShopApp(
                                                 Text(
                                                     stringResource(R.string.opening_shop),
                                                     style = MaterialTheme.typography.bodyMedium,
-                                                    color = FluentTheme.aliasTokens.neutralForegroundColor[Foreground2].value(
-                                                        FluentTheme.themeMode
-                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.semantics {
                                                         liveRegion = LiveRegionMode.Polite
                                                     },
@@ -469,7 +433,7 @@ private fun AuthorizedShopApp(
                                             resolver.openInputStream(uri.toUri())
                                                 ?: throw com.nadim.bikepart.shop.ShopValidation(
                                                     com.nadim.bikepart.shop.ProductField.Photo,
-                                                    context.getString(R.string.photo_unavailable_choose_it_again_or),
+                                                    photoUnavailable,
                                                 )
                                         }
                                     }
@@ -669,10 +633,7 @@ private fun AuthorizedShopApp(
                                             AppearanceRoute(
                                                 appearance = shop.appearance,
                                                 busy = busy,
-                                                customization = customization,
                                                 onAppearance = model::changeAppearance,
-                                                onBrand = model.themePreferences::setBrand,
-                                                onAccent = model.themePreferences::setAccent,
                                             )
                                         }
                                         is Screen.CatalogSync -> {
@@ -685,9 +646,8 @@ private fun AuthorizedShopApp(
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()
-                                            GoogleAccountRoute(shop, access, model::refreshAccess, photoControls = { uid, email ->
-                                                PrivatePhotoDriveControls(model, uid, email, shop.datasetId)
-                                            })
+                                            GoogleAccountRoute(shop, access, model::refreshAccess, model.auth, model.sharedShop,
+                                                photoControls = { uid, email -> PrivatePhotoDriveControls(model, uid, email, shop.datasetId) })
                                         }
                                         is Screen.DeveloperOption -> {
                                             DeveloperOptionRoute(busy = busy) { onAdded ->

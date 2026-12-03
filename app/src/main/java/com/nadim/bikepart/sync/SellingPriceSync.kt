@@ -26,8 +26,8 @@ import kotlinx.coroutines.launch
 
 /** The marker enables sync for one shared Room dataset after explicit setup. */
 internal class SellingPriceSync(
-    private val shopDocument: DocumentReference = SharedShop.shop(),
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val shopDocument: DocumentReference,
+    private val auth: FirebaseAuth,
 ) {
     private val catalog = shopDocument.collection("catalog")
 

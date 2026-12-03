@@ -6,7 +6,6 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
-import com.microsoft.fluentui.tokenized.notification.SNACK_BAR
 import com.nadim.bikepart.shop.Shop
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -29,7 +28,7 @@ class ErrorSnackbarWorkflowTest {
             compose.onNodeWithContentDescription("Category name").performTextClearance()
             Espresso.closeSoftKeyboard()
             compose.onNodeWithText("Save $name").performClick()
-            val snackbar = compose.onNodeWithTag(SNACK_BAR)
+            val snackbar = compose.onNodeWithTag("shop-error-snackbar")
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty()
             }

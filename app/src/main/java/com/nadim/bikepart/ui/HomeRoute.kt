@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.microsoft.fluentui.compose.Scaffold
+import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.StockHealth
 import com.nadim.bikepart.ui.theme.ShopSpacing

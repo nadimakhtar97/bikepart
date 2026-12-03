@@ -43,8 +43,8 @@ internal data class StockSyncAdminState(
 
 /** Shares stock movements while Room remains the UI's source of truth. */
 internal class StockSync(
-    private val shopDocument: DocumentReference = SharedShop.shop(),
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val shopDocument: DocumentReference,
+    private val auth: FirebaseAuth,
     private val stagedCheckout: StagedStockCheckout = StagedStockCheckout(shopDocument),
     private val offlineDevice: OfflineCheckoutDevice? = null,
 ) {
