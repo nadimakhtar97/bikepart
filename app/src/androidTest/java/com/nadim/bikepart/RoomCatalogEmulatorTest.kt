@@ -369,8 +369,8 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                         val syncA = StockSync(remoteA, authA, offlineDevice = deviceA)
                         val syncB = StockSync(remoteB, authB, offlineDevice = deviceB)
                         syncA.assignOfflineAllocation(catalog.datasetId, deviceA.designationId, mapOf(productId to 1L))
-                        val workerA = launch { syncA.run(phoneA, memberA) }
-                        val workerB = launch { syncB.run(phoneB, memberB) }
+                        val workerA = launch { syncA.listen(phoneA, memberA) { true } }
+                        val workerB = launch { syncB.listen(phoneB, memberB) { true } }
                         try {
                             phoneA.snapshots.first {
                                 it.offlineStockAllocations[productId]?.let { allocation ->
@@ -422,7 +422,9 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                         val upload = runCatching {
                             interrupted.upload(queued, online = false, offlineDevice = deviceA)
                         }
-                        assertTrue(upload.exceptionOrNull() is InterruptedCheckout)
+                        if (upload.exceptionOrNull() !is InterruptedCheckout) {
+                            throw AssertionError("Expected interruption after receipt commit: $upload", upload.exceptionOrNull())
+                        }
                         val committed = remoteA.collection("sales").document(queued.operationId)
                             .get(Source.SERVER).awaitResult()
                         assertTrue(committed.exists())

@@ -61,7 +61,7 @@ class CheckoutRepositoryTest : HiltShopTest() {
 
     @Test fun backgroundConfirmationRecoversOnlyTheLocallyAttemptedReceiptForItsCashier() = runBlocking {
         val shop = openFixture()
-        val historical = cartFor(shop)
+        val historical = cartFor(shop, productTitle = "Oil filter")
         shop.checkoutNew(historical.id, historical.editVersion, "10")
         val cart = cartFor(shop)
         val attempt = shop.prepareOnlineCheckout(cart.id, cart.editVersion, "10", actor)
@@ -136,8 +136,8 @@ class CheckoutRepositoryTest : HiltShopTest() {
         return repository.currentShop()
     }
 
-    private suspend fun cartFor(shop: Shop): com.nadim.bikepart.shop.Cart {
-        val product = shop.createProduct("Brake pads", shop.snapshot().categories.first().id, "", "2", "10")
+    private suspend fun cartFor(shop: Shop, productTitle: String = "Brake pads"): com.nadim.bikepart.shop.Cart {
+        val product = shop.createProduct(productTitle, shop.snapshot().categories.first().id, "", "2", "10")
         val cart = shop.createCart()
         shop.saveCart(cart, 0, "", mapOf(product to "1"))
         return shop.snapshot().carts.single { it.id == cart }
