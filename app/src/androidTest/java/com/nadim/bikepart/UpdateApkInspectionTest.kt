@@ -53,7 +53,7 @@ class UpdateApkInspectionTest {
         val directory = File(context.filesDir, "update-test-${System.nanoTime()}")
         UpdateApkServer(source.readBytes()).use { server ->
             val downloads = UpdateDownloads(directory, installed(), inspector,
-                transfer = { _, destination, maxBytes, onProgress -> UpdateHttp().download(server.url, destination, maxBytes, onProgress) })
+                transfer = UpdateHttp(client = loopbackUpdateClient { server.url })::download)
             try {
                 downloads.awaitRestored()
                 downloads.start(release)
