@@ -81,7 +81,10 @@ class ScanWorkflowTest : HiltShopTest() {
             await("Use template details")
             val reassigned = snapshot()
             assertEquals(linked.revision + 1, reassigned.revision)
-            assertEquals(id, reassigned.barcodeHistory.last { it.code == code }.previousTarget!!.id)
+            val assignment = runBlocking {
+                Shop.open(context).use { it.observeBarcodeHistory(code).first().rows.last() }
+            }
+            assertEquals(id, assignment.previousTarget?.id)
             click("Use template details")
             compose.onNodeWithText("Title (required)").assertTextContains(templateTitle)
             assertEquals(reassigned, snapshot())
@@ -90,8 +93,49 @@ class ScanWorkflowTest : HiltShopTest() {
         launch().use {
             await("Add product"); click("Add product"); click("Scan catalog details")
             await("Substituted camera transport"); emit(code); await("Use template details")
-            compose.onAllNodesWithText("Barcode history · revision", substring = true).assertCountEquals(2)
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("Barcode history · revision", substring = true).fetchSemanticsNodes().size == 2
+            }
             assertEquals(reopened, snapshot())
+        }
+    }
+
+    @Test fun scannerPagesExactAssignmentsInRevisionOrder() {
+        val token = System.nanoTime()
+        val code = "00Pad$token"
+        val revisions = runBlocking {
+            Shop.open(context).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val product = BarcodeTarget(BarcodeTargetKind.Product, shop.createProduct("Page pad $token", category, "", "3", "80"))
+                val template = BarcodeTarget(BarcodeTargetKind.Template, shop.saveTemplate(CatalogDraft("Page template $token", category)))
+                shop.linkBarcode("00pad$token", product)
+                shop.linkBarcode("Pad$token", product)
+                shop.linkBarcode(code, product, namespace = "other")
+                var previous: Long? = null
+                List(22) { index ->
+                    shop.linkBarcode(code, if (index % 2 == 0) product else template, expectedAssignmentRevision = previous)
+                    shop.snapshot().barcodeAliases.single { it.namespace == "external" && it.code == code }.revision
+                        .also { previous = it }
+                }
+            }
+        }
+        fun row(revision: Long) = "Barcode history · revision $revision:"
+        launch().use {
+            await("Add product"); click("Add product"); click("Scan catalog details")
+            await("Substituted camera transport"); emit(code)
+            await("Newer assignments")
+            compose.onAllNodesWithText("Barcode history · revision", substring = true).assertCountEquals(20)
+            compose.onNodeWithText(row(revisions.first()), substring = true).assertExists()
+            compose.onNodeWithText(row(revisions[19]), substring = true).assertExists()
+            compose.onNodeWithText(row(revisions[20]), substring = true).assertDoesNotExist()
+            click("Newer assignments")
+            await("Older assignments")
+            compose.onAllNodesWithText("Barcode history · revision", substring = true).assertCountEquals(2)
+            compose.onNodeWithText(row(revisions[20]), substring = true).assertExists()
+            compose.onNodeWithText(row(revisions[21]), substring = true).assertExists()
+            click("Older assignments")
+            await("Newer assignments")
+            compose.onNodeWithText(row(revisions.first()), substring = true).assertExists()
         }
     }
 

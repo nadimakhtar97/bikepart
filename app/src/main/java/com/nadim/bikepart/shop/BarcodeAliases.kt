@@ -9,6 +9,9 @@ data class BarcodeAssignment(val namespace: String, val code: String, val previo
     val target: BarcodeTarget, val recordedAt: Long, val revision: Long)
 class BarcodeConflict(val assignment: BarcodeAlias, message: String) : IllegalArgumentException(message)
 
+internal data class BarcodeHistoryPage(val rows: List<BarcodeAssignment>, val next: Long?)
+internal const val BARCODE_HISTORY_PAGE_SIZE = 20
+
 internal fun BarcodeAliasRow.toAlias() = BarcodeAlias(namespace, code, BarcodeTarget(BarcodeTargetKind.valueOf(kind), targetId), revision)
 internal fun BarcodeAssignmentRow.toAssignment() = BarcodeAssignment(namespace, code,
     previousKind?.let { BarcodeTarget(BarcodeTargetKind.valueOf(it), requireNotNull(previousTargetId)) },

@@ -248,6 +248,7 @@ class ShopViewModel @Inject internal constructor(
     private val _access = kotlinx.coroutines.flow.MutableStateFlow(ShopAccess())
     internal val access = _access.asStateFlow()
     internal val stockHistory = StockHistoryReader(readyShop, access)
+    internal val barcodeHistory = BarcodeHistoryReader(readyShop, access)
     private var latestSnapshot: ShopSnapshot? = null
     @Volatile private var accessRevision = 0L
     private var writeJob: Job? = null

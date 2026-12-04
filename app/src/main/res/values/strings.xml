@@ -765,6 +765,8 @@
     <string name="product_detail">Product Detail</string>
     <string name="unassigned">Unassigned</string>
     <string name="barcode_history_revision">Barcode history · revision %1$s: %2$s → %3$s</string>
+    <string name="barcode_history_older">Older assignments</string>
+    <string name="barcode_history_newer">Newer assignments</string>
     <string name="bikepart_shop_backups">Bikepart shop backups</string>
     <string name="google_did_not_grant_drive_access">Google did not grant Drive access. Try connecting again.</string>
     <string name="drive_authorization_was_cancelled_or_failed">Drive authorization was cancelled or failed. Reconnect to try again.</string>
