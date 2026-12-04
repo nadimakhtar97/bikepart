@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.NetworkType
@@ -13,7 +14,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.util.UUID
 
-class AutomaticBackupTest {
+@HiltAndroidTest
+class AutomaticBackupTest : HiltShopTest() {
     @Test fun realWorkerDefersWithoutWifiAndSalesRemainUsableAcrossReopen() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = WorkManager.getInstance(context)

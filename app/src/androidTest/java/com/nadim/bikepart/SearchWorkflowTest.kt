@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsActions
@@ -15,7 +16,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-class SearchWorkflowTest {
+@HiltAndroidTest
+class SearchWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun homeSearchAndScanKeepTheSubmittedQuery() {

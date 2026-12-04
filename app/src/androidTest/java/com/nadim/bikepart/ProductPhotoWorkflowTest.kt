@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
 import android.content.ClipData
@@ -40,7 +41,8 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.File
 
-class ProductPhotoWorkflowTest {
+@HiltAndroidTest
+class ProductPhotoWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun undecodablePhotosAndRemovalStayUsableAcrossThemesAndFontScales() {

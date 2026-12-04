@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.activity.compose.setContent
@@ -57,7 +58,8 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
 
-class RoomCatalogEmulatorTest {
+@HiltAndroidTest
+class RoomCatalogEmulatorTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
     @Test fun aLargeCheckoutResumesAfterAStagedHoldAndRecoversItsCommittedReceipt() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -742,9 +744,9 @@ class RoomCatalogEmulatorTest {
                         running.cancelAndJoin()
                     }
                 }
-                val testApplication = context.applicationContext as TestShopApplication
+
                 val screenUpdate = update.copy(sequence = 5, products = listOf(update.products.single().copy(quantity = 9)))
-                verifyNativeScreens(testApplication, targetName, receiver, staff, screenUpdate) { publish(root, screenUpdate) }
+                verifyNativeScreens(targetName, receiver, staff, screenUpdate) { publish(root, screenUpdate) }
             }
         } finally {
             app.delete()
@@ -785,7 +787,7 @@ class RoomCatalogEmulatorTest {
                     "secondaryRevision":{"stringValue":"${independent.revision}"}}
                 """.trimIndent())
                 publish(root, initial, generation = generation)
-                val application = context.applicationContext as TestShopApplication
+
                 for ((index, app) in apps.withIndex()) {
                     val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
                     val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
@@ -803,11 +805,11 @@ class RoomCatalogEmulatorTest {
                             job.cancelAndJoin()
                         }
                     }
-                    verifyNativeScreens(application, names[index], receiver, member, initial)
+                    verifyNativeScreens(names[index], receiver, member, initial)
                     if (index == 1) {
-                        application.testShopName = names[index]
-                        application.catalogReceiver = receiver
-                        application.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
+                        shopSession.databaseName = names[index]
+                        shopSession.catalogReceiver = receiver
+                        shopSession.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
                         ActivityScenario.launch(MainActivity::class.java).use {
                             compose.onNodeWithText("More").performClick()
                             compose.onNodeWithText("Catalog sync").performScrollTo().performClick()
@@ -820,10 +822,9 @@ class RoomCatalogEmulatorTest {
                 }
             }
         } finally {
-            val application = context.applicationContext as TestShopApplication
-            application.setTestAccess()
-            application.catalogReceiver = null
-            application.testShopName = "shop.db"
+            shopSession.setTestAccess()
+            shopSession.catalogReceiver = null
+            shopSession.databaseName = "shop.db"
             apps.forEach(FirebaseApp::delete)
             names.forEach(context::deleteDatabase)
         }
@@ -925,7 +926,7 @@ class RoomCatalogEmulatorTest {
                                     ItemQr.product(received.datasetId, product.id))
                                 targetStore.disableNetwork().awaitResult()
                                 targetJob.cancelAndJoin()
-                                editThroughStock(context.applicationContext as TestShopApplication, names[1], targetAdmin)
+                                editThroughStock(names[1], targetAdmin)
                                 assertEquals(260L, target.snapshot().products.single().priceRupees)
                                 targetStore.enableNetwork().awaitResult()
                                 targetJob = launch { targetSync.run(target, targetAdmin) { true } }
@@ -978,7 +979,7 @@ class RoomCatalogEmulatorTest {
                                 assertEquals(310L, source.snapshot().products.single().priceRupees)
                                 assertEquals(310L, target.snapshot().products.single().priceRupees)
                                 sourceJob.cancelAndJoin()
-                                reviewThroughMore(context.applicationContext as TestShopApplication, names[0],
+                                reviewThroughMore(names[0],
                                     sourceSync, sourceAdmin)
                                 sourceJob = launch { sourceSync.run(source, sourceAdmin) { true } }
                                 for (phone in listOf(source, target)) {
@@ -1029,7 +1030,7 @@ class RoomCatalogEmulatorTest {
                     }
                 }
                 val (_, admin, receiver) = clients[0]
-                verifyNativeScreens(context.applicationContext as TestShopApplication,
+                verifyNativeScreens(
                     names[0], receiver, admin, publication)
             }
         } finally {
@@ -1039,14 +1040,13 @@ class RoomCatalogEmulatorTest {
     }
 
     private fun reviewThroughMore(
-        application: TestShopApplication,
         databaseName: String,
         receiver: RoomCatalogSync,
         member: ShopMembership,
     ) {
-        application.testShopName = databaseName
-        application.catalogReceiver = receiver
-        application.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
+        shopSession.databaseName = databaseName
+        shopSession.catalogReceiver = receiver
+        shopSession.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
         fun await(text: String) = compose.waitUntil(15_000) {
             compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -1064,15 +1064,15 @@ class RoomCatalogEmulatorTest {
                 await("No catalog conflicts to review.")
             }
         } finally {
-            application.setTestAccess()
-            application.catalogReceiver = null
-            application.testShopName = "shop.db"
+            shopSession.setTestAccess()
+            shopSession.catalogReceiver = null
+            shopSession.databaseName = "shop.db"
         }
     }
 
-    private fun editThroughStock(application: TestShopApplication, databaseName: String, admin: ShopMembership) {
-        application.testShopName = databaseName
-        application.setTestAccess(ShopAccess(admin.uid, admin, ShopAccess.Status.Offline))
+    private fun editThroughStock(databaseName: String, admin: ShopMembership) {
+        shopSession.databaseName = databaseName
+        shopSession.setTestAccess(ShopAccess(admin.uid, admin, ShopAccess.Status.Offline))
         fun await(text: String) = compose.waitUntil(15_000) {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
@@ -1091,22 +1091,21 @@ class RoomCatalogEmulatorTest {
                 await("Selling price pending sync")
             }
         } finally {
-            application.setTestAccess()
-            application.testShopName = "shop.db"
+            shopSession.setTestAccess()
+            shopSession.databaseName = "shop.db"
         }
     }
 
     private fun verifyNativeScreens(
-        application: TestShopApplication,
         databaseName: String,
         receiver: RoomCatalogSync,
         member: ShopMembership,
         publication: ConfirmedCatalog,
         publish: () -> Unit = {},
     ) {
-        application.testShopName = databaseName
-        application.catalogReceiver = receiver
-        application.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
+        shopSession.databaseName = databaseName
+        shopSession.catalogReceiver = receiver
+        shopSession.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
         var frame: ((String) -> Unit)? = null
         fun await(text: String) = compose.waitUntil(15_000) {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -1146,9 +1145,9 @@ class RoomCatalogEmulatorTest {
                 compose.onNodeWithText(product.price.sku).assertIsDisplayed()
             }
         } finally {
-            application.setTestAccess()
-            application.catalogReceiver = null
-            application.testShopName = "shop.db"
+            shopSession.setTestAccess()
+            shopSession.catalogReceiver = null
+            shopSession.databaseName = "shop.db"
         }
     }
 

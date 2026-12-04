@@ -1,5 +1,7 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.test.assertCountEquals
@@ -49,12 +51,13 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
-class PrivateProductPhotoSyncTest {
+@HiltAndroidTest
+class PrivateProductPhotoSyncTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun anInterruptedUploadResumesAfterReopeningAndBothPhonesKeepVerifiedPhotos() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val application = instrumentation.targetContext.applicationContext as TestShopApplication
+        val application = instrumentation.targetContext.applicationContext
         val arguments = InstrumentationRegistry.getArguments()
         val authPort = arguments.getString("photoAuthPort")?.toIntOrNull()
         val firestorePort = arguments.getString("photoFirestorePort")?.toIntOrNull()
@@ -142,12 +145,12 @@ class PrivateProductPhotoSyncTest {
         }
     }
 
-    private fun verifyNormalDetails(application: TestShopApplication, name: String, receiver: PrivateProductPhotoSync,
+    private fun verifyNormalDetails(application: Context, name: String, receiver: PrivateProductPhotoSync,
         admin: ShopMembership, title: String,
     ) {
-        application.testShopName = name
-        application.photoReceiver = receiver
-        application.setTestAccess(ShopAccess(admin.uid, admin, ShopAccess.Status.Verified))
+        shopSession.databaseName = name
+        shopSession.photoReceiver = receiver
+        shopSession.setTestAccess(ShopAccess(admin.uid, admin, ShopAccess.Status.Verified))
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Stock").fetchSemanticsNodes().isNotEmpty() }
@@ -158,13 +161,13 @@ class PrivateProductPhotoSyncTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(photo).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription(photo).assertIsDisplayed()
                 val staff = ShopMembership("photo-staff", ShopRole.Staff, emptySet())
-                compose.runOnIdle { application.setTestAccess(ShopAccess(staff.uid, staff, ShopAccess.Status.Verified)) }
+                compose.runOnIdle { shopSession.setTestAccess(ShopAccess(staff.uid, staff, ShopAccess.Status.Verified)) }
                 compose.onAllNodesWithContentDescription(photo).assertCountEquals(0)
             }
         } finally {
-            application.setTestAccess()
-            application.photoReceiver = null
-            application.testShopName = "shop.db"
+            shopSession.setTestAccess()
+            shopSession.photoReceiver = null
+            shopSession.databaseName = "shop.db"
         }
     }
 
