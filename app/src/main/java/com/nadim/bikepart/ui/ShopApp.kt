@@ -219,11 +219,7 @@ private fun AuthorizedShopApp(
     var scanPurpose by rememberSaveable { mutableStateOf(ScanPurpose.Catalog.name) }
     var scanReturn by rememberSaveable { mutableStateOf<Screen>(Screen.Create) }
     var arrivalOperation by rememberSaveable { mutableStateOf("") }
-    fun canScan(purpose: ScanPurpose) = when (purpose) {
-        ScanPurpose.Sale -> membership.allows(ShopPermission.Checkout)
-        ScanPurpose.Receiving -> membership.allows(ShopPermission.ReceiveStock)
-        ScanPurpose.Catalog, ScanPurpose.ProductDetail -> true
-    }
+    fun canScan(purpose: ScanPurpose) = membership.canScan(purpose)
     fun scan(purpose: ScanPurpose, returnRoute: Screen) {
         if (!canScan(purpose)) return
         scanPurpose = purpose.name
@@ -672,6 +668,7 @@ private fun AuthorizedShopApp(
                                             ScanRoute(
                                                 shop = shop,
                                                 purpose = ScanPurpose.valueOf(scanPurpose),
+                                                barcodeHistory = model.barcodeHistory,
                                                 busy = busy,
                                                 error = error,
                                                 camera = camera,

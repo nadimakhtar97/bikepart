@@ -275,6 +275,12 @@ internal interface ShopDao {
     @Query("DELETE FROM attribute_values WHERE productId = :id") suspend fun deleteValues(id: String)
     @Query("SELECT * FROM barcode_aliases ORDER BY namespace, code") suspend fun barcodeAliases(): List<BarcodeAliasRow>
     @Query("SELECT * FROM barcode_assignments ORDER BY revision") suspend fun barcodeAssignments(): List<BarcodeAssignmentRow>
+    @Query("""
+        SELECT * FROM barcode_assignments
+        WHERE namespace = :namespace COLLATE BINARY AND code = :code COLLATE BINARY AND revision > :after
+        ORDER BY revision LIMIT :limit
+    """)
+    fun observeBarcodeAssignments(namespace: String, code: String, after: Long, limit: Int): Flow<List<BarcodeAssignmentRow>>
     @Upsert suspend fun putBarcodeAlias(row: BarcodeAliasRow)
     @Insert suspend fun insertBarcodeAssignment(row: BarcodeAssignmentRow)
     @Query("SELECT * FROM categories ORDER BY position, name") suspend fun categories(): List<CategoryRow>
@@ -293,7 +299,7 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-internal const val SHOP_SCHEMA_VERSION = 18
+internal const val SHOP_SCHEMA_VERSION = 19
 
 @Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
@@ -302,7 +308,7 @@ internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): Shop
 internal data class BarcodeAliasRow(val namespace: String, val code: String, val kind: String, val targetId: String, val revision: Long)
 
 // Append-only assignment history, including the initial link. Targets retain stable identities.
-@Entity(tableName = "barcode_assignments")
+@Entity(tableName = "barcode_assignments", indices = [Index("namespace", "code", "revision")])
 internal data class BarcodeAssignmentRow(@PrimaryKey val revision: Long, val namespace: String, val code: String,
     val previousKind: String?, val previousTargetId: String?, val kind: String, val targetId: String, val recordedAt: Long)
 

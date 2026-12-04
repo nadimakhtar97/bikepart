@@ -137,6 +137,41 @@ class RestoreValidationTest {
         } finally { context.deleteDatabase(name); fixtures.deleteRecursively() }
     }
 
+    @Test fun schema18BackupRetainsActiveAliasesAndCompleteAssignments() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "restore-aliases-${UUID.randomUUID()}.db"
+        val fixture = File(context.cacheDir, "$name.zip")
+        try {
+            Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val product = BarcodeTarget(BarcodeTargetKind.Product, shop.createProduct("Pad", category, "", "0", "80"))
+                val template = BarcodeTarget(BarcodeTargetKind.Template, shop.saveTemplate(CatalogDraft("Template", category)))
+                shop.linkBarcode("00Pad", product)
+                val revision = shop.snapshot().barcodeAliases.single().revision
+                shop.linkBarcode("00Pad", template, expectedAssignmentRevision = revision)
+                shop.linkBarcode("00pad", product)
+
+                val capture = shop.captureLocalBackup()
+                val previousIdentity = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/18.json")
+                    .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database").getString("identityHash") }
+                // The v19 schema adds only an index, so the archive retains v18's table data.
+                rewriteCapture(capture.file, fixture) { _, manifest, schema ->
+                    schema.put("roomVersion", 18).put("roomIdentity", previousIdentity)
+                    manifest.put("roomVersion", 18)
+                }
+
+                shop.validateLocalRestore(fixture).use { staged ->
+                    assertEquals(shop.snapshot().barcodeAliases, staged.snapshot.barcodeAliases)
+                    assertEquals(listOf("00Pad", "00Pad", "00pad"), staged.history.barcodeAssignments.map { it.code })
+                    assertEquals(listOf(product.id, template.id, product.id), staged.history.barcodeAssignments.map { it.targetId })
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+            fixture.delete()
+        }
+    }
+
     @Test fun preReleaseSchemaBackupsAreRejectedWithoutReplacingLiveState() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "restore-old-schema-${UUID.randomUUID()}.db"

@@ -54,6 +54,13 @@ upgrade directly by adding the offline allocation and sync tables. Existing
 products, balances, history, carts and settings stay in place. Backup restore
 continues to accept captures from the trusted baseline and current schema.
 
+## Version 19 — exact barcode assignment history
+
+The 18 → 19 migration indexes barcode assignments by namespace, exact code,
+and revision. Existing assignment rows and active aliases keep their identities.
+The scanner uses the index to read one barcode in revision order. Portable
+backups from schema 18 can still be restored through this migration.
+
 ## Version 8 — optional low-stock thresholds
 
 The additive 7 → 8 migration adds nullable `products.lowStockThreshold`. Existing
