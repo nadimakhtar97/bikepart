@@ -25,7 +25,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -55,7 +57,12 @@ internal class OutboxSyncScheduler @Inject constructor(
         repository.activeShop.collectLatest { shop ->
             if (shop == null) return@collectLatest
             // Room emits committed changes. A new generation emits an initial snapshot, even if empty.
-            shop.observeStockSyncOutbox().distinctUntilChanged().collect { enqueue() }
+            coroutineScope {
+                launch { shop.observeStockSyncOutbox().distinctUntilChanged().collect { enqueue() } }
+                shop.observeCatalogMutations().map { rows ->
+                    rows.filter { it.conflict == null }.map { it.operationId }
+                }.distinctUntilChanged().filter { it.isNotEmpty() }.collect { enqueue() }
+            }
         }
     }
 

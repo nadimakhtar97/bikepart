@@ -179,6 +179,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     internal suspend fun catalogMutations() = activeTransaction { dao.catalogMutations() }
 
+    internal suspend fun markCatalogMutationConflicts(conflicts: Map<String, String>, sessionCurrent: () -> Boolean) {
+        if (conflicts.isEmpty()) return
+        activeTransaction {
+            if (!sessionCurrent()) return@activeTransaction
+            conflicts.forEach { (operationId, reason) -> dao.markCatalogMutationConflict(operationId, reason) }
+            if (!sessionCurrent()) throw CancellationException("Shop membership changed during catalog sync")
+        }
+    }
+
     internal suspend fun appliedCatalogSequence(datasetId: String): Long? = activeTransaction {
         if (dao.state()?.datasetId == datasetId) dao.appliedCatalogSequence() else null
     }

@@ -3,7 +3,11 @@ package com.nadim.bikepart
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
+import com.nadim.bikepart.sync.CATALOG_PERMISSION_REVOKED
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.StockOutboxDrain
+import com.nadim.bikepart.sync.hasRemoteCatalogConflict
 import com.nadim.bikepart.sync.isRetryableOutboxError
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,24 +33,51 @@ internal class OutboxSyncCoordinator @Inject constructor(
     /** True means WorkManager should retry with backoff. */
     suspend fun drain(shop: Shop, sessionCurrent: () -> Boolean = { true }): Boolean = withDrainLock {
         val actor = session.outboxActor() ?: return@withDrainLock false
-        val stock = session.stockOutboxRemote() ?: return@withDrainLock false
         fun current() = actor.isCurrent() && repository.isCurrent(shop) && sessionCurrent()
         if (!current()) return@withDrainLock false
         try {
             repository.withRemoteSubmissions(shop, ::current) {
                 val datasetId = shop.snapshot().datasetId
-                if (datasetId.isBlank() || shop.stockSyncOutbox().none {
-                        it.datasetId == datasetId && it.actorUid == actor.uid &&
-                            (it.conflict == null || it.kind == "sale" && it.conflict == "permission-revoked")
+                if (datasetId.isBlank() || !current()) return@withRemoteSubmissions false
+                val stock = session.stockOutboxRemote()?.takeIf {
+                    shop.stockSyncOutbox().any { row ->
+                        row.datasetId == datasetId && row.actorUid == actor.uid &&
+                            (row.conflict == null || row.kind == "sale" && row.conflict == "permission-revoked")
                     }
-                ) return@withRemoteSubmissions false
+                }
+                val catalog = shop.catalogMutations().filter {
+                    it.actorUid == actor.uid && (it.conflict == null || it.hasRemoteCatalogConflict())
+                }
+                if ((stock == null && catalog.isEmpty()) || !current()) return@withRemoteSubmissions false
+                suspend fun verify(): ShopMembership? = session.verifyOutboxMembership(actor.uid).also {
+                    check(it == null || it.uid == actor.uid)
+                }
+                suspend fun markCatalogRevoked() {
+                    shop.markCatalogMutationConflicts(catalog.filter { it.conflict == null }
+                        .associate { it.operationId to CATALOG_PERMISSION_REVOKED }, ::current)
+                }
+
+                val membership = verify()
                 if (!current()) return@withRemoteSubmissions false
-                val membership = session.verifyOutboxMembership(actor.uid)
-                if (!current()) return@withRemoteSubmissions false
-                check(membership == null || membership.uid == actor.uid)
-                StockOutboxDrain(stock) { session.verifyOutboxMembership(actor.uid) }
-                    .run(shop, actor.uid, datasetId, membership,
-                    shop.observeCatalogReady().first(), ::current)
+                val catalogRetry = if (catalog.isEmpty()) false else retryable(::current) {
+                    if (membership?.allows(ShopPermission.EditProducts) != true) {
+                        markCatalogRevoked()
+                        false
+                    } else {
+                        try {
+                            session.roomCatalogSync()?.drain(shop, datasetId, membership, ::current, ::verify) == true
+                        } catch (error: FirebaseFirestoreException) {
+                            if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
+                            if (current() && verify()?.allows(ShopPermission.EditProducts) != true) markCatalogRevoked()
+                            false
+                        }
+                    }
+                }
+                val stockRetry = stock != null && current() && retryable(::current) {
+                    StockOutboxDrain(stock, ::verify).run(shop, actor.uid, datasetId, membership,
+                        shop.observeCatalogReady().first(), ::current)
+                }
+                catalogRetry || stockRetry
             }
         } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()
@@ -58,4 +89,11 @@ internal class OutboxSyncCoordinator @Inject constructor(
             current() && error.isRetryableOutboxError()
         }
     }
+
+    private suspend fun retryable(current: () -> Boolean, drain: suspend () -> Boolean): Boolean =
+        try {
+            drain()
+        } catch (error: FirebaseFirestoreException) {
+            current() && error.isRetryableOutboxError()
+        }
 }

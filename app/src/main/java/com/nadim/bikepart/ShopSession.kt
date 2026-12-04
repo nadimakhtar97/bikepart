@@ -63,8 +63,9 @@ internal class DefaultShopSession @Inject constructor(
     private val offlineDevice: Provider<OfflineCheckoutDevice>,
     private val driveTransport: DriveTransportFactory,
 ) : ShopSession {
-    override fun roomCatalogSync(): RoomCatalogSync =
-        RoomCatalogSync(sharedShop.shop(), auth, adoptPristineDataset = true)
+    private val catalogSync by lazy { RoomCatalogSync(sharedShop.shop(), auth, adoptPristineDataset = true) }
+
+    override fun roomCatalogSync(): RoomCatalogSync = catalogSync
 
     private val stockSync by lazy { StockSync(sharedShop.shop(), auth, offlineDevice = offlineDevice.get()) }
 

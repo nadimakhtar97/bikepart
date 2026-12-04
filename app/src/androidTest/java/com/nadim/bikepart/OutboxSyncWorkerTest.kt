@@ -57,6 +57,27 @@ class OutboxSyncWorkerTest : HiltShopTest() {
         assertEquals(3L, shop.snapshot().products.single().quantity)
     }
 
+    @Test fun catalogMembershipFailureRetriesAndOnlyConfirmedRevocationRecordsConflict() = runBlocking {
+        val shop = fixture()
+        ready(shop)
+        val actor = TestShopSession.admin
+        shop.writeCatalog(actor.uid) { createLocation("Counter") }
+        shop.writeCatalog("another-admin") { createLocation("Back room") }
+        val queued = shop.catalogMutations()
+        shopSession.outboxAccount.value = actor
+        shopSession.serverMembership = {
+            throw FirebaseFirestoreException("Offline", FirebaseFirestoreException.Code.UNAVAILABLE)
+        }
+
+        assertTrue(coordinator.drain(shop))
+        assertEquals(queued, shop.catalogMutations())
+
+        shopSession.serverMembership = { null }
+        assertFalse(coordinator.drain(shop))
+        assertEquals(listOf("permission-revoked", null), shop.catalogMutations().map { it.conflict })
+        assertEquals(queued.map { it.operationId }, shop.catalogMutations().map { it.operationId })
+    }
+
     @Test fun workerSchedulesCommittedStockAndSettlesItWithoutAViewModel() = runBlocking {
         val shop = fixture()
         val product = product(shop, "Brake pads")

@@ -58,7 +58,7 @@ internal data class StockSyncOverview(
 /** Runs the live sync paths for the foreground shop and applies their outcomes to the active generation. */
 internal class ShopSyncCoordinator @Inject constructor(
     private val repository: ShopRepository,
-    session: ShopSession,
+    private val session: ShopSession,
     private val sellingPriceSync: Provider<SellingPriceSync>,
     private val driveTransports: DriveTransportFactory,
     private val auth: FirebaseAuth,
@@ -121,7 +121,14 @@ internal class ShopSyncCoordinator @Inject constructor(
                     if (verified) launch {
                         observeSync("Catalog") {
                             repository.withRemoteSubmissions(shop, ::active) {
-                                catalogReceiver?.run(shop, member, ::active)
+                                catalogReceiver?.listen(shop, member,
+                                    withSyncLock = { sync -> outbox.withDrainLock { sync() } },
+                                    onReceived = { current ->
+                                        if (current()) outbox.drain(shop, current)
+                                        true
+                                    },
+                                    sessionCurrent = ::active,
+                                )
                             }
                         }
                     }
@@ -136,13 +143,12 @@ internal class ShopSyncCoordinator @Inject constructor(
                     }
                 }
                 if (account.uid != null) launch {
-                    observeSync("Stock outbox") {
+                    observeSync("Outbox") {
                         combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
-                            shop.observeCatalogReady().distinctUntilChanged()) { rows, _ -> rows }
+                            shop.observeCatalogReady().distinctUntilChanged(),
+                            shop.observeCatalogMutations().distinctUntilChanged()) { _, _, _ -> Unit }
                             .conflate().collect {
-                                if (active()) outbox.drain(shop) {
-                                    active() && auth.currentUser?.uid == account.uid
-                                }
+                                if (active()) outbox.drain(shop) { active() && session.outboxActor()?.uid == account.uid }
                             }
                     }
                 }
@@ -150,21 +156,36 @@ internal class ShopSyncCoordinator @Inject constructor(
         }
     }
 
-    fun scheduleStockRecovery() {
+    fun scheduleOutboxRecovery() {
         try {
             outboxScheduler.enqueue()
         } catch (failure: Exception) {
-            Timber.w("Could not schedule stock recovery (%s)", failure.javaClass.simpleName)
+            Timber.w("Could not schedule outbox recovery (%s)", failure.javaClass.simpleName)
         }
     }
 
     suspend fun retryStockChange(shop: Shop, operationId: String, sessionCurrent: () -> Boolean) {
         outbox.withDrainLock { shop.retryStockSync(operationId, sessionCurrent) }
-        scheduleStockRecovery()
+        scheduleOutboxRecovery()
     }
 
-    suspend fun resolveCatalogConflict(review: CatalogConflictReview, decision: CatalogDecision): Boolean =
-        catalogReceiver?.resolve(review, decision) == true
+    suspend fun resolveCatalogConflict(review: CatalogConflictReview, decision: CatalogDecision): Boolean {
+        val resolved = outbox.withDrainLock {
+            val shop = repository.activeShop.value ?: return@withDrainLock false
+            val actor = session.outboxActor() ?: return@withDrainLock false
+            fun current() = actor.isCurrent() && repository.isCurrent(shop)
+            repository.withRemoteSubmissions(shop, ::current) {
+                if (!current()) return@withRemoteSubmissions false
+                val member = session.verifyOutboxMembership(actor.uid)
+                if (member?.uid != actor.uid || member.role != ShopRole.Admin || !current()) {
+                    return@withRemoteSubmissions false
+                }
+                catalogReceiver?.resolve(review, decision, member, ::current) == true
+            }
+        }
+        if (resolved) scheduleOutboxRecovery()
+        return resolved
+    }
 
     private suspend fun observeCatalogOverview(shop: Shop, member: ShopMembership, active: () -> Boolean) {
         val receiver = catalogReceiver ?: return

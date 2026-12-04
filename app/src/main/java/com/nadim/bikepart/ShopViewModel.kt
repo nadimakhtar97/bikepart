@@ -567,7 +567,7 @@ class ShopViewModel @Inject internal constructor(
         val datasetId = state.value?.datasetId?.takeIf { it.isNotBlank() } ?: return
         writeAuthorized(isAdmin, {
             receiver.assignOfflineAllocation(datasetId, designationId, quantities, confirmReplacement)
-            syncCoordinator.scheduleStockRecovery()
+            syncCoordinator.scheduleOutboxRecovery()
         }, done, failed)
     }
 
@@ -581,7 +581,7 @@ class ShopViewModel @Inject internal constructor(
                 revision == accessRevision && shopRepository.isCurrent(this) &&
                     access.value.membership?.uid == member.uid && access.value.membership?.role == ShopRole.Admin
             }
-            syncCoordinator.scheduleStockRecovery()
+            syncCoordinator.scheduleOutboxRecovery()
         }, done, failed)
     }
 
@@ -590,7 +590,7 @@ class ShopViewModel @Inject internal constructor(
         val receiver = stockReceiver ?: return
         writeAuthorized(isAdmin, {
             receiver.retireOfflineCheckout(current.snapshot().datasetId, reconciliationConfirmed)
-            syncCoordinator.scheduleStockRecovery()
+            syncCoordinator.scheduleOutboxRecovery()
         }, done, failed)
     }
 

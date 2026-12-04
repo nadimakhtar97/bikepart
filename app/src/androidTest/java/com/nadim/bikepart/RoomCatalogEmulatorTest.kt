@@ -10,6 +10,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
@@ -36,6 +38,7 @@ import com.nadim.bikepart.sync.StockSync
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.ui.ShopApp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -44,6 +47,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -57,10 +62,94 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
+import javax.inject.Inject
 
 @HiltAndroidTest
 class RoomCatalogEmulatorTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
+    @Inject internal lateinit var outbox: OutboxSyncCoordinator
+    @Inject internal lateinit var scheduler: OutboxSyncScheduler
+
+    @Test fun catalogWorkerAndForegroundShareTheOriginalReceiptAfterATransientFailure() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val arguments = InstrumentationRegistry.getArguments()
+        val authPort = arguments.getString("catalogAuthPort")?.toIntOrNull()
+        val storePort = arguments.getString("catalogFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires loopback Auth and Firestore emulators", authPort != null && storePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val root = "http://$host:$storePort/v1/projects/$project/databases/(default)/documents/shops/$fixture"
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+            .setProjectId(project).setApplicationId("1:123456789:android:123456789").build()
+        val app = FirebaseApp.initializeApp(context, options, "worker-catalog-$fixture")
+        val manager = WorkManager.getInstance(context)
+        val name = "worker-catalog-$fixture.db"
+        try {
+            withTimeout(60_000) {
+                val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(storePort)) }
+                val remote = store.collection("shops").document(fixture)
+                seed("$root/members/$uid", """{"active":{"booleanValue":true},"role":{"stringValue":"admin"},"permissions":{"arrayValue":{}}}""")
+                val member = ShopMembership(uid, ShopRole.Admin, emptySet())
+                shopSession.databaseName = name
+                shopSession.catalogReceiver = RoomCatalogSync(remote, auth)
+                shopSession.outboxAccount.value = member
+                val shop = repository.currentShop()
+                val catalog = ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
+                publish(root, catalog)
+                shop.applyConfirmedCatalog(catalog, adoptPristineDataset = false)
+                val location = shop.writeCatalog(uid) { createLocation("Counter") }
+                val pending = shop.catalogMutations().single()
+
+                store.disableNetwork().awaitResult()
+                assertTrue(outbox.drain(shop))
+                assertEquals(pending, shop.catalogMutations().single())
+                store.enableNetwork().awaitResult()
+
+                val started = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                shopSession.serverMembership = {
+                    started.complete(Unit)
+                    release.await()
+                    val document = remote.collection("members").document(uid).get(Source.SERVER).awaitResult()
+                    member.takeIf { document.getBoolean("active") == true }
+                }
+                manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()
+                val foreground = async { outbox.drain(shop) }
+                try {
+                    started.await()
+                    scheduler.enqueue()
+                    while (manager.getWorkInfosForUniqueWork(OutboxSyncScheduler.IMMEDIATE).get()
+                            .none { it.state == WorkInfo.State.RUNNING }) delay(25)
+                } finally {
+                    release.complete(Unit)
+                }
+                assertFalse(foreground.await())
+                while (manager.getWorkInfosForUniqueWork(OutboxSyncScheduler.IMMEDIATE).get()
+                        .none { it.state == WorkInfo.State.SUCCEEDED }) delay(25)
+
+                val active = remote.collection("roomCatalog").document("active").get(Source.SERVER).awaitResult()
+                val head = remote.collection("roomCatalogEdits").document(requireNotNull(active.getString("generation")))
+                val revision = head.get(Source.SERVER).awaitResult()
+                assertEquals(1L, revision.getLong("revision"))
+                assertEquals(pending.operationId, revision.getString("operationId"))
+                val receipt = head.collection("receipts").document(pending.operationId).get(Source.SERVER).awaitResult()
+                assertEquals(listOf("locations-$location"), receipt.get("recordKeys"))
+                assertTrue(shop.catalogMutations().isEmpty())
+            }
+        } finally {
+            manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()
+            shopSession.outboxAccount.value = null
+            shopSession.catalogReceiver = null
+            repository.close()
+            context.deleteDatabase(name)
+            app.delete()
+        }
+    }
+
     @Test fun aLargeCheckoutResumesAfterAStagedHoldAndRecoversItsCommittedReceipt() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -1040,6 +1129,17 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
         }
     }
 
+    private suspend fun RoomCatalogSync.run(shop: Shop, member: ShopMembership, sessionCurrent: () -> Boolean) {
+        val lock = Mutex()
+        listen(shop, member,
+            withSyncLock = { sync -> lock.withLock { sync() } },
+            onReceived = { current ->
+                lock.withLock { !drain(shop, shop.snapshot().datasetId, member, current) }
+            },
+            sessionCurrent = sessionCurrent,
+        )
+    }
+
     private fun reviewThroughMore(
         databaseName: String,
         receiver: RoomCatalogSync,
@@ -1047,6 +1147,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
     ) {
         shopSession.databaseName = databaseName
         shopSession.catalogReceiver = receiver
+        shopSession.outboxAccount.value = member
         shopSession.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
         fun await(text: String) = compose.waitUntil(15_000) {
             compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -1066,6 +1167,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
             }
         } finally {
             shopSession.setTestAccess()
+            shopSession.outboxAccount.value = null
             shopSession.catalogReceiver = null
             shopSession.databaseName = "shop.db"
         }

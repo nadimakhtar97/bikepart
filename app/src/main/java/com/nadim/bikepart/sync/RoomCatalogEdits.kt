@@ -1,8 +1,10 @@
 package com.nadim.bikepart.sync
 
+import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreException.Code
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
@@ -11,13 +13,15 @@ import com.nadim.bikepart.shop.CatalogRecordEdit
 import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.Shop
-import com.nadim.bikepart.shop.CUTOVER_LOCAL_RECORDS
 import com.nadim.bikepart.shop.ShopReplaced
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.UUID
 import timber.log.Timber
@@ -25,9 +29,10 @@ import timber.log.Timber
 /** Each generation has a revisioned overlay. A transaction publishes all rows of one catalog edit. */
 internal class RoomCatalogEdits(
     remoteShop: DocumentReference,
-    generation: String,
+    private val generation: String,
     private val seed: ConfirmedCatalog,
 ) {
+    private val active = remoteShop.collection("roomCatalog").document("active")
     private val head = remoteShop.collection("roomCatalogEdits").document(generation)
     private val records = head.collection("records")
     private val receipts = head.collection("receipts")
@@ -37,7 +42,7 @@ internal class RoomCatalogEdits(
         shop: Shop,
         member: ShopMembership,
         sessionCurrent: () -> Boolean,
-        onSync: (List<CatalogConflictReview>?, Long?) -> Unit,
+        synchronize: suspend (RoomCatalogEdits) -> Boolean,
     ): Unit = coroutineScope {
         val changes = Channel<Unit>(Channel.CONFLATED)
         val listener = head.addSnapshotListener(MetadataChanges.INCLUDE) { observed, error ->
@@ -52,12 +57,12 @@ internal class RoomCatalogEdits(
                 else changes.trySend(Unit)
             }
         } else null
-        launch { shop.observeCatalogMutations().collect { changes.trySend(Unit) } }
+        launch { shop.observeCatalogMutations().distinctUntilChanged().collect { changes.trySend(Unit) } }
         try {
             for (signal in changes) {
                 while (sessionCurrent()) {
                     try {
-                        if (synchronize(shop, member, sessionCurrent, onSync)) break
+                        if (synchronize(this@RoomCatalogEdits)) break
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (replaced: ShopReplaced) {
@@ -79,13 +84,17 @@ internal class RoomCatalogEdits(
         }
     }
 
-    private suspend fun synchronize(
+    suspend fun synchronize(
         shop: Shop,
         member: ShopMembership,
         sessionCurrent: () -> Boolean,
-        onSync: (List<CatalogConflictReview>?, Long?) -> Unit,
+        upload: Boolean,
+        refreshMembership: (suspend () -> ShopMembership?)? = null,
+        onSync: ((List<CatalogConflictReview>?, Long?) -> Unit)? = null,
     ): Boolean {
-        val revision = head.get(Source.SERVER).awaitResult().getLong("revision") ?: 0
+        val observed = head.get(Source.SERVER).awaitResult()
+        if (observed.metadata.isFromCache || observed.metadata.hasPendingWrites()) return false
+        val revision = observed.getLong("revision") ?: 0
         if (revision > confirmed.revision) {
             val updates = records.whereGreaterThan("revision", confirmed.revision).get(Source.SERVER).awaitResult()
             val latest = head.get(Source.SERVER).awaitResult().getLong("revision") ?: 0
@@ -110,10 +119,7 @@ internal class RoomCatalogEdits(
                 val edits = mutation.edits()
                 val keys = edits.map(CatalogRecordEdit::key).toSet()
                 val canReadReceipt = mutation.actorUid == member.uid || member.role == ShopRole.Admin
-                if (canReadReceipt && mutation.conflict != null && mutation.conflict != LOCAL_ONLY_DUPLICATE &&
-                    mutation.conflict != CUTOVER_LOCAL_RECORDS &&
-                    sessionCurrent()
-                ) {
+                if (canReadReceipt && mutation.hasRemoteCatalogConflict() && sessionCurrent()) {
                     val resolved = receipts.document(mutation.operationId).get(Source.SERVER).awaitResult().receipt()
                     if (resolved?.decision != null && resolved.revision <= confirmed.revision) {
                         if (resolved.keptDuplicateLocally()) {
@@ -123,7 +129,7 @@ internal class RoomCatalogEdits(
                         continue
                     }
                 }
-                val eligible = mutation.actorUid == member.uid && mutation.conflict == null && sessionCurrent()
+                val eligible = upload && mutation.actorUid == member.uid && mutation.conflict == null && sessionCurrent()
                 if (!eligible || edits.any { it.key in heldKeys || it.dependencies().any(heldKeys::contains) }) {
                     heldKeys += keys
                     continue
@@ -133,8 +139,27 @@ internal class RoomCatalogEdits(
                     commit(mutation, proposal, sessionCurrent)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: FirebaseFirestoreException) {
-                    null
+                } catch (error: FirebaseFirestoreException) {
+                    heldKeys += keys
+                    when {
+                        error.isRetryableOutboxError() -> retry = true
+                        error.code == Code.UNAUTHENTICATED -> return !retry
+                        error.code == Code.PERMISSION_DENIED -> {
+                            val verified = refreshMembership?.invoke()
+                            if (!sessionCurrent()) return true
+                            if (refreshMembership != null && verified?.allows(ShopPermission.EditProducts) != true) {
+                                conflicts[mutation.operationId] = CATALOG_PERMISSION_REVOKED
+                            } else {
+                                val latest = active.get(Source.SERVER).awaitResult()
+                                if (latest.metadata.isFromCache || latest.metadata.hasPendingWrites() ||
+                                    latest.getString("generation") != generation
+                                ) retry = true
+                                else conflicts[mutation.operationId] = CATALOG_PERMISSION_DENIED
+                            }
+                        }
+                        else -> throw error
+                    }
+                    continue
                 }
                 when {
                     result == null -> {
@@ -164,10 +189,10 @@ internal class RoomCatalogEdits(
         if (sessionCurrent()) {
             shop.applyConfirmedCatalog(RoomCatalogWire.assemble(seed, confirmed.rows), false, confirmed.revision,
                 completed, conflicts, sessionCurrent = sessionCurrent)
-            val reviews = if (member.role == ShopRole.Admin) openReviews() else null
+            val reviews = if (onSync != null && member.role == ShopRole.Admin) openReviews() else null
             if (sessionCurrent()) {
                 val lastSync = if (retry) null else shop.recordSuccessfulCatalogSync(seed.datasetId)
-                onSync(reviews, lastSync)
+                onSync?.invoke(reviews, lastSync)
             }
         }
         return !retry
@@ -259,7 +284,7 @@ internal class RoomCatalogEdits(
                 "decision" to decision.wireName,
             ))
             true
-        }.awaitResult()
+        }.awaitCatalogWrite()
     }
 
     private fun DocumentSnapshot.conflict(): CatalogMutation? {
@@ -293,9 +318,13 @@ internal class RoomCatalogEdits(
             if (!sessionCurrent()) return@runShopTransaction null
             val existing = transaction.get(reference)
             if (existing.exists()) {
-                require(existing.getString("actorUid") == mutation.actorUid && existing.getString("fingerprint") == fingerprint)
+                require(existing.getString("actorUid") == mutation.actorUid &&
+                    existing.getString("datasetId") == seed.datasetId &&
+                    existing.getString("fingerprint") == fingerprint
+                )
                 return@runShopTransaction existing.receipt()
             }
+            if (transaction.get(active).getString("generation") != generation) return@runShopTransaction null
             val revision = transaction.get(head).getLong("revision") ?: 0
             if (revision != confirmed.revision) return@runShopTransaction null
             val next = if (proposal.conflict == null) Math.addExact(revision, 1) else revision
@@ -315,7 +344,7 @@ internal class RoomCatalogEdits(
             }
             transaction.set(reference, receipt)
             Receipt(next, proposal.conflict, true)
-        }.awaitResult()
+        }.awaitCatalogWrite()
     }
 
     private data class CatalogState(val revision: Long, val rows: Map<String, Map<String, Any?>>)
@@ -336,6 +365,13 @@ internal class RoomCatalogEdits(
     private companion object {
         const val RETRY_DELAY = 2_000L
     }
+}
+
+private suspend fun <T> Task<T>.awaitCatalogWrite(): T = try {
+    awaitResult()
+} catch (cancelled: CancellationException) {
+    withContext(NonCancellable) { runCatching { awaitResult() } }
+    throw cancelled
 }
 
 private fun CatalogRecordEdit.merge(
