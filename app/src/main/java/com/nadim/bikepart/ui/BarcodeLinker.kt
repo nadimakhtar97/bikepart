@@ -45,7 +45,7 @@ internal fun BarcodeLinker(shop: ShopSnapshot, code: String, busy: Boolean,
         val templates = shop.templates.filter { !it.retired && it.catalog.title.contains(query, true) }
         val targets = products.map { BarcodeTarget(BarcodeTargetKind.Product, it.id) to stringResource(R.string.product, it.title) } +
             templates.map { BarcodeTarget(BarcodeTargetKind.Template, it.id) to stringResource(R.string.template, it.catalog.title) }
-        if (targets.isNotEmpty()) ShopListGroup(showDividers = true) {
+        if (targets.isNotEmpty()) ShopListGroup {
             targets.take(limit).forEachIndexed { index, (target, label) ->
                 val supporting: String
                 val meta: String?
@@ -93,7 +93,7 @@ internal fun BarcodeLinker(shop: ShopSnapshot, code: String, busy: Boolean,
                         selectedId = target.id; selectedKind = target.kind.name; confirmedRevision =
                         owner?.revision; onChange()
                     },
-                    dividerAbove = index > 0,
+                    position = ShopListPosition(index, minOf(targets.size, limit)),
                 )
             }
         }

@@ -50,12 +50,12 @@ internal fun BackupStorageControls(model: ShopViewModel, onInspect: () -> Unit, 
             Text(stringResource(R.string.current_folder_file_data_drive_revisions_and, bytes(reviewed.bytes)), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.complete_restore_points_protected_eligible_older_points, reviewed.completePoints, reviewed.retainedPoints, reviewed.eligible.size), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.up_to_can_be_removed_shared_photos, bytes(reviewed.reclaimableBytes)), style = MaterialTheme.typography.bodyMedium)
-            if (reviewed.eligible.isNotEmpty()) ShopListGroup(showDividers = true) {
+            if (reviewed.eligible.isNotEmpty()) ShopListGroup {
                 reviewed.eligible.forEachIndexed { index, point ->
                     ShopListRow(
                         title = DateFormat.getDateTimeInstance().format(Date(point.capturedAt)),
                         supporting = "Revision ${point.revision}",
-                        dividerAbove = index > 0,
+                        position = ShopListPosition(index, reviewed.eligible.size),
                     )
                 }
             }

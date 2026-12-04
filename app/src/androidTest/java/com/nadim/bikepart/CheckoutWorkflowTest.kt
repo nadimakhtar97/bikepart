@@ -37,7 +37,7 @@ class CheckoutWorkflowTest {
         val acknowledged = java.util.concurrent.atomic.AtomicBoolean(false)
         var scenario: ActivityScenario<MainActivity>? = ActivityScenario.launch(MainActivity::class.java)
         try {
-            await("Carts"); click("Carts"); click("Open ${cart.name}"); click("Checkout"); await("Cash received (₹)")
+            await("Carts"); click("Carts"); click(cart.name); click("Checkout"); await("Cash received (₹)")
             scenario!!.recreate(); await("Cash received (₹)")
             runBlocking { Shop.open(context).use { it.saveCart(cart.id, cart.editVersion, "Changed while reviewing", cart.lines.associate { line -> line.productId to line.quantity.toString() }) } }
             click("Exact amount"); click("Complete cash sale")
@@ -86,7 +86,7 @@ class CheckoutWorkflowTest {
         val (product, cart) = pair
         var scenario: ActivityScenario<MainActivity>? = ActivityScenario.launch(MainActivity::class.java)
         try {
-            await("Carts"); click("Carts"); click("Open ${cart.name}")
+            await("Carts"); click("Carts"); click(cart.name)
             await("$title reduced to 1 pieces because stock changed")
             compose.onNodeWithContentDescription("Customer label (optional)").performScrollTo().performTextReplacement("Ravi at checkout")
             // Entry must flush this draft, even before the autosave debounce fires.
@@ -140,7 +140,7 @@ class CheckoutWorkflowTest {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
                 scenario = ActivityScenario.launch(MainActivity::class.java)
-                await("Carts"); click("Carts"); click("Open ${cart.name}"); click("Checkout")
+                await("Carts"); click("Carts"); click(cart.name); click("Checkout")
                 await("Cash received (₹)")
                 compose.onNodeWithText("Cart total: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
                 capture("checkout-total-${mode.name}-$scale")
@@ -152,7 +152,7 @@ class CheckoutWorkflowTest {
                 await("Change: ₹0"); capture("checkout-exact-${mode.name}-$scale")
                 click("Back"); click("Back")
             }
-            click("Open ${cart.name}"); click("Checkout"); click("Exact amount"); click("Complete cash sale"); await("Sale saved on this phone")
+            click(cart.name); click("Checkout"); click("Exact amount"); click("Complete cash sale"); await("Sale saved on this phone")
             for (scale in listOf(1f, 2f)) for (mode in listOf(Appearance.Light, Appearance.Dark)) {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }

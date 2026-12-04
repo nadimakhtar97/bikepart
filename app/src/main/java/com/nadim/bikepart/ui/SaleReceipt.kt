@@ -52,7 +52,7 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
         }
     }
     ShopSectionHeader(stringResource(R.string.products), supporting = pluralStringResource(R.plurals.cart_line_count, sale.lines.size, sale.lines.size))
-    ShopListGroup(showDividers = true) {
+    ShopListGroup {
         sale.lines.forEachIndexed { index, line ->
             ShopListRow(
                 line.title,
@@ -65,7 +65,7 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
                     indianNumber(line.quotedPriceRupees),
                     indianNumber(line.totalRupees)
                 ),
-                dividerAbove = index > 0,
+                position = ShopListPosition(index, sale.lines.size),
                 minHeight = 72.dp
             )
         }
@@ -80,7 +80,7 @@ internal fun SaleStockHistory(shop: ShopSnapshot, productId: String) {
     val sales = shop.sales.filter { sale -> sale.lines.any { it.productId == productId } }
     if (sales.isEmpty()) return
     ShopSection(stringResource(R.string.sale_stock_history)) {
-        ShopListGroup(showDividers = true) {
+        ShopListGroup {
             sales.forEachIndexed { index, sale ->
                 val line = sale.lines.single { it.productId == productId }
                 ShopListRow(
@@ -95,7 +95,7 @@ internal fun SaleStockHistory(shop: ShopSnapshot, productId: String) {
                         indianNumber(line.previousBalance),
                         indianNumber(line.resultingBalance)
                     ),
-                    dividerAbove = index > 0,
+                    position = ShopListPosition(index, sales.size),
                     minHeight = 64.dp
                 )
             }

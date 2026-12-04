@@ -116,7 +116,7 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
     Text(stringResource(R.string.label_identify_note))
     ShopSection(stringResource(R.string.label_media_copies)) {
         Column(Modifier.selectableGroup()) {
-            ShopListGroup(showDividers = true) {
+            ShopListGroup {
                 LabelMedia.entries.forEachIndexed { index, option ->
                     ShopListRow(
                         stringResource(option.label),
@@ -125,7 +125,7 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
                         enabled = !busy,
                         selected = media == option,
                         role = Role.RadioButton,
-                        dividerAbove = index > 0,
+                        position = ShopListPosition(index, LabelMedia.entries.size),
                         minHeight = ShopSpacing.touchTarget
                     )
                 }

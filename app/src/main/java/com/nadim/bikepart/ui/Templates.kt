@@ -46,7 +46,7 @@ internal fun TemplateList(shop: ShopSnapshot, busy: Boolean, onCreate: () -> Uni
     }
     val matches = shop.templates.filter { it.retired == retired && LookupNames.key(it.catalog.title + " " + it.catalog.description).contains(LookupNames.key(search)) }
     if (matches.isEmpty()) ShopEmptyState(stringResource(R.string.template_no_matching_title), stringResource(R.string.template_no_matching_desc), com.nadim.bikepart.R.drawable.ic_template)
-    else ShopListGroup(showDividers = true) {
+    else ShopListGroup {
         matches.forEachIndexed { index, template ->
             ShopListRow(
                 title = template.catalog.title,
@@ -67,7 +67,7 @@ internal fun TemplateList(shop: ShopSnapshot, busy: Boolean, onCreate: () -> Uni
                     ) { Text(stringResource(R.string.template_use_primary)) }
                 }),
                 showChevron = true,
-                dividerAbove = index > 0,
+                position = ShopListPosition(index, matches.size),
             )
         }
     }

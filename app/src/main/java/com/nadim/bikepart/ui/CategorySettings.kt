@@ -72,7 +72,7 @@ internal fun CategorySettings(
                     enabled = !busy,
                     actionLabel = stringResource(R.string.manage_fields_for, category.name),
                     onClick = { onOpen(category.id) },
-                    dividerAbove = index > 0,
+                    position = ShopListPosition(index, shop.categories.size),
                 )
                 if (editing) AlertDialog(
                     onDismissRequest = { if (!busy) editing = false },

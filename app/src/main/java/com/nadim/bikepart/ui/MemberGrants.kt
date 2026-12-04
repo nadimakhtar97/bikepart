@@ -1,9 +1,6 @@
 package com.nadim.bikepart.ui
 
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
@@ -13,7 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -23,7 +20,7 @@ import com.nadim.bikepart.sync.ShopMember
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.awaitResult
-import com.nadim.bikepart.ui.theme.ShopSpacing
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -71,9 +68,10 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, sharedShop: SharedS
         val available = members
         if (available != null && available.isEmpty()) Text(stringResource(R.string.shop_members_empty))
         if (!available.isNullOrEmpty()) ShopListGroup {
-            available.forEach { member ->
+            available.forEachIndexed { index, member ->
                 ShopListRow(
                     title = member.uid,
+                    position = ShopListPosition(index, available.size),
                     supporting = stringResource(
                         if (!member.active) R.string.shop_member_inactive
                         else if (member.role == ShopRole.Owner) R.string.shop_membership_owner
@@ -89,13 +87,19 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, sharedShop: SharedS
             androidx.compose.runtime.key(member) {
                 var draft by remember { mutableStateOf(member) }
                 Text(stringResource(R.string.shop_member_edit, member.uid))
-                GrantCheckbox(stringResource(R.string.shop_member_active), draft.active, enabled) {
-                    draft = draft.copy(active = it)
-                }
-                ShopPermission.entries.forEach { permission ->
-                    val inherited = member.role == ShopRole.Owner && permission == ShopPermission.Checkout
-                    GrantCheckbox(stringResource(permission.label()), inherited || permission in draft.permissions, enabled && !inherited) {
-                        draft = draft.copy(permissions = if (it) draft.permissions + permission else draft.permissions - permission)
+                val rowCount = ShopPermission.entries.size + 1
+                ShopListGroup {
+                    GrantCheckbox(
+                        stringResource(R.string.shop_member_active), draft.active, enabled, ShopListPosition(0, rowCount),
+                    ) { draft = draft.copy(active = it) }
+                    ShopPermission.entries.forEachIndexed { index, permission ->
+                        val inherited = member.role == ShopRole.Owner && permission == ShopPermission.Checkout
+                        GrantCheckbox(
+                            stringResource(permission.label()), inherited || permission in draft.permissions,
+                            enabled && !inherited, ShopListPosition(index + 1, rowCount),
+                        ) {
+                            draft = draft.copy(permissions = if (it) draft.permissions + permission else draft.permissions - permission)
+                        }
                     }
                 }
                 ShopPrimaryButton(stringResource(R.string.shop_member_save), enabled = enabled && draft != member) {
@@ -113,15 +117,20 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, sharedShop: SharedS
 }
 
 @Composable
-private fun GrantCheckbox(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget)
-            .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = change),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked, onCheckedChange = null, enabled = enabled)
-        Text(label, Modifier.padding(start = ShopSpacing.small))
-    }
+private fun GrantCheckbox(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    position: ShopListPosition,
+    change: (Boolean) -> Unit,
+) {
+    ShopListRow(
+        title = label,
+        modifier = Modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = change),
+        enabled = enabled,
+        leading = { Checkbox(checked, onCheckedChange = null, enabled = enabled) },
+        position = position,
+    )
 }
 
 private fun ShopPermission.label(): Int = when (this) {

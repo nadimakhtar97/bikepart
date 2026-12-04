@@ -58,7 +58,7 @@ internal fun StockCorrectionForm(product: Product, kind: CorrectionKind, busy: B
 internal fun CorrectionHistory(corrections: List<StockCorrection>) {
     if (corrections.isEmpty()) return
     ShopSectionHeader(stringResource(R.string.correction_history))
-    ShopListGroup(showDividers = true) {
+    ShopListGroup {
         corrections.asReversed().forEachIndexed { index, event ->
             val movement = event.movement
             ShopListRow(
@@ -89,7 +89,7 @@ internal fun CorrectionHistory(corrections: List<StockCorrection>) {
                         )
                     }
                 },
-                dividerAbove = index > 0,
+                position = ShopListPosition(index, corrections.size),
             )
         }
     }

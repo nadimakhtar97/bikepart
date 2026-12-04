@@ -14,7 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -91,27 +93,29 @@ private fun SearchFilter(label: String, choices: List<Pair<String, String>>, sel
         Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
             ShopSearchField(query, { query = it }, stringResource(R.string.find, label))
             val matching = choices.filter { LookupNames.key(it.second).contains(LookupNames.key(query)) }
-            ShopListGroup(showDividers = true) {
-                LazyColumn(Modifier.heightIn(max = ShopSpacing.formWidth)) {
-                    item {
-                        ShopListRow(
-                            title = stringResource(R.string.any, label),
-                            onClick = { onSelect(null); open = false; query = "" },
-                            selected = selected == null,
-                            role = androidx.compose.ui.semantics.Role.RadioButton,
-                        )
-                    }
-                    items(matching, key = { it.first }) { (id, name) ->
-                        ShopListRow(
-                            title = name,
-                            onClick = { onSelect(id); open = false; query = "" },
-                            selected = id == selected,
-                            role = androidx.compose.ui.semantics.Role.RadioButton,
-                            dividerAbove = true,
-                        )
-                    }
-                    if (matching.isEmpty()) item { Text(stringResource(R.string.no_matching_choices)) }
+            LazyColumn(
+                modifier = Modifier.heightIn(max = ShopSpacing.formWidth).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+            ) {
+                item {
+                    ShopListRow(
+                        title = stringResource(R.string.any, label),
+                        onClick = { onSelect(null); open = false; query = "" },
+                        selected = selected == null,
+                        position = ShopListPosition(0, matching.size + 1),
+                        role = androidx.compose.ui.semantics.Role.RadioButton,
+                    )
                 }
+                itemsIndexed(matching, key = { _, choice -> choice.first }) { index, (id, name) ->
+                    ShopListRow(
+                        title = name,
+                        onClick = { onSelect(id); open = false; query = "" },
+                        selected = id == selected,
+                        role = androidx.compose.ui.semantics.Role.RadioButton,
+                        position = ShopListPosition(index + 1, matching.size + 1),
+                    )
+                }
+                if (matching.isEmpty()) item { Text(stringResource(R.string.no_matching_choices)) }
             }
         }
     }, confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.shared_close)) } })
@@ -240,7 +244,7 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
         if (found.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.search_no_matching_desc), R.drawable.ic_stock)
         else ShopListGroup {
             val access = LocalShopMembership.current
-            found.take(limit).forEach { product ->
+            found.take(limit).forEachIndexed { index, product ->
                 val actions = buildList {
                     if (access.allows(Screen.Edit)) add("edit")
                     if (access.allows(Screen.Arrival)) add("receive")
@@ -259,7 +263,8 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
                     }
                     ShopOverflowMenu(stringResource(R.string.actions_for_2, product.title), items, enabled = !busy)
                 })
-                StockProductRow(shop, product, loadPhoto, enabled = !busy, menu = menu) { onOpen(product.id) }
+                StockProductRow(shop, product, loadPhoto, enabled = !busy, menu = menu,
+                    position = ShopListPosition(index, minOf(found.size, limit))) { onOpen(product.id) }
             }
         }
         if (found.size > limit) ShopSecondaryButton(onClick = { limit += 40 },
@@ -270,10 +275,12 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
 }
 
 @Composable
-internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: PhotoLoader, enabled: Boolean = true, menu: (@Composable () -> Unit)? = null, onOpen: () -> Unit) {
+internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: PhotoLoader, enabled: Boolean = true, menu: (@Composable () -> Unit)? = null,
+    position: ShopListPosition = ShopListPosition.Single, onOpen: () -> Unit) {
     val category = shop.categories.single { it.id == product.categoryId }.name
     ShopListRow(
         title = product.title,
+        position = position,
         supporting = stringResource(R.string.pieces_5, category, indianNumber(product.quantity)),
         meta = stringResource(R.string.rupee_amount, indianNumber(product.priceRupees)),
         leading = { ProductPhoto(product.photo, loadPhoto, Modifier.size(52.dp)) },

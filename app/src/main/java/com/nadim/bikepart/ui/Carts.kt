@@ -1,13 +1,13 @@
 package com.nadim.bikepart.ui
 
-import androidx.compose.foundation.combinedClickable
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
@@ -15,12 +15,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +59,7 @@ internal fun CartList(
     var selectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+
 
     ShopPageHeader(
         stringResource(R.string.cart_list_header),
@@ -122,64 +122,40 @@ internal fun CartList(
         }
     }
 
-    ShopListGroup(showDividers = true) {
-        shop.carts.forEach { cart ->
+    ShopListGroup {
+        shop.carts.forEachIndexed { index, cart ->
             val selected = cart.id in selectedIds
             val toggle = {
                 selectedIds = if (selected) selectedIds - cart.id else selectedIds + cart.id
             }
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        enabled = !busy,
-                        onClick = { if (selectionMode) toggle() else onOpen(cart.id) },
-                        onLongClick = {
-                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            selectionMode = true
-                            onSelectionModeChanged(true)
-                            selectedIds = selectedIds + cart.id
-                        },
-                    ),
-                shape = MaterialTheme.shapes.medium,
-                color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Row(
-                    Modifier.padding(
-                        horizontal = ShopSpacing.content,
-                        vertical = ShopSpacing.small
-                    ),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(cart.name, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            listOfNotNull(
-                                cart.customer.ifBlank { null },
-                                pluralStringResource(
-                                    R.plurals.cart_line_count,
-                                    cart.lines.size,
-                                    cart.lines.size
-                                )
-                            ).joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        ShopStatusChip(stringResource(R.string.shared_unfinished))
-                    }
-                    Text(
-                        "₹${indianNumber(cart.totalRupees)}",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    if (selectionMode) {
+            ShopListRow(
+                title = cart.name,
+                supporting = listOfNotNull(
+                    cart.customer.ifBlank { null },
+                    pluralStringResource(R.plurals.cart_line_count, cart.lines.size, cart.lines.size),
+                ).joinToString(" · "),
+                meta = "₹${indianNumber(cart.totalRupees)}",
+                status = { ShopStatusChip(stringResource(R.string.shared_unfinished)) },
+                trailing = if (selectionMode) {
+                    {
                         Checkbox(
-                            checked = selected, onCheckedChange = { toggle() }, enabled = !busy,
-                            modifier = Modifier.semantics {
-                                contentDescription = "Select ${cart.name}"
-                            })
+                            checked = selected,
+                            onCheckedChange = { toggle() },
+                            enabled = !busy,
+                            modifier = Modifier.semantics { contentDescription = "Select ${cart.name}" },
+                        )
                     }
-                }
-            }
+                } else null,
+                position = ShopListPosition(index, shop.carts.size),
+                selected = selected.takeIf { selectionMode },
+                enabled = !busy,
+                onClick = { if (selectionMode) toggle() else onOpen(cart.id) },
+                onLongClick = {
+                    selectionMode = true
+                    onSelectionModeChanged(true)
+                    selectedIds = selectedIds + cart.id
+                },
+            )
         }
     }
 
@@ -256,44 +232,44 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
     if (cart.lines.isEmpty()) Text(stringResource(R.string.cart_no_products), style = MaterialTheme.typography.bodyMedium)
     else {
         ShopSectionHeader(stringResource(R.string.products), supporting = "${cart.lines.size} quoted ${if (cart.lines.size == 1) "line" else "lines"}")
-        ShopListGroup(showDividers = true) {
-            cart.lines.forEach { line ->
-                val product = shop.products.single { it.id == line.productId }
-                val quantityError = error?.field == ProductField.CartQuantity && error.definitionId == product.id
-                val quantityView = remember(product.id) { BringIntoViewRequester() }
-                LaunchedEffect(error) { if (quantityError) quantityView.bringIntoView() }
-                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
-                            Column(Modifier.weight(1f)) {
-                                Text(product.title, style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                Text(product.sku, style = MaterialTheme.typography.bodySmall,
+        ShopListGroup {
+            cart.lines.forEachIndexed { index, line ->
+                key(line.productId) {
+                    val product = shop.products.single { it.id == line.productId }
+                    val quantityError = error?.field == ProductField.CartQuantity && error.definitionId == product.id
+                    val quantityView = remember(product.id) { BringIntoViewRequester() }
+                    LaunchedEffect(error) { if (quantityError) quantityView.bringIntoView() }
+                    ShopListPanel(ShopListPosition(index, cart.lines.size)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(product.title, style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(product.sku, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stringResource(R.string.on_hand_pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.other_carts_pieces, shop.otherCartDemand(cart.id, product.id)), style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            Text(stringResource(R.string.quoted_unit_price, indianNumber(line.quotedPriceRupees)), style = MaterialTheme.typography.bodyMedium)
+                            ShopTextField(
+                                value = draft.quantities[product.id].orEmpty(),
+                                onValueChange = { edit(null, product.id, it) },
+                                label = stringResource(R.string.cart_pieces_label),
+                                supporting = if (quantityError) stringResource(R.string.cart_invalid_quantity) else null,
+                                error = if (quantityError) stringResource(R.string.cart_invalid_quantity) else null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                contentDescription = "Pieces · ${product.title}",
+                                modifier = Modifier.bringIntoViewRequester(quantityView),
+                            )
+                            Text(stringResource(R.string.saved_line_total, indianNumber(line.totalRupees)), style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = { remove(product.id) }, enabled = !busy && !draft.dirty,
+                                modifier = Modifier.semantics { contentDescription = "Remove ${product.title}" }) { Text(stringResource(R.string.cart_remove_line)) }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(stringResource(R.string.on_hand_pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(stringResource(R.string.other_carts_pieces, shop.otherCartDemand(cart.id, product.id)), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text(stringResource(R.string.quoted_unit_price, indianNumber(line.quotedPriceRupees)), style = MaterialTheme.typography.bodyMedium)
-                        ShopTextField(
-                            value = draft.quantities[product.id].orEmpty(),
-                            onValueChange = { edit(null, product.id, it) },
-                            label = stringResource(R.string.cart_pieces_label),
-                            supporting = if (quantityError) stringResource(R.string.cart_invalid_quantity) else null,
-                            error = if (quantityError) stringResource(R.string.cart_invalid_quantity) else null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            contentDescription = "Pieces · ${product.title}",
-                            modifier = Modifier.bringIntoViewRequester(quantityView),
-                        )
-                        Text(stringResource(R.string.saved_line_total, indianNumber(line.totalRupees)), style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { remove(product.id) }, enabled = !busy && !draft.dirty,
-                            modifier = Modifier.semantics { contentDescription = "Remove ${product.title}" }) { Text(stringResource(R.string.cart_remove_line)) }
                     }
                 }
             }
@@ -365,9 +341,10 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
     if (results.isEmpty()) Text(stringResource(R.string.manual_no_matching_title), style = MaterialTheme.typography.bodyMedium)
     else {
         ShopSectionHeader(stringResource(R.string.products), supporting = "${results.size} matching")
-        ShopListGroup(showDividers = true) {
-            results.take(limit).forEach { item ->
-                StockProductRow(shop, item, loadPhoto, enabled = !busy) { selected = item.id; quantity = "1"; onChange() }
+        ShopListGroup {
+            results.take(limit).forEachIndexed { index, item ->
+                StockProductRow(shop, item, loadPhoto, enabled = !busy,
+                    position = ShopListPosition(index, minOf(results.size, limit))) { selected = item.id; quantity = "1"; onChange() }
             }
         }
     }

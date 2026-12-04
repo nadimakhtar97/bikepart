@@ -39,7 +39,7 @@ internal fun CashCheckout(shop: ShopSnapshot, cart: Cart, busy: Boolean, error: 
     ShopPageHeader(stringResource(R.string.cart_3, cart.number), stringResource(R.string.review_the_quoted_lines_then_record))
     ShopGroup(spacing = ShopSpacing.small) {
         if (cart.customer.isNotEmpty()) Text(cart.customer, style = MaterialTheme.typography.titleMedium)
-        ShopListGroup(showDividers = true) {
+        ShopListGroup {
             cart.lines.forEachIndexed { index, line ->
                 val product = shop.products.single { it.id == line.productId }
                 ShopListRow(
@@ -51,7 +51,7 @@ internal fun CashCheckout(shop: ShopSnapshot, cart: Cart, busy: Boolean, error: 
                         indianNumber(line.quotedPriceRupees),
                         indianNumber(line.totalRupees)
                     ),
-                    dividerAbove = index > 0,
+                    position = ShopListPosition(index, cart.lines.size),
                     minHeight = 72.dp
                 )
             }

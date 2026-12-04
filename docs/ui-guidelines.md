@@ -92,13 +92,9 @@ When adapting an external platform design:
 - Use Android navigation, app bars, switches, radio buttons, checkboxes, fields,
   pickers, dialogs and sheets. Keep primary navigation on parent destinations;
   use tabs for sibling content, Up for the parent and close for a modal.
-- Use sparse list dividers and avoid redundant disclosure indicators. When
-  adjacent items share a card or container and spacing alone does not clearly
-  separate them, add a thin, low-emphasis divider between items. Inset it to the
-  content edges, including any leading icon, as in the approved list reference;
-  do not add rules along the container's outer edges. Apply shared Material
-  icon and typography roles, touch feedback and Android transition patterns; avoid
-  lateral transitions between primary destinations.
+- Follow the [list guidance](#lists) when adapting list rows.
+  Apply shared Material icon and typography roles, touch feedback and Android
+  transition patterns. Avoid lateral transitions between primary destinations.
 - Review margins, resizing, modal behavior and the rewired prototype before
   handoff. Keep a shared style guide and document platform adaptations.
 
@@ -332,22 +328,44 @@ Source: [Images and graphics](https://developer.android.com/design/ui/mobile/gui
   gradients and supported blend modes; check blur support and rendering cost.
   Animated vectors or Compose animation suit small scalable UI motion.
 
+## Lists
+
+Use Material 3 Expressive segmented lists across app-owned screens, dialogs
+and sheets, including editable cart lines. The Material segmented gap separates
+adjacent rows. Use the first, middle, last and single-item shapes for the rows
+visible in each group.
+
+- Use consistent leading, label, supporting and trailing slots for comparable
+  records. Keep names, amounts and controls readable at large font sizes.
+- Build ordinary rows with Compose `SegmentedListItem` through `ShopListRow`.
+  Group related rows with `ShopListGroup`. Use BikePart’s Material color scheme
+  and the component’s state roles.
+- Keep inline fields and independent actions operable on their own. Expose
+  selection and disabled states, retain keyboard focus, and use 48dp targets.
+- Use the component intended for anchored dropdown menus, chips and system
+  pickers.
+
+[Material 3 Lists overview](https://m3.material.io/components/lists/overview) ·
+[Guidelines](https://m3.material.io/components/lists/guidelines) ·
+[Specs](https://m3.material.io/components/lists/specs)
+
 ## Shop component and screen patterns
 
-- Use `CenterAlignedTopAppBar` for route titles. Preserve labelled Home, Stock,
-  Carts and More destinations with `NavigationBar` on compact windows and
-  `NavigationRail` from 600dp. Use filled and outlined icon variants to reinforce
-  the Material selection indicator.
+- Use centered 22/28 bold app titles. Preserve labelled Home, Stock, Carts and
+  More navigation with 24dp icons, filled/outlined selection variants, a tonal
+  selected indicator and 12/16 bold labels. Navigation uses the surface role.
 - Phone content uses 16dp margins, 8–16dp internal spacing and 16dp between
   grouped sections. Forms constrain width on larger windows. Content scrolls
   safely above the keyboard and system bars.
-- Use Material surface container roles and theme shapes for grouped content.
-  Use title and headline roles for important stock and price values.
-- Build shop list rows with Material `ListItem` through `ShopListRow`. Use
-  `ShopListGroup` for related rows and inset `HorizontalDivider` between rows
-  where useful. Keep row actions accessible and independently operable.
-- Use a filled Material `Button` for the primary action and `OutlinedButton`
-  for secondary actions. Allow labels to wrap and support 48dp touch targets.
+- Use 16dp rounded surfaces for grouped forms and settings. Use the
+  reference's primary-at-8%-over-surface treatment for those groups. Group titles
+  use title-medium, supporting text uses body-medium, and important stock/price
+  values use title or headline roles.
+- Follow the project-wide [list guidance](#lists) for shop collections.
+- Use the reference's neutral inverse-surface filled button for the main action;
+  outlined buttons are secondary. Buttons grow for wrapped text and have at
+  least 48dp targets. Reuse `ShopPrimaryButton` in `ui/ShopScreens.kt` and the
+  shared page, group, row and field primitives in `ui/ShopLayout.kt`.
 - Sub-screens show their contextual title in the centred app bar with a 48dp
   arrow back button. Generic page headers do not repeat the app bar label; a
   detail screen may repeat the item name it was opened for, because the app bar
@@ -692,6 +710,9 @@ identity and stock reconciliation behavior green. For visual changes inspect
 actual app screenshots in both brightness modes, at normal and 200% system font
 scale, including long names, large prices, empty states and keyboard insets.
 Check labelled controls, selected semantics, 48dp targets and announced errors.
+For list changes, check the segmented gap, endpoint shapes, row alignment and
+separation, readable labels and metadata at 200% font scale, and TalkBack and
+keyboard access to row and trailing actions.
 
 For layout changes, check portrait/landscape, representative window sizes,
 aspect ratios and densities, safe areas, keyboard focus visibility, reachability,

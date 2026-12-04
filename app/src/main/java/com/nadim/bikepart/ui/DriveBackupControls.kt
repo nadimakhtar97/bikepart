@@ -107,7 +107,7 @@ internal fun DriveBackupControls(model: ShopViewModel, revision: Long) {
         }) { Text(stringResource(R.string.drive_connect_repair)) }
         if (account != null) {
             Text(stringResource(R.string.choose_a_folder_for_only_folders_granted, account.toString()), style = MaterialTheme.typography.bodyMedium)
-            if (folders.isNotEmpty()) ShopListGroup(showDividers = true) {
+            if (folders.isNotEmpty()) ShopListGroup {
                 folders.forEachIndexed { index, folder ->
                     ShopListRow(
                         title = folder.name,
@@ -115,7 +115,7 @@ internal fun DriveBackupControls(model: ShopViewModel, revision: Long) {
                         actionLabel = "Select Drive folder ${folder.name}",
                         enabled = !busy,
                         onClick = { model.selectDriveFolder(folder) },
-                        dividerAbove = index > 0,
+                        position = ShopListPosition(index, folders.size),
                     )
                 }
             }
@@ -159,7 +159,7 @@ private fun RestorePreviewControls(model: ShopViewModel, onRefresh: () -> Unit, 
         ShopSecondaryButton(onClick = onRefresh, enabled = !busy && status?.target != null) { Text(stringResource(R.string.restore_find_points)) }
         if (points?.isEmpty() == true) Text(stringResource(R.string.no_complete_supported_restore_points_found_incomplete), style = MaterialTheme.typography.bodyMedium)
         points?.takeIf { it.isNotEmpty() }?.let { restorePoints ->
-            ShopListGroup(showDividers = true) {
+            ShopListGroup {
                 restorePoints.forEachIndexed { index, point ->
                     val capturedAt = DateFormat.getDateTimeInstance().format(Date(point.point.capturedAt))
                     ShopListRow(
@@ -170,7 +170,7 @@ private fun RestorePreviewControls(model: ShopViewModel, onRefresh: () -> Unit, 
                         role = androidx.compose.ui.semantics.Role.RadioButton,
                         enabled = !busy,
                         onClick = { model.selectRestorePoint(point) },
-                        dividerAbove = index > 0,
+                        position = ShopListPosition(index, restorePoints.size),
                     )
                 }
             }
