@@ -313,6 +313,8 @@
     <string name="correction_reason">Reason</string>
     <string name="correction_save">Save correction</string>
     <string name="correction_history">Stock correction history</string>
+    <string name="correction_history_newer">Newer corrections</string>
+    <string name="correction_history_older">Older corrections</string>
     <string name="correction_no_stock_change">No stock change · counted %s pieces</string>
     <string name="correction_removed_pieces">Removed %s pieces</string>
     <string name="correction_added_pieces">Added %s pieces</string>
@@ -325,6 +327,8 @@
     <string name="arrival_received_pieces">Received pieces</string>
     <string name="arrival_save">Save arrival</string>
     <string name="arrival_history">Stock arrival history</string>
+    <string name="arrival_history_newer">Newer arrivals</string>
+    <string name="arrival_history_older">Older arrivals</string>
     <string name="arrival_received_summary">Received %1$s pieces · ₹%2$s per piece</string>
     <string name="arrival_stock_change">%1$s → %2$s pieces</string>
 

@@ -3,6 +3,7 @@ package com.nadim.bikepart
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -33,7 +34,7 @@ class ScanningTest {
                         android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { it.execSQL("DROP TRIGGER fail_write") }
                         shop.receiveStock("interrupted", id, "3", "25")
                         assertEquals(7L, shop.snapshot().products.single().quantity)
-                        assertEquals(1, shop.snapshot().arrivals.size)
+                        assertEquals(1, shop.observeArrivalHistory(id).first().rows.size)
                     }
                 }
             } finally { context.deleteDatabase(name) }
@@ -66,7 +67,7 @@ class ScanningTest {
                 val after = shop.snapshot()
                 assertEquals(7L, after.products.single().quantity)
                 assertEquals(before.revision + 1, after.revision)
-                assertEquals(25L, after.arrivals.single().unitCostRupees)
+                assertEquals(25L, shop.observeArrivalHistory(productId).first().rows.single().unitCostRupees)
                 assertEquals(25L, after.products.single().buyingPriceRupees)
                 assertEquals(90L, after.products.single().priceRupees)
                 assertEquals(20L, after.openings.getValue(productId).buyingPriceRupees)
@@ -88,10 +89,11 @@ class ScanningTest {
                     assertEquals(ProductField.SellingPrice, error.field)
                 }
                 assertEquals(before, shop.snapshot())
+                val arrivals = shop.observeArrivalHistory(productId).first()
                 val product = before.products.single()
                 shop.editProduct(productId, product.title, product.categoryId, "", buyingPriceRupees = "0")
                 assertEquals(0L, shop.snapshot().products.single().buyingPriceRupees)
-                assertEquals(before.arrivals, shop.snapshot().arrivals)
+                assertEquals(arrivals, shop.observeArrivalHistory(productId).first())
                 assertEquals(before.openings, shop.snapshot().openings)
                 val cart = shop.snapshot().carts.single()
                 shop.discardCart(cart.id, cart.editVersion)

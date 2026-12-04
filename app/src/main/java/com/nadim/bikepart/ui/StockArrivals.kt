@@ -63,10 +63,8 @@ internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?
 
 @Composable
 internal fun ArrivalHistory(arrivals: List<StockArrival>) {
-    if (arrivals.isEmpty()) return
-    ShopSectionHeader(stringResource(R.string.arrival_history))
     ShopListGroup {
-        arrivals.asReversed().forEachIndexed { index, arrival ->
+        arrivals.forEachIndexed { index, arrival ->
             ShopListRow(
                 title = java.text.DateFormat.getDateTimeInstance()
                     .format(java.util.Date(arrival.recordedAt)),
