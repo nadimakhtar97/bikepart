@@ -43,8 +43,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nadim.bikepart.SalesReadSession
 import com.nadim.bikepart.shop.SaleCursor
 import com.nadim.bikepart.shop.SalesFilter
-import com.nadim.bikepart.shop.ShopReplaced
-import kotlinx.coroutines.flow.catch
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import java.time.Instant
@@ -78,7 +76,7 @@ internal fun SalesHistory(session: SalesReadSession, modifier: Modifier = Modifi
     val filter = SalesFilter(zone, from, until, query, cartLabel.substringBefore(marker), cartLabel.substringAfter(marker, ""))
     var after by remember(filter) { mutableStateOf<SaleCursor?>(null) }
     val results = remember(session, filter, after) {
-        session.shop.observeSalesHistory(session.member, filter, after).catch { if (it !is ShopReplaced) throw it }
+        session.history(filter, after)
     }
     val history by key(filter) { results.collectAsStateWithLifecycle(initialValue = null) }
     val dayFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)

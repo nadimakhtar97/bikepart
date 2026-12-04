@@ -8,6 +8,7 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.StockOutboxDrain
 import com.nadim.bikepart.sync.hasRemoteCatalogConflict
+import com.nadim.bikepart.sync.isStockDrainCandidate
 import com.nadim.bikepart.sync.isRetryableOutboxError
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,23 +38,21 @@ internal class OutboxSyncCoordinator @Inject constructor(
         if (!current()) return@withDrainLock false
         try {
             repository.withRemoteSubmissions(shop, ::current) {
-                val datasetId = shop.snapshot().datasetId
+                val datasetId = shop.datasetId()
                 if (datasetId.isBlank() || !current()) return@withRemoteSubmissions false
                 val stock = session.stockOutboxRemote()?.takeIf {
-                    shop.stockSyncOutbox().any { row ->
-                        row.datasetId == datasetId && row.actorUid == actor.uid &&
-                            (row.conflict == null || row.kind == "sale" && row.conflict == "permission-revoked")
-                    }
+                    shop.stockSyncOutbox().any { it.isStockDrainCandidate(actor.uid, datasetId) }
                 }
                 val catalog = shop.catalogMutations().filter {
-                    it.actorUid == actor.uid && (it.conflict == null || it.hasRemoteCatalogConflict())
+                    it.actorUid == actor.uid &&
+                        (it.conflict == null || it.conflict == CATALOG_PERMISSION_REVOKED || it.hasRemoteCatalogConflict())
                 }
                 if ((stock == null && catalog.isEmpty()) || !current()) return@withRemoteSubmissions false
                 suspend fun verify(): ShopMembership? = session.verifyOutboxMembership(actor.uid).also {
                     check(it == null || it.uid == actor.uid)
                 }
                 suspend fun markCatalogRevoked() {
-                    shop.markCatalogMutationConflicts(catalog.filter { it.conflict == null }
+                    shop.markCatalogMutationConflicts(shop.catalogMutations().filter { it.actorUid == actor.uid && it.conflict == null }
                         .associate { it.operationId to CATALOG_PERMISSION_REVOKED }, ::current)
                 }
 
@@ -64,6 +63,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
                         markCatalogRevoked()
                         false
                     } else {
+                        shop.retryCatalogMutations(actor.uid, CATALOG_PERMISSION_REVOKED, ::current)
                         try {
                             session.roomCatalogSync()?.drain(shop, datasetId, membership, ::current, ::verify) == true
                         } catch (error: FirebaseFirestoreException) {

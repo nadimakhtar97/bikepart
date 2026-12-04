@@ -62,8 +62,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nadim.bikepart.shop.SaleListEntry
-import com.nadim.bikepart.shop.ShopReplaced
-import kotlinx.coroutines.flow.catch
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.shop.Appearance
@@ -233,15 +231,19 @@ private fun AuthorizedShopApp(
     }
     fun receive(id: String) { selectedId = id; arrivalOperation = java.util.UUID.randomUUID().toString(); navigateTo(Screen.Arrival) }
     var checkoutVersion by rememberSaveable { mutableLongStateOf(0L) }
+    var attemptedCheckoutCart by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(route, selectedId, attemptedCheckoutCart, state != null, membership) {
+        if (route == Screen.Checkout && state != null && selectedId.isNotEmpty() && selectedId == attemptedCheckoutCart) {
+            model.watchCheckoutReceipt(selectedId)
+        }
+    }
     val currentCheckoutReceipt = checkoutReceipt?.takeIf { it.cartId == selectedId }
     val historicalReceipt = if (
         salesSession != null && selectedId.isNotBlank() &&
         route in listOf(Screen.Cart, Screen.Checkout, Screen.Receipt) && currentCheckoutReceipt == null
     ) key(salesSession, selectedId) {
         val results = remember(salesSession, selectedId) {
-            salesSession.shop.observeHistoricalReceipt(salesSession.member, selectedId).catch {
-                if (it is ShopReplaced) emit(null) else throw it
-            }
+            salesSession.receipt(selectedId)
         }
         results.collectAsStateWithLifecycle(initialValue = null).value
     } else null
@@ -533,9 +535,7 @@ private fun AuthorizedShopApp(
                                         is Screen.Home -> {
                                             val recentSales = if (salesSession != null) key(salesSession) {
                                                 val results = remember(salesSession) {
-                                                    salesSession.shop.observeRecentSales(salesSession.member).catch {
-                                                        if (it is ShopReplaced) emit(emptyList()) else throw it
-                                                    }
+                                                    salesSession.recentSales()
                                                 }
                                                 results.collectAsStateWithLifecycle(initialValue = emptyList<SaleListEntry>()).value
                                             } else emptyList()
@@ -882,6 +882,7 @@ private fun AuthorizedShopApp(
                                                 )
                                                 },
                                                 onComplete = { cart, cash ->
+                                                    attemptedCheckoutCart = cart.id
                                                     model.completeCheckout(cart, checkoutVersion, cash) {
                                                         navigateTo(Screen.Receipt)
                                                     }

@@ -179,6 +179,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     internal suspend fun catalogMutations() = activeTransaction { dao.catalogMutations() }
 
+    internal suspend fun retryCatalogMutations(actorUid: String, reason: String, sessionCurrent: () -> Boolean) = activeTransaction {
+        if (!sessionCurrent()) throw CancellationException("Shop account changed during catalog recovery")
+        dao.retryCatalogMutations(actorUid, reason)
+        if (!sessionCurrent()) throw CancellationException("Shop account changed during catalog recovery")
+    }
+
     internal suspend fun markCatalogMutationConflicts(conflicts: Map<String, String>, sessionCurrent: () -> Boolean) {
         if (conflicts.isEmpty()) return
         activeTransaction {
@@ -937,10 +943,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         else emit(null)
     }
 
-    internal fun observeOfflineCheckoutReceipt(cartId: String, actorUid: String, designationId: String) =
-        database.invalidationTracker.createFlow("sales", "sale_lines", "offline_sale_queue").map {
+    internal suspend fun onlineCheckoutReceipt(cartId: String, actorUid: String): Sale? = activeTransaction {
+        dao.onlineReceiptForActor(cartId, actorUid)?.let { it.toSale(dao.receiptLines(it.id)) }
+    }
+
+    internal fun observeCheckoutReceipt(cartId: String, actorUid: String, designationId: String) =
+        database.invalidationTracker.createFlow("sales", "sale_lines", "offline_sale_queue", "online_checkout_receipts").map {
             activeTransaction {
-                dao.offlineReceiptForActor(cartId, actorUid, designationId)?.let { it.toSale(dao.receiptLines(it.id)) }
+                val sale = dao.onlineReceiptForActor(cartId, actorUid) ?: dao.offlineReceiptForActor(cartId, actorUid, designationId)
+                sale?.let { it.toSale(dao.receiptLines(it.id)) }
             }
         }.distinctUntilChanged()
 
@@ -1167,6 +1178,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     internal suspend fun observeStockSyncOutbox() = dao.observeStockSyncOutbox()
+    internal suspend fun datasetId() = activeTransaction { requireNotNull(dao.datasetId()) }
     internal suspend fun stockSyncOutbox() = activeTransaction { dao.stockSyncOutbox() }
     internal suspend fun acknowledgeStockSync(operationId: String) = activeTransaction { dao.acknowledgeStockSync(operationId) }
     internal suspend fun markStockSyncConflict(
@@ -1188,9 +1200,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (!sessionCurrent()) throw CancellationException("Shop account changed during stock settlement")
         applied
     }
-    internal suspend fun retryStockSync(operationId: String, sessionCurrent: () -> Boolean) = activeTransaction {
+    internal suspend fun retryStockSync(row: StockSyncOutboxRow, reason: String, sessionCurrent: () -> Boolean) = activeTransaction {
         if (!sessionCurrent()) throw CancellationException("Shop account changed during stock recovery")
-        dao.retryStockSync(operationId)
+        dao.retryStockSync(row.operationId, row.actorUid, row.datasetId, reason)
         if (!sessionCurrent()) throw CancellationException("Shop account changed during stock recovery")
     }
 
@@ -1299,12 +1311,27 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     /** Add a receipt from another phone while preserving this Room file's valid stock history. */
     internal suspend fun applyConfirmedSale(datasetId: String, payloadJson: String,
         remoteLines: Map<String, Map<String, Any>>, sessionCurrent: () -> Boolean = { true },
-        settleStock: Boolean = false, acknowledgeQueuedSale: Boolean = false): Boolean = activeTransaction {
+        settleStock: Boolean = false, acknowledgeQueuedSale: Boolean = false,
+        confirmedActorUid: String? = null): Boolean = activeTransaction {
         if (!sessionCurrent()) return@activeTransaction false
         val state = requireNotNull(dao.state())
         if (state.datasetId != datasetId) return@activeTransaction false
         val payload = JSONObject(payloadJson)
         val saleId = payload.getString("saleId")
+        val cartId = payload.getString("cartId")
+        val onlineAttempt = dao.stockSyncOperation(saleId)?.takeIf { it.kind == ONLINE_CHECKOUT_ATTEMPT }
+        if (onlineAttempt != null && (onlineAttempt.datasetId != datasetId || onlineAttempt.actorUid != confirmedActorUid ||
+                cartId != saleId || payload.optString("designationId").isNotEmpty())
+        ) return@activeTransaction false
+
+        suspend fun recordOnlineCheckout() {
+            if (onlineAttempt != null) {
+                dao.insertOnlineCheckoutReceipt(OnlineCheckoutReceiptOwner(saleId, onlineAttempt.actorUid))
+                dao.deleteCart(cartId)
+                dao.acknowledgeStockSync(saleId)
+            }
+        }
+
         suspend fun settleBalances() {
             if (!settleStock) return
             for ((productId, line) in remoteLines) {
@@ -1324,6 +1351,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             }
         }
         if (dao.saleById(saleId) != null) {
+            recordOnlineCheckout()
             settleBalances()
             if (!sessionCurrent()) throw CancellationException("Shop account changed during stock receipt")
             return@activeTransaction true
@@ -1359,16 +1387,13 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.updateBalance(BalanceRow(line.productId, line.previousBalance))
         }
         val saleRevision = Math.addExact(baselineRevision, 1)
-        val sale = SaleRow(saleId, payload.getString("cartId"), payload.getLong("cartNumber"),
+        val sale = SaleRow(saleId, cartId, payload.getLong("cartNumber"),
             payload.getString("customer"), payload.getLong("recordedAt"), saleRevision,
             payload.getLong("totalRupees"), payload.getLong("cashRupees"), payload.getLong("changeRupees"))
         dao.insertSale(sale)
         dao.insertSaleLines(saleLines)
-        // Online checkout uses the cart ID as the sale ID, including after restart.
-        if (sale.id == sale.cartId) {
-            dao.deleteCart(sale.cartId)
-            dao.acknowledgeStockSync(sale.id)
-        }
+        recordOnlineCheckout()
+        if (saleId == cartId && onlineAttempt == null) dao.deleteCart(cartId)
         saleLines.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
         val settledRevision = Math.addExact(saleRevision, 1)
         saleLines.forEach { line ->
@@ -1628,7 +1653,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
                 .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
                     CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION,
-                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19)
+                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20)
                 .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =

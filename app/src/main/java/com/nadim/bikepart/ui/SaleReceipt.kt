@@ -27,8 +27,6 @@ import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.SalesReadSession
 import com.nadim.bikepart.shop.ProductSaleHistory
-import com.nadim.bikepart.shop.ShopReplaced
-import kotlinx.coroutines.flow.catch
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import java.text.DateFormat
@@ -87,7 +85,7 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
 internal fun SaleStockHistory(session: SalesReadSession, productId: String) {
     var pages by remember { mutableIntStateOf(1) }
     val results = remember(session, productId, pages) {
-        session.shop.observeProductSales(session.member, productId, pages).catch { if (it !is ShopReplaced) throw it }
+        session.productSales(productId, pages)
     }
     val history by results.collectAsStateWithLifecycle(initialValue = ProductSaleHistory(emptyList(), false))
     val sales = history.entries

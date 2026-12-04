@@ -1,9 +1,15 @@
 package com.nadim.bikepart
 
+import com.nadim.bikepart.shop.ProductSaleHistory
 import com.nadim.bikepart.shop.Sale
+import com.nadim.bikepart.shop.SaleCursor
+import com.nadim.bikepart.shop.SalesFilter
+import com.nadim.bikepart.shop.SalesHistoryWindow
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -15,7 +21,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -23,6 +32,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+internal data class SalesReadSession(private val shop: Shop, val member: ShopMembership) {
+    fun receipt(cartId: String) = shop.observeHistoricalReceipt(member, cartId).untilShopReplaced(null)
+    fun recentSales() = shop.observeRecentSales(member).untilShopReplaced(emptyList())
+    fun history(filter: SalesFilter, after: SaleCursor?) =
+        shop.observeSalesHistory(member, filter, after).untilShopReplaced(SalesHistoryWindow(emptyList(), 0, false))
+    fun productSales(productId: String, pages: Int) =
+        shop.observeProductSales(member, productId, pages).untilShopReplaced(ProductSaleHistory(emptyList(), false))
+}
+
+private fun <T> Flow<T>.untilShopReplaced(fallback: T): Flow<T> = catch {
+    if (it is ShopReplaced) emit(fallback) else throw it
+}
 
 /** Owns the shared Room handle. Its identity changes whenever storage is replaced. */
 @Singleton
@@ -103,6 +125,14 @@ internal class ShopRepository @Inject constructor(
     ): T = shop.withRemoteSubmissions({
         if (!this.isCurrent(shop) || !isCurrent()) throw CancellationException("Shop sync session changed")
     }, block)
+
+    fun salesReadSession(shop: Shop?, member: ShopMembership?): SalesReadSession? =
+        if (shop != null && member?.allows(ShopPermission.ReadSales) == true) SalesReadSession(shop, member) else null
+
+    fun observeCheckoutReceipt(shop: Shop, cartId: String, member: ShopMembership): Flow<Sale?> =
+        if (member.allows(ShopPermission.Checkout) && isCurrent(shop)) {
+            shop.observeCheckoutReceipt(cartId, member.uid, offlineDevice.get().designationId).untilShopReplaced(null)
+        } else flowOf(null)
 
     suspend fun checkout(
         shop: Shop,

@@ -321,7 +321,7 @@ internal class StockSync(
                     shop.applyConfirmedSale(datasetId, remote.payload, remote.stockLines, sessionCurrent,
                         settleStock = onlineCheckout || remote.stockLines.values.all { it.containsKey("allocationDesignationAfter") },
                         // Leave an offline upload queued so its drain can materialize the committed stock heads.
-                        acknowledgeQueuedSale = document.id !in queuedSales)
+                        acknowledgeQueuedSale = document.id !in queuedSales, confirmedActorUid = remote.actorUid)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -463,7 +463,8 @@ internal class StockSync(
         check(authorized(actorUid, sessionCurrent))
         val existingDocument = sales.document(cartId).get(Source.SERVER).awaitResult()
         val existing = readSale(existingDocument)
-        check(!existingDocument.exists() || (existing != null && existingDocument.getString("actorUid") == actorUid))
+        check(!existingDocument.metadata.isFromCache && !existingDocument.metadata.hasPendingWrites())
+        check(!existingDocument.exists() || existing?.actorUid == actorUid)
         val datasetId = shop.snapshot().datasetId
         val remote = if (existing != null) {
             existing
@@ -475,7 +476,7 @@ internal class StockSync(
                 checkoutProductIds(JSONObject(draft.payload)).all { initializeStockHead(datasetId, it) }
             ) retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) } else first
             when (result) {
-                is SaleUploadResult.Confirmed -> RemoteSale(draft.datasetId, result.payload, result.saleLines)
+                is SaleUploadResult.Confirmed -> RemoteSale(draft.datasetId, draft.actorUid, result.payload, result.saleLines)
                 is SaleUploadResult.Conflict -> {
                     shop.acknowledgeStockSync(draft.operationId)
                     error("Stock changed before checkout. Review the cart and try again.")
@@ -485,8 +486,8 @@ internal class StockSync(
         check(remote.datasetId == datasetId)
         check(authorized(actorUid, sessionCurrent))
         check(shop.applyConfirmedSale(datasetId, remote.payload, remote.stockLines, sessionCurrent, settleStock = true,
-            acknowledgeQueuedSale = true))
-        return checkNotNull(shop.receipt(cartId))
+            acknowledgeQueuedSale = true, confirmedActorUid = remote.actorUid))
+        return checkNotNull(shop.onlineCheckoutReceipt(cartId, actorUid))
     }
 
     private suspend fun <T> retryAfterPermissionRace(upload: suspend () -> T): T {
@@ -510,7 +511,8 @@ internal class StockSync(
         ) return null
         val lines = readStockLines(document.get("stockLines"))
         if (lines.isEmpty()) return null
-        return RemoteSale(datasetId, payload, lines)
+        val actorUid = document.getString("actorUid") ?: return null
+        return RemoteSale(datasetId, actorUid, payload, lines)
     }
 
     private fun readOperation(document: DocumentSnapshot): RemoteOperation? {
@@ -567,7 +569,7 @@ internal class StockSync(
         return true
     }
 
-    private data class RemoteSale(val datasetId: String, val payload: String, val stockLines: Map<String, Map<String, Any>>)
+    private data class RemoteSale(val datasetId: String, val actorUid: String, val payload: String, val stockLines: Map<String, Map<String, Any>>)
     private data class RemoteOperation(val datasetId: String, val actorUid: String, val kind: String,
         val productId: String, val payloadJson: String, val beforeBalance: Long, val resultBalance: Long)
 

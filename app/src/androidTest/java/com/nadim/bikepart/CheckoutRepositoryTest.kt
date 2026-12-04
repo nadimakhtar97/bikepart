@@ -4,6 +4,7 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.io.IOException
@@ -58,6 +59,35 @@ class CheckoutRepositoryTest : HiltShopTest() {
         assertTrue(shop.stockSyncOutbox().isEmpty())
     }
 
+    @Test fun backgroundConfirmationRecoversOnlyTheLocallyAttemptedReceiptForItsCashier() = runBlocking {
+        val shop = openFixture()
+        val historical = cartFor(shop)
+        shop.checkoutNew(historical.id, historical.editVersion, "10")
+        val cart = cartFor(shop)
+        val attempt = shop.prepareOnlineCheckout(cart.id, cart.editVersion, "10", actor)
+        val productId = cart.lines.single().productId
+        val settledLines = mapOf(productId to mapOf("beforeBalance" to 2L, "resultBalance" to 1L, "resultRevision" to 1L))
+        val cashier = ShopMembership(actor, ShopRole.Owner, setOf(ShopPermission.Checkout))
+        assertNull(shop.observeCheckoutReceipt(cart.id, actor, offlineDevice.designationId).first())
+        assertFalse(shop.applyConfirmedSale(attempt.datasetId, attempt.payload, settledLines,
+            settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = "another-account"))
+        assertEquals(cart.id, shop.snapshot().carts.single().id)
+        assertTrue(shop.applyConfirmedSale(attempt.datasetId, attempt.payload, settledLines,
+            settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = actor))
+        assertEquals(0, shop.snapshot().carts.size)
+        assertTrue(shop.stockSyncOutbox().isEmpty())
+        val receipt = shop.observeCheckoutReceipt(cart.id, actor, offlineDevice.designationId).first()
+        assertEquals(cart.id, receipt?.cartId)
+        assertNull(shop.observeCheckoutReceipt(cart.id, "another-account", offlineDevice.designationId).first())
+        assertNull(shop.observeCheckoutReceipt(historical.id, actor, offlineDevice.designationId).first())
+        assertNull(shop.observeHistoricalReceipt(cashier, cart.id).first())
+        val capture = shop.captureLocalBackup()
+        shop.validateLocalRestore(capture.file).use { staged -> shop.activateRestore(staged, confirmed = true) }
+        val restored = withTimeout(10_000) { repository.activeShop.first { it != null && it !== shop } }!!
+        assertEquals(receipt, restored.receipt(cart.id))
+        assertNull(restored.observeCheckoutReceipt(cart.id, actor, offlineDevice.designationId).first())
+    }
+
     @Test fun unvalidatedCheckoutUsesThePhonesOfflineStockAllocation() = runBlocking {
         val shop = openFixture()
         val cart = cartFor(shop)
@@ -76,8 +106,8 @@ class CheckoutRepositoryTest : HiltShopTest() {
         assertEquals(actor, shop.stockSyncOutbox().single().actorUid)
         val cashier = ShopMembership(actor, ShopRole.Owner, emptySet())
         assertNull(shop.observeHistoricalReceipt(cashier, cart.id).first())
-        assertEquals(receipt, shop.observeOfflineCheckoutReceipt(cart.id, actor, designation).first())
-        assertNull(shop.observeOfflineCheckoutReceipt(cart.id, "another-account", designation).first())
+        assertEquals(receipt, shop.observeCheckoutReceipt(cart.id, actor, designation).first())
+        assertNull(shop.observeCheckoutReceipt(cart.id, "another-account", designation).first())
     }
 
     @Test fun restoreReopensTheActiveGenerationEvenForTheSameDataset() = runBlocking {

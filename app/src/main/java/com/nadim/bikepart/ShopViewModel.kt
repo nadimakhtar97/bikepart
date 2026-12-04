@@ -18,6 +18,7 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.visibleTo
+import com.nadim.bikepart.sync.canResumeAfterStockGrant
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -39,8 +40,6 @@ import timber.log.Timber
 
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
     val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false)
-
-internal data class SalesReadSession(val shop: Shop, val member: ShopMembership)
 
 class ShopError(val message: String, val field: ProductField? = null, val similar: Boolean = false, val definitionId: String? = null)
 enum class DriveAction { Connect, Publish, ListRestorePoints, ValidateRestore, ReviewPhone, ActivatePhone, CheckPhone, InspectStorage, CleanupStorage }
@@ -246,31 +245,31 @@ class ShopViewModel @Inject internal constructor(
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
     private var checkoutReceiptWatch: Job? = null
-    internal val salesReadSession = combine(readyShop, access.map { it.membership }.distinctUntilChanged()) { current, member ->
-        if (current != null && member?.allows(ShopPermission.ReadSales) == true) SalesReadSession(current, member)
-        else null
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
+    private var watchedCheckoutCart: String? = null
+    internal val salesReadSession = combine(
+        readyShop, access.map { it.membership }.distinctUntilChanged(), shopRepository::salesReadSession,
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
-    private fun watchCheckoutReceipt(cartId: String) {
+    internal fun watchCheckoutReceipt(cartId: String) {
         val current = readyShop.value ?: return
         val revision = accessRevision
         val actor = access.value.membership?.takeIf { it.allows(ShopPermission.Checkout) } ?: return
-        if (state.value?.carts?.none { it.id == cartId } != false) return
+        if (watchedCheckoutCart == cartId) return
         clearCheckoutReceipt()
+        watchedCheckoutCart = cartId
         checkoutReceiptWatch = viewModelScope.launch {
-            try {
-                current.observeOfflineCheckoutReceipt(cartId, actor.uid, offlineDeviceDesignationId).collect { sale ->
-                    if (sale != null && current === readyShop.value && revision == accessRevision) {
-                        _checkoutReceipt.value = sale
-                    }
+            shopRepository.observeCheckoutReceipt(current, cartId, actor).collect { sale ->
+                if (sale != null && current === readyShop.value && revision == accessRevision) {
+                    _checkoutReceipt.value = sale
                 }
-            } catch (_: ShopReplaced) { /* The active generation observer clears checkout state. */ }
+            }
         }
     }
 
     private fun clearCheckoutReceipt() {
         checkoutReceiptWatch?.cancel()
         checkoutReceiptWatch = null
+        watchedCheckoutCart = null
         _checkoutReceipt.value = null
     }
     internal fun refreshAccess() = accessObserver.refresh()
@@ -595,20 +594,7 @@ class ShopViewModel @Inject internal constructor(
     }
 
     internal fun retryStockChange(row: StockSyncOutboxRow) {
-        val member = access.value.membership ?: return
-        val permission = when (row.kind) {
-            "sale" -> ShopPermission.Checkout
-            "arrival" -> ShopPermission.ReceiveStock
-            "correction" -> ShopPermission.CorrectStock
-            else -> return
-        }
-        if (row.conflict != "permission-revoked" || row.actorUid != member.uid || !member.allows(permission)) return
-        val revision = accessRevision
-        writeAuthorized(true, {
-            syncCoordinator.retryStockChange(this, row.operationId) {
-                revision == accessRevision && access.value.membership?.uid == member.uid
-            }
-        }, {}, {})
+        if (row.canResumeAfterStockGrant(access.value.membership)) syncCoordinator.scheduleOutboxRecovery()
     }
 
     private fun writeAuthorized(authorized: Boolean, action: suspend Shop.() -> Unit, done: () -> Unit, failed: () -> Unit) {

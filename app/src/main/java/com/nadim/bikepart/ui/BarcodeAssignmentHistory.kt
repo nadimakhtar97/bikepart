@@ -34,15 +34,19 @@ internal fun BarcodeAssignmentHistory(
                 Text(stringResource(R.string.barcode_history_newer))
             }
         }
-        page?.rows?.forEach { assignment ->
-            Text(
-                stringResource(
-                    R.string.barcode_history_revision,
-                    assignment.revision,
-                    assignment.previousTarget?.let { shop.barcodeTargetLabel(it) } ?: stringResource(R.string.unassigned),
-                    shop.barcodeTargetLabel(assignment.target),
-                ),
-            )
+        val assignments = page?.rows.orEmpty()
+        if (assignments.isNotEmpty()) ShopListGroup {
+            assignments.forEachIndexed { index, assignment ->
+                ShopListRow(
+                    title = stringResource(
+                        R.string.barcode_history_revision,
+                        assignment.revision,
+                        assignment.previousTarget?.let { shop.barcodeTargetLabel(it) } ?: stringResource(R.string.unassigned),
+                        shop.barcodeTargetLabel(assignment.target),
+                    ),
+                    position = ShopListPosition(index, assignments.size),
+                )
+            }
         }
     }
 }

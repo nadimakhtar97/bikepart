@@ -1239,6 +1239,8 @@
     <string name="catalog_never_synced">Never</string>
     <string name="catalog_review_connect">Connect to the shared catalog to review conflicts.</string>
     <string name="catalog_no_conflicts">No catalog conflicts to review.</string>
+    <string name="catalog_access_revoked">Catalog editing access was removed</string>
+    <string name="catalog_access_denied">The shared catalog denied this edit</string>
     <string name="stock_sync_title">Stock sync</string>
     <string name="stock_sync_no_conflicts">No stock conflicts need review.</string>
     <string name="stock_sync_conflict_item">%1$s: %2$s (remote stock: %3$s)</string>

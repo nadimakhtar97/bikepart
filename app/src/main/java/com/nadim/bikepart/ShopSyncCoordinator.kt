@@ -3,6 +3,7 @@ package com.nadim.bikepart
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.CUTOVER_LOCAL_RECORDS
+import com.nadim.bikepart.shop.CatalogMutation
 import com.nadim.bikepart.shop.DriveTransportFactory
 import com.nadim.bikepart.shop.SellingPriceSyncStatus
 import com.nadim.bikepart.shop.Shop
@@ -12,6 +13,8 @@ import com.nadim.bikepart.sync.CatalogConflictReview
 import com.nadim.bikepart.sync.CatalogDecision
 import com.nadim.bikepart.sync.CatalogSyncStatus
 import com.nadim.bikepart.sync.LOCAL_ONLY_DUPLICATE
+import com.nadim.bikepart.sync.CATALOG_PERMISSION_DENIED
+import com.nadim.bikepart.sync.CATALOG_PERMISSION_REVOKED
 import com.nadim.bikepart.sync.OfflineSaleReview
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
 import com.nadim.bikepart.sync.SellingPriceSync
@@ -45,6 +48,7 @@ internal data class CatalogSyncOverview(
     val reviews: List<CatalogConflictReview>? = null,
     val lastSuccessfulSync: Long? = null,
     val cutoverProductIds: Set<String> = emptySet(),
+    val permissionConflicts: List<CatalogMutation> = emptyList(),
 )
 
 internal data class StockSyncOverview(
@@ -164,11 +168,6 @@ internal class ShopSyncCoordinator @Inject constructor(
         }
     }
 
-    suspend fun retryStockChange(shop: Shop, operationId: String, sessionCurrent: () -> Boolean) {
-        outbox.withDrainLock { shop.retryStockSync(operationId, sessionCurrent) }
-        scheduleOutboxRecovery()
-    }
-
     suspend fun resolveCatalogConflict(review: CatalogConflictReview, decision: CatalogDecision): Boolean {
         val resolved = outbox.withDrainLock {
             val shop = repository.activeShop.value ?: return@withDrainLock false
@@ -202,6 +201,9 @@ internal class ShopSyncCoordinator @Inject constructor(
                     mutations.filter { it.conflict == CUTOVER_LOCAL_RECORDS }.flatMap { it.edits() }
                         .mapNotNull { it.key.takeIf { key -> key.startsWith("products-") }?.removePrefix("products-") }
                         .toSet(),
+                    permissionConflicts = mutations.filter {
+                        it.conflict == CATALOG_PERMISSION_REVOKED || it.conflict == CATALOG_PERMISSION_DENIED
+                    },
                 )
             }.collect { if (active()) _catalogSync.value = it }
         }

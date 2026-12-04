@@ -30,6 +30,24 @@ internal fun FirebaseFirestoreException.isRetryableOutboxError(): Boolean = when
     else -> false
 }
 
+internal const val STOCK_PERMISSION_REVOKED = "permission-revoked"
+
+internal val StockSyncOutboxRow.requiredStockPermission: ShopPermission?
+    get() = when (kind) {
+        "sale" -> ShopPermission.Checkout
+        "arrival" -> ShopPermission.ReceiveStock
+        "correction" -> ShopPermission.CorrectStock
+        else -> null
+    }
+
+internal fun StockSyncOutboxRow.isStockDrainCandidate(uid: String, datasetId: String): Boolean =
+    this.datasetId == datasetId && actorUid == uid &&
+        (conflict == null || conflict == STOCK_PERMISSION_REVOKED && requiredStockPermission != null)
+
+internal fun StockSyncOutboxRow.canResumeAfterStockGrant(membership: ShopMembership?): Boolean =
+    conflict == STOCK_PERMISSION_REVOKED && membership != null && membership.uid == actorUid &&
+        requiredStockPermission?.let(membership::allows) == true
+
 internal class StockOutboxDrain(
     private val remote: StockOutboxRemote,
     private val refreshMembership: (suspend () -> ShopMembership?)? = null,
@@ -50,9 +68,13 @@ internal class StockOutboxDrain(
             if (row.datasetId != datasetId) continue
             val products = row.affectedProducts()
             val outcome = when {
-                row.actorUid != uid -> Outcome.Blocked
-                row.kind == "sale" && row.conflict == "permission-revoked" &&
-                    membership?.allows(ShopPermission.Checkout) != true -> revoke(shop, row, current)
+                !row.isStockDrainCandidate(uid, datasetId) -> Outcome.Blocked
+                row.canResumeAfterStockGrant(membership) -> {
+                    shop.retryStockSync(row, STOCK_PERMISSION_REVOKED, current)
+                    if (products.any { it in blockedProducts }) Outcome.Blocked
+                    else submit(shop, row.copy(conflict = null, remoteBalance = null), requireNotNull(membership), catalogReady, current)
+                }
+                row.kind == "sale" && row.conflict == STOCK_PERMISSION_REVOKED -> revoke(shop, row, current)
                 row.conflict != null -> Outcome.Blocked
                 row.kind == ONLINE_CHECKOUT_ATTEMPT -> settleOnlineCheckout(shop, row, membership, current)
                 membership == null -> revoke(shop, row, current)
@@ -91,12 +113,8 @@ internal class StockOutboxDrain(
         catalogReady: Boolean,
         current: () -> Boolean,
     ): Outcome {
-        val permission = when (row.kind) {
-            "sale" -> ShopPermission.Checkout
-            "arrival" -> ShopPermission.ReceiveStock
-            "correction" -> ShopPermission.CorrectStock
-            else -> return conflict(shop, row, "invalid-local-operation", -1, current)
-        }
+        val permission = row.requiredStockPermission
+            ?: return conflict(shop, row, "invalid-local-operation", -1, current)
         if (!membership.allows(permission)) return revoke(shop, row, current)
         if (!catalogReady) return Outcome.Retry
         return try {
@@ -167,7 +185,7 @@ internal class StockOutboxDrain(
                 false
             }
         } else false
-        return conflict(shop, row, if (sent) "awaiting-admin-review" else "permission-revoked", -1, current)
+        return conflict(shop, row, if (sent) "awaiting-admin-review" else STOCK_PERMISSION_REVOKED, -1, current)
     }
 
     private suspend fun settleSale(
@@ -178,7 +196,7 @@ internal class StockOutboxDrain(
     ): Outcome {
         ensureCurrent(current)
         return if (shop.applyConfirmedSale(row.datasetId, confirmed.payload, confirmed.saleLines, current,
-                settleStock = true, acknowledgeQueuedSale = true,
+                settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = row.actorUid,
             )
         ) Outcome.Settled else Outcome.Retry
     }

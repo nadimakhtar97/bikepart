@@ -5,11 +5,47 @@ import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.*
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class LocalBackupTest {
+    @Test fun upgradingSchema19PreservesSalesAndPendingCheckoutWithoutGrantingReceiptOwnership() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "checkout-schema-19-${UUID.randomUUID()}.db"
+        try {
+            lateinit var sale: Sale
+            lateinit var pending: StockSyncOutboxRow
+            Shop.open(context, name).use { shop ->
+                val product = shop.createProduct("Brake pads", shop.snapshot().categories.first().id, "", "2", "10")
+                val sold = shop.createCart()
+                val soldVersion = shop.saveCart(sold, 0, "", mapOf(product to "1"))
+                sale = shop.checkoutNew(sold, soldVersion, "10")
+                val cart = shop.createCart()
+                val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
+                pending = shop.prepareOnlineCheckout(cart, version, "10", "cashier")
+            }
+            val path = context.getDatabasePath(name)
+            android.database.sqlite.SQLiteDatabase.openDatabase(path.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db ->
+                db.execSQL("DROP TABLE online_checkout_receipts")
+                db.version = 19
+            }
+            Shop.open(context, name).use { shop ->
+                assertEquals(sale, shop.receipt(sale.cartId))
+                assertEquals(pending, shop.stockSyncOutbox().single())
+                assertNull(shop.observeCheckoutReceipt(sale.cartId, "cashier", "").first())
+            }
+            android.database.sqlite.SQLiteDatabase.openDatabase(path.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("PRAGMA integrity_check", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("ok", it.getString(0))
+                }
+                db.rawQuery("PRAGMA foreign_key_check", null).use { assertFalse(it.moveToFirst()) }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun reopeningChoosesHighestCommittedRevisionWhenThePhoneClockMovesBackward() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "backup-clock-${UUID.randomUUID()}.db"

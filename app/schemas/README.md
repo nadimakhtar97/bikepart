@@ -61,6 +61,13 @@ and revision. Existing assignment rows and active aliases keep their identities.
 The scanner uses the index to read one barcode in revision order. Portable
 backups from schema 18 can still be restored through this migration.
 
+## Version 20 — online checkout receipts
+
+The 19 → 20 migration creates an empty device-local receipt ownership table.
+A server-confirmed sale can record ownership only when it consumes a matching
+checkout attempt. Portable backups preserve the sale and restore with the
+ownership table empty. Backups from schema 19 remain restorable.
+
 ## Version 8 — optional low-stock thresholds
 
 The additive 7 → 8 migration adds nullable `products.lowStockThreshold`. Existing

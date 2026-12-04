@@ -9,6 +9,20 @@ internal val SHOP_SCHEMA_18_TO_19 = object : Migration(18, 19) {
     }
 }
 
+internal val SHOP_SCHEMA_19_TO_20 = object : Migration(19, 20) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS online_checkout_receipts (
+                saleId TEXT NOT NULL PRIMARY KEY,
+                actorUid TEXT NOT NULL,
+                FOREIGN KEY (saleId) REFERENCES sales (id) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+    }
+}
+
 // The two-phone sync baseline renumbered the schema from 17 to 1.
 // Version 18 keeps version 7's structure and resumes numbering above both histories.
 internal val SHOP_SCHEMA_7_TO_18 = object : Migration(7, 18) {

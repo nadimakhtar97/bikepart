@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -76,6 +77,61 @@ class OutboxSyncWorkerTest : HiltShopTest() {
         assertFalse(coordinator.drain(shop))
         assertEquals(listOf("permission-revoked", null), shop.catalogMutations().map { it.conflict })
         assertEquals(queued.map { it.operationId }, shop.catalogMutations().map { it.operationId })
+    }
+
+    @Test fun restoredGrantsResumeOnlyTheOriginalActorsRevokedWrites() = runBlocking {
+        val shop = fixture()
+        val actor = TestShopSession.admin
+        val other = "another-admin"
+        val product = product(shop, "Brake pads")
+        val otherProduct = product(shop, "Cable")
+        val terminalProduct = product(shop, "Lever")
+        val allocatedProduct = product(shop, "Chain")
+        ready(shop)
+        shop.receiveStock("actor-delivery", product, "1", "4", actorUid = actor.uid)
+        shop.receiveStock("other-delivery", otherProduct, "1", "4", actorUid = other)
+        shop.receiveStock("terminal-delivery", terminalProduct, "1", "4", actorUid = actor.uid)
+        shop.installOfflineAllocation("checkout-phone", mapOf(allocatedProduct to 1L))
+        val cart = shop.createCart()
+        shop.saveCart(cart, 0, "", mapOf(allocatedProduct to "1"))
+        val reviewed = shop.checkoutOffline(cart, 1, "10", "checkout-phone", actor.uid)
+        shop.markStockSyncConflict("actor-delivery", "permission-revoked", -1)
+        shop.markStockSyncConflict("other-delivery", "permission-revoked", -1)
+        shop.markStockSyncConflict("terminal-delivery", "stock-conflict", -1)
+        shop.markStockSyncConflict(reviewed.id, "awaiting-admin-review", -1)
+        shop.writeCatalog(actor.uid) { createLocation("Counter") }
+        shop.writeCatalog(other) { createLocation("Back room") }
+        shop.writeCatalog(actor.uid) { createLocation("Display case") }
+        val (ownEdit, otherEdit, terminalEdit) = shop.catalogMutations()
+        shop.markCatalogMutationConflicts(mapOf(
+            ownEdit.operationId to "permission-revoked",
+            otherEdit.operationId to "permission-revoked",
+            terminalEdit.operationId to "permission-denied",
+        )) { true }
+
+        val uploaded = mutableListOf<String>()
+        shopSession.outboxAccount.value = actor
+        shopSession.stockOutboxRemote = movementRemote { row ->
+            uploaded += row.operationId
+            MovementUploadResult.Confirmed(3, 1)
+        }
+        shopSession.serverMembership = { null }
+        assertFalse(coordinator.drain(shop))
+        assertTrue(uploaded.isEmpty())
+
+        shopSession.serverMembership = { actor }
+        assertFalse(coordinator.drain(shop))
+        assertEquals(listOf("actor-delivery"), uploaded)
+        assertEquals(mapOf(
+            "other-delivery" to "permission-revoked",
+            "terminal-delivery" to "stock-conflict",
+            reviewed.id to "awaiting-admin-review",
+        ), shop.stockSyncOutbox().associate { it.operationId to it.conflict })
+        assertEquals(mapOf(
+            ownEdit.operationId to null,
+            otherEdit.operationId to "permission-revoked",
+            terminalEdit.operationId to "permission-denied",
+        ), shop.catalogMutations().associate { it.operationId to it.conflict })
     }
 
     @Test fun workerSchedulesCommittedStockAndSettlesItWithoutAViewModel() = runBlocking {
@@ -226,7 +282,7 @@ class OutboxSyncWorkerTest : HiltShopTest() {
             "quantity" to 1L, "beforeBalance" to 2L, "resultBalance" to 1L, "resultRevision" to 1L,
         )), attempt.payload)
         assertFalse(coordinator.drain(shop))
-        assertEquals(attempt.operationId, shop.receipt(cart)?.id)
+        assertEquals(attempt.operationId, shop.observeCheckoutReceipt(cart, actor.uid, "checkout-phone").first()?.id)
         assertEquals(listOf("independent", "on-removed", "on-current"), uploaded)
         assertTrue(shop.stockSyncOutbox().isEmpty())
     }
