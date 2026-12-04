@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import android.content.Intent
 import android.hardware.usb.UsbManager
@@ -18,7 +19,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-class LabelWorkflowTest {
+@HiltAndroidTest
+class LabelWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }

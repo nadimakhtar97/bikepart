@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
@@ -16,7 +17,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-class ScanWorkflowTest {
+@HiltAndroidTest
+class ScanWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     private fun awaitSearch(label: String) = compose.waitUntil(20_000) {
