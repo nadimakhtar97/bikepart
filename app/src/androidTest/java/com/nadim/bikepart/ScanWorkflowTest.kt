@@ -11,6 +11,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.ui.ShopApp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -274,7 +275,7 @@ class ScanWorkflowTest {
             assertEquals(5L, received.quantity)
             assertEquals(25L, received.buyingPriceRupees)
             assertEquals(95L, received.priceRupees)
-            assertEquals(25L, after.arrivals.single { it.productId == id }.unitCostRupees)
+            assertEquals(25L, runBlocking { Shop.open(context).use { it.observeArrivalHistory(id).first().rows.single().unitCostRupees } })
             scenario.close()
             ActivityScenario.launch(MainActivity::class.java).use { reopened ->
                 await("Stock")

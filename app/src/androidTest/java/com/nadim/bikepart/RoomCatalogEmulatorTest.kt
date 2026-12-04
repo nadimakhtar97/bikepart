@@ -39,6 +39,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -634,10 +635,10 @@ class RoomCatalogEmulatorTest {
                                 store.enableNetwork().awaitResult()
                             }
                             val reconciled = withTimeoutOrNull(35_000) {
-                                second.snapshots.first { state ->
-                                    state.products.single().quantity == 1L &&
-                                        state.arrivals.size == 1 && state.corrections.size == 1
-                                }
+                                combine(second.snapshots, second.observeArrivalHistory(productId), second.observeCorrectionHistory(productId)) { state, arrivals, corrections ->
+                                    state.takeIf { it.products.single().quantity == 1L &&
+                                        arrivals.rows.size == 1 && corrections.rows.size == 1 }
+                                }.first { it != null }
                             }
                             val pending = first.stockSyncOutbox().map { it.kind to it.conflict }
                             assertEquals("Pending movements after reconnect: $pending", 1, reconciled?.sales?.size)
@@ -648,13 +649,13 @@ class RoomCatalogEmulatorTest {
                             first.prepareOnlineCheckout(nextCart, 1, "120", actor)
                             first.receiveStock(UUID.randomUUID().toString(), productId, "2", "60", actorUid = actor)
                             val earlyArrival = withTimeoutOrNull(1_500) {
-                                second.snapshots.first { it.arrivals.size == 2 }
+                                second.observeArrivalHistory(productId).first { it.rows.size == 2 }
                             }
                             assertEquals(null, earlyArrival)
                             val nextSale = clients.first().first.checkoutOnline(first, nextCart, 1, "120", actor) { true }
-                            val after = second.snapshots.first {
-                                it.sales.size == 2 && it.products.single().quantity == 2L && it.arrivals.size == 2
-                            }
+                            val after = requireNotNull(combine(second.snapshots, second.observeArrivalHistory(productId)) { state, arrivals ->
+                                state.takeIf { it.sales.size == 2 && it.products.single().quantity == 2L && arrivals.rows.size == 2 }
+                            }.first { it != null })
                             assertTrue(after.sales.any { it.id == nextSale.id })
                             first.observeStockSyncOutbox().first { it.isEmpty() }
                         } finally {

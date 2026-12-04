@@ -1043,6 +1043,7 @@ private fun AuthorizedShopApp(
                                                 error = error,
                                                 loadPhoto = model::readPhoto,
                                                 sellingPriceStatus = priceStatuses[product?.id],
+                                                stockHistory = model.stockHistory,
                                                 onEdit = { navigateTo(Screen.Edit) },
                                                 onManageFields = { navigateTo(Screen.Fields) },
                                                 onCopy = {

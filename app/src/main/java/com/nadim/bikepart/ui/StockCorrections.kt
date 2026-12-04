@@ -56,10 +56,8 @@ internal fun StockCorrectionForm(product: Product, kind: CorrectionKind, busy: B
 
 @Composable
 internal fun CorrectionHistory(corrections: List<StockCorrection>) {
-    if (corrections.isEmpty()) return
-    ShopSectionHeader(stringResource(R.string.correction_history))
     ShopListGroup {
-        corrections.asReversed().forEachIndexed { index, event ->
+        corrections.forEachIndexed { index, event ->
             val movement = event.movement
             ShopListRow(
                 title = stringResource(event.kind.label) + " · " + DateFormat.getDateTimeInstance(

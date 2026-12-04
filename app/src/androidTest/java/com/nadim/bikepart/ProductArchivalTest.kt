@@ -89,10 +89,11 @@ class ProductArchivalTest {
                     shop.correctStock("lost", product, CorrectionKind.Loss, "1", "Lost one")
                     before = shop.snapshot()
                     assertTrue(before.carts.single().lines.isEmpty())
+                    val corrections = shop.correctionHistory(product)
                     stale.archiveProduct(product)
                     assertTrue(shop.snapshot().products.single().archived)
                     assertEquals(0L, shop.snapshot().products.single().quantity)
-                    assertEquals(before.corrections, shop.snapshot().corrections)
+                    assertEquals(corrections, shop.correctionHistory(product))
                 }
             }
         } finally { context.deleteDatabase(name) }

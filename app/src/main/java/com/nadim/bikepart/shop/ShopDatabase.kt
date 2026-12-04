@@ -198,6 +198,12 @@ internal interface ShopDao {
     @Upsert suspend fun putStockSyncHead(row: StockSyncHead)
 
     @Query("SELECT * FROM stock_arrivals ORDER BY revision") suspend fun arrivals(): List<ArrivalRow>
+    @Query("""
+        SELECT * FROM stock_arrivals WHERE productId = :productId
+        AND (:revision IS NULL OR revision < :revision OR (revision = :revision AND operationId < :operationId))
+        ORDER BY revision DESC, operationId DESC LIMIT :limit
+    """)
+    fun observeArrivalPage(productId: String, revision: Long?, operationId: String?, limit: Int): Flow<List<ArrivalRow>>
     @Query("SELECT * FROM stock_arrivals WHERE operationId = :id") suspend fun arrival(id: String): ArrivalRow?
     @Insert suspend fun insertArrival(row: ArrivalRow)
     @Query("SELECT * FROM sales ORDER BY revision DESC") suspend fun sales(): List<SaleRow>
@@ -221,6 +227,14 @@ internal interface ShopDao {
     @Query("DELETE FROM cart_lines WHERE cartId = :id") suspend fun deleteCartLines(id: String)
     @Insert suspend fun insertCartLines(rows: List<CartLineRow>)
     @Query("SELECT * FROM stock_corrections ORDER BY revision") suspend fun corrections(): List<CorrectionRow>
+    @Query("""
+        SELECT * FROM stock_corrections WHERE productId = :productId
+        AND (:revision IS NULL OR revision < :revision OR (revision = :revision AND operationId < :operationId))
+        ORDER BY revision DESC, operationId DESC LIMIT :limit
+    """)
+    fun observeCorrectionPage(productId: String, revision: Long?, operationId: String?, limit: Int): Flow<List<CorrectionRow>>
+    @Query("SELECT * FROM stock_corrections WHERE productId = :productId ORDER BY revision, operationId")
+    suspend fun correctionsForProduct(productId: String): List<CorrectionRow>
     @Query("SELECT * FROM stock_corrections WHERE operationId = :id") suspend fun correction(id: String): CorrectionRow?
     @Insert suspend fun insertCorrection(row: CorrectionRow)
     @Update suspend fun updateBalance(row: BalanceRow)

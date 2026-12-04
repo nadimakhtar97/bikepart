@@ -154,7 +154,7 @@ class CheckoutTest {
             Shop.open(context, name).use { reopened ->
                 val snapshot = reopened.snapshot()
                 assertEquals(4L, snapshot.products.single().quantity)
-                assertEquals(4L, snapshot.openings.getValue(product).quantity + snapshot.corrections.sumOf { it.movement ?: 0 } + snapshot.sales.flatMap { it.lines }.sumOf { it.movement })
+                assertEquals(4L, snapshot.openings.getValue(product).quantity + reopened.correctionHistory(product).sumOf { it.movement ?: 0 } + snapshot.sales.flatMap { it.lines }.sumOf { it.movement })
             }
         }
     }
