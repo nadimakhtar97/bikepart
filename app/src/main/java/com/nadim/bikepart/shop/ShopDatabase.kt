@@ -201,6 +201,8 @@ internal interface ShopDao {
     suspend fun retryStockSync(operationId: String)
     @Query("SELECT * FROM stock_sync_heads WHERE productId = :productId")
     suspend fun stockSyncHead(productId: String): StockSyncHead?
+    @Query("SELECT productId FROM stock_sync_heads WHERE datasetId = :datasetId")
+    suspend fun stockSyncProducts(datasetId: String): List<String>
     @Upsert suspend fun putStockSyncHead(row: StockSyncHead)
 
     @Query("SELECT * FROM stock_arrivals ORDER BY revision") suspend fun arrivals(): List<ArrivalRow>

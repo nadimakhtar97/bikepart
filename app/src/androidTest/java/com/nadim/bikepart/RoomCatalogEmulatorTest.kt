@@ -98,9 +98,11 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                 shopSession.catalogReceiver = RoomCatalogSync(remote, auth)
                 shopSession.outboxAccount.value = member
                 val shop = repository.currentShop()
+                val product = shop.createProduct("Brake pads", shop.snapshot().categories.first().id, "", "2", "40")
                 val catalog = ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
                 publish(root, catalog)
                 shop.applyConfirmedCatalog(catalog, adoptPristineDataset = false)
+                assertTrue(shop.applyConfirmedStock(catalog.datasetId, product, 3, 1, "confirmed-arrival"))
                 val location = shop.writeCatalog(uid) { createLocation("Counter") }
                 val pending = shop.catalogMutations().single()
 
@@ -139,6 +141,16 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                 val receipt = head.collection("receipts").document(pending.operationId).get(Source.SERVER).awaitResult()
                 assertEquals(listOf("locations-$location"), receipt.get("recordKeys"))
                 assertTrue(shop.catalogMutations().isEmpty())
+
+                shop.writeCatalog(uid) { createLocation("Back room") }
+                val backgroundChange = shop.catalogMutations().single()
+                scheduler.enqueue()
+                while (shop.catalogMutations().isNotEmpty()) delay(25)
+
+                val backgroundRevision = head.get(Source.SERVER).awaitResult()
+                assertEquals(2L, backgroundRevision.getLong("revision"))
+                assertEquals(backgroundChange.operationId, backgroundRevision.getString("operationId"))
+                assertEquals(3L, shop.snapshot().products.single().quantity)
             }
         } finally {
             manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()

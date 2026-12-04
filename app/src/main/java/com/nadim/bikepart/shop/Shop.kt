@@ -245,19 +245,24 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val conflictedKeys = mutations.filter { it.conflict != null }
                 .flatMap(CatalogMutation::edits).map(CatalogRecordEdit::key).toSet()
             val previousBalances = dao.balances().associateBy { it.productId }
+            val stockManagedProducts = dao.stockSyncOutbox().filter {
+                it.datasetId == catalog.datasetId && it.kind != ONLINE_CHECKOUT_ATTEMPT
+            }.flatMapTo(dao.stockSyncProducts(catalog.datasetId).toMutableSet(), StockSyncOutboxRow::affectedProducts)
             val prices = dao.applyCatalogRecords(catalog, pending)
             advanceRevision()
             val stockRevision = requireNotNull(dao.state()).revision
-            for (product in catalog.products) {
-                val balance = BalanceRow(product.id, product.quantity)
+            val quantities = catalog.products.associate { product ->
                 val previous = previousBalances[product.id]
+                val balance = if (previous != null && product.id in stockManagedProducts) previous
+                    else BalanceRow(product.id, product.quantity)
                 if (previous == null) dao.insertBalance(balance)
                 else if (previous != balance) dao.updateBalance(balance)
-                if (product.quantity != (previous?.quantity ?: 0L)) {
-                    dao.insertCatalogStockConfirmation(CatalogStockConfirmation(product.id, stockRevision, product.quantity))
+                if (balance.quantity != (previous?.quantity ?: 0L)) {
+                    dao.insertCatalogStockConfirmation(CatalogStockConfirmation(product.id, stockRevision, balance.quantity))
                 }
+                product.id to balance.quantity
             }
-            if (reduceOverstockedCarts(catalog.products.associate { it.id to it.quantity })) advanceRevision()
+            if (reduceOverstockedCarts(quantities)) advanceRevision()
             if (repriceUnfinishedCarts(prices)) advanceRevision()
 
             val localAliases = dao.barcodeAliases().associateBy { it.namespace to it.code }
