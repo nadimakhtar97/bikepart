@@ -1,1 +1,0 @@
-Passed 136 effective Fluent/bridge contrast pairs; source fingerprint current. Disabled controls explicitly exempt.

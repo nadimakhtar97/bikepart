@@ -45,6 +45,15 @@ and review state across restarts; cursors prevent late remote responses from
 rolling the local balance backward. Both tables are excluded from backup
 exports and restores. The 6 → 7 migration creates both tables empty and preserves
 the existing shop dataset, stock, sales, carts, and offline allocations.
+## Version 18 — resume numbering after the pre-release schema
+
+The two-phone sync baseline reset the Room version from 17 to 1. Version 18 has
+the same tables as version 7. Databases at versions 1–7 use the existing
+migration chain and keep all their rows. Pre-baseline version 17 databases
+upgrade directly by adding the offline allocation and sync tables. Existing
+products, balances, history, carts and settings stay in place. Backup restore
+continues to accept captures from the trusted baseline and current schema.
+
 ## Version 8 — optional low-stock thresholds
 
 The additive 7 → 8 migration adds nullable `products.lowStockThreshold`. Existing

@@ -78,6 +78,8 @@ class ShopViewModel @Inject internal constructor(
     private var shop: Shop? = null
     private val readyShop = kotlinx.coroutines.flow.MutableStateFlow<Shop?>(null)
     private var openFailure: Throwable? = null
+    private val _shopOpenError = kotlinx.coroutines.flow.MutableStateFlow<ShopError?>(null)
+    internal val shopOpenError = _shopOpenError.asStateFlow()
     val driveStatus = kotlinx.coroutines.flow.MutableStateFlow<DriveBackupStatus?>(null)
     val driveBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
     val backupStorage = kotlinx.coroutines.flow.MutableStateFlow<BackupStorage?>(null)
@@ -616,7 +618,7 @@ class ShopViewModel @Inject internal constructor(
         catch (e: Exception) {
             Timber.e(e, "Could not open or observe shop database")
             openFailure = e; readyShop.value = null
-            error.value = ShopError(context.getString(R.string.could_not_open_shop_reopen_the))
+            _shopOpenError.value = ShopError(context.getString(R.string.could_not_open_shop_reopen_the))
         }
     } }
     internal fun write(action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) =
