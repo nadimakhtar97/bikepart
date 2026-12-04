@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -17,7 +18,8 @@ import java.util.UUID
 import java.util.zip.ZipFile
 import org.json.JSONObject
 
-class RestoreWorkflowTest {
+@HiltAndroidTest
+class RestoreWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun lostJournalCommitResponseStillReopensTheRunningAppAndAllowsTheNextWrite() {

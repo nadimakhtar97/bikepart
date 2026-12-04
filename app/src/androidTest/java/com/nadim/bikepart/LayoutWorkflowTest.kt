@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -17,7 +18,8 @@ import org.junit.Test
 import java.io.File
 
 /** Exercises the actual app and Room state across the compact/rail breakpoint. */
-class LayoutWorkflowTest {
+@HiltAndroidTest
+class LayoutWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     private fun shell(command: String): String =

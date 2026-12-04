@@ -3,51 +3,44 @@ package com.nadim.bikepart
 import android.app.Application
 import android.content.Context
 import androidx.test.runner.AndroidJUnitRunner
-import com.nadim.bikepart.shop.Shop
-import com.nadim.bikepart.sync.PrivateProductPhotoSync
-import com.nadim.bikepart.sync.RoomCatalogSync
-import com.nadim.bikepart.sync.ShopAccess
-import com.nadim.bikepart.sync.ShopAccessSubscription
-import com.nadim.bikepart.sync.ShopMembership
-import com.nadim.bikepart.sync.ShopRole
+import androidx.work.Configuration
+import androidx.work.ListenableWorker
+import androidx.work.WorkManager
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.hilt.work.HiltWorkerFactory
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.android.testing.HiltTestApplication
+import dagger.hilt.components.SingletonComponent
 
 class ShopTestRunner : AndroidJUnitRunner() {
     override fun newApplication(cl: ClassLoader, className: String, context: Context): Application =
-        super.newApplication(javaClass.classLoader!!, TestShopApplication::class.java.name, context)
+        super.newApplication(cl, HiltTestApplication::class.java.name, context)
+
+    override fun callApplicationOnCreate(app: Application) {
+        super.callApplicationOnCreate(app)
+        // WorkManager lives for the process. Workers resolve bindings from the current Hilt test.
+        WorkManager.initialize(app, Configuration.Builder().setWorkerFactory(object : WorkerFactory() {
+            override fun createWorker(
+                appContext: Context,
+                workerClassName: String,
+                workerParameters: WorkerParameters,
+            ): ListenableWorker? {
+                val factory = try {
+                    EntryPointAccessors.fromApplication(appContext, TestWorkerFactory::class.java).workerFactory()
+                } catch (_: IllegalStateException) {
+                    return null
+                }
+                return factory.createWorker(appContext, workerClassName, workerParameters)
+            }
+        }).build())
+    }
 }
 
-/** Local workflow tests exercise an Admin session without signing in to a live Firebase project. */
-class TestShopApplication : ShopApplication() {
-    internal var catalogReceiver: RoomCatalogSync? = null
-    internal var photoReceiver: PrivateProductPhotoSync? = null
-    internal var testShopName = "shop.db"
-
-    internal override val shopSessionOverride: ShopSession = object : ShopSession {
-        override suspend fun openShop() = Shop.open(this@TestShopApplication, testShopName)
-        override fun roomCatalogSync() = catalogReceiver
-        override fun stockSync() = null
-        override fun privateProductPhotoSync() = photoReceiver
-        override fun observeShopAccess(update: (ShopAccess) -> Unit) = observeTestAccess(update)
-    }
-
-    private val listeners = mutableSetOf<(ShopAccess) -> Unit>()
-    private var current = adminAccess
-
-    private fun observeTestAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription {
-        listeners.add(update)
-        update(current)
-        return object : ShopAccessSubscription {
-            override fun refresh() = update(current)
-            override fun close() { listeners.remove(update) }
-        }
-    }
-
-    internal fun setTestAccess(access: ShopAccess = adminAccess) {
-        current = access
-        listeners.toList().forEach { it(access) }
-    }
-
-    companion object {
-        private val adminAccess = ShopAccess("test-admin", ShopMembership("test-admin", ShopRole.Admin, emptySet()), ShopAccess.Status.Verified)
-    }
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface TestWorkerFactory {
+    fun workerFactory(): HiltWorkerFactory
 }

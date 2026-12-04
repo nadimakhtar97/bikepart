@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -11,7 +12,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 
-class ErrorSnackbarWorkflowTest {
+@HiltAndroidTest
+class ErrorSnackbarWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun invalidCategoryRenameShowsSnackbarAndBackClearsIt() {

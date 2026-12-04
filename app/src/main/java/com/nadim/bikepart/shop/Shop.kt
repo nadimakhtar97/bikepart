@@ -30,8 +30,9 @@ class ShopValidation(val field: ProductField, message: String, val definitionId:
 class Shop private constructor(private val database: ShopDatabase, private val photos: ProductPhotos, private val backupDirectory: java.io.File, private val driveDirectory: java.io.File, private val context: Context, private val storage: ShopStorage? = null, private val generation: String? = null) : AutoCloseable {
     val driveBackup = DriveBackup(this, driveDirectory, context)
     private val dao = database.dao()
+    internal val storageChanges = storage?.changes ?: kotlinx.coroutines.flow.emptyFlow()
     val snapshots = kotlinx.coroutines.flow.merge(dao.revisions().map { Unit },
-        storage?.changes?.map { Unit } ?: kotlinx.coroutines.flow.emptyFlow()).map { snapshot() }
+        storageChanges.map { Unit }).map { snapshot() }
 
     internal fun checkActive() { storage?.checkActive(generation) }
     internal fun restoreOrigin(): RestoreOrigin? = storage?.origin()

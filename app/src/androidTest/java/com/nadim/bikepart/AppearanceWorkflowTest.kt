@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import androidx.compose.ui.test.*
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -16,7 +17,8 @@ import org.junit.Rule
 import org.junit.Test
 
 /** Exercises the shipped MainActivity with its real Room store. */
-class AppearanceWorkflowTest {
+@HiltAndroidTest
+class AppearanceWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun appearanceSurvivesReopeningAndPrimaryActionUsesTheme() {

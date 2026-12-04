@@ -1,0 +1,82 @@
+package com.nadim.bikepart
+
+import com.nadim.bikepart.sync.PrivateProductPhotoSync
+import com.nadim.bikepart.sync.RoomCatalogSync
+import com.nadim.bikepart.sync.ShopAccess
+import com.nadim.bikepart.sync.ShopAccessSubscription
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.android.testing.HiltAndroidRule
+import dagger.hilt.components.SingletonComponent
+import dagger.hilt.testing.TestInstallIn
+import java.util.concurrent.CopyOnWriteArraySet
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+
+abstract class HiltShopTest {
+    @get:Rule(order = 0) val hilt = HiltAndroidRule(this)
+    @Inject internal lateinit var shopSession: TestShopSession
+    @Inject internal lateinit var repository: ShopRepository
+
+    @Before fun injectShop() { hilt.inject() }
+
+    @After fun closeShop() = runBlocking {
+        if (::repository.isInitialized) repository.close()
+    }
+}
+
+@Module
+@TestInstallIn(components = [SingletonComponent::class], replaces = [ShopSessionModule::class])
+internal abstract class TestShopModule {
+    @Binds
+    abstract fun shopSession(session: TestShopSession): ShopSession
+
+    @Binds
+    abstract fun validatedConnectivity(session: TestShopSession): ValidatedConnectivity
+}
+
+/** Local workflow tests use real Room and an Admin session supplied by Hilt. */
+@Singleton
+internal class TestShopSession @Inject constructor() : ShopSession, ValidatedConnectivity {
+    var catalogReceiver: RoomCatalogSync? = null
+    var photoReceiver: PrivateProductPhotoSync? = null
+    var checkout: OnlineCheckout? = null
+    @Volatile override var databaseName = "shop.db"
+    val validated = MutableStateFlow(false)
+    override val changes = validated
+    override fun isValidated() = validated.value
+
+    override fun roomCatalogSync() = catalogReceiver
+    override fun stockSync() = null
+    override fun onlineCheckout() = checkout
+    override fun privateProductPhotoSync() = photoReceiver
+
+    private val listeners = CopyOnWriteArraySet<(ShopAccess) -> Unit>()
+    @Volatile private var current = adminAccess
+
+    override fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription {
+        listeners.add(update)
+        update(current)
+        return object : ShopAccessSubscription {
+            override fun refresh() = update(current)
+            override fun close() { listeners.remove(update) }
+        }
+    }
+
+    fun setTestAccess(access: ShopAccess = adminAccess) {
+        current = access
+        listeners.forEach { it(access) }
+    }
+
+    companion object {
+        private val admin = ShopMembership("test-admin", ShopRole.Admin, emptySet())
+        private val adminAccess = ShopAccess(admin.uid, admin, ShopAccess.Status.Verified)
+    }
+}

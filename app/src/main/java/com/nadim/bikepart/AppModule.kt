@@ -1,6 +1,5 @@
 package com.nadim.bikepart
 
-import android.app.Application
 import android.content.Context
 import androidx.work.WorkManager
 import com.google.firebase.auth.FirebaseAuth
@@ -17,7 +16,6 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import javax.inject.Provider
 import javax.inject.Singleton
 
 @Module
@@ -47,8 +45,5 @@ internal abstract class AppModule {
         fun sellingPriceSync(sharedShop: SharedShop, auth: FirebaseAuth): SellingPriceSync =
             SellingPriceSync(sharedShop.shop(), auth)
 
-        @Provides
-        fun shopSession(application: Application, production: Provider<DefaultShopSession>): ShopSession =
-            (application as ShopApplication).shopSessionOverride ?: production.get()
     }
 }
