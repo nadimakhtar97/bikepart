@@ -166,6 +166,7 @@ private fun AuthorizedShopApp(
     val resolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
     val state by model.state.collectAsStateWithLifecycle()
     val error by model.error.collectAsStateWithLifecycle()
+    val shopOpenError by model.shopOpenError.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
     val cartDraft by model.cartDraft.collectAsStateWithLifecycle()
     val localCapture by model.localCapture.collectAsStateWithLifecycle()
@@ -370,7 +371,8 @@ private fun AuthorizedShopApp(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         ErrorSnackbarHost(route) {
-                            ErrorSnackbar(error?.message, blocking = state == null, attempt = error)
+                            val displayedError = shopOpenError ?: error
+                            ErrorSnackbar(displayedError?.message, blocking = state == null, attempt = displayedError)
                             val shop = state
                             if (shop == null) {
                                 Scaffold(
@@ -384,7 +386,7 @@ private fun AuthorizedShopApp(
                                             .consumeWindowInsets(loadingPadding),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        if (error == null) {
+                                        if (displayedError == null) {
                                             Column(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(

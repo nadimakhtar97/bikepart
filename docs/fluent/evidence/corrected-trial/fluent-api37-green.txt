@@ -1,6 +1,0 @@
-
-com.nadim.bikepart.FluentCompatibilityTest:.
-
-Time: 14.566
-
-OK (1 test)

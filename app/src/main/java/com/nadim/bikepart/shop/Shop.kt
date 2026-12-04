@@ -1489,7 +1489,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         internal fun openDatabase(context: Context, name: String): ShopDatabase =
             Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
                 .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
-                    CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION)
+                    CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION,
+                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18)
                 .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =

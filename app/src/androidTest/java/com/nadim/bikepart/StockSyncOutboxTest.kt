@@ -14,11 +14,21 @@ import java.util.UUID
 
 class StockSyncOutboxTest {
     @Test fun schemaSixUpgradePreservesStockAndOfflineAllocation() = runBlocking {
+        verifyStockUpgrade(6)
+    }
+
+    @Test fun schemaSeventeenUpgradePreservesStockAndOpenCarts() = runBlocking {
+        verifyStockUpgrade(17)
+    }
+
+    private suspend fun verifyStockUpgrade(version: Int) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "stock-upgrade-${UUID.randomUUID()}.db"
         try {
             val assets = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().context.assets
-            val schema = assets.open("com.nadim.bikepart.shop.ShopDatabase/6.json").bufferedReader().use {
+            // Schema 17 had the baseline tables before offline stock allocation was added.
+            val fixtureVersion = if (version == 17) 1 else version
+            val schema = assets.open("com.nadim.bikepart.shop.ShopDatabase/$fixtureVersion.json").bufferedReader().use {
                 JSONObject(it.readText()).getJSONObject("database")
             }
             context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { database ->
@@ -26,6 +36,7 @@ class StockSyncOutboxTest {
                 for (index in 0 until entities.length()) {
                     val entity = entities.getJSONObject(index)
                     val table = entity.getString("tableName")
+                    if (version == 17 && table in setOf("offline_allocations", "offline_sale_queue")) continue
                     database.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", table))
                     val indices = entity.optJSONArray("indices")
                     for (i in 0 until (indices?.length() ?: 0)) {
@@ -35,6 +46,9 @@ class StockSyncOutboxTest {
                 }
                 val setup = schema.getJSONArray("setupQueries")
                 for (index in 0 until setup.length()) database.execSQL(setup.getString(index))
+                if (version == 17) {
+                    database.execSQL("UPDATE room_master_table SET identity_hash = '9a6093e83d762459c416cf37dba648b6' WHERE id = 42")
+                }
                 database.execSQL("INSERT INTO shop_state (id, datasetId, revision, appearance) VALUES (1, 'shop', 1, 'System')")
                 database.execSQL("INSERT INTO categories VALUES ('category', 'Nuts', 'nuts', 0)")
                 database.execSQL("""
@@ -43,14 +57,20 @@ class StockSyncOutboxTest {
                 """.trimIndent())
                 database.execSQL("INSERT INTO balances VALUES ('product', 2)")
                 database.execSQL("INSERT INTO opening_stock (productId, quantity, recordedAt) VALUES ('product', 2, 0)")
-                database.execSQL("INSERT INTO offline_allocations VALUES ('product', 'phone', 1)")
-                database.version = 6
+                database.execSQL("INSERT INTO carts (id, number, customer, editVersion) VALUES ('cart', 1, 'Customer', 1)")
+                database.execSQL("INSERT INTO cart_lines VALUES ('cart', 'product', 1, 5)")
+                if (version == 6) {
+                    database.execSQL("INSERT INTO offline_allocations VALUES ('product', 'phone', 1)")
+                }
+                database.version = version
             }
             Shop.open(context, name).use { shop ->
                 val snapshot = shop.snapshot()
                 assertEquals("shop", snapshot.datasetId)
                 assertEquals(2L, snapshot.products.single().quantity)
-                assertEquals(1L, snapshot.offlineStockAllocations.getValue("product").remaining)
+                assertEquals("cart", snapshot.carts.single().id)
+                assertEquals(1L, snapshot.carts.single().lines.single().quantity)
+                assertEquals(if (version == 6) 1L else null, snapshot.offlineStockAllocations["product"]?.remaining)
                 assertEquals(emptyList<Any>(), shop.stockSyncOutbox())
             }
         } finally {
