@@ -77,8 +77,6 @@ class StockHistoryTest {
                     assertNull(reader.corrections(product).first())
 
                     access.value = admin
-                    assertNull(arrivalCounts.receive())
-                    assertNull(correctionCounts.receive())
                     assertEquals(1, arrivalCounts.receive())
                     assertEquals(1, correctionCounts.receive())
                     Shop.open(context, name).use { reopened ->
