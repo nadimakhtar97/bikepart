@@ -28,10 +28,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
@@ -59,6 +62,8 @@ internal class ShopSyncCoordinator @Inject constructor(
     private val sellingPriceSync: Provider<SellingPriceSync>,
     private val driveTransports: DriveTransportFactory,
     private val auth: FirebaseAuth,
+    private val outbox: OutboxSyncCoordinator,
+    private val outboxScheduler: OutboxSyncScheduler,
 ) {
     private val catalogReceiver by lazy { session.roomCatalogSync() }
     val stockReceiver by lazy { session.stockSync() }
@@ -122,19 +127,40 @@ internal class ShopSyncCoordinator @Inject constructor(
                     }
                 }
                 launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
-                launch {
+                if (member != null && verified) launch {
                     val receiver = stockReceiver ?: return@launch
                     observeSync("Stock") {
                         repository.withRemoteSubmissions(shop, ::active) {
-                            if (member != null && verified) receiver.run(shop, member, ::active)
-                            else if (account.status == ShopAccess.Status.Missing && account.uid != null) {
-                                receiver.submitRevokedOfflineSales(shop, account.uid, ::active)
-                            }
+                            receiver.listen(shop, member, ::active)
                         }
+                    }
+                }
+                if (account.uid != null) launch {
+                    observeSync("Stock outbox") {
+                        combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
+                            shop.observeCatalogReady().distinctUntilChanged()) { rows, _ -> rows }
+                            .conflate().collect {
+                                if (active()) outbox.drain(shop) {
+                                    active() && auth.currentUser?.uid == account.uid
+                                }
+                            }
                     }
                 }
             }
         }
+    }
+
+    fun scheduleStockRecovery() {
+        try {
+            outboxScheduler.enqueue()
+        } catch (failure: Exception) {
+            Timber.w("Could not schedule stock recovery (%s)", failure.javaClass.simpleName)
+        }
+    }
+
+    suspend fun retryStockChange(shop: Shop, operationId: String, sessionCurrent: () -> Boolean) {
+        outbox.withDrainLock { shop.retryStockSync(operationId, sessionCurrent) }
+        scheduleStockRecovery()
     }
 
     suspend fun resolveCatalogConflict(review: CatalogConflictReview, decision: CatalogDecision): Boolean =
@@ -161,7 +187,12 @@ internal class ShopSyncCoordinator @Inject constructor(
     }
 
     private suspend fun observeStockOverview(shop: Shop, admin: Boolean, active: () -> Boolean) {
-        val remoteStatus = if (admin) stockReceiver?.observeAdminState() else null
+        val remoteStatus = if (admin) stockReceiver?.observeAdminState()
+            ?.onStart { emit(StockSyncAdminState()) }
+            ?.catch { failure ->
+                Timber.w("Stock review listener ended (%s)", failure.javaClass.simpleName)
+            }
+        else null
         observeSync("Stock review state") {
             combine(shop.observeStockSyncOutbox(), remoteStatus ?: flowOf(StockSyncAdminState())) { rows, remote ->
                 StockSyncOverview(

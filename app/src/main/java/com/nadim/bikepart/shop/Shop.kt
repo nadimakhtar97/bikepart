@@ -1155,9 +1155,30 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun observeStockSyncOutbox() = dao.observeStockSyncOutbox()
     internal suspend fun stockSyncOutbox() = activeTransaction { dao.stockSyncOutbox() }
     internal suspend fun acknowledgeStockSync(operationId: String) = activeTransaction { dao.acknowledgeStockSync(operationId) }
-    internal suspend fun markStockSyncConflict(operationId: String, conflict: String, remoteBalance: Long) =
-        activeTransaction { dao.markStockSyncConflict(operationId, conflict, remoteBalance) }
-    internal suspend fun retryStockSync(operationId: String) = activeTransaction { dao.retryStockSync(operationId) }
+    internal suspend fun markStockSyncConflict(
+        operationId: String,
+        conflict: String,
+        remoteBalance: Long,
+        sessionCurrent: () -> Boolean = { true },
+    ) = activeTransaction {
+        if (!sessionCurrent()) throw CancellationException("Shop account changed during stock conflict")
+        dao.markStockSyncConflict(operationId, conflict, remoteBalance)
+        if (!sessionCurrent()) throw CancellationException("Shop account changed during stock conflict")
+    }
+
+    internal suspend fun settleStockMovement(row: StockSyncOutboxRow, quantity: Long, revision: Long,
+        sessionCurrent: () -> Boolean): Boolean = activeTransaction {
+        val applied = applyConfirmedStock(row.datasetId, row.productId, quantity, revision, row.operationId,
+            sessionCurrent = sessionCurrent)
+        if (applied) dao.acknowledgeStockSync(row.operationId)
+        if (!sessionCurrent()) throw CancellationException("Shop account changed during stock settlement")
+        applied
+    }
+    internal suspend fun retryStockSync(operationId: String, sessionCurrent: () -> Boolean) = activeTransaction {
+        if (!sessionCurrent()) throw CancellationException("Shop account changed during stock recovery")
+        dao.retryStockSync(operationId)
+        if (!sessionCurrent()) throw CancellationException("Shop account changed during stock recovery")
+    }
 
     internal suspend fun applyConfirmedStockUpdates(updates: List<ConfirmedStockUpdate>,
         sessionCurrent: () -> Boolean, atomic: Boolean = false) = activeTransaction {
@@ -1290,6 +1311,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         if (dao.saleById(saleId) != null) {
             settleBalances()
+            if (!sessionCurrent()) throw CancellationException("Shop account changed during stock receipt")
             return@activeTransaction true
         }
         val encodedLines = payload.getJSONArray("lines")
@@ -1300,7 +1322,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             for (index in 0 until encodedLines.length()) {
                 val item = encodedLines.getJSONObject(index)
                 val productId = item.getString("productId")
-                val product = requireNotNull(products[productId])
+                val product = products[productId] ?: throw SaleStockNotReady()
                 require(item.getString("sku") == product.sku)
                 val remote = requireNotNull(remoteLines[productId])
                 val before = (remote["beforeBalance"] as? Number)?.toLong() ?: error("Invalid stock receipt")
@@ -1314,7 +1336,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             }
         }
         require(saleLines.map { it.productId }.toSet() == remoteLines.keys)
-        val current = saleLines.associate { line -> line.productId to requireNotNull(localBalances[line.productId]).quantity }
+        val current = saleLines.associate { line ->
+            line.productId to (localBalances[line.productId]?.quantity ?: throw SaleStockNotReady())
+        }
         val baselineRevision = Math.addExact(state.revision, 1)
         saleLines.forEach { line ->
             dao.insertCatalogStockConfirmation(CatalogStockConfirmation(line.productId, baselineRevision, line.previousBalance))

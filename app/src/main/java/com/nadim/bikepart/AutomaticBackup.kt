@@ -60,6 +60,7 @@ class ShopApplication : Application(), Configuration.Provider {
     @Inject lateinit var workerFactory: HiltWorkerFactory
     @Inject internal lateinit var shopRepository: ShopRepository
     @Inject internal lateinit var automaticBackup: AutomaticBackup
+    @Inject internal lateinit var outboxSync: OutboxSyncScheduler
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -69,6 +70,20 @@ class ShopApplication : Application(), Configuration.Provider {
         super.onCreate()
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
+        }
+        scope.launch {
+            while (isActive) {
+                try {
+                    outboxSync.observe()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: ShopReplaced) {
+                    // The next iteration observes the replacement generation.
+                } catch (failure: Exception) {
+                    Timber.w("Outbox scheduling failed (%s)", failure.javaClass.simpleName)
+                    delay(30_000)
+                }
+            }
         }
         scope.launch {
             // A scheduling/storage failure must never prevent opening the sales UI.

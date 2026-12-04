@@ -567,6 +567,7 @@ class ShopViewModel @Inject internal constructor(
         val datasetId = state.value?.datasetId?.takeIf { it.isNotBlank() } ?: return
         writeAuthorized(isAdmin, {
             receiver.assignOfflineAllocation(datasetId, designationId, quantities, confirmReplacement)
+            syncCoordinator.scheduleStockRecovery()
         }, done, failed)
     }
 
@@ -580,6 +581,7 @@ class ShopViewModel @Inject internal constructor(
                 revision == accessRevision && shopRepository.isCurrent(this) &&
                     access.value.membership?.uid == member.uid && access.value.membership?.role == ShopRole.Admin
             }
+            syncCoordinator.scheduleStockRecovery()
         }, done, failed)
     }
 
@@ -588,6 +590,7 @@ class ShopViewModel @Inject internal constructor(
         val receiver = stockReceiver ?: return
         writeAuthorized(isAdmin, {
             receiver.retireOfflineCheckout(current.snapshot().datasetId, reconciliationConfirmed)
+            syncCoordinator.scheduleStockRecovery()
         }, done, failed)
     }
 
@@ -600,7 +603,12 @@ class ShopViewModel @Inject internal constructor(
             else -> return
         }
         if (row.conflict != "permission-revoked" || row.actorUid != member.uid || !member.allows(permission)) return
-        writeAuthorized(true, { retryStockSync(row.operationId) }, {}, {})
+        val revision = accessRevision
+        writeAuthorized(true, {
+            syncCoordinator.retryStockChange(this, row.operationId) {
+                revision == accessRevision && access.value.membership?.uid == member.uid
+            }
+        }, {}, {})
     }
 
     private fun writeAuthorized(authorized: Boolean, action: suspend Shop.() -> Unit, done: () -> Unit, failed: () -> Unit) {

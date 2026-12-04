@@ -6,6 +6,7 @@ import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessSubscription
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.StockOutboxRemote
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -15,6 +16,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -55,6 +57,20 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
 
     override fun roomCatalogSync() = catalogReceiver
     override fun stockSync() = null
+
+    var stockOutboxRemote: StockOutboxRemote? = null
+    val outboxAccount = MutableStateFlow<ShopMembership?>(null)
+    var serverMembership: suspend (String) -> ShopMembership? = { uid ->
+        outboxAccount.value?.takeIf { it.uid == uid }
+    }
+
+    override fun stockOutboxRemote() = stockOutboxRemote
+    override val outboxActorChanges = outboxAccount.map { it?.uid }
+    override fun outboxActor(): OutboxActor? {
+        val actor = outboxAccount.value ?: return null
+        return OutboxActor(actor.uid) { outboxAccount.value === actor }
+    }
+    override suspend fun verifyOutboxMembership(uid: String) = serverMembership(uid)
     override fun onlineCheckout() = checkout
     override fun privateProductPhotoSync() = photoReceiver
 
@@ -76,7 +92,7 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     }
 
     companion object {
-        private val admin = ShopMembership("test-admin", ShopRole.Admin, emptySet())
+        val admin = ShopMembership("test-admin", ShopRole.Admin, emptySet())
         private val adminAccess = ShopAccess(admin.uid, admin, ShopAccess.Status.Verified)
     }
 }
