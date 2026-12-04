@@ -34,7 +34,7 @@ class ScanWorkflowTest : HiltShopTest() {
     }
     private fun click(text: String) {
         val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
-        if (text !in listOf("Back", "Stock", "Home", "More", "Carts")) node.performScrollTo()
+        if (text !in listOf("Back", "Stock", "Home", "More", "Carts", "Scan stock")) node.performScrollTo()
         node.performClick()
     }
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
@@ -63,7 +63,7 @@ class ScanWorkflowTest : HiltShopTest() {
             shop.createProduct(title, category, "", "4", "80")
         } }
         launch().use {
-            await("Add product"); click("Add product"); click("Scan catalog details")
+            awaitSearch("Scan stock"); click("Scan stock")
             await("Substituted camera transport"); emit(code)
             val before = snapshot()
             await("Unknown barcode. Use manual search or explicitly link it.")
@@ -91,7 +91,7 @@ class ScanWorkflowTest : HiltShopTest() {
         }
         val reopened = snapshot()
         launch().use {
-            await("Add product"); click("Add product"); click("Scan catalog details")
+            awaitSearch("Scan stock"); click("Scan stock")
             await("Substituted camera transport"); emit(code); await("Use template details")
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText("Barcode history · revision", substring = true).fetchSemanticsNodes().size == 2
@@ -121,7 +121,8 @@ class ScanWorkflowTest : HiltShopTest() {
         }
         fun row(revision: Long) = "Barcode history · revision $revision:"
         launch().use {
-            await("Add product"); click("Add product"); click("Scan catalog details")
+            awaitSearch("Scan stock")
+            click("Scan stock")
             await("Substituted camera transport"); emit(code)
             await("Newer assignments")
             compose.onAllNodesWithText("Barcode history · revision", substring = true).assertCountEquals(20)
