@@ -1,14 +1,17 @@
 package com.nadim.bikepart.shop
 
 
+import android.content.Context
 import com.nadim.bikepart.R
 import com.nadim.bikepart.sync.PrivatePhotoDrive
 import com.nadim.bikepart.sync.requireDriveId
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -16,6 +19,23 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
+import retrofit2.Call
+import retrofit2.Retrofit
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.HeaderMap
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Streaming
+import retrofit2.http.Tag
+import retrofit2.http.Url
 
 private val driveJson = Json { ignoreUnknownKeys = true }
 
@@ -68,48 +88,139 @@ private data class DrivePermissionList(val permissions: List<DrivePermission>)
 @Serializable
 private data class DrivePermission(val type: String, val role: String)
 
-/** Token stays in memory; session URLs stay in the non-exported operational journal. */
-internal data class DriveHttpResponse(val code: Int, val bytes: ByteArray, val location: String?, val range: String?)
+private const val DRIVE_HOST = "www.googleapis.com"
+private const val DRIVE_BASE_URL = "https://$DRIVE_HOST/"
 
-internal class GoogleDriveTransport internal constructor(private val context: android.content.Context, private val token: String,
+private data class DriveResponseLimit(val bytes: Int, val message: () -> String)
+
+private val driveClient = OkHttpClient.Builder()
+    .connectTimeout(30, TimeUnit.SECONDS)
+    .readTimeout(60, TimeUnit.SECONDS)
+    .writeTimeout(60, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .addNetworkInterceptor { chain ->
+        val response = chain.proceed(chain.request())
+        // OkHttp can retry a 503 with Retry-After: 0 independently of retryOnConnectionFailure.
+        // Leave retries to callers so every request runs the transfer's beforeRequest check.
+        if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
+    }
+    .addInterceptor { chain ->
+        val request = chain.request()
+        val response = chain.proceed(request)
+        val limit = request.tag(DriveResponseLimit::class.java)
+        if (limit != null) {
+            // Retrofit buffers error responses even when the endpoint is marked @Streaming.
+            // Apply the limit before Retrofit handles either a successful or unsuccessful body.
+            try {
+                if (response.body?.source()?.request(limit.bytes.toLong() + 1) == true) {
+                    throw IOException(limit.message())
+                }
+            } catch (error: IOException) {
+                response.close()
+                throw error
+            }
+        }
+        response
+    }
+    .build()
+
+private interface DriveApi {
+    @Streaming
+    @GET
+    fun get(@Url url: String, @HeaderMap headers: Map<String, String>, @Tag limit: DriveResponseLimit?): Call<ResponseBody>
+
+    @Streaming
+    @DELETE
+    fun delete(@Url url: String, @HeaderMap headers: Map<String, String>): Call<ResponseBody>
+
+    @Streaming
+    @PATCH
+    fun patch(@Url url: String, @HeaderMap headers: Map<String, String>, @Body body: RequestBody): Call<ResponseBody>
+
+    @Streaming
+    @POST
+    fun post(@Url url: String, @HeaderMap headers: Map<String, String>, @Body body: RequestBody): Call<ResponseBody>
+
+    @Streaming
+    @PUT
+    fun put(@Url url: String, @HeaderMap headers: Map<String, String>, @Body body: RequestBody): Call<ResponseBody>
+}
+
+private fun driveApi(client: OkHttpClient): DriveApi = Retrofit.Builder()
+    .baseUrl(DRIVE_BASE_URL)
+    .client(client)
+    .build()
+    .create(DriveApi::class.java)
+
+private val defaultDriveApi = driveApi(driveClient)
+
+private data class DriveHttpResponse(val code: Int, val bytes: ByteArray, val location: String?, val range: String?)
+
+/** Token stays in memory; session URLs stay in the non-exported operational journal. */
+internal class GoogleDriveTransport(
+    private val context: Context,
+    private val token: String,
     private val fullMetadataAccess: Boolean = false,
     private val privateUploads: Boolean = false,
-    private val exchange: (suspend (String, String, ByteArray?, Map<String, String>) -> DriveHttpResponse)?,
+    interceptor: Interceptor? = null,
+    private val beforeRequest: suspend () -> Unit = {},
 ) : PrivatePhotoDrive {
-    constructor(context: android.content.Context, token: String) : this(context, token, exchange = null)
-    constructor(context: android.content.Context, token: String, fullMetadataAccess: Boolean) : this(context, token, fullMetadataAccess, exchange = null)
-    constructor(context: android.content.Context, token: String, beforeRequest: suspend () -> Unit) : this(context, token, exchange = null) {
-        this.beforeRequest = beforeRequest
+    private val api = if (interceptor == null) {
+        defaultDriveApi
+    } else {
+        driveApi(driveClient.newBuilder().addInterceptor(interceptor).build())
     }
-    private var beforeRequest: suspend () -> Unit = {}
+
     companion object {
-        private const val API = "https://www.googleapis.com/drive/v3"
+        private const val API = "${DRIVE_BASE_URL}drive/v3"
         private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 
-        fun forProductPhotos(context: android.content.Context, token: String, beforeRequest: () -> Unit) =
-            GoogleDriveTransport(context, token, privateUploads = true, exchange = null).apply { this.beforeRequest = { beforeRequest() } }
+        fun forProductPhotos(context: Context, token: String, beforeRequest: () -> Unit) =
+            GoogleDriveTransport(context, token, privateUploads = true, beforeRequest = { beforeRequest() })
     }
-    private suspend fun request(url: String, method: String = "GET", bytes: ByteArray? = null, headers: Map<String, String> = emptyMap(), maxResponseBytes: Int? = null): DriveHttpResponse = withContext(Dispatchers.IO) {
+
+    private fun validateDriveUrl(url: String) {
+        val uri = try {
+            URI(url)
+        } catch (_: URISyntaxException) {
+            null
+        }
+        require(uri?.scheme == "https" && uri.host == DRIVE_HOST && uri.rawUserInfo == null) {
+            context.getString(R.string.invalid_drive_upload_session)
+        }
+    }
+
+    private suspend fun request(
+        url: String,
+        method: String = "GET",
+        bytes: ByteArray? = null,
+        headers: Map<String, String> = emptyMap(),
+        maxResponseBytes: Int? = null,
+    ): DriveHttpResponse = withContext(Dispatchers.IO) {
         beforeRequest()
-        val uri = java.net.URI(url)
-        require(uri.scheme == "https" && uri.host == "www.googleapis.com") { context.getString(R.string.invalid_drive_upload_session) }
-        exchange?.let { return@withContext it(url, method, bytes, headers) }
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = method; connection.instanceFollowRedirects = false
-            connection.connectTimeout = 30_000; connection.readTimeout = 60_000
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
-            if (bytes != null) { connection.doOutput = true; connection.setFixedLengthStreamingMode(bytes.size); connection.outputStream.use { it.write(bytes) } }
-            val code = connection.responseCode
-            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)?.use {
-                if (maxResponseBytes == null) it.readBytes() else it.readNBytes(maxResponseBytes + 1)
-            } ?: byteArrayOf()
-            if (maxResponseBytes != null && body.size > maxResponseBytes) {
-                throw IOException(context.getString(R.string.choose_a_photo_no_larger_than))
-            }
-            DriveHttpResponse(code, body, connection.getHeaderField("Location"), connection.getHeaderField("Range"))
-        } finally { connection.disconnect() }
+        ensureActive()
+        validateDriveUrl(url)
+        val requestHeaders = headers + ("Authorization" to "Bearer $token")
+        val call = when (method) {
+            "GET" -> api.get(url, requestHeaders, maxResponseBytes?.let { limit ->
+                DriveResponseLimit(limit) { context.getString(R.string.choose_a_photo_no_larger_than) }
+            })
+            "DELETE" -> api.delete(url, requestHeaders)
+            "PATCH" -> api.patch(url, requestHeaders, requireNotNull(bytes).toRequestBody())
+            "POST" -> api.post(url, requestHeaders, requireNotNull(bytes).toRequestBody())
+            "PUT" -> api.put(url, requestHeaders, requireNotNull(bytes).toRequestBody())
+            else -> error("Unsupported Drive request method")
+        }
+        val response = call.execute()
+        val body = if (response.isSuccessful) response.body() else response.errorBody()
+        DriveHttpResponse(
+            response.code(),
+            body?.use { it.byteStream().readBytes() } ?: byteArrayOf(),
+            response.headers()["Location"],
+            response.headers()["Range"],
+        )
     }
     private fun DriveHttpResponse.checked(): DriveHttpResponse {
         if (code !in 200..299) throw IOException(if (code == 401 || code == 403) context.getString(R.string.drive_access_needs_repair_reconnect_the) else context.getString(R.string.drive_request_failed_retry_the_previous, code.toString()))
@@ -237,7 +348,9 @@ internal class GoogleDriveTransport internal constructor(private val context: an
             val visibility = if (privateUploads) "&ignoreDefaultVisibility=true" else ""
             val response = request("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable$visibility", "POST", driveJson.encodeToString(metadata).encodeToByteArray(),
                 mapOf("Content-Type" to "application/json; charset=UTF-8", "X-Upload-Content-Type" to "application/octet-stream", "X-Upload-Content-Length" to bytes.size.toString())).checked()
-            uri = requireNotNull(response.location); progress(uri, 0)
+            uri = requireNotNull(response.location)
+            validateDriveUrl(uri)
+            progress(uri, 0)
         }
         do {
             val end = minOf(offset + 256 * 1024, bytes.size.toLong())

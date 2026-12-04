@@ -11,7 +11,7 @@ internal class DriveTransportFactory @Inject constructor(
         GoogleDriveTransport(context, token, fullMetadataAccess)
 
     fun forAutomaticBackup(token: String, beforeRequest: suspend () -> Unit): GoogleDriveTransport =
-        GoogleDriveTransport(context, token, beforeRequest)
+        GoogleDriveTransport(context, token, beforeRequest = beforeRequest)
 
     fun forProductPhotos(token: String, beforeRequest: () -> Unit): GoogleDriveTransport =
         GoogleDriveTransport.forProductPhotos(context, token, beforeRequest)
