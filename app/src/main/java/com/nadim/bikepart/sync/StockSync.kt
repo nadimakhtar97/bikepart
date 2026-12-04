@@ -310,6 +310,8 @@ internal class StockSync(
         }.retryWhen { error, _ -> retry(error) }
             .combine(shop.observeStockSyncOutbox()) { documents, _ -> documents }
             .collectLatest { documents ->
+            val queuedSales = shop.stockSyncOutbox().filter { it.kind == "sale" && it.conflict == null }
+                .mapTo(mutableSetOf()) { it.operationId }
             for (document in documents) {
                 if (!authorized(membership.uid, sessionCurrent)) return@collectLatest
                 val remote = runCatching { readSale(document) }.getOrNull() ?: continue
@@ -318,7 +320,8 @@ internal class StockSync(
                     val onlineCheckout = JSONObject(remote.payload).optString("designationId").isEmpty()
                     shop.applyConfirmedSale(datasetId, remote.payload, remote.stockLines, sessionCurrent,
                         settleStock = onlineCheckout || remote.stockLines.values.all { it.containsKey("allocationDesignationAfter") },
-                        acknowledgeQueuedSale = true)
+                        // Leave an offline upload queued so its drain can materialize the committed stock heads.
+                        acknowledgeQueuedSale = document.id !in queuedSales)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
