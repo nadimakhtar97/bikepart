@@ -58,13 +58,19 @@ internal class ShopStorage(private val context: Context, val name: String) {
         checkActive(generation)
         // Keep this copy outside the selected generation so it survives any later activation.
         val safety = shop.captureLocalBackup(File(base, "recovery"))
-        shop.validateLocalRestore(safety.file).use { check(it.snapshot == shop.snapshot()) { context.getString(R.string.recovery_copy_verification_failed) } }
         boundary(RestoreBoundary.SafetySaved)
+        shop.validateLocalRestore(safety.file).use { restored ->
+            check(restored.history == shop.restoreHistory() && restored.snapshot == shop.snapshot()) {
+                context.getString(R.string.recovery_copy_verification_failed)
+            }
+        }
         // Reconstruct and validate again from our retained archive; a preview is not a mutable DB capability.
         RestoreValidation.prepare(context, File(staged.directory, "capture.zip"), File(drive(generation), "restore")) {
             boundary(RestoreBoundary.StagedDatabaseOpening)
         }.use { validated ->
-            check(validated.snapshot == staged.snapshot) { context.getString(R.string.validated_restore_changed_select_and_validate) }
+            check(validated.history == staged.history && validated.snapshot == staged.snapshot) {
+                context.getString(R.string.validated_restore_changed_select_and_validate)
+            }
             val next = UUID.randomUUID().toString()
             val root = File(base, next).apply { check(mkdirs()) }
             copySynced(File(validated.directory, "shop.db"), File(root, "shop.db"))

@@ -52,6 +52,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     suspend fun validateLocalRestore(file: java.io.File): ValidatedRestore =
         RestoreValidation.prepare(context, file, java.io.File(driveDirectory, "restore"))
 
+    internal suspend fun restoreHistory(): RestoreHistory =
+        activeTransaction { RestoreValidation.readHistory(dao) }
+
     suspend fun restoreRecoveryCopy(): LocalCapture? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { storage?.recoveryCopy() }
 
     /** The callback reports a pinned committed revision; ordinary writes may continue during staging. */

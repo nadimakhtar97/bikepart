@@ -8,8 +8,10 @@ Cancelling preserves the current shop. Navigation and writes are disabled while
 replacement runs. Save or reload a buffered cart before replacing the shop.
 
 Before changing active state, the app captures a complete local recovery ZIP and
-reopens it through the same trusted importer to verify it against the current
-snapshot. A safety-copy failure leaves the current shop writable. The successful
+reopens it through the same trusted importer and compares it with the current
+shop. The check compares complete sales, receipt lines, stock arrivals, stock
+corrections and barcode assignments independently of the POS snapshot. A
+safety-copy failure leaves the current shop writable. The successful
 copy remains under **Before-restore recovery copy → Save recovery copy…**, including
 after reopening. It contains the shop immediately before replacement, including
 changes made since the selected restore point. It is separate from coverage and

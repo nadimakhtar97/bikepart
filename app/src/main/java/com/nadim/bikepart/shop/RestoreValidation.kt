@@ -13,8 +13,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+/** Complete persisted history used by restore, including fields the POS never presents. */
+internal data class RestoreHistory(
+    val sales: List<SaleRow>,
+    val saleLines: List<SaleLineRow>,
+    val arrivals: List<ArrivalRow>,
+    val corrections: List<CorrectionRow>,
+    val barcodeAssignments: List<BarcodeAssignmentRow>,
+)
+
 /** A disposable, migrated copy. No operation here can switch the active database or photo root. */
-class ValidatedRestore internal constructor(internal val directory: File, val snapshot: ShopSnapshot) : AutoCloseable {
+class ValidatedRestore internal constructor(
+    internal val directory: File,
+    val snapshot: ShopSnapshot,
+    internal val history: RestoreHistory,
+) : AutoCloseable {
     internal var provenance: JSONObject = ZipFile(File(directory, "capture.zip")).use { zip ->
         JSONObject(zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().readText()).let {
             JSONObject().put("sourceDataset", it.getString("datasetId")).put("sourceCapture", it.getString("captureId"))
@@ -27,6 +40,14 @@ class ValidatedRestore internal constructor(internal val directory: File, val sn
 }
 
 internal object RestoreValidation {
+    suspend fun readHistory(dao: ShopDao): RestoreHistory = RestoreHistory(
+        sales = dao.sales(),
+        saleLines = dao.saleLines(),
+        arrivals = dao.arrivals(),
+        corrections = dao.corrections(),
+        barcodeAssignments = dao.barcodeAssignments(),
+    )
+
     suspend fun prepare(context: Context, archive: File, parent: File, beforeOpen: suspend () -> Unit = {}): ValidatedRestore = withContext(Dispatchers.IO) {
         val directory = File(parent, UUID.randomUUID().toString())
         check(directory.mkdirs()) { context.getString(R.string.could_not_create_isolated_restore_staging) }
@@ -109,10 +130,11 @@ internal object RestoreValidation {
             val database = Shop.openDatabase(context, path.absolutePath)
             try {
                 database.openHelper.writableDatabase.query("PRAGMA integrity_check").use { require(it.moveToFirst() && it.getString(0) == "ok") { context.getString(R.string.staged_database_integrity_check_failed) } }
-                validate(context, database)
+                val history = readHistory(database.dao())
+                validate(context, database, history)
                 val snapshot = Shop.staged(context, database, directory).snapshot()
                 require(snapshot.datasetId == contents.datasetId && snapshot.revision == contents.revision) { context.getString(R.string.staged_migration_changed_the_capture_identity) }
-                ValidatedRestore(directory, snapshot)
+                ValidatedRestore(directory, snapshot, history)
             } finally {
                 try {
                     if (database.isOpen) database.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use {
@@ -127,7 +149,7 @@ internal object RestoreValidation {
         }
     }
 
-    private suspend fun validate(context: Context, database: ShopDatabase) {
+    private suspend fun validate(context: Context, database: ShopDatabase, history: RestoreHistory) {
         val dao = database.dao()
         val state = requireNotNull(dao.state()) { context.getString(R.string.missing_shop_settings) }
         val tables = LocalBackup.businessTables.associateWith { name ->
@@ -206,7 +228,7 @@ internal object RestoreValidation {
             draft.historicalAttributes.forEach { uuid(context, it.id); value(it.definitionId, it.value, true) }
         }
         val carts = dao.carts()
-        val sales = dao.sales()
+        val sales = history.sales
         val sequence = dao.cartSequence()
         require(tables.getValue("cart_sequence").size == (if (sequence == null) 0 else 1) &&
             (sequence == null || sequence.id == 1 && sequence.lastNumber in 0..state.revision)) { context.getString(R.string.invalid_cart_sequence) }
@@ -229,13 +251,13 @@ internal object RestoreValidation {
             require(before >= 0 && after >= 0 && Math.addExact(before, delta) == after) { context.getString(R.string.stock_movement_does_not_reconcile) }
             movements.getOrPut(id) { mutableListOf() }.add(Movement(rev, before, after, delta))
         }
-        dao.arrivals().forEach { row ->
+        history.arrivals.forEach { row ->
             revision(row.revision)
             require(row.quantity > 0 && row.unitCostRupees >= 0 && row.requestedSellingPriceRupees?.let { it >= 0 } != false) { context.getString(R.string.invalid_stock_arrival_quantity_or_cost) }
             Math.multiplyExact(row.quantity, row.unitCostRupees)
             movement(row.productId, row.revision, row.previousBalance, row.resultingBalance, row.quantity)
         }
-        dao.corrections().forEach { row ->
+        history.corrections.forEach { row ->
             revision(row.revision)
             require(row.quantity >= 0 && row.reason.isNotBlank()) { context.getString(R.string.invalid_stock_correction) }
             val delta = when (CorrectionKind.valueOf(row.kind)) {
@@ -245,10 +267,10 @@ internal object RestoreValidation {
             require(row.movement == delta.takeIf { it != 0L }) { context.getString(R.string.invalid_correction_movement) }
             movement(row.productId, row.revision, row.previousBalance, row.resultingBalance, delta)
         }
-        val saleLines = dao.saleLines()
+        val saleLines = history.saleLines.groupBy { it.saleId }
         sales.forEach { sale ->
             revision(sale.revision)
-            val lines = saleLines.filter { it.saleId == sale.id }
+            val lines = saleLines[sale.id].orEmpty()
             require(lines.isNotEmpty()) { context.getString(R.string.sale_has_no_receipt_lines) }
             val total = lines.fold(0L) { total, line ->
                 require(line.quantity > 0 && line.quotedPriceRupees >= 0 && line.title.isNotBlank() && line.category.isNotBlank() && line.sku == products.getValue(line.productId).sku && line.movement == -line.quantity) { context.getString(R.string.invalid_sale_snapshot_or_movement) }
@@ -279,8 +301,8 @@ internal object RestoreValidation {
         fun target(kind: String, id: String) {
             require(when (BarcodeTargetKind.valueOf(kind)) { BarcodeTargetKind.Product -> id in products; BarcodeTargetKind.Template -> tables.getValue("product_templates").any { it["id"] == id } }) { context.getString(R.string.invalid_barcode_target) }
         }
-        val history = dao.barcodeAssignments()
-        history.groupBy { it.namespace to it.code }.forEach { (_, events) ->
+        val assignments = history.barcodeAssignments.groupBy { it.namespace to it.code }
+        assignments.values.forEach { events ->
             var previous: Pair<String, String>? = null
             events.sortedBy { it.revision }.forEach { event ->
                 revision(event.revision); requireExternalBarcode(context, event.namespace, event.code); target(event.kind, event.targetId)
@@ -290,10 +312,10 @@ internal object RestoreValidation {
             }
         }
         val aliases = dao.barcodeAliases()
-        require(aliases.map { it.namespace to it.code }.toSet() == history.map { it.namespace to it.code }.toSet()) { context.getString(R.string.missing_barcode_assignment_history) }
+        require(aliases.map { it.namespace to it.code }.toSet() == assignments.keys) { context.getString(R.string.missing_barcode_assignment_history) }
         aliases.forEach { alias ->
             requireExternalBarcode(context, alias.namespace, alias.code); target(alias.kind, alias.targetId)
-            val last = history.filter { it.namespace == alias.namespace && it.code == alias.code }.maxBy { it.revision }
+            val last = assignments.getValue(alias.namespace to alias.code).maxBy { it.revision }
             require(last.revision == alias.revision && last.kind == alias.kind && last.targetId == alias.targetId) { context.getString(R.string.barcode_alias_differs_from_assignment_history) }
         }
     }
