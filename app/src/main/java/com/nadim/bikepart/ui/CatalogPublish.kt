@@ -18,12 +18,13 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.sync.CatalogImportConflict
-import com.nadim.bikepart.sync.SharedShop
+import com.nadim.bikepart.ShopViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun CatalogPublish(uid: String, shop: ShopSnapshot, accountBusy: Boolean, sharedShop: SharedShop) {
+internal fun CatalogPublish(uid: String, shop: ShopSnapshot, accountBusy: Boolean, model: ShopViewModel) {
+    val sharedShop = model.sharedShop
     val scope = rememberCoroutineScope()
     var complete by remember(uid) { mutableStateOf(false) }
     var preview by remember(uid) { mutableStateOf<ShopSnapshot?>(null) }
@@ -71,7 +72,7 @@ internal fun CatalogPublish(uid: String, shop: ShopSnapshot, accountBusy: Boolea
         saved = 0
         scope.launch {
             try {
-                sharedShop.publishInitialCatalog(uid, selected) { saved = it }
+                model.publishInitialCatalog(uid, selected) { saved = it }
                 complete = true
             } catch (cancelled: CancellationException) {
                 throw cancelled

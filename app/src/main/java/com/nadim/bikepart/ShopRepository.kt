@@ -95,6 +95,15 @@ internal class ShopRepository @Inject constructor(
         }
     }
 
+    /** Every SDK submission checks the borrowed Room handle and the caller's access again. */
+    suspend fun <T> withRemoteSubmissions(
+        shop: Shop,
+        isCurrent: () -> Boolean,
+        block: suspend () -> T,
+    ): T = shop.withRemoteSubmissions({
+        if (!this.isCurrent(shop) || !isCurrent()) throw CancellationException("Shop sync session changed")
+    }, block)
+
     suspend fun checkout(
         shop: Shop,
         cartId: String,
@@ -109,8 +118,10 @@ internal class ShopRepository @Inject constructor(
         val checkout = session.onlineCheckout()
         return when {
             checkout == null -> shop.checkoutNew(cartId, expectedVersion, cash)
-            online -> checkout.submit(shop, cartId, expectedVersion, cash, actorUid) {
-                isCurrent(shop) && actorCurrent()
+            online -> withRemoteSubmissions(shop, actorCurrent) {
+                checkout.submit(shop, cartId, expectedVersion, cash, actorUid) {
+                    isCurrent(shop) && actorCurrent()
+                }
             }
             else -> shop.checkoutOffline(cartId, expectedVersion, cash, offlineDevice.get().designationId, actorUid)
         }

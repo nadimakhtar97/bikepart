@@ -108,7 +108,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     key(access.uid, membership) {
         if (membership == null) {
             BikepartTheme {
-                GoogleAccountRoute(null, access, model::refreshAccess, model.auth, model.sharedShop, showBack = false)
+                GoogleAccountRoute(null, access, model, showBack = false)
             }
         } else {
             CompositionLocalProvider(LocalShopMembership provides membership) {
@@ -648,7 +648,7 @@ private fun AuthorizedShopApp(
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()
-                                            GoogleAccountRoute(shop, access, model::refreshAccess, model.auth, model.sharedShop,
+                                            GoogleAccountRoute(shop, access, model,
                                                 photoControls = { uid, email -> PrivatePhotoDriveControls(model, uid, email, shop.datasetId) })
                                         }
                                         is Screen.DeveloperOption -> {

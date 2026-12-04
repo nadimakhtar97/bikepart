@@ -116,9 +116,13 @@ internal class StockSync(
         if (auth.currentUser?.uid != actorUid || !sessionCurrent()) return
         for (row in shop.stockSyncOutbox().filter { it.kind == "sale" && it.actorUid == actorUid }) {
             if (row.conflict == "awaiting-admin-review") continue
-            val submitted = runCatching {
+            val submitted = try {
                 stagedCheckout.submitOfflineSaleForReview(row, offlineDevice)
-            }.getOrDefault(false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
             if (submitted && sessionCurrent()) {
                 shop.markStockSyncConflict(row.operationId, "awaiting-admin-review", -1)
             }

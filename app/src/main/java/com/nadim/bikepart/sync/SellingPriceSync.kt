@@ -35,8 +35,9 @@ internal class SellingPriceSync(
         const val RETRY_DELAY = 15_000L
     }
 
-    suspend fun run(shop: Shop, membership: ShopMembership) {
-        if (!isSignedIn(membership.uid)) return
+    suspend fun run(shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean = { true }) {
+        fun active() = sessionCurrent() && isSignedIn(membership.uid)
+        if (!active()) return
         val datasetId = shop.snapshot().datasetId
         callbackFlow {
             val listener = shopDocument.collection("sync").document("sellingPrices").addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
@@ -50,22 +51,22 @@ internal class SellingPriceSync(
             .map { it == datasetId }
             .distinctUntilChanged()
             .collectLatest { enabled ->
-                if (enabled && isSignedIn(membership.uid)) coroutineScope {
-                    launch { receivePrices(shop, membership.uid) }
+                if (enabled && active()) coroutineScope {
+                    launch { receivePrices(shop, ::active) }
                     if (membership.allows(ShopPermission.EditProducts)) {
-                        launch { drainEdits(shop, membership.uid, datasetId) }
+                        launch { drainEdits(shop, membership.uid, datasetId, ::active) }
                     }
                 }
             }
     }
 
-    private suspend fun receivePrices(shop: Shop, uid: String) {
+    private suspend fun receivePrices(shop: Shop, active: () -> Boolean) {
         confirmedSnapshots(catalog.whereGreaterThan("priceVersion", 0))
             .retryWhen { cause, _ -> retry(cause) }
             .collectLatest { documents ->
                 var remaining = documents.mapNotNull(::confirmedPrice)
-                while (remaining.isNotEmpty() && isSignedIn(uid)) {
-                    remaining = remaining.filterNot { price -> apply(shop, price) }
+                while (remaining.isNotEmpty() && active()) {
+                    remaining = remaining.filterNot { price -> apply(shop, price, active) }
                     if (remaining.isNotEmpty()) delay(RETRY_DELAY)
                 }
             }
@@ -81,30 +82,30 @@ internal class SellingPriceSync(
         awaitClose { listener.remove() }
     }
 
-    private suspend fun drainEdits(shop: Shop, uid: String, datasetId: String) {
+    private suspend fun drainEdits(shop: Shop, uid: String, datasetId: String, active: () -> Boolean) {
         shop.observeSellingPriceEdits(uid).distinctUntilChanged().collectLatest { edits ->
-            while (edits.isNotEmpty() && isSignedIn(uid)) {
+            while (edits.isNotEmpty() && active()) {
                 val blockedProducts = mutableSetOf<String>()
                 for (edit in edits) {
                     if (edit.productId in blockedProducts) continue
                     val result = try {
-                        upload(uid, datasetId, edit)
+                        upload(uid, datasetId, edit, active)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: FirebaseFirestoreException) {
                         null
                     }
-                    if (!isSignedIn(uid)) return@collectLatest
-                    if (result == null || !apply(shop, result.first, result.second)) blockedProducts += edit.productId
+                    if (!active()) return@collectLatest
+                    if (result == null || !apply(shop, result.first, active, result.second)) blockedProducts += edit.productId
                 }
                 delay(RETRY_DELAY)
             }
         }
     }
 
-    private suspend fun apply(shop: Shop, price: ConfirmedSellingPrice, resolution: SellingPriceResolution? = null): Boolean =
+    private suspend fun apply(shop: Shop, price: ConfirmedSellingPrice, active: () -> Boolean, resolution: SellingPriceResolution? = null): Boolean =
         try {
-            shop.applyConfirmedSellingPrice(price, resolution)
+            shop.applyConfirmedSellingPrice(price, resolution, active)
             true
         } catch (_: ShopValidation) {
             // A confirmed price must still keep local unfinished carts representable.
@@ -114,11 +115,13 @@ internal class SellingPriceSync(
             false
         }
 
-    suspend fun upload(uid: String, datasetId: String, edit: SellingPriceEdit): Pair<ConfirmedSellingPrice, SellingPriceResolution>? {
+    suspend fun upload(uid: String, datasetId: String, edit: SellingPriceEdit,
+        sessionCurrent: () -> Boolean = { true },
+    ): Pair<ConfirmedSellingPrice, SellingPriceResolution>? {
         val receipt = shopDocument.collection("priceEdits").document(edit.operationId)
         val product = catalog.document(edit.productId)
         return product.firestore.runShopTransaction { transaction ->
-            if (!isSignedIn(uid)) return@runShopTransaction null
+            if (!isSignedIn(uid) || !sessionCurrent()) return@runShopTransaction null
             val savedReceipt = transaction.get(receipt)
             val current = confirmedPrice(transaction.get(product)) ?: return@runShopTransaction null
             if (current.sku != edit.sku) return@runShopTransaction null

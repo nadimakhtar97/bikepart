@@ -35,26 +35,31 @@ internal class ShopStorage(private val context: Context, val name: String) {
     val changes get() = gate.changes
     private fun retrySubmission() = RestoreSubmissionPending(context.getString(R.string.restore_wait_for_pending_shop_writes))
 
-    suspend fun <T> withRemoteSubmissions(generation: String?, block: suspend () -> T): T =
-        gate.submissions.withScope({ checkActive(generation) }, ::retrySubmission, block)
+    suspend fun <T> withRemoteSubmissions(generation: String?, checkCurrent: () -> Unit, block: suspend () -> T): T =
+        gate.submissions.withScope({
+            checkActive(generation)
+            checkCurrent()
+        }, block)
 
     suspend fun <T> pauseRemoteSubmissions(block: suspend () -> T): T =
         gate.submissions.duringActivation(::retrySubmission, block)
-    val active: String? get() = if (journal.baseFile.exists()) journal.openRead().use { JSONObject(it.bufferedReader().readText()).getString("generation") } else null
-    fun origin(): RestoreOrigin? = if (journal.baseFile.isFile) journal.openRead().use { input ->
-        val value = JSONObject(input.bufferedReader().readText())
+    // AtomicFile.openRead can discard a staged write. Readers need only the committed rename.
+    private fun committedJournal(): JSONObject? = journal.baseFile.takeIf { it.isFile }?.bufferedReader()?.use {
+        JSONObject(it.readText())
+    }
+
+    val active: String? get() = committedJournal()?.getString("generation")
+    fun origin(): RestoreOrigin? = committedJournal()?.let { value ->
         RestoreOrigin(value.getString("sourceDataset"), value.getString("sourceCapture"), value.getLong("sourceRevision"), value.getLong("sourceCapturedAt"),
             value.optString("sourceManifest").ifEmpty { null }, value.optString("sourceAccount").ifEmpty { null },
             value.optString("sourceFolder").ifEmpty { null }, value.optString("sourceWriter").ifEmpty { null })
-    } else null
+    }
     fun database(generation: String?) = generation?.let { File(base, "$it/shop.db").absolutePath } ?: name
     fun photos(generation: String?) = generation?.let { File(base, "$it/blobs") } ?: File(context.filesDir, "product-photos/$key")
     fun backups(generation: String?) = File(context.filesDir, "local-backups/$key" + (generation?.let { "/$it" } ?: ""))
     fun drive(generation: String?) = File(context.noBackupFilesDir, "drive/$key" + (generation?.let { "/$it" } ?: ""))
-    fun recoveryCopy(): LocalCapture? = if (journal.baseFile.isFile) {
-        journal.openRead().use { JSONObject(it.bufferedReader().readText()) }.optString("recovery").takeIf { it.isNotEmpty() }
-            ?.let { runCatching { LocalBackup.inspect(context, File(it)) }.getOrNull() }
-    } else null
+    fun recoveryCopy(): LocalCapture? = committedJournal()?.optString("recovery")?.takeIf { it.isNotEmpty() }
+        ?.let { runCatching { LocalBackup.inspect(context, File(it)) }.getOrNull() }
     fun checkActive(generation: String?) { if (active != generation) throw ShopReplaced(context.getString(R.string.the_shop_was_restored_reopen_it)) }
 
     suspend fun <T> exclusive(block: suspend () -> T): T {

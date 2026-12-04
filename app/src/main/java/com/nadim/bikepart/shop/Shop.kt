@@ -51,8 +51,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
-    internal suspend fun <T> withRemoteSubmissions(block: suspend () -> T): T =
-        if (storage != null) storage.withRemoteSubmissions(generation, block) else block()
+    internal suspend fun <T> withRemoteSubmissions(
+        checkCurrent: () -> Unit = {},
+        block: suspend () -> T,
+    ): T = if (storage != null) storage.withRemoteSubmissions(generation, checkCurrent, block) else block()
 
     suspend fun validateLocalRestore(file: java.io.File): ValidatedRestore =
         RestoreValidation.prepare(context, file, java.io.File(driveDirectory, "restore"))
@@ -408,7 +410,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             statuses.toMap()
         }
 
-    internal suspend fun applyConfirmedSellingPrice(price: ConfirmedSellingPrice, resolution: SellingPriceResolution? = null) = activeTransaction {
+    internal suspend fun applyConfirmedSellingPrice(price: ConfirmedSellingPrice, resolution: SellingPriceResolution? = null,
+        sessionCurrent: () -> Boolean = { true },
+    ) = activeTransaction {
+        if (!sessionCurrent()) return@activeTransaction
         val product = dao.product(price.productId) ?: return@activeTransaction
         if (product.sku != price.sku) return@activeTransaction
         val known = dao.confirmedSellingPrice(price.productId)

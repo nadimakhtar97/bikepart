@@ -19,11 +19,11 @@ import androidx.compose.ui.semantics.semantics
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.MetadataChanges
 import com.nadim.bikepart.R
+import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.validate
 import com.nadim.bikepart.sync.RoomCatalogWire
-import com.nadim.bikepart.sync.SharedShop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,9 +36,9 @@ internal fun LegacyCatalogControls(
     shop: ShopSnapshot?,
     adminVerified: Boolean,
     busy: Boolean,
-    auth: FirebaseAuth,
-    sharedShop: SharedShop,
+    model: ShopViewModel,
 ) {
+    val sharedShop = model.sharedShop
     var phase by remember(uid) { mutableStateOf<String?>(null) }
     DisposableEffect(uid, sharedShop) {
         val listener = sharedShop.cutoverDocument().addSnapshotListener(MetadataChanges.INCLUDE) { document, _ ->
@@ -52,8 +52,8 @@ internal fun LegacyCatalogControls(
     }
     if (phase == "retired") return
     if (adminVerified && shop != null) {
-        if (phase == null) CatalogPublish(uid, shop, busy, sharedShop)
-        if (phase !in setOf("activated", "retired")) CatalogCutoverExport(uid, shop, busy, auth)
+        if (phase == null) CatalogPublish(uid, shop, busy, model)
+        if (phase !in setOf("activated", "retired")) CatalogCutoverExport(uid, shop, busy, model.auth)
     }
     SharedCatalog(uid, sharedShop)
 }

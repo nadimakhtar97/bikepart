@@ -9,6 +9,7 @@ import java.io.IOException
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.submitTrackedFirestoreWrite
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -40,11 +41,41 @@ class RestoreActivationTest {
                 assertEquals(before, shop.snapshot())
 
                 submitted.setResult(Unit)
-                shop.activateRestore(staged, confirmed = true)
+                val queuedResult = CompletableDeferred<Throwable?>()
+                var queuedWriteStarted = false
+                shop.activateRestore(staged, confirmed = true) { boundary ->
+                    if (boundary == RestoreBoundary.SafetySaved) {
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            queuedResult.complete(runCatching {
+                                shop.withRemoteSubmissions {
+                                    submitTrackedFirestoreWrite {
+                                        queuedWriteStarted = true
+                                        submitted.task
+                                    }.awaitResult()
+                                }
+                            }.exceptionOrNull())
+                        }
+                        assertFalse(queuedWriteStarted)
+                        assertFalse(queuedResult.isCompleted)
+                    }
+                }
+                assertTrue(withTimeout(5_000) { queuedResult.await() } is ShopReplaced)
+                assertFalse(queuedWriteStarted)
                 assertTrue(runCatching { shop.snapshot() }.exceptionOrNull() is ShopReplaced)
             }
         }
-        Shop.open(context, name).use { restored -> assertNotNull(restored.restoreRecoveryCopy()) }
+        Shop.open(context, name).use { restored ->
+            val recovery = requireNotNull(restored.restoreRecoveryCopy())
+            restored.validateLocalRestore(recovery.file).use { staged ->
+                restored.activateRestore(staged, confirmed = true) { boundary ->
+                    if (boundary == RestoreBoundary.JournalWritten) {
+                        // Observers may still be checking the old handle before the journal rename.
+                        restored.checkActive()
+                    }
+                }
+                assertTrue(runCatching { restored.snapshot() }.exceptionOrNull() is ShopReplaced)
+            }
+        }
     }
 
     @Test fun activationRejectsIndividuallyValidChangesToEachHistory() = runBlocking {
