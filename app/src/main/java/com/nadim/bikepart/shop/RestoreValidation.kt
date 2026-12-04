@@ -58,7 +58,7 @@ internal object RestoreValidation {
             val contents = LocalBackup.readForRestore(context, copy)
             val schema = ZipFile(copy).use { zip -> JSONObject(zip.getInputStream(zip.getEntry("schema.json")).bufferedReader(Charsets.UTF_8).readText()) }
             val version = schema.getInt("roomVersion")
-            require(version in 1..7 || version == SHOP_SCHEMA_VERSION) {
+            require(version in 1..7 || version in 18..SHOP_SCHEMA_VERSION) {
                 context.getString(R.string.unsupported_shop_schema_version_update_the, version.toString())
             }
             val trusted = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/$version.json").bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }

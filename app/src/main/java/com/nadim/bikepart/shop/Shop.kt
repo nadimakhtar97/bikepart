@@ -5,11 +5,17 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import com.nadim.bikepart.R
 import com.nadim.bikepart.sync.RoomCatalogWire
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -23,7 +29,7 @@ data class OfflineStockAllocation(val designationId: String, val remaining: Long
 enum class Appearance(@param:androidx.annotation.StringRes val label: Int) {
     System(R.string.system), Light(R.string.light), Dark(R.string.dark)
 }
-data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val sales: List<Sale> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val barcodeHistory: List<BarcodeAssignment> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap())
+data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap())
 enum class ProductField(@param:androidx.annotation.StringRes val label: Int) { Title(R.string.title), Category(R.string.category_2), OpeningStock(R.string.opening_stock), SellingPrice(R.string.selling_price_2), Attribute(R.string.category_field), DefinitionName(R.string.field_name_label), DefinitionType(R.string.field_type), Fitment(R.string.finding_fitment_only), Location(R.string.location_2), Photo(R.string.photo), CorrectionQuantity(R.string.correction_quantity), CorrectionReason(R.string.correction_reason), LowStockThreshold(R.string.threshold_field_label), CartQuantity(R.string.cart_quantity), CashReceived(R.string.cash_received_3), ArrivalQuantity(R.string.arrival_quantity), PurchaseCost(R.string.buying_price), LabelCopies(R.string.label_copies_label) }
 class ShopValidation(val field: ProductField, message: String, val definitionId: String? = null) : IllegalArgumentException(message)
 
@@ -96,6 +102,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         advanceRevision()
     }
 
+    internal fun observeBarcodeHistory(code: String, after: Long = Long.MIN_VALUE, namespace: String = "external") =
+        dao.observeBarcodeAssignments(namespace, code, after, BARCODE_HISTORY_PAGE_SIZE + 1)
+            .map { rows ->
+                checkActive()
+                val page = rows.take(BARCODE_HISTORY_PAGE_SIZE)
+                val next = if (rows.size > BARCODE_HISTORY_PAGE_SIZE) page.last().revision else null
+                BarcodeHistoryPage(page.map(BarcodeAssignmentRow::toAssignment), next)
+            }
+
     private suspend fun initialize() = activeTransaction {
         require(dao.state()?.normalizerVersion?.let { it == LookupNames.VERSION } != false) { context.getString(R.string.unsupported_lookup_normalizer_version) }
         if (dao.state() == null) {
@@ -116,7 +131,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val fitments = dao.fitments().groupBy { it.productId }
         val locations = dao.productLocations().groupBy { it.productId }
         val cartLines = dao.cartLines().groupBy { it.cartId }
-        val saleLines = dao.saleLines().groupBy { it.saleId }
         val confirmedPrices = dao.confirmedSellingPrices().associateBy { it.productId }
         val pendingPrices = dao.allPendingSellingPrices().associateBy { it.productId }
         ShopSnapshot(dao.categories().map { Category(it.id, it.name) }, dao.products().map {
@@ -131,7 +145,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.templates().map { ProductTemplate(it.id, decodeCatalog(it.catalog), it.retired) }, dao.allOpenings().associate { it.productId to OpeningStock(it.quantity, it.recordedAt, it.buyingPriceRupees) },
             dao.carts().map { cart -> Cart(cart.id, cart.number, cart.customer, cart.editVersion, cartLines[cart.id].orEmpty().map { CartLine(it.productId, it.quantity, it.quotedPriceRupees) },
                 cart.readStockReductions()) },
-            dao.sales().map { it.toSale(saleLines[it.id].orEmpty()) }, dao.barcodeAliases().map { it.toAlias() }, dao.barcodeAssignments().map { it.toAssignment() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies),
+            dao.barcodeAliases().map { it.toAlias() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies),
             dao.offlineAllocations().associate { it.productId to OfflineStockAllocation(it.designationId, it.remaining) })
     }
 
@@ -900,9 +914,63 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         advanceRevision()
     }
 
-    suspend fun receipt(cartId: String): Sale? = activeTransaction {
-        dao.saleForCart(cartId)?.let { sale -> sale.toSale(dao.saleLines().filter { it.saleId == sale.id }) }
+    internal suspend fun receipt(cartId: String): Sale? = activeTransaction {
+        dao.saleForCart(cartId)?.let { sale -> sale.toSale(dao.receiptLines(sale.id)) }
     }
+
+    internal fun observeHistoricalReceipt(member: ShopMembership, cartId: String) = flow {
+        if (member.allows(ShopPermission.ReadSales)) emitAll(salesChanges().map { receipt(cartId) }.distinctUntilChanged())
+        else emit(null)
+    }
+
+    internal fun observeOfflineCheckoutReceipt(cartId: String, actorUid: String, designationId: String) =
+        database.invalidationTracker.createFlow("sales", "sale_lines", "offline_sale_queue").map {
+            activeTransaction {
+                dao.offlineReceiptForActor(cartId, actorUid, designationId)?.let { it.toSale(dao.receiptLines(it.id)) }
+            }
+        }.distinctUntilChanged()
+
+    internal fun observeRecentSales(member: ShopMembership) = flow {
+        if (member.allows(ShopPermission.ReadSales)) emitAll(dao.recentSales().map { checkActive(); it })
+        else emit(emptyList())
+    }
+
+    internal fun observeSalesHistory(member: ShopMembership, filter: SalesFilter, after: SaleCursor? = null) = flow {
+        if (!member.allows(ShopPermission.ReadSales)) {
+            emit(SalesHistoryWindow(emptyList(), 0, false))
+            return@flow
+        }
+        val query = SalesHistoryQuery(dao, filter)
+        var keepThrough: SaleCursor? = null
+        salesChanges().collect {
+            val updated = activeTransaction { query.read(after, keepThrough) }
+            keepThrough = updated.lastReceipt
+            emit(updated)
+        }
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
+
+    internal fun observeProductSales(member: ShopMembership, productId: String, pages: Int) = flow {
+        require(pages > 0)
+        if (!member.allows(ShopPermission.ReadSales)) {
+            emit(ProductSaleHistory(emptyList(), false))
+            return@flow
+        }
+        emitAll(salesChanges().map {
+            activeTransaction {
+                val entries = buildList<ProductSaleEntry> {
+                    repeat(pages) { page ->
+                        val window = dao.productSaleWindow(productId, SALES_WINDOW_SIZE, page * SALES_WINDOW_SIZE.toLong())
+                        addAll(window)
+                        if (window.size < SALES_WINDOW_SIZE) return@buildList
+                    }
+                }
+                val hasOlder = dao.productSaleWindow(productId, 1, entries.size.toLong()).isNotEmpty()
+                ProductSaleHistory(entries, hasOlder)
+            }
+        })
+    }.distinctUntilChanged()
+
+    private fun salesChanges() = database.invalidationTracker.createFlow("sales", "sale_lines")
 
     /** The cart is the retry identity. A committed sale wins even over stale/invalid retry inputs. */
     suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String): Sale =
@@ -1029,7 +1097,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
         offline: Pair<String, String>?, includeExistingReceipt: Boolean = true, actorUid: String? = null): Sale = activeTransaction {
-        if (includeExistingReceipt) receipt(cartId)?.let { return@activeTransaction it }
+        if (includeExistingReceipt) {
+            val existing = if (offline == null) dao.saleForCart(cartId)
+                else dao.offlineReceiptForActor(cartId, offline.second, offline.first)
+            if (existing != null) return@activeTransaction existing.toSale(dao.receiptLines(existing.id))
+        }
         check(dao.stockSyncOutbox().none { it.operationId == cartId && it.kind == ONLINE_CHECKOUT_ATTEMPT }) {
             context.getString(R.string.online_checkout_pending)
         }
@@ -1518,7 +1590,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
                 .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
                     CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION,
-                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18)
+                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19)
                 .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =

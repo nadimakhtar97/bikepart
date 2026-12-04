@@ -33,7 +33,6 @@ internal fun ShopSnapshot.visibleTo(membership: ShopMembership?): ShopSnapshot? 
         openings = openings.mapValues { (_, opening) -> opening.copy(buyingPriceRupees = 0) },
         templates = templates.map { it.copy(catalog = it.catalog.copy(photo = null)) },
         carts = if (membership.allows(ShopPermission.Checkout)) carts else emptyList(),
-        sales = if (membership.allows(ShopPermission.ReadSales)) sales else emptyList(),
     )
 }
 

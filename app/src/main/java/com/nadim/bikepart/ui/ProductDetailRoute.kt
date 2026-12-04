@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Scaffold
+import com.nadim.bikepart.SalesReadSession
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.StockHistoryReader
 import com.nadim.bikepart.shop.CorrectionKind
@@ -19,6 +20,7 @@ import com.nadim.bikepart.sync.ShopRole
 internal fun ProductDetailRoute(
     shop: ShopSnapshot,
     product: Product?,
+    salesSession: SalesReadSession?,
     busy: Boolean,
     error: ShopError?,
     loadPhoto: PhotoLoader,
@@ -74,7 +76,7 @@ internal fun ProductDetailRoute(
                 if (!product.archived && LocalShopMembership.current.allows(Screen.Edit)) {
                     ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
                 }
-                if (LocalShopMembership.current.allows(Screen.Sales)) SaleStockHistory(shop, product.id)
+                if (salesSession != null) key(salesSession, product.id) { SaleStockHistory(salesSession, product.id) }
                 if (membership?.role == ShopRole.Admin && generation != null) {
                     key(membership, generation, shop.datasetId, product.id) {
                         PagedStockHistory(

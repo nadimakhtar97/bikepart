@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.Scaffold
+import com.nadim.bikepart.BarcodeHistoryReader
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.BarcodeTarget
 import com.nadim.bikepart.shop.Cart
@@ -34,6 +35,7 @@ internal fun ScanRoute(
     open: (String) -> Unit,
     copy: (CatalogDraft) -> Unit,
     cart: Cart?,
+    barcodeHistory: BarcodeHistoryReader,
     link: (String, BarcodeTarget, Long?, () -> Unit) -> Unit,
 ) {
     Scaffold(
@@ -50,7 +52,7 @@ internal fun ScanRoute(
             ContextualScanner(
                 shop = shop, purpose = purpose, busy = busy, error = error,
                 camera = camera, manual = manual, onChange = onChange, add = add,
-                receive = receive, open = open, copy = copy, cart = cart, link = link,
+                receive = receive, open = open, copy = copy, cart = cart, barcodeHistory = barcodeHistory, link = link,
             )
         }
     }

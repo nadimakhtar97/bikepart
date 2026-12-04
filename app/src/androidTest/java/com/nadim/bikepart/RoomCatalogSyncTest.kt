@@ -14,6 +14,7 @@ import com.nadim.bikepart.shop.ProductFilter
 import com.nadim.bikepart.shop.ScanTarget
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.resolveScan
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,7 +64,7 @@ class RoomCatalogSyncTest {
                 receiving.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(source.snapshot(), 2), false)
                 val reassigned = receiving.snapshot()
                 assertEquals(template, (reassigned.resolveScan("PAD-7") as ScanTarget.Template).template.id)
-                val assignments = reassigned.barcodeHistory.filter { it.code == "PAD-7" }
+                val assignments = receiving.observeBarcodeHistory("PAD-7").first().rows
                 assertEquals(productId, assignments.last().previousTarget?.id)
                 val backup = receiving.captureLocalBackup()
                 receiving.validateLocalRestore(backup.file).use { restored ->

@@ -121,7 +121,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                     val failure = runCatching { stopped.checkoutOnline(shop, cartId, 1, cash, uid) { true } }
                     assertTrue(failure.exceptionOrNull() is InterruptedCheckout)
                     assertTrue(shop.snapshot().products.all { it.quantity == 1L })
-                    assertTrue(shop.snapshot().sales.isEmpty())
+                    assertTrue(shop.salesForTest().isEmpty())
                 }
 
                 Shop.open(context, name).use { shop ->
@@ -130,7 +130,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                     })
                     val failure = runCatching { lostReply.checkoutOnline(shop, cartId, 1, cash, uid) { true } }
                     assertTrue(failure.exceptionOrNull() is InterruptedCheckout)
-                    assertTrue(shop.snapshot().sales.isEmpty())
+                    assertTrue(shop.salesForTest().isEmpty())
                 }
 
                 val heldHeads = remote.collection("stockBalances").get(Source.SERVER).awaitResult().documents
@@ -141,8 +141,8 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                     val reader = StockSync(readerRemote, readerAuth)
                     val receiver = launch { reader.run(other, ShopMembership(readerUid, ShopRole.Staff, emptySet())) }
                     try {
-                        val received = other.snapshots.first { state -> state.products.all { it.quantity == 0L } }
-                        assertTrue(received.sales.isEmpty())
+                        other.snapshots.first { state -> state.products.all { it.quantity == 0L } }
+                        assertTrue(other.salesForTest().isEmpty())
                     } finally {
                         receiver.cancelAndJoin()
                     }
@@ -150,7 +150,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                         val recovered = StockSync(remote, auth).checkoutOnline(shop, cartId, 1, cash, uid) { true }
                         assertEquals(cartId, recovered.id)
                         assertEquals(24, recovered.lines.size)
-                        assertEquals(1, shop.snapshot().sales.size)
+                        assertEquals(1, shop.salesForTest().size)
                         assertTrue(shop.snapshot().products.all { it.quantity == 0L })
                         assertTrue(shop.stockSyncOutbox().isEmpty())
                     }
@@ -300,7 +300,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                             assertTrue(runCatching {
                                 syncB.checkoutOnline(phoneB, otherCart, 1, "120", memberB.uid) { true }
                             }.isFailure)
-                            assertTrue(phoneB.snapshot().sales.isEmpty())
+                            assertTrue(phoneB.salesForTest().isEmpty())
                             assertTrue(phoneB.stockSyncOutbox().isEmpty())
                         } finally {
                             workerA.cancelAndJoin()
@@ -312,7 +312,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                     Shop.open(context, names[0]).use { reopened ->
                         val queued = reopened.stockSyncOutbox().single()
                         assertEquals(1, reopened.queuedOfflineSales().size)
-                        assertEquals(1, reopened.snapshot().sales.size)
+                        assertEquals(1, reopened.salesForTest().size)
                         assertEquals(0L, reopened.snapshot().products.single().quantity)
 
                         val interrupted = StagedStockCheckout(remoteA) { boundary ->
@@ -332,14 +332,14 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                         val workerB = launch { StockSync(remoteB, authB, offlineDevice = deviceB).run(phoneB, memberB) }
                         try {
                             reopened.observeStockSyncOutbox().first { it.isEmpty() }
-                            reopened.snapshots.first { it.sales.singleOrNull()?.id == queued.operationId }
-                            assertEquals(1, reopened.snapshot().sales.count { it.id == queued.operationId })
+                            reopened.snapshots.first { reopened.salesForTest().singleOrNull()?.id == queued.operationId }
+                            assertEquals(1, reopened.salesForTest().count { it.id == queued.operationId })
                             assertTrue(reopened.queuedOfflineSales().isEmpty())
                             assertEquals(0L, reopened.snapshot().products.single().quantity)
                             assertEquals(0L, reopened.snapshot().offlineStockAllocations[productId]?.remaining ?: 0L)
 
                             phoneB.snapshots.first { state ->
-                                state.sales.any { it.id == queued.operationId } &&
+                                phoneB.salesForTest().any { it.id == queued.operationId } &&
                                     state.products.single().quantity == 0L &&
                                     (state.offlineStockAllocations[productId]?.remaining ?: 0L) == 0L
                             }
@@ -354,7 +354,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                             val replay = StagedStockCheckout(remoteA)
                                 .upload(queued, online = false, offlineDevice = deviceA)
                             assertTrue(replay is com.nadim.bikepart.sync.SaleUploadResult.Confirmed)
-                            assertEquals(1, reopened.snapshot().sales.count { it.id == queued.operationId })
+                            assertEquals(1, reopened.salesForTest().count { it.id == queued.operationId })
                             assertEquals(1, remoteA.collection("sales").get(Source.SERVER).awaitResult().size())
                         } finally {
                             workerA.cancelAndJoin()
@@ -617,9 +617,9 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                         try {
                             phones.forEach { phone ->
                                 val snapshot = phone.snapshots.first { state ->
-                                    state.products.single().quantity == 0L && state.sales.size == 1
+                                    state.products.single().quantity == 0L && phone.salesForTest().size == 1
                                 }
-                                assertEquals(sale.id, snapshot.sales.single().id)
+                                assertEquals(sale.id, phone.salesForTest().single().id)
                                 assertTrue(snapshot.carts.all { it.lines.isEmpty() })
                             }
 
@@ -643,7 +643,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                                 }.first { it != null }
                             }
                             val pending = first.stockSyncOutbox().map { it.kind to it.conflict }
-                            assertEquals("Pending movements after reconnect: $pending", 1, reconciled?.sales?.size)
+                            assertEquals("Pending movements after reconnect: $pending", 1, reconciled?.let { second.salesForTest().size })
                             first.observeStockSyncOutbox().first { it.isEmpty() }
 
                             val nextCart = first.createCart()
@@ -655,10 +655,11 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                             }
                             assertEquals(null, earlyArrival)
                             val nextSale = clients.first().first.checkoutOnline(first, nextCart, 1, "120", actor) { true }
-                            val after = requireNotNull(combine(second.snapshots, second.observeArrivalHistory(productId)) { state, arrivals ->
-                                state.takeIf { it.sales.size == 2 && it.products.single().quantity == 2L && arrivals.rows.size == 2 }
-                            }.first { it != null })
-                            assertTrue(after.sales.any { it.id == nextSale.id })
+                            combine(second.snapshots, second.observeArrivalHistory(productId)) { state, arrivals ->
+                                state.products.single().quantity == 2L && arrivals.rows.size == 2 &&
+                                    second.salesForTest().size == 2
+                            }.first { it }
+                            assertEquals(nextSale.id, second.receipt(nextSale.cartId)?.id)
                             first.observeStockSyncOutbox().first { it.isEmpty() }
                         } finally {
                             workers.forEach { it.cancelAndJoin() }
@@ -668,7 +669,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                 names.forEach { name ->
                     Shop.open(context, name).use { phone ->
                         assertEquals(2L, phone.snapshot().products.single().quantity)
-                        assertEquals(2, phone.snapshot().sales.size)
+                        assertEquals(2, phone.salesForTest().size)
                     }
                 }
             }

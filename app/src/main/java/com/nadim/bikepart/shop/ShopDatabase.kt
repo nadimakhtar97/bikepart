@@ -102,6 +102,12 @@ internal data class OfflineSaleRow(
     val revision: Long,
 )
 
+private const val SALES_FILTER = """
+    (:from IS NULL OR recordedAt >= :from) AND (:before IS NULL OR recordedAt < :before)
+    AND (:pattern IS NULL OR id GLOB :pattern OR customer GLOB :pattern
+         OR (:prefix || cartNumber || :suffix) GLOB :pattern)
+"""
+
 @Dao
 internal interface ShopDao {
     @Query("SELECT sequence FROM catalog_receive_checkpoint WHERE id = 1") suspend fun appliedCatalogSequence(): Long?
@@ -208,8 +214,60 @@ internal interface ShopDao {
     @Insert suspend fun insertArrival(row: ArrivalRow)
     @Query("SELECT * FROM sales ORDER BY revision DESC") suspend fun sales(): List<SaleRow>
     @Query("SELECT * FROM sales WHERE cartId = :cartId") suspend fun saleForCart(cartId: String): SaleRow?
+    @Query("""
+        SELECT sales.* FROM sales JOIN offline_sale_queue ON sales.id = offline_sale_queue.saleId
+        WHERE sales.cartId = :cartId AND offline_sale_queue.actorUid = :actorUid
+            AND offline_sale_queue.designationId = :designationId
+    """)
+    suspend fun offlineReceiptForActor(cartId: String, actorUid: String, designationId: String): SaleRow?
     @Query("SELECT * FROM sales WHERE id = :id") suspend fun saleById(id: String): SaleRow?
     @Query("SELECT * FROM sale_lines ORDER BY saleId, productId") suspend fun saleLines(): List<SaleLineRow>
+    @Query("SELECT * FROM sale_lines WHERE saleId = :id ORDER BY productId")
+    suspend fun receiptLines(id: String): List<SaleLineRow>
+
+    @Query("""
+        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+               (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
+        FROM sales ORDER BY recordedAt DESC, revision DESC, id LIMIT 3
+    """)
+    fun recentSales(): Flow<List<SaleListEntry>>
+
+    @Query("""
+        SELECT sales.id, sales.cartNumber, sales.recordedAt,
+               sale_lines.quantity, sale_lines.previousBalance, sale_lines.resultingBalance
+        FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sale_lines.productId = :productId
+        ORDER BY sales.revision DESC, sales.id LIMIT :limit OFFSET :offset
+    """)
+    suspend fun productSaleWindow(productId: String, limit: Int, offset: Long): List<ProductSaleEntry>
+
+    @Query("""
+        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+               (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
+        FROM sales WHERE
+    """ + SALES_FILTER + """
+        AND (:afterAt IS NULL OR recordedAt < :afterAt OR (recordedAt = :afterAt AND id > :afterId))
+        AND (:throughAt IS NULL OR recordedAt > :throughAt OR (recordedAt = :throughAt AND id <= :throughId))
+        ORDER BY recordedAt DESC, id LIMIT :limit
+    """)
+    suspend fun saleWindow(
+        from: Long?, before: Long?, pattern: String?, prefix: String, suffix: String,
+        afterAt: Long?, afterId: String?, throughAt: Long?, throughId: String?, limit: Int,
+    ): List<SaleListEntry>
+
+    @Query("SELECT COUNT(*) FROM sales WHERE " + SALES_FILTER)
+    suspend fun matchingSaleCount(from: Long?, before: Long?, pattern: String?, prefix: String, suffix: String): Long
+
+    @Query("""
+        SELECT totalRupees, COUNT(*) AS receiptCount FROM sales WHERE
+    """ + SALES_FILTER + """
+        AND (:afterAmount IS NULL OR totalRupees > :afterAmount)
+        GROUP BY totalRupees ORDER BY totalRupees LIMIT :limit
+    """)
+    suspend fun saleAmounts(
+        from: Long, before: Long, pattern: String?, prefix: String, suffix: String,
+        afterAmount: Long?, limit: Int,
+    ): List<SaleAmountCount>
     @Insert suspend fun insertSale(row: SaleRow)
     @Insert suspend fun insertSaleLines(rows: List<SaleLineRow>)
     @Query("SELECT * FROM carts ORDER BY number DESC") suspend fun carts(): List<CartRow>
@@ -275,6 +333,12 @@ internal interface ShopDao {
     @Query("DELETE FROM attribute_values WHERE productId = :id") suspend fun deleteValues(id: String)
     @Query("SELECT * FROM barcode_aliases ORDER BY namespace, code") suspend fun barcodeAliases(): List<BarcodeAliasRow>
     @Query("SELECT * FROM barcode_assignments ORDER BY revision") suspend fun barcodeAssignments(): List<BarcodeAssignmentRow>
+    @Query("""
+        SELECT * FROM barcode_assignments
+        WHERE namespace = :namespace COLLATE BINARY AND code = :code COLLATE BINARY AND revision > :after
+        ORDER BY revision LIMIT :limit
+    """)
+    fun observeBarcodeAssignments(namespace: String, code: String, after: Long, limit: Int): Flow<List<BarcodeAssignmentRow>>
     @Upsert suspend fun putBarcodeAlias(row: BarcodeAliasRow)
     @Insert suspend fun insertBarcodeAssignment(row: BarcodeAssignmentRow)
     @Query("SELECT * FROM categories ORDER BY position, name") suspend fun categories(): List<CategoryRow>
@@ -293,7 +357,7 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-internal const val SHOP_SCHEMA_VERSION = 18
+internal const val SHOP_SCHEMA_VERSION = 19
 
 @Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
@@ -302,7 +366,7 @@ internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): Shop
 internal data class BarcodeAliasRow(val namespace: String, val code: String, val kind: String, val targetId: String, val revision: Long)
 
 // Append-only assignment history, including the initial link. Targets retain stable identities.
-@Entity(tableName = "barcode_assignments")
+@Entity(tableName = "barcode_assignments", indices = [Index("namespace", "code", "revision")])
 internal data class BarcodeAssignmentRow(@PrimaryKey val revision: Long, val namespace: String, val code: String,
     val previousKind: String?, val previousTargetId: String?, val kind: String, val targetId: String, val recordedAt: Long)
 

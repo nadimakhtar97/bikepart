@@ -3,6 +3,8 @@ package com.nadim.bikepart
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.io.IOException
 import java.util.UUID
@@ -13,6 +15,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,18 +43,18 @@ class CheckoutRepositoryTest : HiltShopTest() {
         val failed = runCatching { repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true } }
         assertTrue(failed.exceptionOrNull() is IOException)
         assertEquals(1, submissions)
-        assertTrue(shop.snapshot().sales.isEmpty())
+        assertNull(shop.receipt(cart.id))
         assertEquals(cart.id, shop.stockSyncOutbox().single().operationId)
 
         val offlineAttempt = runCatching { repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true } }
         assertTrue(offlineAttempt.isFailure)
         assertEquals(1, submissions)
-        assertTrue(shop.snapshot().sales.isEmpty())
+        assertNull(shop.receipt(cart.id))
 
         shopSession.validated.value = true
         val receipt = repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true }
         assertEquals(2, submissions)
-        assertEquals(receipt, shop.snapshot().sales.single())
+        assertEquals(receipt, shop.receipt(cart.id))
         assertTrue(shop.stockSyncOutbox().isEmpty())
     }
 
@@ -71,6 +74,10 @@ class CheckoutRepositoryTest : HiltShopTest() {
         assertEquals(1L, shop.snapshot().products.single { it.id == productId }.quantity)
         assertEquals(0L, shop.snapshot().offlineStockAllocations.getValue(productId).remaining)
         assertEquals(actor, shop.stockSyncOutbox().single().actorUid)
+        val cashier = ShopMembership(actor, ShopRole.Owner, emptySet())
+        assertNull(shop.observeHistoricalReceipt(cashier, cart.id).first())
+        assertEquals(receipt, shop.observeOfflineCheckoutReceipt(cart.id, actor, designation).first())
+        assertNull(shop.observeOfflineCheckoutReceipt(cart.id, "another-account", designation).first())
     }
 
     @Test fun restoreReopensTheActiveGenerationEvenForTheSameDataset() = runBlocking {
@@ -88,7 +95,7 @@ class CheckoutRepositoryTest : HiltShopTest() {
         assertFalse(repository.isCurrent(shop))
         assertEquals(initial.datasetId, restored.snapshot().datasetId)
         assertEquals(cart.id, restored.snapshot().carts.single().id)
-        assertTrue(restored.snapshot().sales.isEmpty())
+        assertNull(restored.receipt(cart.id))
         val stale = runCatching { repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true } }
         assertTrue(stale.exceptionOrNull() is ShopReplaced)
         assertEquals(cart.id, repository.checkout(restored, cart.id, cart.editVersion, "10", actor) { true }.cartId)

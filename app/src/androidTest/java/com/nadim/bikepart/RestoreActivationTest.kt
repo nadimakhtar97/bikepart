@@ -291,6 +291,7 @@ class RestoreActivationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val source = "activation-source-${UUID.randomUUID()}.db"
         lateinit var expected: ShopSnapshot
+        lateinit var expectedSale: Sale
         val capture = Shop.open(context, source).use { shop ->
             val category = shop.snapshot().categories.first().id
             val id = shop.createProduct("पुर्जा", category, "Receipt text", "12", "80",
@@ -299,7 +300,7 @@ class RestoreActivationTest {
             shop.correctStock("count", id, CorrectionKind.PhysicalCount, "14", "Counted")
             val sold = shop.createCart()
             val version = shop.saveCart(sold, 0, "Customer", mapOf(id to "2"))
-            shop.checkout(sold, version, "200")
+            expectedSale = shop.checkout(sold, version, "200")
             val unfinished = shop.createCart()
             shop.saveCart(unfinished, 0, "Waiting", mapOf(id to "3"))
             expected = shop.snapshot()
@@ -325,7 +326,7 @@ class RestoreActivationTest {
                 if (stop in setOf(RestoreBoundary.JournalCommitted, RestoreBoundary.Activated)) {
                     assertEquals(expected, reopened.snapshot())
                     assertEquals(12L, reopened.snapshot().products.single().quantity)
-                    assertEquals(160L, reopened.receipt(expected.sales.single().cartId)!!.totalRupees)
+                    assertEquals(expectedSale, reopened.receipt(expectedSale.cartId))
                     assertEquals(3L, reopened.snapshot().carts.single().lines.single().quantity)
                     assertEquals(expected.products.single(), (reopened.snapshot().resolveScan(qr) as ScanTarget.StockedProduct).product)
                     assertArrayEquals("source photo".toByteArray(), reopened.readPhoto(expected.products.single().photo!!))

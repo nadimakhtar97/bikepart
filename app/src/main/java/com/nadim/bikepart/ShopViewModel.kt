@@ -30,10 +30,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import timber.log.Timber
 
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
     val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false)
+
+internal data class SalesReadSession(val shop: Shop, val member: ShopMembership)
 
 class ShopError(val message: String, val field: ProductField? = null, val similar: Boolean = false, val definitionId: String? = null)
 enum class DriveAction { Connect, Publish, ListRestorePoints, ValidateRestore, ReviewPhone, ActivatePhone, CheckPhone, InspectStorage, CleanupStorage }
@@ -221,6 +228,7 @@ class ShopViewModel @Inject internal constructor(
     private val _access = kotlinx.coroutines.flow.MutableStateFlow(ShopAccess())
     internal val access = _access.asStateFlow()
     internal val stockHistory = StockHistoryReader(readyShop, access)
+    internal val barcodeHistory = BarcodeHistoryReader(readyShop, access)
     private var latestSnapshot: ShopSnapshot? = null
     @Volatile private var accessRevision = 0L
     private var writeJob: Job? = null
@@ -237,6 +245,34 @@ class ShopViewModel @Inject internal constructor(
 
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
+    private var checkoutReceiptWatch: Job? = null
+    internal val salesReadSession = combine(readyShop, access.map { it.membership }.distinctUntilChanged()) { current, member ->
+        if (current != null && member?.allows(ShopPermission.ReadSales) == true) SalesReadSession(current, member)
+        else null
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
+
+    private fun watchCheckoutReceipt(cartId: String) {
+        val current = readyShop.value ?: return
+        val revision = accessRevision
+        val actor = access.value.membership?.takeIf { it.allows(ShopPermission.Checkout) } ?: return
+        if (state.value?.carts?.none { it.id == cartId } != false) return
+        clearCheckoutReceipt()
+        checkoutReceiptWatch = viewModelScope.launch {
+            try {
+                current.observeOfflineCheckoutReceipt(cartId, actor.uid, offlineDeviceDesignationId).collect { sale ->
+                    if (sale != null && current === readyShop.value && revision == accessRevision) {
+                        _checkoutReceipt.value = sale
+                    }
+                }
+            } catch (_: ShopReplaced) { /* The active generation observer clears checkout state. */ }
+        }
+    }
+
+    private fun clearCheckoutReceipt() {
+        checkoutReceiptWatch?.cancel()
+        checkoutReceiptWatch = null
+        _checkoutReceipt.value = null
+    }
     internal fun refreshAccess() = accessObserver.refresh()
 
     private val isAdmin get() = _access.value.membership?.role == ShopRole.Admin
@@ -276,7 +312,7 @@ class ShopViewModel @Inject internal constructor(
             cartAutosave?.cancel()
             afterCartSave = null
             cartDraft.value = null
-            _checkoutReceipt.value = null
+            clearCheckoutReceipt()
             error.value = null
             driveTransport = null
             driveAccount.value = null
@@ -441,7 +477,7 @@ class ShopViewModel @Inject internal constructor(
         cartAutosave?.cancel()
         afterCartSave = null
         cartDraft.value = null
-        _checkoutReceipt.value = null
+        clearCheckoutReceipt()
         error.value = null
         localCapture.value = null
         recoveryCapture.value = null
@@ -505,9 +541,11 @@ class ShopViewModel @Inject internal constructor(
 
     internal fun completeCheckout(cart: Cart, version: Long, cash: String, done: () -> Unit) {
         if (state.value?.carts?.none { it.id == cart.id } != false) return
+        val checkoutShop = readyShop.value ?: return
         var sale: Sale? = null
         val actorUid = access.value.membership?.uid ?: return
         val revision = accessRevision
+        watchCheckoutReceipt(cart.id)
         val commit: suspend Shop.() -> Unit = {
             sale = shopRepository.checkout(this, cart.id, version, cash, actorUid) {
                 revision == accessRevision &&
@@ -515,8 +553,10 @@ class ShopViewModel @Inject internal constructor(
             }
         }
         write(ShopPermission.Checkout, commit, {
-            _checkoutReceipt.value = sale
-            done()
+            if (readyShop.value === checkoutShop) {
+                _checkoutReceipt.value = sale
+                done()
+            }
         })
     }
 

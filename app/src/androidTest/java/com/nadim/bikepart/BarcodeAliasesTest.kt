@@ -3,12 +3,82 @@ package com.nadim.bikepart
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.sync.ShopAccess
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.ui.ScanPurpose
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.UUID
 
 class BarcodeAliasesTest {
+    @Test fun scannerHistoryUpdatesAndClearsWhenItsAccessOrShopChanges() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "alias-history-${UUID.randomUUID()}.db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val product = BarcodeTarget(BarcodeTargetKind.Product, shop.createProduct("Pad", category, "", "0", "80"))
+                val template = BarcodeTarget(BarcodeTargetKind.Template, shop.saveTemplate(CatalogDraft("Template", category)))
+                val code = "00Pad"
+                shop.linkBarcode(code, product)
+                val revision = shop.snapshot().barcodeAliases.single().revision
+
+                fun receiving(uid: String) = ShopAccess(uid, ShopMembership(uid, ShopRole.Staff, setOf(ShopPermission.ReceiveStock)), ShopAccess.Status.Verified)
+                val activeShop = MutableStateFlow<Shop?>(shop)
+                val access = MutableStateFlow(receiving("first"))
+                val reader = BarcodeHistoryReader(activeShop, access)
+                val pages = Channel<List<BarcodeTarget>?>(Channel.UNLIMITED)
+                val collect = launch {
+                    reader.assignments(code, ScanPurpose.Receiving, Long.MIN_VALUE).collect { page ->
+                        pages.send(page?.rows?.map { it.target })
+                    }
+                }
+                try {
+                    withTimeout(10_000) {
+                        assertNull(pages.receive())
+                        assertEquals(listOf(product), pages.receive())
+
+                        shop.linkBarcode(code, template, expectedAssignmentRevision = revision)
+                        assertEquals(listOf(product, template), pages.receive())
+
+                        access.value = receiving("second")
+                        assertNull(pages.receive())
+                        assertEquals(listOf(product, template), pages.receive())
+
+                        access.value = ShopAccess("second", ShopMembership("second", ShopRole.Staff, emptySet()), ShopAccess.Status.Verified)
+                        assertNull(pages.receive())
+                        val catalog = reader.assignments(code, ScanPurpose.Catalog, Long.MIN_VALUE).first { it != null }
+                        assertEquals(listOf(product, template), catalog?.rows?.map { it.target })
+
+                        access.value = receiving("second")
+                        assertEquals(listOf(product, template), pages.receive())
+                        Shop.open(context, name).use { replacement ->
+                            assertEquals(shop.snapshot().datasetId, replacement.snapshot().datasetId)
+                            activeShop.value = replacement
+                            assertNull(pages.receive())
+                            assertEquals(listOf(product, template), pages.receive())
+                            activeShop.value = null
+                            assertNull(pages.receive())
+                        }
+                    }
+                } finally {
+                    collect.cancelAndJoin()
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun scopesExactTextInactiveTargetsAndStaleConfirmationsAreSafe() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "alias-scopes-${UUID.randomUUID()}.db"
@@ -79,7 +149,7 @@ class BarcodeAliasesTest {
                         val committed = shop.snapshot()
                         assertEquals(second.id, (committed.resolveScan("0001") as ScanTarget.Template).template.id)
                         assertEquals(before.revision + 1, committed.revision)
-                        assertEquals(2, committed.barcodeHistory.size)
+                        assertEquals(2, shop.observeBarcodeHistory("0001").first().rows.size)
                     }
                 }
             } finally { context.deleteDatabase(name) }
@@ -112,8 +182,9 @@ class BarcodeAliasesTest {
                 val reassigned = shop.snapshot()
                 assertEquals(linked.revision + 1, reassigned.revision)
                 assertEquals(second.id, (reassigned.resolveScan("00123") as ScanTarget.Template).template.id)
-                assertEquals(first, reassigned.barcodeHistory.last().previousTarget)
-                assertEquals(second, reassigned.barcodeHistory.last().target)
+                val assignment = shop.observeBarcodeHistory("00123").first().rows.last()
+                assertEquals(first, assignment.previousTarget)
+                assertEquals(second, assignment.target)
                 assertEquals(before.products, reassigned.products)
                 Shop.open(context, name).use { assertEquals(reassigned, it.snapshot()) }
             }

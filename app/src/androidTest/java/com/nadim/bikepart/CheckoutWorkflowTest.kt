@@ -28,6 +28,7 @@ class CheckoutWorkflowTest : HiltShopTest() {
         if (text in listOf("Carts", "More", "Back", "Checkout")) node.performClick() else node.performScrollTo().performClick()
     }
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
+    private fun receipt(cartId: String) = runBlocking { Shop.open(context).use { it.receipt(cartId) } }
 
     @Test fun lostResponseAfterCommitRecoversReceiptBeforeCheckoutAcknowledgement() {
         val cart = runBlocking { Shop.open(context).use { shop ->
@@ -44,7 +45,7 @@ class CheckoutWorkflowTest : HiltShopTest() {
             runBlocking { Shop.open(context).use { it.saveCart(cart.id, cart.editVersion, "Changed while reviewing", cart.lines.associate { line -> line.productId to line.quantity.toString() }) } }
             click("Exact amount"); click("Complete cash sale")
             await("This cart changed. Reload the saved cart before editing again.")
-            assertFalse(snapshot().sales.any { it.cartId == cart.id })
+            assertNull(receipt(cart.id))
             click("Edit cart"); await("Customer label (optional)"); click("Checkout"); await("Cash received (₹)")
             // Use the existing app write boundary to lose the response after real commit,
             // before write() refreshes state or invokes its success callback.
@@ -57,19 +58,19 @@ class CheckoutWorkflowTest : HiltShopTest() {
             await("Sale saved on this phone")
             assertFalse(acknowledged.get())
             compose.onNodeWithText("Could not save. Try again.").assertDoesNotExist()
-            val sale = snapshot().sales.single { it.cartId == cart.id }
+            val sale = requireNotNull(receipt(cart.id))
             assertEquals(20L, sale.changeRupees)
             assertEquals(0L, snapshot().products.single { it.id == cart.lines.single().productId }.quantity)
             scenario!!.recreate(); await("Sale saved on this phone")
             scenario!!.close(); scenario = null
             runBlocking { Shop.open(context).use { reopened ->
                 assertEquals(sale, reopened.checkout(cart.id, cart.editVersion, "100"))
-                assertEquals(1, reopened.snapshot().sales.count { it.cartId == cart.id })
+                assertEquals(1, reopened.salesForTest().count { it.cartId == cart.id })
             } }
             scenario = ActivityScenario.launch(MainActivity::class.java)
             await("More"); click("More"); click("Sales history"); click("Open receipt · ${cart.name}")
             await("Sale saved on this phone")
-            assertEquals(sale, snapshot().sales.single { it.cartId == cart.id })
+            assertEquals(sale, requireNotNull(receipt(cart.id)))
         } finally {
             scenario?.close()
             runBlocking { Shop.open(context).use { shop -> shop.snapshot().carts.find { it.id == cart.id }?.let { shop.discardCart(it.id, it.editVersion) } } }
@@ -100,7 +101,7 @@ class CheckoutWorkflowTest : HiltShopTest() {
             click("Exact amount"); await("Change: ₹0")
             compose.onNodeWithContentDescription("Cash received (₹)").performScrollTo().performTextReplacement("100")
             await("Change: ₹20"); click("Complete cash sale"); await("Sale saved on this phone")
-            val sale = snapshot().sales.single { it.cartId == cart.id }
+            val sale = requireNotNull(receipt(cart.id))
             assertEquals(0L, snapshot().products.single { it.id == product }.quantity)
             compose.onNodeWithText("Cash received: ₹100").performScrollTo().assertIsDisplayed()
             scenario!!.recreate(); await("Sale saved on this phone")
@@ -111,7 +112,7 @@ class CheckoutWorkflowTest : HiltShopTest() {
             await("Sale saved on this phone")
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Historical detail").performScrollTo().assertIsDisplayed()
-            assertEquals(sale, snapshot().sales.single { it.cartId == cart.id })
+            assertEquals(sale, requireNotNull(receipt(cart.id)))
         } finally {
             scenario?.close()
             runBlocking { Shop.open(context).use { shop -> shop.snapshot().carts.find { it.id == cart.id }?.let { shop.discardCart(it.id, it.editVersion) } } }

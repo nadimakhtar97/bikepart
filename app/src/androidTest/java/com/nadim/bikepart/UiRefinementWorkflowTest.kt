@@ -92,7 +92,7 @@ class UiRefinementWorkflowTest : HiltShopTest() {
                     compose.onNodeWithContentDescription("Search receipts or customer").assertTextContains(sale.id)
                     click("Open receipt · Cart ${sale.cartNumber}"); await("Sale saved on this phone")
                     runBlocking { Shop.open(context).use { shop ->
-                        assertEquals(sale, shop.snapshot().sales.single { it.id == sale.id })
+                        assertEquals(sale, shop.receipt(sale.cartId))
                         assertEquals(4L, shop.snapshot().products.single { it.id == productId }.quantity)
                     } }
                 }

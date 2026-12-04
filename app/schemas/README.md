@@ -54,6 +54,13 @@ upgrade directly by adding the offline allocation and sync tables. Existing
 products, balances, history, carts and settings stay in place. Backup restore
 continues to accept captures from the trusted baseline and current schema.
 
+## Version 19 — exact barcode assignment history
+
+The 18 → 19 migration indexes barcode assignments by namespace, exact code,
+and revision. Existing assignment rows and active aliases keep their identities.
+The scanner uses the index to read one barcode in revision order. Portable
+backups from schema 18 can still be restored through this migration.
+
 ## Version 8 — optional low-stock thresholds
 
 The additive 7 → 8 migration adds nullable `products.lowStockThreshold`. Existing
@@ -129,8 +136,8 @@ description and fitment), quantity/quote, cash/change, timestamp and revision.
 Each sale line also records its signed stock movement and before/after balance.
 These inserts, balance deductions, cart completion and revision advancement
 commit together. There are no sale update/delete operations and no network or
-printing work inside checkout. `Shop.receipt` and snapshot sales expose historical
-receipts without resolving their text from the live catalog.
+printing work inside checkout. Historical receipt queries require `ReadSales`
+and display the text saved with the receipt.
 
 Fixtures cover upgrades from versions 1–9 and SQLite integrity/foreign-key checks.
 The version 9 fixture retains an existing customer cart, quote, edit version and

@@ -73,7 +73,7 @@ class LocalBackupTest {
                 shop.correctStock("correction", id, CorrectionKind.PhysicalCount, "14", "Count\nchecked")
                 val sold = shop.createCart()
                 val edit = shop.saveCart(sold, 0, "Customer", mapOf(id to "2"))
-                shop.checkout(sold, edit, "200")
+                val sale = shop.checkout(sold, edit, "200")
                 val pending = shop.createCart()
                 shop.saveCart(pending, 0, "", mapOf(id to "1"))
                 shop.setAppearance(Appearance.Dark)
@@ -104,7 +104,7 @@ class LocalBackupTest {
                     assertArrayEquals("shared photo".toByteArray(), restored.readPhoto(expected.products.single().photo!!))
                     val second = restored.snapshot().products.single().additionalPhotos.single()
                     assertArrayEquals("second photo".toByteArray(), restored.readPhoto(second))
-                    assertEquals(expected.sales.single(), restored.receipt(expected.sales.single().cartId))
+                    assertEquals(sale, restored.receipt(sale.cartId))
                 }
             }
         } finally { context.deleteDatabase(name); context.deleteDatabase(restoredName); destination.deleteRecursively() }
