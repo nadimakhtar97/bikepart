@@ -102,6 +102,12 @@ internal data class OfflineSaleRow(
     val revision: Long,
 )
 
+private const val SALES_FILTER = """
+    (:from IS NULL OR recordedAt >= :from) AND (:before IS NULL OR recordedAt < :before)
+    AND (:pattern IS NULL OR id GLOB :pattern OR customer GLOB :pattern
+         OR (:prefix || cartNumber || :suffix) GLOB :pattern)
+"""
+
 @Dao
 internal interface ShopDao {
     @Query("SELECT sequence FROM catalog_receive_checkpoint WHERE id = 1") suspend fun appliedCatalogSequence(): Long?
@@ -204,6 +210,52 @@ internal interface ShopDao {
     @Query("SELECT * FROM sales WHERE cartId = :cartId") suspend fun saleForCart(cartId: String): SaleRow?
     @Query("SELECT * FROM sales WHERE id = :id") suspend fun saleById(id: String): SaleRow?
     @Query("SELECT * FROM sale_lines ORDER BY saleId, productId") suspend fun saleLines(): List<SaleLineRow>
+    @Query("SELECT * FROM sale_lines WHERE saleId = :id ORDER BY productId")
+    suspend fun receiptLines(id: String): List<SaleLineRow>
+
+    @Query("""
+        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+               (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
+        FROM sales ORDER BY recordedAt DESC, revision DESC, id LIMIT 3
+    """)
+    fun recentSales(): Flow<List<SaleListEntry>>
+
+    @Query("""
+        SELECT sales.id, sales.cartNumber, sales.recordedAt,
+               sale_lines.quantity, sale_lines.previousBalance, sale_lines.resultingBalance
+        FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sale_lines.productId = :productId
+        ORDER BY sales.revision DESC, sales.id LIMIT :limit OFFSET :offset
+    """)
+    suspend fun productSaleWindow(productId: String, limit: Int, offset: Long): List<ProductSaleEntry>
+
+    @Query("""
+        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+               (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
+        FROM sales WHERE
+    """ + SALES_FILTER + """
+        AND (:afterAt IS NULL OR recordedAt < :afterAt OR (recordedAt = :afterAt AND id > :afterId))
+        AND (:throughAt IS NULL OR recordedAt > :throughAt OR (recordedAt = :throughAt AND id <= :throughId))
+        ORDER BY recordedAt DESC, id LIMIT :limit
+    """)
+    suspend fun saleWindow(
+        from: Long?, before: Long?, pattern: String?, prefix: String, suffix: String,
+        afterAt: Long?, afterId: String?, throughAt: Long?, throughId: String?, limit: Int,
+    ): List<SaleListEntry>
+
+    @Query("SELECT COUNT(*) FROM sales WHERE " + SALES_FILTER)
+    suspend fun matchingSaleCount(from: Long?, before: Long?, pattern: String?, prefix: String, suffix: String): Long
+
+    @Query("""
+        SELECT totalRupees, COUNT(*) AS receiptCount FROM sales WHERE
+    """ + SALES_FILTER + """
+        AND (:afterAmount IS NULL OR totalRupees > :afterAmount)
+        GROUP BY totalRupees ORDER BY totalRupees LIMIT :limit
+    """)
+    suspend fun saleAmounts(
+        from: Long, before: Long, pattern: String?, prefix: String, suffix: String,
+        afterAmount: Long?, limit: Int,
+    ): List<SaleAmountCount>
     @Insert suspend fun insertSale(row: SaleRow)
     @Insert suspend fun insertSaleLines(rows: List<SaleLineRow>)
     @Query("SELECT * FROM carts ORDER BY number DESC") suspend fun carts(): List<CartRow>

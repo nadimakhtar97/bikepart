@@ -23,7 +23,7 @@ class DeveloperOptionWorkflowTest {
 
     @Test fun addsDemoRecordsThroughMore() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val before = runBlocking { Shop.open(context).use { it.snapshot() } }
+        val (before, beforeSales) = runBlocking { Shop.open(context).use { it.snapshot() to it.salesForTest().size } }
 
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithText("More").performClick()
@@ -42,7 +42,7 @@ class DeveloperOptionWorkflowTest {
             entry.performScrollTo().assertIsDisplayed()
         }
 
-        val after = runBlocking { Shop.open(context).use { it.snapshot() } }
+        val (after, afterSales) = runBlocking { Shop.open(context).use { it.snapshot() to it.salesForTest().size } }
         val demoProducts = after.products.filter { product -> before.products.none { it.id == product.id } }
         assertEquals(4, demoProducts.size)
         assertTrue(demoProducts.all { it.title.startsWith("Demo ") })
@@ -50,7 +50,7 @@ class DeveloperOptionWorkflowTest {
         assertEquals(16L, demoProducts.single { it.title.endsWith("brake pads") }.quantity)
         assertEquals(before.templates.size + 1, after.templates.size)
         assertEquals(before.carts.size + 1, after.carts.size)
-        assertEquals(before.sales.size + 1, after.sales.size)
+        assertEquals(beforeSales + 1, afterSales)
         assertTrue(after.products.containsAll(before.products))
     }
 }

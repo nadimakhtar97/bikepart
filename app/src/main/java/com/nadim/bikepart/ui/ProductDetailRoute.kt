@@ -4,6 +4,8 @@ import com.nadim.bikepart.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.key
+import com.nadim.bikepart.SalesReadSession
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Product
@@ -14,6 +16,7 @@ import com.nadim.bikepart.shop.SellingPriceSyncStatus
 internal fun ProductDetailRoute(
     shop: ShopSnapshot,
     product: Product?,
+    salesSession: SalesReadSession?,
     busy: Boolean,
     error: ShopError?,
     loadPhoto: PhotoLoader,
@@ -53,7 +56,7 @@ internal fun ProductDetailRoute(
                 if (!product.archived && LocalShopMembership.current.allows(Screen.Edit)) {
                     ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
                 }
-                if (LocalShopMembership.current.allows(Screen.Sales)) SaleStockHistory(shop, product.id)
+                if (salesSession != null) key(salesSession, product.id) { SaleStockHistory(salesSession, product.id) }
                 if (LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin) ArrivalHistory(shop.arrivals.filter { it.productId == product.id })
             }
         }

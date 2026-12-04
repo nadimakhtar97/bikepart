@@ -1,6 +1,10 @@
 package com.nadim.bikepart.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +23,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,7 +39,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nadim.bikepart.R
-import com.nadim.bikepart.shop.ShopSnapshot
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nadim.bikepart.SalesReadSession
+import com.nadim.bikepart.shop.SaleCursor
+import com.nadim.bikepart.shop.SalesFilter
+import com.nadim.bikepart.shop.ShopReplaced
+import kotlinx.coroutines.flow.catch
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import java.time.Instant
@@ -46,7 +57,7 @@ import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SalesHistory(shop: ShopSnapshot, open: (String) -> Unit) {
+internal fun SalesHistory(session: SalesReadSession, modifier: Modifier = Modifier, open: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var period by rememberSaveable { mutableStateOf("all") }
     var startDay by rememberSaveable { mutableStateOf<String?>(null) }
@@ -62,70 +73,113 @@ internal fun SalesHistory(shop: ShopSnapshot, open: (String) -> Unit) {
         else -> null
     }
     val until = if (period == "custom") endDay?.let(LocalDate::parse) else if (period == "all") null else today
-    val cartNameFormat = stringResource(R.string.cart_3)
-    val days = remember(shop.sales, zone, from, until, query, cartNameFormat) {
-        salesLog(shop.sales, zone, from, until, query) { cartNameFormat.format(it) }
+    val marker = "\u0001"
+    val cartLabel = stringResource(R.string.cart_3, marker)
+    val filter = SalesFilter(zone, from, until, query, cartLabel.substringBefore(marker), cartLabel.substringAfter(marker, ""))
+    var after by remember(filter) { mutableStateOf<SaleCursor?>(null) }
+    val results = remember(session, filter, after) {
+        session.shop.observeSalesHistory(session.member, filter, after).catch { if (it !is ShopReplaced) throw it }
     }
-    ShopSearchField(query, { query = it }, stringResource(R.string.search_receipts))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-        listOf("all" to R.string.all_time, "today" to R.string.today,
-            "week" to R.string.this_week, "month" to R.string.this_month).forEach { (id, label) ->
-            ShopChoiceChip(
-                label = stringResource(label),
-                selected = period == id,
-                onClick = { period = id },
-                leading = if (period == id) ({
-                    Icon(
-                        painterResource(R.drawable.ic_check),
-                        contentDescription = null
-                    )
-                }) else null
-            )
-        }
-        ShopChoiceChip(
-            label = stringResource(R.string.date_range),
-            selected = period == "custom",
-            onClick = { choosingDates = true },
-            leading = {
-                Icon(
-                    painterResource(R.drawable.ic_calendar_month),
-                    contentDescription = null
-                )
-            })
-    }
+    val history by key(filter) { results.collectAsStateWithLifecycle(initialValue = null) }
     val dayFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-    if (period == "custom" && from != null && until != null) Text(
-        from.format(dayFormat) + " – " + until.format(dayFormat), style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(pluralStringResource(R.plurals.completed_sales, days.sumOf { it.sales.size }, days.sumOf { it.sales.size }),
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    if (shop.sales.isEmpty()) ShopEmptyState(stringResource(R.string.no_completed_cash_sales_yet),
-        stringResource(R.string.completed_sales_and_their_receipts_appear), R.drawable.ic_receipt)
-    else if (days.isEmpty()) {
-        ShopEmptyState(stringResource(R.string.no_matching_sales), stringResource(R.string.sales_filter_hint), R.drawable.ic_receipt)
-        TextButton(onClick = { query = ""; period = "all" }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
-            Text(stringResource(R.string.clear_sales_filters))
+    val listState = rememberLazyListState()
+    LaunchedEffect(filter) { listState.scrollToItem(0) }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(ShopSpacing.content),
+    ) {
+        item(key = "filters") {
+            Column(
+                modifier = Modifier.padding(bottom = ShopSpacing.content),
+                verticalArrangement = Arrangement.spacedBy(ShopSpacing.content),
+            ) {
+                ShopSearchField(query, { query = it }, stringResource(R.string.search_receipts))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    listOf("all" to R.string.all_time, "today" to R.string.today,
+                        "week" to R.string.this_week, "month" to R.string.this_month).forEach { (id, label) ->
+                        ShopChoiceChip(
+                            label = stringResource(label),
+                            selected = period == id,
+                            onClick = { period = id },
+                            leading = if (period == id) ({
+                                Icon(
+                                    painterResource(R.drawable.ic_check),
+                                    contentDescription = null
+                                )
+                            }) else null
+                        )
+                    }
+                    ShopChoiceChip(
+                        label = stringResource(R.string.date_range),
+                        selected = period == "custom",
+                        onClick = { choosingDates = true },
+                        leading = {
+                            Icon(
+                                painterResource(R.drawable.ic_calendar_month),
+                                contentDescription = null
+                            )
+                        })
+                }
+                if (period == "custom" && from != null && until != null) Text(
+                    from.format(dayFormat) + " – " + until.format(dayFormat), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-    }
-    days.forEach { day ->
-        val heading = when (day.date) {
-            today -> stringResource(R.string.today)
-            today.minusDays(1) -> stringResource(R.string.yesterday)
-            else -> day.date.format(dayFormat)
+        val window = history ?: return@LazyColumn
+        item(key = "count") {
+            Text(pluralStringResource(R.plurals.completed_sales, pluralQuantity(window.matchCount), window.matchCount),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        ShopSectionHeader(heading, supporting = pluralStringResource(R.plurals.sales_day_summary,
-            day.sales.size, day.sales.size, groupedRupees(day.totalRupees)))
-        ShopListGroup {
-            day.sales.forEachIndexed { index, sale ->
+        if (window.matchCount == 0L) {
+            item(key = "empty") {
+                Column(
+                    modifier = Modifier.padding(top = ShopSpacing.content),
+                    verticalArrangement = Arrangement.spacedBy(ShopSpacing.content),
+                ) {
+                    if (query.isBlank() && period == "all") ShopEmptyState(stringResource(R.string.no_completed_cash_sales_yet),
+                        stringResource(R.string.completed_sales_and_their_receipts_appear), R.drawable.ic_receipt)
+                    else {
+                        ShopEmptyState(stringResource(R.string.no_matching_sales), stringResource(R.string.sales_filter_hint), R.drawable.ic_receipt)
+                        TextButton(onClick = { query = ""; period = "all" }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
+                            Text(stringResource(R.string.clear_sales_filters))
+                        }
+                    }
+                }
+            }
+        }
+        window.days.forEach { day ->
+            item(key = "day:${day.date}") {
+                val heading = when (day.date) {
+                    today -> stringResource(R.string.today)
+                    today.minusDays(1) -> stringResource(R.string.yesterday)
+                    else -> day.date.format(dayFormat)
+                }
+                Column(Modifier.padding(vertical = ShopSpacing.content)) {
+                    ShopSectionHeader(heading, supporting = pluralStringResource(R.plurals.sales_day_summary,
+                        pluralQuantity(day.count), day.count, groupedRupees(day.totalRupees)))
+                }
+            }
+            itemsIndexed(day.receipts, key = { _, sale -> "sale:${sale.id}" }) { index, sale ->
                 val time = Instant.ofEpochMilli(sale.recordedAt).atZone(zone)
                     .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
                 ShopListRow(stringResource(R.string.cart_3, sale.cartNumber),
-                    position = ShopListPosition(index, day.sales.size),
+                    modifier = Modifier.padding(bottom = androidx.compose.material3.ListItemDefaults.SegmentedGap),
+                    position = ShopListPosition(index, day.receipts.size),
                     supporting = listOfNotNull(sale.customer.ifBlank { null }, time,
-                        pluralStringResource(R.plurals.product_lines, sale.lines.size, sale.lines.size), sale.id).joinToString(" · "),
+                        pluralStringResource(R.plurals.product_lines, sale.lineCount, sale.lineCount), sale.id).joinToString(" · "),
                     meta = stringResource(R.string.rupee_amount, indianNumber(sale.totalRupees)),
                     actionLabel = stringResource(R.string.open_receipt_cart, sale.cartNumber), onClick = { open(sale.cartId) })
+            }
+        }
+        if (window.hasOlder) {
+            item(key = "older") {
+                TextButton(
+                    onClick = { after = window.lastReceipt },
+                    modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
+                ) { Text(stringResource(R.string.load_older_sales)) }
             }
         }
     }
@@ -186,3 +240,6 @@ internal fun SalesHistory(shop: ShopSnapshot, open: (String) -> Unit) {
         }
     }
 }
+
+
+private fun pluralQuantity(count: Long): Int = count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()

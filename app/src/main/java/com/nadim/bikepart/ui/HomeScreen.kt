@@ -10,12 +10,11 @@ import com.nadim.bikepart.shop.*
 
 
 @Composable
-internal fun HomeScreen(shop: ShopSnapshot, onAdd: () -> Unit, onStock: (StockHealth?) -> Unit, onNewSale: () -> Unit,
+internal fun HomeScreen(shop: ShopSnapshot, recentSales: List<SaleListEntry>, onAdd: () -> Unit, onStock: (StockHealth?) -> Unit, onNewSale: () -> Unit,
     onCarts: () -> Unit, onReceive: () -> Unit, onSales: () -> Unit, onSale: (String) -> Unit, busy: Boolean) {
     val activeProducts = shop.products.filterNot { it.archived }
     val lowStock = activeProducts.count { it.stockHealth == StockHealth.LowStock }
     val outOfStock = activeProducts.count { it.stockHealth == StockHealth.OutOfStock }
-    val recentSales = shop.sales.sortedByDescending { it.recordedAt }.take(3)
 //    ShopPageHeader(stringResource(R.string.home_header), "Work offline. Your stock stays on this phone.")
     val access = LocalShopMembership.current
     val quickRoutes = listOf(Screen.Carts, Screen.Create, Screen.ReceiveProducts, Screen.Sales)
@@ -57,14 +56,14 @@ internal fun HomeScreen(shop: ShopSnapshot, onAdd: () -> Unit, onStock: (StockHe
         }
     }
     if (!access.allows(Screen.Sales)) return
-    ShopSectionHeader(stringResource(R.string.home_recent_sales), actionLabel = if (shop.sales.isNotEmpty()) stringResource(R.string.home_view_all) else null, onAction = onSales)
+    ShopSectionHeader(stringResource(R.string.home_recent_sales), actionLabel = if (recentSales.isNotEmpty()) stringResource(R.string.home_view_all) else null, onAction = onSales)
     if (recentSales.isEmpty()) Text(stringResource(R.string.home_no_recent_sales), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     else ShopListGroup {
         recentSales.forEachIndexed { index, sale ->
             ShopListRow(stringResource(R.string.cart_3, sale.cartNumber),
                 position = ShopListPosition(index, recentSales.size),
-                supporting = listOfNotNull(sale.customer.ifBlank { null }, stringResource(R.string.lines_2, sale.lines.size)).joinToString(" · "),
+                supporting = listOfNotNull(sale.customer.ifBlank { null }, stringResource(R.string.lines_2, sale.lineCount)).joinToString(" · "),
                 meta = stringResource(R.string.rupee_amount, indianNumber(sale.totalRupees)), status = { ShopStatusChip(stringResource(R.string.shared_paid), ShopStatusTone.Success) },
                 actionLabel = stringResource(R.string.open_receipt_cart, sale.cartNumber), onClick = { onSale(sale.cartId) })
         }

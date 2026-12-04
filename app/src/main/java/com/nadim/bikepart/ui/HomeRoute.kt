@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.Scaffold
+import com.nadim.bikepart.shop.SaleListEntry
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.StockHealth
 import com.nadim.bikepart.ui.theme.ShopSpacing
@@ -19,6 +20,7 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 @Composable
 internal fun HomeRoute(
     shop: ShopSnapshot,
+    recentSales: List<SaleListEntry>,
     busy: Boolean,
     onAdd: () -> Unit,
     onStock: (StockHealth?) -> Unit,
@@ -57,6 +59,7 @@ internal fun HomeRoute(
         ShopRouteColumn(contentPadding = padding) {
             HomeScreen(
                 shop = shop,
+                recentSales = recentSales,
                 onAdd = onAdd,
                 onStock = onStock,
                 onNewSale = onNewSale,

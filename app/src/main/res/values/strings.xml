@@ -15,7 +15,8 @@
     <string name="no_matching_sales">No matching sales</string>
     <string name="sales_filter_hint">Try another receipt, customer or date range.</string>
     <string name="clear_sales_filters">Clear sales filters</string>
-    <plurals name="completed_sales">
+    <string name="load_older_sales">Load older sales</string>
+  <plurals name="completed_sales">
         <item quantity="one">%d completed cash sale</item>
         <item quantity="other">%d completed cash sales</item>
     </plurals>

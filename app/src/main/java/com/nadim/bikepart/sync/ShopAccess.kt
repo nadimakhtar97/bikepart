@@ -35,7 +35,6 @@ internal fun ShopSnapshot.visibleTo(membership: ShopMembership?): ShopSnapshot? 
         arrivals = emptyList(),
         corrections = emptyList(),
         carts = if (membership.allows(ShopPermission.Checkout)) carts else emptyList(),
-        sales = if (membership.allows(ShopPermission.ReadSales)) sales else emptyList(),
     )
 }
 

@@ -10,6 +10,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.pluralStringResource
@@ -20,7 +25,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.Sale
-import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.SalesReadSession
+import com.nadim.bikepart.shop.ProductSaleHistory
+import com.nadim.bikepart.shop.ShopReplaced
+import kotlinx.coroutines.flow.catch
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import java.text.DateFormat
@@ -76,13 +84,17 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
 }
 
 @Composable
-internal fun SaleStockHistory(shop: ShopSnapshot, productId: String) {
-    val sales = shop.sales.filter { sale -> sale.lines.any { it.productId == productId } }
+internal fun SaleStockHistory(session: SalesReadSession, productId: String) {
+    var pages by remember { mutableIntStateOf(1) }
+    val results = remember(session, productId, pages) {
+        session.shop.observeProductSales(session.member, productId, pages).catch { if (it !is ShopReplaced) throw it }
+    }
+    val history by results.collectAsStateWithLifecycle(initialValue = ProductSaleHistory(emptyList(), false))
+    val sales = history.entries
     if (sales.isEmpty()) return
     ShopSection(stringResource(R.string.sale_stock_history)) {
         ShopListGroup {
             sales.forEachIndexed { index, sale ->
-                val line = sale.lines.single { it.productId == productId }
                 ShopListRow(
                     stringResource(
                         R.string.cash_sale_cart_2,
@@ -91,14 +103,18 @@ internal fun SaleStockHistory(shop: ShopSnapshot, productId: String) {
                     ),
                     supporting = stringResource(
                         R.string.removed_pieces_pieces,
-                        indianNumber(line.quantity),
-                        indianNumber(line.previousBalance),
-                        indianNumber(line.resultingBalance)
+                        indianNumber(sale.quantity),
+                        indianNumber(sale.previousBalance),
+                        indianNumber(sale.resultingBalance)
                     ),
                     position = ShopListPosition(index, sales.size),
                     minHeight = 64.dp
                 )
             }
+        }
+        if (history.hasOlder) TextButton(onClick = { pages++ },
+            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
+            Text(stringResource(R.string.load_older_sales))
         }
     }
 }
