@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -11,7 +12,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-class TemplateWorkflowTest {
+@HiltAndroidTest
+class TemplateWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private fun await(text: String) = compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun click(text: String) {

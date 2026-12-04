@@ -29,15 +29,16 @@ data class OfflineStockAllocation(val designationId: String, val remaining: Long
 enum class Appearance(@param:androidx.annotation.StringRes val label: Int) {
     System(R.string.system), Light(R.string.light), Dark(R.string.dark)
 }
-data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val corrections: List<StockCorrection> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val arrivals: List<StockArrival> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val barcodeHistory: List<BarcodeAssignment> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap())
+data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val barcodeHistory: List<BarcodeAssignment> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap())
 enum class ProductField(@param:androidx.annotation.StringRes val label: Int) { Title(R.string.title), Category(R.string.category_2), OpeningStock(R.string.opening_stock), SellingPrice(R.string.selling_price_2), Attribute(R.string.category_field), DefinitionName(R.string.field_name_label), DefinitionType(R.string.field_type), Fitment(R.string.finding_fitment_only), Location(R.string.location_2), Photo(R.string.photo), CorrectionQuantity(R.string.correction_quantity), CorrectionReason(R.string.correction_reason), LowStockThreshold(R.string.threshold_field_label), CartQuantity(R.string.cart_quantity), CashReceived(R.string.cash_received_3), ArrivalQuantity(R.string.arrival_quantity), PurchaseCost(R.string.buying_price), LabelCopies(R.string.label_copies_label) }
 class ShopValidation(val field: ProductField, message: String, val definitionId: String? = null) : IllegalArgumentException(message)
 
 class Shop private constructor(private val database: ShopDatabase, private val photos: ProductPhotos, private val backupDirectory: java.io.File, private val driveDirectory: java.io.File, private val context: Context, private val storage: ShopStorage? = null, private val generation: String? = null) : AutoCloseable {
     val driveBackup = DriveBackup(this, driveDirectory, context)
     private val dao = database.dao()
+    internal val storageChanges = storage?.changes ?: kotlinx.coroutines.flow.emptyFlow()
     val snapshots = kotlinx.coroutines.flow.merge(dao.revisions().map { Unit },
-        storage?.changes?.map { Unit } ?: kotlinx.coroutines.flow.emptyFlow()).map { snapshot() }
+        storageChanges.map { Unit }).map { snapshot() }
 
     internal fun checkActive() { storage?.checkActive(generation) }
     internal fun restoreOrigin(): RestoreOrigin? = storage?.origin()
@@ -126,10 +127,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.makes().map { MotorcycleMake(it.id, it.name, it.retired) },
             dao.models().map { MotorcycleModel(it.id, it.makeId, it.name, it.retired) },
             dao.locations().map { StorageLocation(it.id, it.name, it.retired) },
-            dao.templates().map { ProductTemplate(it.id, decodeCatalog(it.catalog), it.retired) }, dao.corrections().map { it.toCorrection() }, dao.allOpenings().associate { it.productId to OpeningStock(it.quantity, it.recordedAt, it.buyingPriceRupees) },
+            dao.templates().map { ProductTemplate(it.id, decodeCatalog(it.catalog), it.retired) }, dao.allOpenings().associate { it.productId to OpeningStock(it.quantity, it.recordedAt, it.buyingPriceRupees) },
             dao.carts().map { cart -> Cart(cart.id, cart.number, cart.customer, cart.editVersion, cartLines[cart.id].orEmpty().map { CartLine(it.productId, it.quantity, it.quotedPriceRupees) },
                 cart.readStockReductions()) },
-            dao.arrivals().map { it.toArrival() }, dao.barcodeAliases().map { it.toAlias() }, dao.barcodeAssignments().map { it.toAssignment() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies),
+            dao.barcodeAliases().map { it.toAlias() }, dao.barcodeAssignments().map { it.toAssignment() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies),
             dao.offlineAllocations().associate { it.productId to OfflineStockAllocation(it.designationId, it.remaining) })
     }
 
@@ -895,16 +896,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         advanceRevision()
     }
 
-    suspend fun receipt(cartId: String): Sale? = activeTransaction {
+    internal suspend fun receipt(cartId: String): Sale? = activeTransaction {
         dao.saleForCart(cartId)?.let { sale -> sale.toSale(dao.receiptLines(sale.id)) }
     }
 
     internal fun observeHistoricalReceipt(member: ShopMembership, cartId: String) = flow {
-        if (member.allows(ShopPermission.ReadSales)) emitAll(observeCheckoutReceipt(cartId))
+        if (member.allows(ShopPermission.ReadSales)) emitAll(salesChanges().map { receipt(cartId) }.distinctUntilChanged())
         else emit(null)
     }
 
-    internal fun observeCheckoutReceipt(cartId: String) = salesChanges().map { receipt(cartId) }.distinctUntilChanged()
+    internal fun observeOfflineCheckoutReceipt(cartId: String, actorUid: String, designationId: String) =
+        database.invalidationTracker.createFlow("sales", "sale_lines", "offline_sale_queue").map {
+            activeTransaction {
+                dao.offlineReceiptForActor(cartId, actorUid, designationId)?.let { it.toSale(dao.receiptLines(it.id)) }
+            }
+        }.distinctUntilChanged()
 
     internal fun observeRecentSales(member: ShopMembership) = flow {
         if (member.allows(ShopPermission.ReadSales)) emitAll(dao.recentSales().map { checkActive(); it })
@@ -1073,7 +1079,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
         offline: Pair<String, String>?, includeExistingReceipt: Boolean = true, actorUid: String? = null): Sale = activeTransaction {
-        if (includeExistingReceipt) receipt(cartId)?.let { return@activeTransaction it }
+        if (includeExistingReceipt) {
+            val existing = if (offline == null) dao.saleForCart(cartId)
+                else dao.offlineReceiptForActor(cartId, offline.second, offline.first)
+            if (existing != null) return@activeTransaction existing.toSale(dao.receiptLines(existing.id))
+        }
         check(dao.stockSyncOutbox().none { it.operationId == cartId && it.kind == ONLINE_CHECKOUT_ATTEMPT }) {
             context.getString(R.string.online_checkout_pending)
         }
@@ -1509,7 +1519,22 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return true
     }
 
-    suspend fun correctionHistory(productId: String): List<StockCorrection> = dao.corrections().filter { it.productId == productId }.map { it.toCorrection() }
+    internal fun observeArrivalHistory(productId: String, before: StockHistoryCursor? = null) =
+        dao.observeArrivalPage(productId, before?.revision, before?.operationId, STOCK_HISTORY_PAGE_SIZE + 1)
+            .map { rows ->
+                checkActive()
+                rows.toStockHistoryPage({ StockHistoryCursor(it.revision, it.operationId) }, ArrivalRow::toArrival)
+            }
+
+    internal fun observeCorrectionHistory(productId: String, before: StockHistoryCursor? = null) =
+        dao.observeCorrectionPage(productId, before?.revision, before?.operationId, STOCK_HISTORY_PAGE_SIZE + 1)
+            .map { rows ->
+                checkActive()
+                rows.toStockHistoryPage({ StockHistoryCursor(it.revision, it.operationId) }, CorrectionRow::toCorrection)
+            }
+
+    internal suspend fun correctionHistory(productId: String): List<StockCorrection> =
+        activeTransaction { dao.correctionsForProduct(productId).map { it.toCorrection() } }
 
     suspend fun openingHistory(id: String): List<OpeningStock> = dao.openings(id).map { OpeningStock(it.quantity, it.recordedAt, it.buyingPriceRupees) }
 

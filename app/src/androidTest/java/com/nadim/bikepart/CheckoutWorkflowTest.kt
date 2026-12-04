@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.ui.test.*
@@ -14,7 +15,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-class CheckoutWorkflowTest {
+@HiltAndroidTest
+class CheckoutWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private fun await(text: String) {

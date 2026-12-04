@@ -35,6 +35,8 @@ class CheckoutTest {
             rejects { shop.checkoutOffline(cart, 1, "80", "other-phone", "owner") }
             val sale = shop.checkoutOffline(cart, 1, "80", "phone", "owner")
             assertEquals(sale, shop.checkoutOffline(cart, 1, "80", "phone", "owner"))
+            rejects { shop.checkoutOffline(cart, 1, "80", "phone", "another-account") }
+            rejects { shop.checkoutOffline(cart, 1, "80", "another-phone", "owner") }
             Shop.open(context, name).use { reopened ->
                 assertEquals(sale.id, reopened.queuedOfflineSales().single().saleId)
                 val second = reopened.createCart()
@@ -154,7 +156,7 @@ class CheckoutTest {
             Shop.open(context, name).use { reopened ->
                 val snapshot = reopened.snapshot()
                 assertEquals(4L, snapshot.products.single().quantity)
-                assertEquals(4L, snapshot.openings.getValue(product).quantity + snapshot.corrections.sumOf { it.movement ?: 0 } + reopened.salesForTest().flatMap { it.lines }.sumOf { it.movement })
+                assertEquals(4L, snapshot.openings.getValue(product).quantity + reopened.correctionHistory(product).sumOf { it.movement ?: 0 } + reopened.salesForTest().flatMap { it.lines }.sumOf { it.movement })
             }
         }
     }

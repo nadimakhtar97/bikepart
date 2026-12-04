@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -14,7 +15,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import android.provider.Settings
 
-class ShopWorkflowTest {
+@HiltAndroidTest
+class ShopWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private lateinit var scenario: ActivityScenario<MainActivity>
     @Before fun launchApp() { scenario = ActivityScenario.launch(MainActivity::class.java) }

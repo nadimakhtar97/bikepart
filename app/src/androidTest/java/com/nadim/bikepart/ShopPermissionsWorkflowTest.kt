@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -20,9 +21,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
-class ShopPermissionsWorkflowTest {
+@HiltAndroidTest
+class ShopPermissionsWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
-    private val app get() = ApplicationProvider.getApplicationContext<TestShopApplication>()
+    private val app get() = ApplicationProvider.getApplicationContext<android.content.Context>()
 
     @Test fun staffSwitchClosesAdminReceiptAndAllowsOfflineRoomStockUntilRevoked() {
         val title = "Permissions brake pads ${System.nanoTime()}"
@@ -46,7 +48,7 @@ class ShopPermissionsWorkflowTest {
                 click("Open receipt · $cartName", scroll = true)
                 await("Restricted receipt customer")
                 scenario.onActivity {
-                    app.setTestAccess(ShopAccess(staff.uid, staff, ShopAccess.Status.Offline))
+                    shopSession.setTestAccess(ShopAccess(staff.uid, staff, ShopAccess.Status.Offline))
                     val model = androidx.lifecycle.ViewModelProvider(it)[ShopViewModel::class.java]
                     model.write(ShopPermission.EditProducts, { setSellingPrice(productId, "400") })
                 }
@@ -59,12 +61,12 @@ class ShopPermissionsWorkflowTest {
                 await("Product details")
                 compose.onNodeWithText("Buying price", substring = true).assertDoesNotExist()
                 assertEquals(100L, runBlocking { Shop.open(app).use { it.snapshot().products.single { p -> p.id == productId }.priceRupees } })
-                scenario.onActivity { app.setTestAccess(ShopAccess(staff.uid, null, ShopAccess.Status.Missing)) }
+                scenario.onActivity { shopSession.setTestAccess(ShopAccess(staff.uid, null, ShopAccess.Status.Missing)) }
                 await("Google account")
                 compose.onNodeWithText(title).assertDoesNotExist()
                 compose.onNodeWithText("Stock").assertDoesNotExist()
             } finally {
-                scenario.onActivity { app.setTestAccess() }
+                scenario.onActivity { shopSession.setTestAccess() }
             }
         }
     }

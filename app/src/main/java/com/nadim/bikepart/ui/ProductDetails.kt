@@ -38,7 +38,9 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 @Composable
 internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> Unit, onManage: () -> Unit, loadPhoto: PhotoLoader,
     busy: Boolean, onCopy: () -> Unit, onTemplate: () -> Unit, onCorrection: (CorrectionKind) -> Unit, onArchive: () -> Unit,
-    onReceive: () -> Unit, onLabels: () -> Unit, sellingPriceStatus: SellingPriceSyncStatus?) {
+    onReceive: () -> Unit, onLabels: () -> Unit, sellingPriceStatus: SellingPriceSyncStatus?,
+    correctionHistory: @Composable () -> Unit,
+) {
     val access = LocalShopMembership.current
     val canEdit = access.allows(Screen.Edit)
     val canReceive = access.allows(Screen.Arrival)
@@ -157,7 +159,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             }
         }
     }
-    if (canReadBuyingPrices) CorrectionHistory(shop.corrections.filter { it.productId == product.id })
+    correctionHistory()
     FindingSummary(shop, product)
     if (product.archived && canLabel) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
         icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels)

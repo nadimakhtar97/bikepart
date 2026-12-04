@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -18,7 +19,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-class DeveloperOptionWorkflowTest {
+@HiltAndroidTest
+class DeveloperOptionWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun addsDemoRecordsThroughMore() {

@@ -129,8 +129,8 @@ description and fitment), quantity/quote, cash/change, timestamp and revision.
 Each sale line also records its signed stock movement and before/after balance.
 These inserts, balance deductions, cart completion and revision advancement
 commit together. There are no sale update/delete operations and no network or
-printing work inside checkout. `Shop.receipt` and snapshot sales expose historical
-receipts without resolving their text from the live catalog.
+printing work inside checkout. Historical receipt queries require `ReadSales`
+and display the text saved with the receipt.
 
 Fixtures cover upgrades from versions 1–9 and SQLite integrity/foreign-key checks.
 The version 9 fixture retains an existing customer cart, quote, edit version and
