@@ -72,8 +72,8 @@ internal class RoomCatalogSync(
     suspend fun listen(
         shop: Shop,
         member: ShopMembership,
-        withSyncLock: suspend (suspend () -> Unit) -> Unit = { it() },
-        onReceived: suspend (() -> Boolean) -> Boolean = { true },
+        withSyncLock: suspend (suspend () -> Unit) -> Unit,
+        onReceived: suspend (() -> Boolean) -> Boolean,
         sessionCurrent: () -> Boolean,
     ) {
         fun authorized() = sessionCurrent() && auth.currentUser?.uid == member.uid
