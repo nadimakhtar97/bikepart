@@ -13,11 +13,16 @@ Google Drive is for backup and recovery, **not live inventory sync between phone
 
 ## Run locally
 
-Use **JDK 25** and install Android SDK **API 37** and **Build Tools 37.0.0**. For setup details, including how to point Gradle at the SDK, see [SETUP.md](SETUP.md). The app runs on **Android 13 (API 33) or newer**.
+Use **JDK 25**, the **Android SDK API 37.1** platform (`platforms;android-37.1`), and **Build Tools 37.0.0**. The app runs on **Android 13 (API 33) or newer**.
 
 ```sh
-git clone https://github.com/nadimakhtar97/bikepart.git
+git clone --branch develop https://github.com/nadimakhtar97/bikepart.git
 cd bikepart
+```
+
+Before building, put the Firebase Android configuration for `com.nadim.bikepart` at `app/google-services.json`. This file is ignored by Git and must be supplied for each checkout. See [SETUP.md](SETUP.md) for SDK paths and Google sign-in setup.
+
+```sh
 ./gradlew :app:assembleDebug
 ```
 
