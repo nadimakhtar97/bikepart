@@ -91,7 +91,7 @@ internal fun LookupSelector(
         modifier = Modifier
             .heightIn(max = 320.dp)
             .verticalScroll(rememberScrollState()),
-        showDividers = true
+
     ) {
         visibleOptions.forEachIndexed { index, (id, name) ->
             ShopListRow(
@@ -106,7 +106,7 @@ internal fun LookupSelector(
                 onClick = { onSelect(id); query = "" },
                 enabled = !busy,
                 selected = id in selected,
-                dividerAbove = index > 0,
+                position = ShopListPosition(index, visibleOptions.size),
                 minHeight = ShopSpacing.touchTarget
             )
         }

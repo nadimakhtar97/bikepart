@@ -65,7 +65,7 @@ internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?
 internal fun ArrivalHistory(arrivals: List<StockArrival>) {
     if (arrivals.isEmpty()) return
     ShopSectionHeader(stringResource(R.string.arrival_history))
-    ShopListGroup(showDividers = true) {
+    ShopListGroup {
         arrivals.asReversed().forEachIndexed { index, arrival ->
             ShopListRow(
                 title = java.text.DateFormat.getDateTimeInstance()
@@ -86,7 +86,7 @@ internal fun ArrivalHistory(arrivals: List<StockArrival>) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 },
-                dividerAbove = index > 0,
+                position = ShopListPosition(index, arrivals.size),
             )
         }
     }

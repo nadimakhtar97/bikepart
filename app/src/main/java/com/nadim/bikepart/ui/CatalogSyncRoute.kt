@@ -3,7 +3,7 @@ package com.nadim.bikepart.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
@@ -70,8 +70,8 @@ internal fun CatalogSyncRoute(
             var confirmRetirement by rememberSaveable { mutableStateOf(false) }
             val conflicts = sync.reviews?.size ?: sync.localConflicts
             val lastSync = sync.lastSuccessfulSync?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
-            ShopListGroup {
-                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+            ShopGroup(spacing = ShopSpacing.small) {
+                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     Text(pluralStringResource(R.plurals.catalog_pending_changes, sync.pending, sync.pending))
                     Text(pluralStringResource(R.plurals.catalog_conflict_count, conflicts, conflicts))
                     Text(stringResource(R.string.catalog_last_sync, lastSync ?: stringResource(R.string.catalog_never_synced)))
@@ -80,8 +80,8 @@ internal fun CatalogSyncRoute(
                     ))
                 }
             }
-            ShopListGroup {
-                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+            ShopGroup(spacing = ShopSpacing.small) {
+                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     ShopSectionHeader(stringResource(R.string.stock_sync_title))
                     Text(pluralStringResource(R.plurals.stock_sync_pending, stockSync.pending, stockSync.pending))
                     Text(pluralStringResource(R.plurals.stock_sync_offline_sales_pending,
@@ -91,57 +91,65 @@ internal fun CatalogSyncRoute(
                         Text(stringResource(R.string.stock_sync_no_conflicts))
                     } else {
                         val member = LocalShopMembership.current
-                        stockSync.conflicts.forEach { row ->
-                            val title = shop.products.firstOrNull { it.id == row.productId }?.title
-                                ?: if (row.kind == "sale") stringResource(R.string.stock_sync_sale) else row.productId
-                            Text(stringResource(R.string.stock_sync_conflict_item, title,
-                                row.conflict.orEmpty(), row.remoteBalance?.takeIf { it >= 0 }?.let(::indianNumber)
-                                    ?: stringResource(R.string.stock_sync_balance_unknown)))
-                            val requiredPermission = when (row.kind) {
-                                "sale" -> ShopPermission.Checkout
-                                "arrival" -> ShopPermission.ReceiveStock
-                                "correction" -> ShopPermission.CorrectStock
-                                else -> null
-                            }
-                            if (row.conflict == "permission-revoked" && member?.uid == row.actorUid &&
-                                requiredPermission != null && member.allows(requiredPermission)
-                            ) ShopSecondaryButton(onClick = { onRetryStockChange(row) }, enabled = !busy) {
-                                Text(stringResource(R.string.stock_sync_retry_after_access))
+                        ShopListGroup {
+                            stockSync.conflicts.forEachIndexed { index, row ->
+                                ShopListPanel(ShopListPosition(index, stockSync.conflicts.size)) {
+                                    val title = shop.products.firstOrNull { it.id == row.productId }?.title
+                                        ?: if (row.kind == "sale") stringResource(R.string.stock_sync_sale) else row.productId
+                                    Text(stringResource(R.string.stock_sync_conflict_item, title,
+                                        row.conflict.orEmpty(), row.remoteBalance?.takeIf { it >= 0 }?.let(::indianNumber)
+                                            ?: stringResource(R.string.stock_sync_balance_unknown)))
+                                    val requiredPermission = when (row.kind) {
+                                        "sale" -> ShopPermission.Checkout
+                                        "arrival" -> ShopPermission.ReceiveStock
+                                        "correction" -> ShopPermission.CorrectStock
+                                        else -> null
+                                    }
+                                    if (row.conflict == "permission-revoked" && member?.uid == row.actorUid &&
+                                        requiredPermission != null && member.allows(requiredPermission)
+                                    ) ShopSecondaryButton(onClick = { onRetryStockChange(row) }, enabled = !busy) {
+                                        Text(stringResource(R.string.stock_sync_retry_after_access))
+                                    }
+                                }
                             }
                         }
                         Text(stringResource(R.string.stock_sync_conflict_help), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-            if (stockSync.offlineSaleReviews.isNotEmpty()) ShopListGroup {
-                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+            if (stockSync.offlineSaleReviews.isNotEmpty()) ShopGroup(spacing = ShopSpacing.small) {
+                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     ShopSectionHeader(stringResource(R.string.stock_sync_offline_review_title))
-                    stockSync.offlineSaleReviews.forEach { review ->
-                        val payload = remember(review.saleId, review.payloadJson) {
-                            runCatching { JSONObject(review.payloadJson) }.getOrNull()
-                        }
-                        Text(stringResource(R.string.stock_sync_offline_review_receipt, review.saleId),
-                            style = MaterialTheme.typography.titleSmall)
-                        Text(stringResource(R.string.stock_sync_offline_review_actor, review.actorUid))
-                        payload?.optJSONArray("lines")?.let { lines ->
-                            for (index in 0 until lines.length()) {
-                                val line = lines.optJSONObject(index) ?: continue
-                                val productId = line.optString("productId")
-                                val title = shop.products.firstOrNull { it.id == productId }?.title ?: productId
-                                Text(stringResource(R.string.stock_sync_offline_review_line,
-                                    title, indianNumber(line.optLong("quantity"))))
+                    ShopListGroup {
+                        stockSync.offlineSaleReviews.forEachIndexed { index, review ->
+                            ShopListPanel(ShopListPosition(index, stockSync.offlineSaleReviews.size)) {
+                                val payload = remember(review.saleId, review.payloadJson) {
+                                    runCatching { JSONObject(review.payloadJson) }.getOrNull()
+                                }
+                                Text(stringResource(R.string.stock_sync_offline_review_receipt, review.saleId),
+                                    style = MaterialTheme.typography.titleSmall)
+                                Text(stringResource(R.string.stock_sync_offline_review_actor, review.actorUid))
+                                payload?.optJSONArray("lines")?.let { lines ->
+                                    for (index in 0 until lines.length()) {
+                                        val line = lines.optJSONObject(index) ?: continue
+                                        val productId = line.optString("productId")
+                                        val title = shop.products.firstOrNull { it.id == productId }?.title ?: productId
+                                        Text(stringResource(R.string.stock_sync_offline_review_line,
+                                            title, indianNumber(line.optLong("quantity"))))
+                                    }
+                                    Text(stringResource(R.string.stock_sync_offline_review_total,
+                                        indianNumber(payload.optLong("totalRupees"))))
+                                }
+                                ShopPrimaryButton(stringResource(R.string.stock_sync_offline_review_confirm), enabled = !busy) {
+                                    onReconcileOfflineSale(review.saleId, {}, {})
+                                }
                             }
-                            Text(stringResource(R.string.stock_sync_offline_review_total,
-                                indianNumber(payload.optLong("totalRupees"))))
-                        }
-                        ShopPrimaryButton(stringResource(R.string.stock_sync_offline_review_confirm), enabled = !busy) {
-                            onReconcileOfflineSale(review.saleId, {}, {})
                         }
                     }
                 }
             }
-            ShopListGroup {
-                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+            ShopGroup(spacing = ShopSpacing.small) {
+                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     ShopSectionHeader(stringResource(R.string.offline_stock_allocation_title))
                     Text(stringResource(R.string.offline_stock_allocation_help))
                     if (shop.products.size > 450) Text(stringResource(R.string.offline_stock_product_limit))
@@ -178,17 +186,21 @@ internal fun CatalogSyncRoute(
                         enabled = !busy,
                         singleLine = true,
                     )
-                    activeProducts.forEach { product ->
-                        ShopTextField(
-                            value = quantities[product.id].orEmpty(),
-                            onValueChange = { value -> if (value.isEmpty() || value.all(Char::isDigit)) quantities[product.id] = value },
-                            label = stringResource(R.string.offline_stock_quantity_label, product.title),
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !busy,
-                            supporting = stringResource(R.string.offline_stock_on_hand, indianNumber(product.quantity)),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        )
+                    ShopListGroup {
+                        activeProducts.forEachIndexed { index, product ->
+                            ShopListPanel(ShopListPosition(index, activeProducts.size)) {
+                                ShopTextField(
+                                    value = quantities[product.id].orEmpty(),
+                                    onValueChange = { value -> if (value.isEmpty() || value.all(Char::isDigit)) quantities[product.id] = value },
+                                    label = stringResource(R.string.offline_stock_quantity_label, product.title),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = !busy,
+                                    supporting = stringResource(R.string.offline_stock_on_hand, indianNumber(product.quantity)),
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                )
+                            }
+                        }
                     }
                     ShopPrimaryButton(stringResource(R.string.offline_stock_save_allocation),
                         enabled = !busy && shop.products.size <= 450 && targetDesignation.isNotBlank() && activeProducts.all { product ->
@@ -240,21 +252,30 @@ internal fun CatalogSyncRoute(
                 },
             )
             val unmatched = shop.products.filter { it.id in sync.cutoverProductIds }
-            if (unmatched.isNotEmpty()) ShopListGroup {
-                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+            if (unmatched.isNotEmpty()) ShopGroup(spacing = ShopSpacing.small) {
+                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     ShopSectionHeader(stringResource(R.string.catalog_cutover_review))
                     Text(stringResource(R.string.catalog_cutover_review_help))
-                    unmatched.forEach { product ->
-                        Text(product.title, style = MaterialTheme.typography.titleSmall)
-                        Text(product.sku)
+                    ShopListGroup {
+                        unmatched.forEachIndexed { index, product ->
+                            ShopListRow(
+                                title = product.title,
+                                supporting = product.sku,
+                                position = ShopListPosition(index, unmatched.size),
+                            )
+                        }
                     }
                 }
             }
             when {
                 sync.reviews == null -> Text(stringResource(R.string.catalog_review_connect))
                 sync.reviews.isEmpty() -> Text(stringResource(R.string.catalog_no_conflicts))
-                else -> sync.reviews.forEach { review ->
-                    CatalogConflictCard(shop, review, busy) { decision -> onDecision(review, decision) }
+                else -> ShopListGroup {
+                    sync.reviews.forEachIndexed { index, review ->
+                        CatalogConflictCard(shop, review, busy, ShopListPosition(index, sync.reviews.size)) { decision ->
+                            onDecision(review, decision)
+                        }
+                    }
                 }
             }
         }
@@ -266,10 +287,11 @@ private fun CatalogConflictCard(
     shop: ShopSnapshot,
     review: CatalogConflictReview,
     busy: Boolean,
+    position: ShopListPosition,
     onDecision: (CatalogDecision) -> Unit,
 ) {
-    ShopListGroup {
-        Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+    ShopListPanel(position) {
+        Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
             ShopSectionHeader(stringResource(
                 if (review.possibleDuplicate) R.string.catalog_possible_duplicate else R.string.catalog_competing_edit,
             ))

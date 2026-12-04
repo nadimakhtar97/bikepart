@@ -46,10 +46,12 @@ internal fun HomeScreen(shop: ShopSnapshot, onAdd: () -> Unit, onStock: (StockHe
         ShopListGroup {
             ShopListRow(pluralStringResource(R.plurals.low_stock_product_count, lowStock, lowStock),
                 supporting = stringResource(R.string.home_low_stock_supporting),
+                position = ShopListPosition(0, 2),
                 leading = { ShopStatusIconTile(R.drawable.ic_warning, ShopStatusTone.Warning) },
                 onClick = { onStock(StockHealth.LowStock) })
             ShopListRow(pluralStringResource(R.plurals.out_of_stock_product_count, outOfStock, outOfStock),
                 supporting = stringResource(R.string.home_out_of_stock_supporting),
+                position = ShopListPosition(1, 2),
                 leading = { ShopStatusIconTile(R.drawable.ic_no_stock, ShopStatusTone.Danger) },
                 onClick = { onStock(StockHealth.OutOfStock) })
         }
@@ -59,8 +61,9 @@ internal fun HomeScreen(shop: ShopSnapshot, onAdd: () -> Unit, onStock: (StockHe
     if (recentSales.isEmpty()) Text(stringResource(R.string.home_no_recent_sales), style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     else ShopListGroup {
-        recentSales.forEach { sale ->
+        recentSales.forEachIndexed { index, sale ->
             ShopListRow(stringResource(R.string.cart_3, sale.cartNumber),
+                position = ShopListPosition(index, recentSales.size),
                 supporting = listOfNotNull(sale.customer.ifBlank { null }, stringResource(R.string.lines_2, sale.lines.size)).joinToString(" · "),
                 meta = stringResource(R.string.rupee_amount, indianNumber(sale.totalRupees)), status = { ShopStatusChip(stringResource(R.string.shared_paid), ShopStatusTone.Success) },
                 actionLabel = stringResource(R.string.open_receipt_cart, sale.cartNumber), onClick = { onSale(sale.cartId) })

@@ -89,7 +89,7 @@ class CartWorkflowTest {
             addProduct(title, "1")
             click("Details")
             compose.onNodeWithText("Other carts: 3 pieces").performScrollTo().assertIsDisplayed()
-            click("Save and return to carts"); click("Open ${first.name}")
+            click("Save and return to carts"); click(first.name)
             runBlocking { Shop.open(context).use { it.setSellingPrice(product, "95") } }
             compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().performTextReplacement("5")
             await("This cart changed. Reload the saved cart before editing again.")
@@ -99,7 +99,7 @@ class CartWorkflowTest {
             scenario.recreate(); await("Saved cart total: ₹475")
             scenario.close()
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("Carts"); click("Carts"); click("Open ${first.name}")
+            await("Carts"); click("Carts"); click(first.name)
             await("Saved cart total: ₹475")
             compose.onNodeWithContentDescription("Customer label (optional)").assertTextContains(customer)
             runBlocking { Shop.open(context).use { shop ->
@@ -124,7 +124,7 @@ class CartWorkflowTest {
             click("Discard cart")
             compose.onNode(hasText("Discard") and hasClickAction()).performClick()
             compose.waitUntil(15_000) { snapshot().carts.none { it.id == first.id } }
-            click("Open ${second.name}"); await("Saved cart total: ₹95")
+            click(second.name); await("Saved cart total: ₹95")
             assertEquals(5L, snapshot().products.single { it.id == product }.quantity)
             // Hold the real writer lock so typing during a commit is deterministic.
             val storage = ShopStorage(context, "shop.db")
@@ -180,10 +180,10 @@ class CartWorkflowTest {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
                 scenario = ActivityScenario.launch(MainActivity::class.java)
-                await("Carts"); click("Carts"); await("Open ${cart.name}")
-                compose.onNodeWithText("Open ${cart.name}").performScrollTo().assertHeightIsAtLeast(48.dp)
+                await("Carts"); click("Carts"); await(cart.name)
+                compose.onNodeWithText(cart.name).performScrollTo().assertHeightIsAtLeast(48.dp)
                 capture("carts-list-${mode.name}-$scale")
-                click("Open ${cart.name}"); await("Customer label (optional)")
+                click(cart.name); await("Customer label (optional)")
                 capture("carts-label-${mode.name}-$scale")
                 compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithContentDescription("Pieces · $title").performClick().performTextReplacement("2")
@@ -192,9 +192,10 @@ class CartWorkflowTest {
                 capture("carts-error-keyboard-${mode.name}-$scale")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
                 click("Reload saved cart"); await("Saved on this phone")
-                compose.onNodeWithText("Saved cart total: ₹92,23,37,20,36,85,47,75,807").assertIsDisplayed()
+                val savedTotals = compose.onAllNodesWithText("Saved cart total: ₹92,23,37,20,36,85,47,75,807")
+                assertTrue((0 until savedTotals.fetchSemanticsNodes().size).any { savedTotals[it].isDisplayed() })
                 capture("carts-total-${mode.name}-$scale")
-                click("Save and return to carts"); click("Open ${empty.name}")
+                click("Save and return to carts"); click(empty.name)
                 await("No products in this cart. Add a product to begin.")
                 capture("carts-empty-${mode.name}-$scale")
             }

@@ -1,6 +1,6 @@
 package com.nadim.bikepart.ui
 
-import androidx.compose.material3.MaterialTheme
+
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -69,10 +69,17 @@ internal fun SharedCatalog(uid: String, sharedShop: SharedShop, openImmediately:
         }
         page == null -> if (!fromCache) Text(stringResource(R.string.shared_catalog_loading)) else Unit
         page.isEmpty() -> Text(stringResource(if (after == null) R.string.shared_catalog_empty else R.string.shared_catalog_end))
-        else -> page.forEach { product ->
-            Text(product.title, style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.shared_catalog_product, product.sku, indianNumber(product.priceRupees), indianNumber(product.onHand)))
-            if (product.locationNames.isNotEmpty()) Text(product.locationNames.joinToString())
+        else -> ShopListGroup {
+            page.forEachIndexed { index, product ->
+                val summary = stringResource(
+                    R.string.shared_catalog_product,
+                    product.sku, indianNumber(product.priceRupees), indianNumber(product.onHand),
+                )
+                ShopListPanel(ShopListPosition(index, page.size), title = product.title) {
+                    Text(summary)
+                    if (product.locationNames.isNotEmpty()) Text(product.locationNames.joinToString())
+                }
+            }
         }
     }
     next?.takeIf { page != null }?.let { cursor ->

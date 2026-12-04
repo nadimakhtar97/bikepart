@@ -117,10 +117,11 @@ internal fun SalesHistory(shop: ShopSnapshot, open: (String) -> Unit) {
         ShopSectionHeader(heading, supporting = pluralStringResource(R.plurals.sales_day_summary,
             day.sales.size, day.sales.size, groupedRupees(day.totalRupees)))
         ShopListGroup {
-            day.sales.forEach { sale ->
+            day.sales.forEachIndexed { index, sale ->
                 val time = Instant.ofEpochMilli(sale.recordedAt).atZone(zone)
                     .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
                 ShopListRow(stringResource(R.string.cart_3, sale.cartNumber),
+                    position = ShopListPosition(index, day.sales.size),
                     supporting = listOfNotNull(sale.customer.ifBlank { null }, time,
                         pluralStringResource(R.plurals.product_lines, sale.lines.size, sale.lines.size), sale.id).joinToString(" · "),
                     meta = stringResource(R.string.rupee_amount, indianNumber(sale.totalRupees)),

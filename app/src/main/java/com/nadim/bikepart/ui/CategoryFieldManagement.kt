@@ -83,100 +83,103 @@ internal fun CategoryFieldManagement(
         )
     }
 
-    fields.forEach { field ->
-        key(field.id) {
-            ShopSection(field.name) {
-                Text(
-                    (if (field.required) stringResource(R.string.required) else stringResource(R.string.optional)) + " · " + stringResource(field.type.label) +
-                            if (field.unit.isBlank()) "" else stringResource(R.string.middle_dot_separator, field.unit),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (field.retired) {
+    ShopListGroup {
+        fields.forEachIndexed { index, field ->
+            key(field.id) {
+                ShopListPanel(position = ShopListPosition(index, fields.size), title = field.name) {
                     Text(
-                        stringResource(R.string.retired_retained_for_existing_product_details),
-                        style = MaterialTheme.typography.bodyMedium
+                        (if (field.required) stringResource(R.string.required) else stringResource(R.string.optional)) + " · " + stringResource(field.type.label) +
+                                if (field.unit.isBlank()) "" else stringResource(R.string.middle_dot_separator, field.unit),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
-                    var replacing by rememberSaveable(field.id) { mutableStateOf(false) }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
-                        verticalArrangement = Arrangement.spacedBy(ShopSpacing.small),
-                    ) {
-                        ShopSecondaryButton(
-                            onClick = { actions.required(field.id, !field.required) },
-                            enabled = !busy,
-                        ) { Text(if (field.required) stringResource(R.string.field_make_optional) else stringResource(R.string.field_make_required)) }
-                        ShopSecondaryButton(
-                            onClick = { actions.retire(field.id) },
-                            enabled = !busy,
-                        ) { Text(stringResource(R.string.catalog_retire_field)) }
-                        ShopSecondaryButton(
-                            onClick = { replacing = !replacing; onChange() },
-                            enabled = !busy,
-                        ) { Text(if (replacing) stringResource(R.string.cancel_replacement) else stringResource(R.string.catalog_replace_field_type)) }
-                    }
-                    if (replacing) {
+                    if (field.retired) {
                         Text(
-                            stringResource(R.string.catalog_replace_note),
+                            stringResource(R.string.retired_retained_for_existing_product_details),
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        FieldCreator(
-                            categoryId,
-                            busy,
-                            error?.takeIf { it.definitionId == field.id },
-                            onChange
-                        ) { setup ->
-                            actions.replace(field.id, setup) { replacing = false }
+                    } else {
+                        var replacing by rememberSaveable(field.id) { mutableStateOf(false) }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
+                            verticalArrangement = Arrangement.spacedBy(ShopSpacing.small),
+                        ) {
+                            ShopSecondaryButton(
+                                onClick = { actions.required(field.id, !field.required) },
+                                enabled = !busy,
+                            ) { Text(if (field.required) stringResource(R.string.field_make_optional) else stringResource(R.string.field_make_required)) }
+                            ShopSecondaryButton(
+                                onClick = { actions.retire(field.id) },
+                                enabled = !busy,
+                            ) { Text(stringResource(R.string.catalog_retire_field)) }
+                            ShopSecondaryButton(
+                                onClick = { replacing = !replacing; onChange() },
+                                enabled = !busy,
+                            ) { Text(if (replacing) stringResource(R.string.cancel_replacement) else stringResource(R.string.catalog_replace_field_type)) }
+                        }
+                        if (replacing) {
+                            Text(
+                                stringResource(R.string.catalog_replace_note),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            FieldCreator(
+                                categoryId,
+                                busy,
+                                error?.takeIf { it.definitionId == field.id },
+                                onChange
+                            ) { setup ->
+                                actions.replace(field.id, setup) { replacing = false }
+                            }
                         }
                     }
-                }
 
-                if (field.type.isChoice) {
-                    ShopSectionHeader(
-                        stringResource(R.string.options),
-                        supporting = stringResource(R.string.options_belong_to, field.name),
-                    )
-                    val options = shop.options.filter { it.definitionId == field.id }
-                    if (options.isNotEmpty()) ShopListGroup(showDividers = true) {
-                        options.forEach { option ->
-                            ShopListRow(
-                                option.name,
-                                supporting = if (option.retired) stringResource(R.string.retired_kept_for_existing_product_values) else null,
-                                icon = R.drawable.ic_category,
-                                enabled = !busy && !option.retired && !field.retired,
-                                actionLabel = if (option.retired) option.name else stringResource(R.string.retire_option_2, option.name),
-                                onClick = if (option.retired || field.retired) null else ({
-                                    actions.retireOption(
-                                        option.id
-                                    )
-                                }),
-                            )
-                        }
-                    } else Text(
-                        stringResource(R.string.no_options_yet),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    if (!field.retired) {
-                        var optionName by rememberSaveable(field.id) { mutableStateOf("") }
-                        val optionError =
-                            error?.takeIf { it.definitionId == field.id && it.field == ProductField.DefinitionName }
-                        ShopTextField(
-                            value = optionName,
-                            onValueChange = { optionName = it; onChange() },
-                            label = stringResource(R.string.new_option_for, field.name),
-                            enabled = !busy,
-                            error = optionError?.message,
+                    if (field.type.isChoice) {
+                        ShopSectionHeader(
+                            stringResource(R.string.options),
+                            supporting = stringResource(R.string.options_belong_to, field.name),
                         )
-                        ShopSecondaryButton(
-                            onClick = {
-                                actions.createOption(field.id, optionName) { optionName = "" }
-                            },
-                            enabled = !busy && LookupNames.key(optionName).isNotEmpty(),
-                        ) { Text(stringResource(R.string.add_option)) }
+                        val options = shop.options.filter { it.definitionId == field.id }
+                        if (options.isNotEmpty()) ShopListGroup {
+                            options.forEachIndexed { index, option ->
+                                ShopListRow(
+                                    option.name,
+                                    position = ShopListPosition(index, options.size),
+                                    supporting = if (option.retired) stringResource(R.string.retired_kept_for_existing_product_values) else null,
+                                    icon = R.drawable.ic_category,
+                                    enabled = !busy && !option.retired && !field.retired,
+                                    actionLabel = if (option.retired) option.name else stringResource(R.string.retire_option_2, option.name),
+                                    onClick = if (option.retired || field.retired) null else ({
+                                        actions.retireOption(
+                                            option.id
+                                        )
+                                    }),
+                                )
+                            }
+                        } else Text(
+                            stringResource(R.string.no_options_yet),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        if (!field.retired) {
+                            var optionName by rememberSaveable(field.id) { mutableStateOf("") }
+                            val optionError =
+                                error?.takeIf { it.definitionId == field.id && it.field == ProductField.DefinitionName }
+                            ShopTextField(
+                                value = optionName,
+                                onValueChange = { optionName = it; onChange() },
+                                label = stringResource(R.string.new_option_for, field.name),
+                                enabled = !busy,
+                                error = optionError?.message,
+                            )
+                            ShopSecondaryButton(
+                                onClick = {
+                                    actions.createOption(field.id, optionName) { optionName = "" }
+                                },
+                                enabled = !busy && LookupNames.key(optionName).isNotEmpty(),
+                            ) { Text(stringResource(R.string.add_option)) }
+                        }
                     }
                 }
             }
-        }
-    }
+        }    }
+
 }

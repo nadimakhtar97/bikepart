@@ -110,7 +110,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
                     icon = R.drawable.ic_inventory,
                     enabled = !busy,
                     onClick = { onCorrection(kind) },
-                    dividerAbove = index > 0
+                    position = ShopListPosition(index, CorrectionKind.entries.size)
                 )
             }
         }
@@ -118,7 +118,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
     ShopSection(stringResource(R.string.product_details_section)) {
         Text(product.description.ifBlank { stringResource(R.string.product_no_description) }, style = MaterialTheme.typography.bodyLarge)
         val attributes = shop.attributes.filter { it.appliesTo(product.categoryId, product.id) && (!it.retired || it.id in product.attributes) }
-        if (attributes.isNotEmpty()) ShopListGroup(showDividers = true) {
+        if (attributes.isNotEmpty()) ShopListGroup {
             attributes.forEachIndexed { index, definition ->
                 val value = product.attributes[definition.id]
                 val display = if (value == null && definition.required && !definition.retired) stringResource(R.string.required_missing) else attributeDisplay(shop, value)
@@ -129,7 +129,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
                 ShopListRow(
                     fieldName,
                     supporting = supportingText,
-                    dividerAbove = index > 0,
+                    position = ShopListPosition(index, attributes.size),
                     minHeight = 56.dp
                 )
             }
@@ -143,7 +143,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         }
     }
     if (product.historicalAttributes.isNotEmpty()) ShopSection(stringResource(R.string.product_historical_attributes)) {
-        ShopListGroup(showDividers = true) {
+        ShopListGroup {
             product.historicalAttributes.forEachIndexed { index, (_, definitionId, value) ->
                 val definition = shop.attributes.single { it.id == definitionId }
                 val display = attributeDisplay(shop, value)
@@ -151,7 +151,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
                 ShopListRow(
                     definition.name,
                     supporting = supportingText,
-                    dividerAbove = index > 0,
+                    position = ShopListPosition(index, product.historicalAttributes.size),
                     minHeight = 56.dp
                 )
             }
@@ -163,19 +163,22 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels)
     if (!product.archived && (canEdit || canReceive || canLabel)) {
         ShopSectionHeader(stringResource(R.string.product_actions))
+        val labelIndex = if (canReceive) 1 else 0
+        val editIndex = labelIndex + if (canLabel) 1 else 0
+        val count = editIndex + if (canEdit) 3 else 0
         ShopListGroup {
             if (canReceive) ShopListRow(stringResource(R.string.product_receive_stock), supporting = stringResource(R.string.product_receive_stock_supporting),
-                icon = R.drawable.ic_inventory, enabled = !busy, onClick = onReceive)
+                icon = R.drawable.ic_inventory, enabled = !busy, onClick = onReceive, position = ShopListPosition(0, count))
             if (canLabel) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
-                icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels)
+                icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels, position = ShopListPosition(labelIndex, count))
             if (canEdit) ShopListRow(stringResource(R.string.scanner_copy_catalog), supporting = stringResource(R.string.product_copy_catalog_supporting),
-                icon = R.drawable.ic_add, enabled = !busy, onClick = onCopy)
+                icon = R.drawable.ic_add, enabled = !busy, onClick = onCopy, position = ShopListPosition(editIndex, count))
             if (canEdit) ShopListRow(stringResource(R.string.product_create_template), supporting = stringResource(R.string.product_create_template_supporting),
-                icon = R.drawable.ic_template, enabled = !busy, onClick = onTemplate)
+                icon = R.drawable.ic_template, enabled = !busy, onClick = onTemplate, position = ShopListPosition(editIndex + 1, count))
             if (canEdit) ShopListRow(
                 stringResource(R.string.product_manage_fields),
                 supporting = stringResource(R.string.product_manage_fields_supporting),
-                icon = R.drawable.ic_settings, enabled = !busy, onClick = onManage)
+                icon = R.drawable.ic_settings, enabled = !busy, onClick = onManage, position = ShopListPosition(editIndex + 2, count))
         }
         if (canEdit) ShopSection(stringResource(R.string.product_archive_section)) {
             Text(stringResource(R.string.product_archive_desc), style = MaterialTheme.typography.bodyMedium)

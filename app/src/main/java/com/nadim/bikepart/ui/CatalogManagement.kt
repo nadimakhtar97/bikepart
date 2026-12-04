@@ -44,61 +44,65 @@ internal fun CatalogManagement(shop: ShopSnapshot, product: Product, busy: Boole
     }
     var search by rememberSaveable { mutableStateOf("") }
     ShopSearchField(search, { search = it }, stringResource(R.string.catalog_find_definition), enabled = !busy)
-    shop.attributes.filter {
+    val fields = shop.attributes.filter {
         it.productId == product.id && LookupNames.key(it.name).contains(LookupNames.key(search))
-    }.forEach { field ->
-        key(field.id) {
-            ShopSection(field.name) {
-                Text((if (field.productId == null) stringResource(R.string.category_field) else stringResource(R.string.product_custom_field)) + " · " + stringResource(field.type.label) + if (field.retired) stringResource(R.string.retired) else "", style = MaterialTheme.typography.bodyMedium)
-                if (!field.retired) {
-                    var expanded by rememberSaveable { mutableStateOf(false) }
-                    var replacing by rememberSaveable { mutableStateOf(false) }
-                    ShopSecondaryButton(onClick = { expanded = !expanded; onChange() }, enabled = !busy,
-                        modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(if (field.productId == null) stringResource(R.string.manage, field.name) else stringResource(R.string.manage_custom, field.name)) }
-                    if (expanded) {
-                        ShopSecondaryButton(onClick = { actions.required(field.id, !field.required) }, enabled = !busy,
-                            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(if (field.required) stringResource(R.string.field_make_optional) else stringResource(R.string.field_make_required)) }
-                        ShopSecondaryButton(onClick = { actions.retire(field.id) }, enabled = !busy,
-                            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.catalog_retire_field)) }
-                        if (field.productId != null && !replacing) {
-                            var name by rememberSaveable { mutableStateOf(field.name) }
-                            val nameError = error?.takeIf { it.definitionId == field.id && it.field == ProductField.DefinitionName }
-                            ShopTextField(
-                                name,
-                                { name = it; onChange() },
-                                stringResource(R.string.catalog_field_name_label),
-                                enabled = !busy,
-                                error = nameError?.message
-                            )
-                            Text(stringResource(R.string.catalog_promotion_note), style = MaterialTheme.typography.bodyMedium)
-                            ShopPrimaryButton(stringResource(R.string.catalog_promote_to_category), enabled = !busy) { actions.promote(field.id, name) }
-                        }
-                        val options = shop.options.filter { it.definitionId == field.id }
-                        if (options.isNotEmpty()) ShopListGroup(showDividers = true) {
-                            options.forEachIndexed { index, option ->
-                                ShopListRow(
-                                    option.name + if (option.retired) stringResource(R.string.retired_suffix) else "",
-                                    supporting = if (option.retired) stringResource(R.string.retired) else stringResource(R.string.retire_option, option.name),
-                                    enabled = !busy && !option.retired,
-                                    onClick = if (option.retired) null else ({
-                                        actions.retireOption(
-                                            option.id
-                                        )
-                                    }),
-                                    dividerAbove = index > 0,
-                                    minHeight = 56.dp
+    }
+    ShopListGroup {
+        fields.forEachIndexed { index, field ->
+            key(field.id) {
+                ShopListPanel(position = ShopListPosition(index, fields.size), title = field.name) {
+                    Text((if (field.productId == null) stringResource(R.string.category_field) else stringResource(R.string.product_custom_field)) + " · " + stringResource(field.type.label) + if (field.retired) stringResource(R.string.retired) else "", style = MaterialTheme.typography.bodyMedium)
+                    if (!field.retired) {
+                        var expanded by rememberSaveable { mutableStateOf(false) }
+                        var replacing by rememberSaveable { mutableStateOf(false) }
+                        ShopSecondaryButton(onClick = { expanded = !expanded; onChange() }, enabled = !busy,
+                            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(if (field.productId == null) stringResource(R.string.manage, field.name) else stringResource(R.string.manage_custom, field.name)) }
+                        if (expanded) {
+                            ShopSecondaryButton(onClick = { actions.required(field.id, !field.required) }, enabled = !busy,
+                                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(if (field.required) stringResource(R.string.field_make_optional) else stringResource(R.string.field_make_required)) }
+                            ShopSecondaryButton(onClick = { actions.retire(field.id) }, enabled = !busy,
+                                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.catalog_retire_field)) }
+                            if (field.productId != null && !replacing) {
+                                var name by rememberSaveable { mutableStateOf(field.name) }
+                                val nameError = error?.takeIf { it.definitionId == field.id && it.field == ProductField.DefinitionName }
+                                ShopTextField(
+                                    name,
+                                    { name = it; onChange() },
+                                    stringResource(R.string.catalog_field_name_label),
+                                    enabled = !busy,
+                                    error = nameError?.message
                                 )
+                                Text(stringResource(R.string.catalog_promotion_note), style = MaterialTheme.typography.bodyMedium)
+                                ShopPrimaryButton(stringResource(R.string.catalog_promote_to_category), enabled = !busy) { actions.promote(field.id, name) }
+                            }
+                            val options = shop.options.filter { it.definitionId == field.id }
+                            if (options.isNotEmpty()) ShopListGroup {
+                                options.forEachIndexed { index, option ->
+                                    ShopListRow(
+                                        option.name + if (option.retired) stringResource(R.string.retired_suffix) else "",
+                                        supporting = if (option.retired) stringResource(R.string.retired) else stringResource(R.string.retire_option, option.name),
+                                        enabled = !busy && !option.retired,
+                                        onClick = if (option.retired) null else ({
+                                            actions.retireOption(
+                                                option.id
+                                            )
+                                        }),
+                                        position = ShopListPosition(index, options.size),
+                                        minHeight = 56.dp
+                                    )
+                                }
+                            }
+                            ShopSecondaryButton(onClick = { replacing = !replacing; onChange() }, enabled = !busy,
+                                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.catalog_replace_field_type)) }
+                            if (replacing) {
+                                Text(stringResource(R.string.catalog_replace_note), style = MaterialTheme.typography.bodyMedium)
+                                FieldCreator(product.categoryId, busy, error?.takeIf { it.definitionId == field.id }, onChange) { setup -> actions.replace(field.id, setup) { replacing = false } }
                             }
                         }
-                        ShopSecondaryButton(onClick = { replacing = !replacing; onChange() }, enabled = !busy,
-                            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.catalog_replace_field_type)) }
-                        if (replacing) {
-                            Text(stringResource(R.string.catalog_replace_note), style = MaterialTheme.typography.bodyMedium)
-                            FieldCreator(product.categoryId, busy, error?.takeIf { it.definitionId == field.id }, onChange) { setup -> actions.replace(field.id, setup) { replacing = false } }
-                        }
+
                     }
                 }
             }
-        }
-    }
+        }    }
+
 }
