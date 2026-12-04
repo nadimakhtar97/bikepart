@@ -117,11 +117,11 @@ internal class SellingPriceSync(
     suspend fun upload(uid: String, datasetId: String, edit: SellingPriceEdit): Pair<ConfirmedSellingPrice, SellingPriceResolution>? {
         val receipt = shopDocument.collection("priceEdits").document(edit.operationId)
         val product = catalog.document(edit.productId)
-        return product.firestore.runTransaction { transaction ->
-            if (!isSignedIn(uid)) return@runTransaction null
+        return product.firestore.runShopTransaction { transaction ->
+            if (!isSignedIn(uid)) return@runShopTransaction null
             val savedReceipt = transaction.get(receipt)
-            val current = confirmedPrice(transaction.get(product)) ?: return@runTransaction null
-            if (current.sku != edit.sku) return@runTransaction null
+            val current = confirmedPrice(transaction.get(product)) ?: return@runShopTransaction null
+            if (current.sku != edit.sku) return@runShopTransaction null
 
             val payload = mapOf(
                 "actorUid" to uid, "datasetId" to datasetId, "productId" to edit.productId, "sku" to edit.sku,
@@ -134,8 +134,8 @@ internal class SellingPriceSync(
                 val outcome = savedReceipt.getString("outcome")
                 if (savedReceipt.data?.filterKeys { it != "outcome" } != payload ||
                     outcome !in setOf("conflict", "confirmed")
-                ) return@runTransaction null
-                return@runTransaction current to SellingPriceResolution(edit.operationId, outcome == "conflict")
+                ) return@runShopTransaction null
+                return@runShopTransaction current to SellingPriceResolution(edit.operationId, outcome == "conflict")
             }
 
             val conflict = edit.basePriceRupees != current.priceRupees || edit.baseOperationId != current.operationId

@@ -44,10 +44,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     suspend fun activateRestore(staged: ValidatedRestore, confirmed: Boolean,
         boundary: suspend (RestoreBoundary) -> Unit = {}): LocalCapture {
         require(confirmed) { context.getString(R.string.confirm_replacement_local_changes_absent_from) }
-        return driveBackup.exclusiveActivation {
-            requireNotNull(storage) { context.getString(R.string.cannot_activate_an_isolated_preview) }.activate(this, staged, generation, boundary)
+        val activeStorage = requireNotNull(storage) { context.getString(R.string.cannot_activate_an_isolated_preview) }
+        return activeStorage.pauseRemoteSubmissions {
+            driveBackup.exclusiveActivation { activeStorage.activate(this, staged, generation, boundary) }
         }
     }
+
+    internal suspend fun <T> withRemoteSubmissions(block: suspend () -> T): T =
+        if (storage != null) storage.withRemoteSubmissions(generation, block) else block()
 
     suspend fun validateLocalRestore(file: java.io.File): ValidatedRestore =
         RestoreValidation.prepare(context, file, java.io.File(driveDirectory, "restore"))

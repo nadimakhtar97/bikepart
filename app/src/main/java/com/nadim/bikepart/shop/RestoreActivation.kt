@@ -6,6 +6,7 @@ import android.content.Context
 import android.system.Os
 import android.system.OsConstants
 import android.util.AtomicFile
+import com.nadim.bikepart.sync.FirestoreSubmissions
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -21,6 +22,7 @@ import org.json.JSONObject
 
 enum class RestoreBoundary { SafetySaved, StagedDatabaseOpening, DatabaseStaged, AttachmentsStaged, GenerationStaged, RootPrepared, JournalWritten, JournalCommitted, Activated }
 class ShopReplaced(message: String) : IllegalStateException(message)
+internal class RestoreSubmissionPending(message: String) : IllegalStateException(message)
 
 /** One journal entry selects the database, blobs and operational generation together.
  * Prepared roots and the previous state are retained; startup never guesses from partial files.
@@ -31,6 +33,13 @@ internal class ShopStorage(private val context: Context, val name: String) {
     private val journal get() = AtomicFile(File(base, "active.json"))
     private val gate = gates.getOrPut(base.absolutePath) { Gate() }
     val changes get() = gate.changes
+    private fun retrySubmission() = RestoreSubmissionPending(context.getString(R.string.restore_wait_for_pending_shop_writes))
+
+    suspend fun <T> withRemoteSubmissions(generation: String?, block: suspend () -> T): T =
+        gate.submissions.withScope({ checkActive(generation) }, ::retrySubmission, block)
+
+    suspend fun <T> pauseRemoteSubmissions(block: suspend () -> T): T =
+        gate.submissions.duringActivation(::retrySubmission, block)
     val active: String? get() = if (journal.baseFile.exists()) journal.openRead().use { JSONObject(it.bufferedReader().readText()).getString("generation") } else null
     fun origin(): RestoreOrigin? = if (journal.baseFile.isFile) journal.openRead().use { input ->
         val value = JSONObject(input.bufferedReader().readText())
@@ -113,7 +122,11 @@ internal class ShopStorage(private val context: Context, val name: String) {
         safety
     }
 
-    private class Gate { val mutex = Mutex(); val changes = MutableStateFlow(0L) }
+    private class Gate {
+        val mutex = Mutex()
+        val changes = MutableStateFlow(0L)
+        val submissions = FirestoreSubmissions()
+    }
     private class Held(val gate: Gate) : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<Held>
     }

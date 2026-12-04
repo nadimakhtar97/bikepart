@@ -72,7 +72,7 @@ internal class StockSync(
         }
         val references = documents.associate { it.id to balances.document(it.id) }
         val designationReference = shopDocument.collection("offlineCheckout").document("current")
-        shopDocument.firestore.runTransaction { transaction ->
+        shopDocument.firestore.runShopTransaction { transaction ->
             check(auth.currentUser?.uid == uid) { "Account changed while allocating stock" }
             val activeDataset = transaction.get(shopDocument.collection("roomCatalog").document("active")).getString("datasetId")
             require(activeDataset == datasetId) { "The shared catalog changed. Refresh and try again." }
@@ -131,7 +131,7 @@ internal class StockSync(
         require(offlineReviews.whereEqualTo("state", "pending").limit(1).get(Source.SERVER).awaitResult().isEmpty) {
             "Review pending offline sales before retiring this phone"
         }
-        shopDocument.firestore.runTransaction { transaction ->
+        shopDocument.firestore.runShopTransaction { transaction ->
             check(auth.currentUser?.uid == uid) { "Account changed while retiring the offline phone" }
             val activeDataset = transaction.get(shopDocument.collection("roomCatalog").document("active")).getString("datasetId")
             require(activeDataset == datasetId) { "The shared catalog changed. Refresh and try again." }
@@ -414,15 +414,15 @@ internal class StockSync(
     private suspend fun initializeStockHead(datasetId: String, productId: String): Boolean {
         val reference = balances.document(productId)
         val active = shopDocument.collection("roomCatalog").document("active")
-        return shopDocument.firestore.runTransaction { transaction ->
-            if (transaction.get(reference).exists()) return@runTransaction true
+        return shopDocument.firestore.runShopTransaction { transaction ->
+            if (transaction.get(reference).exists()) return@runShopTransaction true
             val catalog = transaction.get(active)
-            if (catalog.getString("datasetId") != datasetId) return@runTransaction false
-            val generation = catalog.getString("generation") ?: return@runTransaction false
+            if (catalog.getString("datasetId") != datasetId) return@runShopTransaction false
+            val generation = catalog.getString("generation") ?: return@runShopTransaction false
             val product = transaction.get(shopDocument.collection("roomCatalogEdits").document(generation)
                 .collection("records").document("products-$productId"))
-            val opening = product.getLong("row.quantity") ?: return@runTransaction false
-            if (product.getBoolean("row.archived") != false) return@runTransaction false
+            val opening = product.getLong("row.quantity") ?: return@runShopTransaction false
+            if (product.getBoolean("row.archived") != false) return@runShopTransaction false
             transaction.set(reference, mapOf("datasetId" to datasetId, "onHand" to opening,
                 "revision" to 0L, "operationId" to "", "allocationDesignationId" to "", "allocatedQuantity" to 0L))
             true
@@ -440,27 +440,27 @@ internal class StockSync(
         val balanceRef = balances.document(row.productId)
         val receiptRef = operations.document(row.operationId)
         val payload = JSONObject(row.payload)
-        return balanceRef.firestore.runTransaction { transaction ->
+        return balanceRef.firestore.runShopTransaction { transaction ->
             val saved = transaction.get(receiptRef)
             val current = transaction.get(balanceRef)
             if (saved.exists()) {
                 if (saved.getString("actorUid") != row.actorUid || saved.getString("datasetId") != row.datasetId ||
                     saved.getString("productId") != row.productId || saved.getString("kind") != row.kind ||
                     saved.getString("payloadJson") != row.payload
-                ) return@runTransaction UploadResult.Conflict("operation-id-reused", balance(current, payload))
+                ) return@runShopTransaction UploadResult.Conflict("operation-id-reused", balance(current, payload))
                 val outcome = saved.getString("outcome")
                 val latestBalance = balance(current, payload)
                 val latestRevision = current.getLong("revision") ?: 0
-                if (outcome == "conflict") return@runTransaction UploadResult.Conflict(
+                if (outcome == "conflict") return@runShopTransaction UploadResult.Conflict(
                     saved.getString("conflict") ?: "stock-changed", latestBalance,
                 )
-                return@runTransaction UploadResult.Confirmed(latestBalance, latestRevision)
+                return@runShopTransaction UploadResult.Confirmed(latestBalance, latestRevision)
             }
 
-            if (!current.exists()) return@runTransaction UploadResult.Conflict("missing-stock-head", -1)
+            if (!current.exists()) return@runShopTransaction UploadResult.Conflict("missing-stock-head", -1)
             if (current.get("checkoutHold") != null) throw CheckoutStockHeld()
-            if (current.getString("datasetId") != row.datasetId) return@runTransaction UploadResult.Conflict("different-dataset", -1)
-            val currentBalance = current.getLong("onHand") ?: return@runTransaction UploadResult.Conflict("invalid-stock-head", -1)
+            if (current.getString("datasetId") != row.datasetId) return@runShopTransaction UploadResult.Conflict("different-dataset", -1)
+            val currentBalance = current.getLong("onHand") ?: return@runShopTransaction UploadResult.Conflict("invalid-stock-head", -1)
             val allocationDesignationId = current.getString("allocationDesignationId") ?: ""
             val allocatedQuantity = current.getLong("allocatedQuantity") ?: 0L
             val before = payload.getLong("before")

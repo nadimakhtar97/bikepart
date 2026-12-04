@@ -45,7 +45,7 @@ internal class SharedShop @Inject constructor(
         require(current.uid != actorUid && updated.uid == current.uid && updated.role == current.role)
         check(auth.currentUser?.uid == actorUid)
         val target = membershipDocument(current.uid)
-        firestore.runTransaction { transaction ->
+        firestore.runShopTransaction { transaction ->
             check(auth.currentUser?.uid == actorUid)
             check(member(transaction.get(target)) == current)
             transaction.update(target, mapOf(
@@ -93,10 +93,10 @@ internal class SharedShop @Inject constructor(
         val catalog = shop().collection("catalog")
 
         check(auth.currentUser?.uid == uid)
-        val finished = firestore.runTransaction { transaction ->
+        val finished = firestore.runShopTransaction { transaction ->
             val existing = transaction.get(marker)
             if (existing.exists()) {
-                if (existing.getBoolean("complete") == true) return@runTransaction true
+                if (existing.getBoolean("complete") == true) return@runShopTransaction true
                 requireMatchingImport(existing, snapshot.datasetId, fingerprint)
             } else {
                 transaction.set(marker, mapOf(
@@ -112,7 +112,7 @@ internal class SharedShop @Inject constructor(
         var saved = 0
         for (page in products.entries.chunked(IMPORT_BATCH_SIZE)) {
             check(auth.currentUser?.uid == uid)
-            firestore.runTransaction { transaction ->
+            firestore.runShopTransaction { transaction ->
                 val existing = transaction.get(marker)
                 if (existing.getBoolean("complete") != true) {
                     requireMatchingImport(existing, snapshot.datasetId, fingerprint)
@@ -133,7 +133,7 @@ internal class SharedShop @Inject constructor(
             progress(saved)
         }
         check(auth.currentUser?.uid == uid)
-        firestore.runTransaction { transaction ->
+        firestore.runShopTransaction { transaction ->
             val existing = transaction.get(marker)
             if (existing.getBoolean("complete") != true) {
                 requireMatchingImport(existing, snapshot.datasetId, fingerprint)

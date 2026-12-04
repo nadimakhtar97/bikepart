@@ -241,12 +241,12 @@ internal class RoomCatalogEdits(
             else propose(review.mutation.edits(), operationId, shop, state, reviewed = true)
         if (proposal.conflict != null) return false
         val reviewRef = receipts.document(review.operationId)
-        return head.firestore.runTransaction { transaction ->
-            if (!sessionCurrent()) return@runTransaction false
+        return head.firestore.runShopTransaction { transaction ->
+            if (!sessionCurrent()) return@runShopTransaction false
             val existing = transaction.get(reviewRef)
-            if (existing.contains("resolution") || existing.conflict() != review.mutation) return@runTransaction false
+            if (existing.contains("resolution") || existing.conflict() != review.mutation) return@runShopTransaction false
             val revision = transaction.get(head).getLong("revision") ?: 0
-            if (revision != state.revision) return@runTransaction false
+            if (revision != state.revision) return@runShopTransaction false
             val next = Math.addExact(revision, 1)
             transaction.publish(operationId, next, proposal.rows)
             transaction.set(receipts.document(operationId), mapOf(
@@ -289,15 +289,15 @@ internal class RoomCatalogEdits(
     ): Receipt? {
         val reference = receipts.document(mutation.operationId)
         val fingerprint = LocalBackup.hash(mutation.changes.toByteArray(Charsets.UTF_8))
-        return head.firestore.runTransaction { transaction ->
-            if (!sessionCurrent()) return@runTransaction null
+        return head.firestore.runShopTransaction { transaction ->
+            if (!sessionCurrent()) return@runShopTransaction null
             val existing = transaction.get(reference)
             if (existing.exists()) {
                 require(existing.getString("actorUid") == mutation.actorUid && existing.getString("fingerprint") == fingerprint)
-                return@runTransaction existing.receipt()
+                return@runShopTransaction existing.receipt()
             }
             val revision = transaction.get(head).getLong("revision") ?: 0
-            if (revision != confirmed.revision) return@runTransaction null
+            if (revision != confirmed.revision) return@runShopTransaction null
             val next = if (proposal.conflict == null) Math.addExact(revision, 1) else revision
             val receipt = mutableMapOf<String, Any?>(
                 "actorUid" to mutation.actorUid, "datasetId" to seed.datasetId,

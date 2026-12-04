@@ -970,6 +970,7 @@
     <string name="required_restore_file_is_missing">Required restore file is missing: %1$s.</string>
     <string name="drive_content_failed_verification_repair_the">Drive content failed verification. Repair the connection; the previous backup is preserved.</string>
     <string name="recovery_copy_verification_failed">Recovery copy verification failed.</string>
+    <string name="restore_wait_for_pending_shop_writes">Shop changes are still syncing. Try restoring again shortly.</string>
     <string name="validated_restore_changed_select_and_validate">Validated restore changed. Select and validate it again.</string>
     <string name="could_not_commit_the_restore_activation">Could not commit the restore activation journal.</string>
     <string name="this_phone_does_not_support_usb">This phone does not support USB host/OTG.</string>

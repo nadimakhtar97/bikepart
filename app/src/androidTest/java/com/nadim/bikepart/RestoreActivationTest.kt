@@ -6,11 +6,47 @@ import com.nadim.bikepart.shop.*
 import java.util.UUID
 import java.io.File
 import java.io.IOException
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.nadim.bikepart.sync.awaitResult
+import com.nadim.bikepart.sync.submitTrackedFirestoreWrite
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
 class RestoreActivationTest {
+    @Test fun restoreDefersUntilTheSubmittedWriteSettlesEvenAfterItsCallerIsCancelled() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "activation-submission-${UUID.randomUUID()}.db"
+        Shop.open(context, name).use { shop ->
+            val capture = shop.captureLocalBackup()
+            val submitted = TaskCompletionSource<Unit>()
+            val write = launch(start = CoroutineStart.UNDISPATCHED) {
+                shop.withRemoteSubmissions {
+                    submitTrackedFirestoreWrite { submitted.task }.awaitResult()
+                }
+            }
+            write.cancelAndJoin()
+
+            shop.validateLocalRestore(capture.file).use { staged ->
+                val before = shop.snapshot()
+                val failure = runCatching {
+                    withTimeout(10_000) { shop.activateRestore(staged, confirmed = true) }
+                }.exceptionOrNull()
+                assertTrue(failure is RestoreSubmissionPending)
+                assertEquals(before, shop.snapshot())
+
+                submitted.setResult(Unit)
+                shop.activateRestore(staged, confirmed = true)
+                assertTrue(runCatching { shop.snapshot() }.exceptionOrNull() is ShopReplaced)
+            }
+        }
+        Shop.open(context, name).use { restored -> assertNotNull(restored.restoreRecoveryCopy()) }
+    }
+
     @Test fun activationRejectsIndividuallyValidChangesToEachHistory() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "activation-history-${UUID.randomUUID()}.db"
