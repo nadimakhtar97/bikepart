@@ -2,8 +2,8 @@ package com.nadim.bikepart
 
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.sync.ShopAccess
-import com.nadim.bikepart.ui.ScanPurpose
-import com.nadim.bikepart.ui.canScan
+import com.nadim.bikepart.ui.scanner.ScanPurpose
+import com.nadim.bikepart.ui.scanner.canScan
 import kotlinx.coroutines.flow.StateFlow
 
 internal class BarcodeHistoryReader(

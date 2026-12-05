@@ -17,7 +17,7 @@ import com.nadim.bikepart.shop.ShopDatabase
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
-import com.nadim.bikepart.ui.SalesHistory
+import com.nadim.bikepart.ui.sales.SalesHistory
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import java.time.Instant
 import java.time.LocalDate

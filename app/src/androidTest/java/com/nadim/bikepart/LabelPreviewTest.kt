@@ -8,7 +8,7 @@ import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.nadim.bikepart.shop.*
-import com.nadim.bikepart.ui.renderProductLabel
+import com.nadim.bikepart.ui.labels.renderProductLabel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test

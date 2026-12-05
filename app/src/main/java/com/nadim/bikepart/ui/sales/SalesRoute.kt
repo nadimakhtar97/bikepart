@@ -1,0 +1,33 @@
+package com.nadim.bikepart.ui.sales
+
+import com.nadim.bikepart.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.Composable
+import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.nadim.bikepart.SalesReadSession
+import com.nadim.bikepart.ui.theme.ShopSpacing
+import com.nadim.bikepart.ui.components.ShopRouteAppBar
+import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
+
+@Composable
+internal fun SalesRoute(session: SalesReadSession?, onOpenReceipt: (String) -> Unit) {
+    Scaffold(
+        modifier = ShopRouteScaffoldModifier,
+        topBar = { ShopRouteAppBar(title = stringResource(R.string.title_sales_history), showBack = true) },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
+            if (session != null) key(session) {
+                SalesHistory(session, Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth(), onOpenReceipt)
+            }
+        }
+    }
+}

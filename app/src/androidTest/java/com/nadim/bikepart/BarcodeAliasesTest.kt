@@ -7,7 +7,7 @@ import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
-import com.nadim.bikepart.ui.ScanPurpose
+import com.nadim.bikepart.ui.scanner.ScanPurpose
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
