@@ -1,20 +1,44 @@
 package com.nadim.bikepart
 
-import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.test.*
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
-import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.shop.Appearance
+import com.nadim.bikepart.shop.BarcodeTarget
+import com.nadim.bikepart.shop.BarcodeTargetKind
+import com.nadim.bikepart.shop.CatalogDraft
+import com.nadim.bikepart.shop.ItemQr
+import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.ui.ShopApp
+import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -51,6 +75,40 @@ class ScanWorkflowTest : HiltShopTest() {
         } } }
     }
     private fun emit(payload: String) { compose.runOnIdle { requireNotNull(frame)(payload) } }
+
+    @Test
+    fun scannedProductHidesIdentifiersWithoutChangingStock() {
+        val title = "Scanned metadata pad ${System.nanoTime()}"
+        val id = runBlocking {
+            Shop.open(context).use { shop ->
+                shop.createProduct(
+                    title,
+                    shop.snapshot().categories.first().id,
+                    "Rear brake pad",
+                    "5",
+                    "250"
+                )
+            }
+        }
+        val before = snapshot()
+        val product = before.products.single { it.id == id }
+        launch().use {
+            awaitSearch("Scan stock"); click("Scan stock")
+            await("Substituted camera transport")
+            emit(ItemQr.product(before.datasetId, id))
+            await(title); await("On hand: 5 pieces")
+            compose.onAllNodesWithText(product.sku, substring = true, useUnmergedTree = true)
+                .assertCountEquals(0)
+            compose.onAllNodesWithText(id, substring = true, useUnmergedTree = true)
+                .assertCountEquals(0)
+            compose.onAllNodesWithContentDescription(
+                product.sku,
+                substring = true,
+                useUnmergedTree = true
+            ).assertCountEquals(0)
+            assertEquals(before, snapshot())
+        }
+    }
 
     @Test fun staffLinkExactExternalBarcodeThenCancelAndConfirmReassignment() {
         val token = System.nanoTime()

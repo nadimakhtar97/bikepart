@@ -1,19 +1,48 @@
 package com.nadim.bikepart
 
-import dagger.hilt.android.testing.HiltAndroidTest
-import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import android.provider.Settings
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.printToLog
+import androidx.compose.ui.test.printToString
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import dagger.hilt.android.testing.HiltAndroidTest
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.junit.Before
-import org.junit.After
-import androidx.test.core.app.ActivityScenario
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.unit.dp
-import androidx.test.platform.app.InstrumentationRegistry
-import android.provider.Settings
 
 @HiltAndroidTest
 class ShopWorkflowTest : HiltShopTest() {
@@ -552,7 +581,12 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.onNodeWithText("Save product").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("12 pieces").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
-        val sku = compose.onAllNodes(hasText("SKU:", substring = true)).fetchSemanticsNodes().single().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val originalSku = kotlinx.coroutines.runBlocking {
+            com.nadim.bikepart.shop.Shop.open(context).use {
+                it.snapshot().products.single { p -> p.title == title }.sku
+            }
+        }
         compose.onNodeWithText("Edit details").performScrollTo().performClick()
         compose.onNodeWithText("Description").performScrollTo().performTextInput("Zinc finish")
         compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextReplacement("180")
@@ -564,7 +598,16 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.onNodeWithText("Stock").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(title).performScrollTo().performClick()
-        compose.onNodeWithText(sku).assertExists()
+        compose.onAllNodesWithText(originalSku, substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+        kotlinx.coroutines.runBlocking {
+            com.nadim.bikepart.shop.Shop.open(context).use {
+                org.junit.Assert.assertEquals(
+                    originalSku,
+                    it.snapshot().products.single { p -> p.title == title }.sku
+                )
+            }
+        }
         compose.onNodeWithText("Zinc finish").assertExists()
         compose.onNodeWithText("12 pieces").assertExists()
         compose.onNodeWithText("Selling price: ₹180").performScrollTo().assertIsDisplayed()

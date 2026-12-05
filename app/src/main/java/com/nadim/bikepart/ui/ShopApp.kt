@@ -1,10 +1,5 @@
 package com.nadim.bikepart.ui
 
-import com.nadim.bikepart.sync.ShopPermission
-import com.nadim.bikepart.sync.ShopMembership
-import com.nadim.bikepart.sync.ShopRole
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.key
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -34,9 +29,11 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -61,28 +58,20 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.nadim.bikepart.shop.SaleListEntry
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.CatalogDraft
 import com.nadim.bikepart.shop.CorrectionKind
-import com.nadim.bikepart.shop.ProductField
+import com.nadim.bikepart.shop.SaleListEntry
 import com.nadim.bikepart.shop.StockHealth
 import com.nadim.bikepart.shop.copyCatalog
 import com.nadim.bikepart.shop.decodeCatalog
 import com.nadim.bikepart.shop.encode
 import com.nadim.bikepart.shop.prefillTemplate
-import com.nadim.bikepart.ui.theme.BikepartTheme
-import com.nadim.bikepart.ui.theme.ShopSpacing
-import com.nadim.bikepart.ui.theme.shopIconVector
-import com.nadim.bikepart.updates.AppInstaller
-import com.nadim.bikepart.updates.AppUpdater
-import com.nadim.bikepart.updates.DownloadState
-import com.nadim.bikepart.updates.InstallResult
-import com.nadim.bikepart.updates.UpdateReminders
-import com.nadim.bikepart.updates.UpdateState
-import com.nadim.bikepart.updates.UpdateViewModel
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.account.GoogleAccountRoute
 import com.nadim.bikepart.ui.backups.BackupsRoute
 import com.nadim.bikepart.ui.backups.PrivatePhotoDriveControls
@@ -106,7 +95,6 @@ import com.nadim.bikepart.ui.components.ShopSearchField
 import com.nadim.bikepart.ui.corrections.CorrectionRoute
 import com.nadim.bikepart.ui.home.HomeRoute
 import com.nadim.bikepart.ui.labels.LabelsRoute
-import com.nadim.bikepart.ui.products.ArchivedProducts
 import com.nadim.bikepart.ui.products.ArchivedProductsRoute
 import com.nadim.bikepart.ui.products.CatalogActions
 import com.nadim.bikepart.ui.products.CreateProductRoute
@@ -132,6 +120,16 @@ import com.nadim.bikepart.ui.stock.StockRoute
 import com.nadim.bikepart.ui.templates.TemplateDetailRoute
 import com.nadim.bikepart.ui.templates.TemplateFormRoute
 import com.nadim.bikepart.ui.templates.TemplateListRoute
+import com.nadim.bikepart.ui.theme.BikepartTheme
+import com.nadim.bikepart.ui.theme.ShopSpacing
+import com.nadim.bikepart.ui.theme.shopIconVector
+import com.nadim.bikepart.updates.AppInstaller
+import com.nadim.bikepart.updates.AppUpdater
+import com.nadim.bikepart.updates.DownloadState
+import com.nadim.bikepart.updates.InstallResult
+import com.nadim.bikepart.updates.UpdateReminders
+import com.nadim.bikepart.updates.UpdateState
+import com.nadim.bikepart.updates.UpdateViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -195,6 +193,8 @@ private fun AuthorizedShopApp(
     val context = androidx.compose.ui.platform.LocalContext.current
     val photoUnavailable = stringResource(R.string.photo_unavailable_choose_it_again_or)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+
     DisposableEffect(lifecycle, updateService, reminderService) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
@@ -925,11 +925,6 @@ private fun AuthorizedShopApp(
                                                 busy = busy,
                                                 error = error,
                                                 onChange = { model.error.value = null },
-                                                onEdit = { cart ->
-                                                    model.openCart(cart.id); navigateTo(
-                                                    Screen.Cart
-                                                )
-                                                },
                                                 onComplete = { cart, cash ->
                                                     attemptedCheckoutCart = cart.id
                                                     model.completeCheckout(cart, checkoutVersion, cash) {
@@ -1329,6 +1324,7 @@ private fun AuthorizedShopApp(
         }
     }
 }
+
 
 /** Configuration changes recreate the activity but must not stop an active transfer. */
 private tailrec fun Context.findActivity(): Activity? = when (this) {

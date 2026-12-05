@@ -75,14 +75,7 @@ internal fun SharedCatalog(uid: String, sharedShop: SharedShop, openImmediately:
         page.isEmpty() -> Text(stringResource(if (after == null) R.string.shared_catalog_empty else R.string.shared_catalog_end))
         else -> ShopListGroup {
             page.forEachIndexed { index, product ->
-                val summary = stringResource(
-                    R.string.shared_catalog_product,
-                    product.sku, indianNumber(product.priceRupees), indianNumber(product.onHand),
-                )
-                ShopListPanel(ShopListPosition(index, page.size), title = product.title) {
-                    Text(summary)
-                    if (product.locationNames.isNotEmpty()) Text(product.locationNames.joinToString())
-                }
+                SharedCatalogProduct(product, ShopListPosition(index, page.size))
             }
         }
     }
@@ -91,5 +84,17 @@ internal fun SharedCatalog(uid: String, sharedShop: SharedShop, openImmediately:
     }
     if (after != null) {
         ShopSecondaryButton(onClick = { after = null }) { Text(stringResource(R.string.shared_catalog_first)) }
+    }
+}
+
+@Composable
+internal fun SharedCatalogProduct(product: SharedProduct, position: ShopListPosition) {
+    val summary = stringResource(
+        R.string.shared_catalog_product,
+        indianNumber(product.priceRupees), indianNumber(product.onHand),
+    )
+    ShopListPanel(position, title = product.title) {
+        Text(summary)
+        if (product.locationNames.isNotEmpty()) Text(product.locationNames.joinToString())
     }
 }
