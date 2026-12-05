@@ -1,7 +1,5 @@
 package com.nadim.bikepart.ui.products
 
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -12,6 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -28,12 +28,11 @@ import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Product
-import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.SellingPriceSyncStatus
+import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.appliesTo
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.shop.missingRequired
-import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
@@ -48,6 +47,7 @@ import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.stock.StockHealthIndicator
+import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
 internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> Unit, onManage: () -> Unit, loadPhoto: PhotoLoader,
@@ -151,7 +151,6 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
-        Text(stringResource(R.string.sku, product.sku), style = MaterialTheme.typography.bodyMedium)
         val opening = shop.openings[product.id]
         Text(stringResource(R.string.opening_stock_pieces, indianNumber(opening?.quantity ?: 0L)), style = MaterialTheme.typography.bodyMedium)
         if (opening != null && canReadBuyingPrices) {

@@ -1,6 +1,5 @@
 package com.nadim.bikepart.ui.receiving
 
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,7 +31,6 @@ internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?
     var sellingPrice by rememberSaveable { mutableStateOf(initialSellingPrice) }
     ShopSection(stringResource(R.string.arrival_details)) {
         Text(product.title, style = MaterialTheme.typography.titleMedium)
-        Text(product.sku)
         Text(stringResource(R.string.current_stock_pieces, indianNumber(product.quantity)))
         Text(stringResource(R.string.arrival_save_note))
         ShopTextField(

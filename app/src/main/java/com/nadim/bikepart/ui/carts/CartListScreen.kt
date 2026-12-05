@@ -1,7 +1,7 @@
 package com.nadim.bikepart.ui.carts
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
@@ -24,15 +24,14 @@ import androidx.compose.ui.semantics.semantics
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
-import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.ShopEmptyState
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopPageHeader
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopStatusChip
+import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -47,26 +46,22 @@ internal fun CartList(
     var selectedIds by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
-
-    ShopPageHeader(
-        stringResource(R.string.cart_list_header),
-        stringResource(R.string.cart_list_subtitle)
-    )
     if (shop.carts.isEmpty()) {
         ShopEmptyState(
             stringResource(R.string.cart_no_carts_title),
-            stringResource(R.string.cart_no_carts_desc),
+            "",
             R.drawable.ic_carts
         )
         return
     }
 
     val allSelected = selectedIds.size == shop.carts.size
+
     if (selectionMode) {
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth(),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)
         ) {
             TextButton(onClick = {
                 selectedIds = if (allSelected) emptySet() else shop.carts.map { it.id }.toSet()
@@ -79,7 +74,9 @@ internal fun CartList(
             }
             Text(
                 "${selectedIds.size} selected", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                modifier = Modifier
+                    .align(androidx.compose.ui.Alignment.CenterVertically)
+                    .semantics { liveRegion = LiveRegionMode.Polite })
             TextButton(
                 onClick = {
                     selectionMode = false; selectedIds = emptySet(); onSelectionModeChanged(
@@ -90,39 +87,38 @@ internal fun CartList(
             ) { Text(stringResource(R.string.cart_selection_cancel)) }
         }
     } else {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            ShopSectionHeader(
-                pluralStringResource(
-                    R.plurals.cart_unfinished_count,
-                    shop.carts.size,
-                    shop.carts.size
-                )
-            )
-            TextButton(
-                onClick = { selectionMode = true; onSelectionModeChanged(true) }, enabled = !busy,
-                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)
-            ) { Text(stringResource(R.string.cart_select_carts)) }
-        }
+        ShopSectionHeader(
+            title = pluralStringResource(
+                R.plurals.cart_unfinished_count,
+                shop.carts.size,
+                shop.carts.size
+            ),
+            actionLabel = stringResource(R.string.cart_select_carts),
+            onAction = { selectionMode = true; onSelectionModeChanged(true) },
+            actionEnabled = !busy,
+        )
     }
 
     ShopListGroup {
         shop.carts.forEachIndexed { index, cart ->
+
             val selected = cart.id in selectedIds
+
             val toggle = {
                 selectedIds = if (selected) selectedIds - cart.id else selectedIds + cart.id
             }
+
             ShopListRow(
                 title = cart.name,
                 supporting = listOfNotNull(
                     cart.customer.ifBlank { null },
                     pluralStringResource(R.plurals.cart_line_count, cart.lines.size, cart.lines.size),
                 ).joinToString(" · "),
+
                 meta = "₹${indianNumber(cart.totalRupees)}",
+
                 status = { ShopStatusChip(stringResource(R.string.shared_unfinished)) },
+
                 trailing = if (selectionMode) {
                     {
                         Checkbox(
@@ -143,6 +139,7 @@ internal fun CartList(
                     selectedIds = selectedIds + cart.id
                 },
             )
+
         }
     }
 

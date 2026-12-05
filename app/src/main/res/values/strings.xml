@@ -242,9 +242,9 @@
     <string name="form_save_product">Save product</string>
 
     <!-- Carts -->
-    <string name="cart_list_header">Unfinished carts</string>
-    <string name="cart_list_subtitle">Carts do not reserve stock. Product price changes update matching lines in every unfinished cart.</string>
-    <string name="cart_no_carts_title">No unfinished carts</string>
+  <string name="cart_list_header">Carts</string>
+  <string name="cart_list_subtitle">Carts do not reserve stock. Product price changes update matching lines in every cart.</string>
+  <string name="cart_no_carts_title">No carts</string>
     <string name="cart_select_carts">Select</string>
     <string name="cart_select_all">Select all</string>
     <string name="cart_deselect_all">Deselect all</string>
@@ -733,6 +733,8 @@
     <string name="manage_custom">Manage custom %1$s</string>
     <string name="retired_suffix">" (retired)"</string>
     <string name="category_unavailable">Category unavailable</string>
+  <string name="product_unavailable">Product unavailable</string>
+  <string name="template_unavailable">Template unavailable</string>
     <string name="return_to_categories_and_choose_an">Return to Categories and choose an active category.</string>
     <string name="shared_fields_and_choice_options_for">Shared fields and choice options for this category.</string>
     <string name="no_shared_fields_yet">No shared fields yet</string>
@@ -1180,7 +1182,7 @@
     <string name="shared_catalog_stale">Showing the last confirmed shared stock while reconnecting.</string>
     <string name="shared_catalog_empty">The shared catalog has no products yet.</string>
     <string name="shared_catalog_end">No more shared products.</string>
-    <string name="shared_catalog_product">SKU %1$s · ₹%2$s · %3$s on hand</string>
+  <string name="shared_catalog_product">₹%1$s · %2$s on hand</string>
     <string name="shared_catalog_next">Next products</string>
     <string name="shared_catalog_first">Back to first page</string>
     <string name="catalog_publish_open">Publish local catalog</string>

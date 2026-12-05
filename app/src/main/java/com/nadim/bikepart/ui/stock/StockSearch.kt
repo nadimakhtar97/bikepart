@@ -15,15 +15,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,10 +56,6 @@ import com.nadim.bikepart.shop.exactDecimal
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.shop.missingRequired
 import com.nadim.bikepart.shop.stockHealth
-import com.nadim.bikepart.ui.theme.ShopSpacing
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
@@ -81,6 +77,10 @@ import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopStatusChip
 import com.nadim.bikepart.ui.components.ShopStatusTone
 import com.nadim.bikepart.ui.components.ShopTextField
+import com.nadim.bikepart.ui.theme.ShopSpacing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
 
 private data class PreparedCatalog(val snapshot: ShopSnapshot, val search: CatalogSearch)
 private data class CatalogResult(val snapshot: ShopSnapshot, val filter: ProductFilter, val products: List<Product>)
@@ -307,11 +307,6 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
         leading = { ProductPhoto(product.photo, loadPhoto, Modifier.size(52.dp)) },
         status = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    product.sku, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)

@@ -1,13 +1,21 @@
 package com.nadim.bikepart
 
-import dagger.hilt.android.testing.HiltAndroidTest
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.test.*
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkInfo
@@ -38,6 +46,7 @@ import com.nadim.bikepart.sync.StockSync
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.ui.ShopApp
+import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -920,7 +929,14 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                             compose.waitUntil(15_000) {
                                 compose.onAllNodesWithText("Independent pad").fetchSemanticsNodes().isNotEmpty()
                             }
-                            compose.onNodeWithText(independent.products.single().sku).performScrollTo().assertIsDisplayed()
+                            compose.onNodeWithText("Independent pad").performScrollTo()
+                                .assertIsDisplayed()
+                            compose.onAllNodesWithText(
+                                independent.products.single().sku,
+                                substring = true,
+                                useUnmergedTree = true
+                            )
+                                .assertCountEquals(0)
                         }
                     }
                 }
@@ -1259,7 +1275,12 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                 compose.runOnIdle { requireNotNull(frame)(ItemQr.product(publication.datasetId, product.id)) }
                 await(product.details.title)
                 await("On hand: ${product.quantity} pieces")
-                compose.onNodeWithText(product.price.sku).assertIsDisplayed()
+                compose.onAllNodesWithText(
+                    product.price.sku,
+                    substring = true,
+                    useUnmergedTree = true
+                )
+                    .assertCountEquals(0)
             }
         } finally {
             shopSession.setTestAccess()

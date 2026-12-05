@@ -14,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.pluralStringResource
@@ -23,17 +22,18 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nadim.bikepart.R
-import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.SalesReadSession
 import com.nadim.bikepart.shop.ProductSaleHistory
+import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.indianNumber
-import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
 import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopSectionHeader
+import com.nadim.bikepart.ui.theme.ShopSpacing
 import java.text.DateFormat
 import java.util.Date
 
@@ -67,7 +67,7 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
         sale.lines.forEachIndexed { index, line ->
             ShopListRow(
                 line.title,
-                supporting = listOf(line.sku, line.category, line.fitment, line.description)
+                supporting = listOf(line.category, line.fitment, line.description)
                     .filter { it.isNotBlank() }
                     .joinToString(" · "),
                 meta = stringResource(

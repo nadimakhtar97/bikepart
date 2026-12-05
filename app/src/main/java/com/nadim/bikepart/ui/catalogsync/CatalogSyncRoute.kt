@@ -3,35 +3,34 @@ package com.nadim.bikepart.ui.catalogsync
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.material3.Scaffold
+import androidx.compose.ui.text.input.KeyboardType
 import com.nadim.bikepart.CatalogSyncOverview
-import com.nadim.bikepart.StockSyncOverview
 import com.nadim.bikepart.R
+import com.nadim.bikepart.StockSyncOverview
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
+import com.nadim.bikepart.sync.CATALOG_PERMISSION_REVOKED
 import com.nadim.bikepart.sync.CatalogConflictReview
 import com.nadim.bikepart.sync.CatalogDecision
-import com.nadim.bikepart.sync.CATALOG_PERMISSION_REVOKED
 import com.nadim.bikepart.sync.canResumeAfterStockGrant
 import com.nadim.bikepart.sync.toCatalogMap
-import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.components.ShopGroup
 import com.nadim.bikepart.ui.components.ShopListGroup
@@ -45,6 +44,7 @@ import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopTextField
+import com.nadim.bikepart.ui.theme.ShopSpacing
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
@@ -108,7 +108,8 @@ internal fun CatalogSyncRoute(
                             stockSync.conflicts.forEachIndexed { index, row ->
                                 ShopListPanel(ShopListPosition(index, stockSync.conflicts.size)) {
                                     val title = shop.products.firstOrNull { it.id == row.productId }?.title
-                                        ?: if (row.kind == "sale") stringResource(R.string.stock_sync_sale) else row.productId
+                                        ?: if (row.kind == "sale") stringResource(R.string.stock_sync_sale)
+                                        else stringResource(R.string.product_unavailable)
                                     Text(stringResource(R.string.stock_sync_conflict_item, title,
                                         row.conflict.orEmpty(), row.remoteBalance?.takeIf { it >= 0 }?.let(::indianNumber)
                                             ?: stringResource(R.string.stock_sync_balance_unknown)))
@@ -140,7 +141,9 @@ internal fun CatalogSyncRoute(
                                     for (index in 0 until lines.length()) {
                                         val line = lines.optJSONObject(index) ?: continue
                                         val productId = line.optString("productId")
-                                        val title = shop.products.firstOrNull { it.id == productId }?.title ?: productId
+                                        val title =
+                                            shop.products.firstOrNull { it.id == productId }?.title
+                                                ?: stringResource(R.string.product_unavailable)
                                         Text(stringResource(R.string.stock_sync_offline_review_line,
                                             title, indianNumber(line.optLong("quantity"))))
                                     }
@@ -267,7 +270,7 @@ internal fun CatalogSyncRoute(
                         unmatched.forEachIndexed { index, product ->
                             ShopListRow(
                                 title = product.title,
-                                supporting = product.sku,
+                                supporting = shop.categories.single { it.id == product.categoryId }.name,
                                 position = ShopListPosition(index, unmatched.size),
                             )
                         }
