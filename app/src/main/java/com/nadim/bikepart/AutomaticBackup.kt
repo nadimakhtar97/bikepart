@@ -5,24 +5,48 @@ import android.app.Application
 import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.hilt.work.HiltWorkerFactory
-import androidx.work.*
+import androidx.work.BackoffPolicy
+import androidx.work.Configuration
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
-import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.shop.ActivePhoneState
+import com.nadim.bikepart.shop.DriveTransportFactory
+import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.ShopReplaced
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.HiltAndroidApp
-import java.util.concurrent.TimeUnit
-import javax.inject.Inject
-import javax.inject.Provider
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import timber.log.Timber
+import timber.log.Timber.DebugTree
+import timber.log.Timber.Forest.plant
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Provider
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import timber.log.Timber
 
 /** Durable attempts are hints: the business revision is always the source of truth. */
 internal class AutomaticBackup @Inject constructor(private val workManager: Provider<WorkManager>) {
@@ -69,7 +93,20 @@ class ShopApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         if (BuildConfig.DEBUG) {
-            Timber.plant(Timber.DebugTree())
+            plant(object : DebugTree() {
+                override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                    super.log(priority, "${TAG}${tag}", message, t)
+                }
+
+                override fun createStackElementTag(element: StackTraceElement): String? {
+                    return String.format(
+                        "%s:%s:%s",
+                        element.methodName,
+                        element.lineNumber,
+                        super.createStackElementTag(element)
+                    )
+                }
+            })
         }
         scope.launch {
             while (isActive) {
@@ -110,6 +147,10 @@ class ShopApplication : Application(), Configuration.Provider {
                 }
             }
         }
+    }
+
+    companion object {
+        const val TAG = "BP - "
     }
 }
 
