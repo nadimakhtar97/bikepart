@@ -28,6 +28,7 @@ class CatalogSearch(snapshot: ShopSnapshot) {
 
     init {
         val categories = snapshot.categories.associateBy { it.id }
+        val suppliers = snapshot.suppliers.associateBy { it.id }
         val definitions = snapshot.attributes.associateBy { it.id }
         val options = snapshot.options.associateBy { it.id }
         val models = snapshot.models.associateBy { it.id }
@@ -36,6 +37,8 @@ class CatalogSearch(snapshot: ShopSnapshot) {
         documents = snapshot.products.map { product ->
             val text = buildList {
                 add(product.title); add(product.sku); add(product.description)
+                add(product.unitOfMeasure); add(product.supplierPartNumber)
+                product.supplierId?.let { suppliers[it]?.let { supplier -> add(supplier.name) } }
                 categories[product.categoryId]?.let { add(it.name) }
                 product.attributes.forEach { (id, value) ->
                     definitions[id]?.let { add(it.name); add(it.unit) }

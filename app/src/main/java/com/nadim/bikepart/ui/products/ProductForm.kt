@@ -47,16 +47,31 @@ import com.nadim.bikepart.ui.components.PhotoField
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.SearchLookupDropdown
 import com.nadim.bikepart.ui.components.ShopChoiceChip
+import androidx.compose.ui.platform.testTag
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopTextField
 
 internal data class ProductFormInput(
-    val catalog: CatalogDraft, val openingPieces: String, val priceRupees: String, val buyingPriceRupees: String,
-    val allowSimilar: Boolean, val categoryMappings: Map<String, String>, val locationIds: Set<String>,
-    val photoUris: List<String>, val photoRemoved: Boolean,
-    val baseSellingPriceRupees: Long?, val baseSellingPriceOperationId: String?,
+    val catalog: CatalogDraft,
+    val openingPieces: String,
+    val priceRupees: String,
+    val buyingPriceRupees: String,
+    val allowSimilar: Boolean,
+    val categoryMappings: Map<String, String>,
+    val locationIds: Set<String>,
+    val photoUris: List<String>,
+    val photoRemoved: Boolean,
+    val baseSellingPriceRupees: Long?,
+    val baseSellingPriceOperationId: String?,
+    val unitOfMeasure: String = "pcs",
+    val lowStockThreshold: String? = null,
+    val supplierId: String? = null,
+    val supplierName: String = "",
+    val supplierContact: String = "",
+    val supplierNotes: String = "",
+    val supplierPartNumber: String = "",
 )
 
 @Composable
@@ -95,6 +110,18 @@ internal fun ProductForm(
     var values by rememberSaveable(stateSaver = attributeDraftSaver) { mutableStateOf(product?.attributes ?: initialCatalog?.attributes ?: emptyMap()) }
     var customPayload by rememberSaveable { mutableStateOf(CatalogDraft(customFields = initialCatalog?.customFields.orEmpty()).encode()) }
     val customFields = decodeCatalog(customPayload).customFields
+
+    val standardUnits = listOf("pcs", "pair", "set", "box", "L", "ml")
+    val initialUnit = product?.unitOfMeasure ?: initialCatalog?.unitOfMeasure ?: "pcs"
+    var unitOfMeasure by rememberSaveable { mutableStateOf(if (initialUnit in standardUnits) initialUnit else "custom") }
+    var customUnit by rememberSaveable { mutableStateOf(if (initialUnit !in standardUnits) initialUnit else "") }
+    var lowStockThreshold by rememberSaveable { mutableStateOf(product?.lowStockThreshold?.toString() ?: "") }
+    var supplierId by rememberSaveable { mutableStateOf(product?.supplierId ?: initialCatalog?.supplierId ?: "") }
+    var isNewSupplier by rememberSaveable { mutableStateOf(false) }
+    var newSupplierName by rememberSaveable { mutableStateOf("") }
+    var newSupplierContact by rememberSaveable { mutableStateOf("") }
+    var newSupplierNotes by rememberSaveable { mutableStateOf("") }
+    var supplierPartNumber by rememberSaveable { mutableStateOf(product?.supplierPartNumber ?: initialCatalog?.supplierPartNumber ?: "") }
 
     ShopSection(stringResource(R.string.form_basic_details)) {
         if (templateMode || initialCatalog != null) Text(
@@ -203,41 +230,146 @@ internal fun ProductForm(
             error?.takeIf { it.field == ProductField.PurchaseCost }, number = true,
         )
     }
-    if (product != null && !product.archived && !templateMode) ShopSection(stringResource(R.string.form_prices)) {
-        if (canReadBuyingPrices) buyingPriceField()
+
+    ShopSection(stringResource(R.string.form_stock_section_title)) {
+        Text(stringResource(R.string.form_stock_section_note), style = MaterialTheme.typography.bodyMedium)
+
+        if (product == null && !templateMode) {
+            ProductTextField(
+                quantity, { quantity = it; onChange() },
+                stringResource(R.string.form_opening_stock_label),
+                !busy,
+                error?.takeIf { it.field == ProductField.OpeningStock },
+                number = true,
+                modifier = Modifier.fillMaxWidth().testTag("opening_stock_input"),
+            )
+        }
+
+        Text(stringResource(R.string.unit_of_measure_label), style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+            standardUnits.forEach { u ->
+                ShopChoiceChip(
+                    label = u,
+                    selected = unitOfMeasure == u,
+                    enabled = !busy,
+                    onClick = { unitOfMeasure = u; onChange() },
+                    modifier = Modifier.testTag("unit_chip_$u"),
+                )
+            }
+            ShopChoiceChip(
+                label = stringResource(R.string.unit_custom_label),
+                selected = unitOfMeasure == "custom",
+                enabled = !busy,
+                onClick = { unitOfMeasure = "custom"; onChange() },
+                modifier = Modifier.testTag("unit_chip_custom"),
+            )
+        }
+        if (unitOfMeasure == "custom") {
+            ProductTextField(
+                customUnit, { customUnit = it; onChange() },
+                stringResource(R.string.unit_custom_label),
+                !busy,
+                modifier = Modifier.fillMaxWidth().testTag("custom_unit_input"),
+            )
+        }
+
         ProductTextField(
-            price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
-            error?.takeIf { it.field == ProductField.SellingPrice }, number = true
+            lowStockThreshold, { lowStockThreshold = it; onChange() },
+            stringResource(R.string.threshold_field_label),
+            !busy,
+            error?.takeIf { it.field == ProductField.LowStockThreshold },
+            number = true,
+            modifier = Modifier.fillMaxWidth().testTag("threshold_input"),
         )
-        Text(
-            stringResource(R.string.form_price_update_note),
-            style = MaterialTheme.typography.bodyMedium
-        )
+
+        if (product != null && !product.archived && !templateMode) {
+            if (canReadBuyingPrices) buyingPriceField()
+            ProductTextField(
+                price, { price = it; onChange() },
+                stringResource(R.string.form_selling_price_label),
+                !busy,
+                error?.takeIf { it.field == ProductField.SellingPrice },
+                number = true,
+                modifier = Modifier.fillMaxWidth().testTag("selling_price_input"),
+            )
+            Text(stringResource(R.string.form_price_update_note), style = MaterialTheme.typography.bodyMedium)
+        } else if (product == null && !templateMode) {
+            if (canReadBuyingPrices) buyingPriceField()
+            ProductTextField(
+                price, { price = it; onChange() },
+                stringResource(R.string.form_selling_price_label),
+                !busy,
+                error?.takeIf { it.field == ProductField.SellingPrice },
+                number = true,
+                modifier = Modifier.fillMaxWidth().testTag("selling_price_input"),
+            )
+            Text(stringResource(if (canReadBuyingPrices) R.string.form_stock_price_note else R.string.form_stock_note), style = MaterialTheme.typography.bodyMedium)
+        }
     }
-    if (product == null && !templateMode) ShopSection(stringResource(R.string.form_opening_stock_price)) {
-        val stockField: @Composable (Modifier) -> Unit = { fieldModifier ->
-            ProductTextField(quantity, { quantity = it; onChange() }, stringResource(R.string.form_opening_stock_label), !busy,
-                error?.takeIf { it.field == ProductField.OpeningStock }, number = true, modifier = fieldModifier)
-        }
-        val priceFields: @Composable () -> Unit = {
-            Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                if (canReadBuyingPrices) buyingPriceField()
-                ProductTextField(price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
-                    error?.takeIf { it.field == ProductField.SellingPrice }, number = true)
+
+    if (!templateMode) {
+        ShopSection(stringResource(R.string.supplier_details_section)) {
+            Text(stringResource(R.string.supplier_section_note), style = MaterialTheme.typography.bodyMedium)
+
+            Text(stringResource(R.string.supplier_select_label), style = MaterialTheme.typography.labelLarge)
+            val activeSuppliers = shop.suppliers.filterNot { it.retired }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                ShopChoiceChip(
+                    label = stringResource(R.string.supplier_none_selected),
+                    selected = supplierId.isEmpty() && !isNewSupplier,
+                    enabled = !busy,
+                    onClick = { supplierId = ""; isNewSupplier = false; onChange() },
+                    modifier = Modifier.testTag("supplier_none_chip"),
+                )
+                activeSuppliers.forEach { sup ->
+                    ShopChoiceChip(
+                        label = sup.name,
+                        selected = supplierId == sup.id && !isNewSupplier,
+                        enabled = !busy,
+                        onClick = { supplierId = sup.id; isNewSupplier = false; onChange() },
+                        modifier = Modifier.testTag("supplier_chip_${sup.id}"),
+                    )
+                }
+                ShopChoiceChip(
+                    label = stringResource(R.string.supplier_new_option),
+                    selected = isNewSupplier,
+                    enabled = !busy,
+                    onClick = { isNewSupplier = true; supplierId = ""; onChange() },
+                    modifier = Modifier.testTag("supplier_new_chip"),
+                )
             }
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // Keep enough width for the price labels at large font sizes.
-            if (maxWidth >= 480.dp && LocalDensity.current.fontScale < 1.5f) Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-                Box(Modifier.weight(1f)) { stockField(Modifier.fillMaxWidth()) }
-                Box(Modifier.weight(1f)) { priceFields() }
-            } else Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                stockField(Modifier.fillMaxWidth())
-                priceFields()
+
+            if (isNewSupplier) {
+                ProductTextField(
+                    newSupplierName, { newSupplierName = it; onChange() },
+                    stringResource(R.string.supplier_name_label),
+                    !busy,
+                    error?.takeIf { it.field == ProductField.SupplierName },
+                    modifier = Modifier.fillMaxWidth().testTag("new_supplier_name_input"),
+                )
+                ProductTextField(
+                    newSupplierContact, { newSupplierContact = it; onChange() },
+                    stringResource(R.string.supplier_contact_label),
+                    !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("new_supplier_contact_input"),
+                )
+                ProductTextField(
+                    newSupplierNotes, { newSupplierNotes = it; onChange() },
+                    stringResource(R.string.catalog_compare_notes),
+                    !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("new_supplier_notes_input"),
+                )
             }
+
+            ProductTextField(
+                supplierPartNumber, { supplierPartNumber = it; onChange() },
+                stringResource(R.string.supplier_part_number_label),
+                !busy,
+                modifier = Modifier.fillMaxWidth().testTag("supplier_part_input"),
+            )
         }
-        Text(stringResource(if (canReadBuyingPrices) R.string.form_stock_price_note else R.string.form_stock_note), style = MaterialTheme.typography.bodyMedium)
     }
+
     if (error?.similar == true) Row(
         Modifier
             .fillMaxWidth()
@@ -266,9 +398,25 @@ internal fun ProductForm(
                         )
                     }
         }
-        save(ProductFormInput(CatalogDraft(title, category, description, applicable, customFields, models, initialCatalog?.photo),
+        val resolvedUnit = if (unitOfMeasure == "custom" && customUnit.isNotBlank()) customUnit.trim() else if (unitOfMeasure == "custom") "pcs" else unitOfMeasure
+        val resolvedSupplierId = if (!isNewSupplier && supplierId.isNotBlank()) supplierId else null
+        save(ProductFormInput(
+            CatalogDraft(
+                title, category, description, applicable, customFields, models, initialCatalog?.photo,
+                unitOfMeasure = resolvedUnit,
+                supplierId = resolvedSupplierId,
+                supplierPartNumber = supplierPartNumber.trim(),
+            ),
             quantity, price, buyingPrice, distinct, mappings, locations, photoUris, photoRemoved,
-            baseSellingPriceRupees, baseSellingPriceOperationId))
+            baseSellingPriceRupees, baseSellingPriceOperationId,
+            unitOfMeasure = resolvedUnit,
+            lowStockThreshold = lowStockThreshold.trim().ifEmpty { null },
+            supplierId = resolvedSupplierId,
+            supplierName = if (isNewSupplier) newSupplierName.trim() else "",
+            supplierContact = if (isNewSupplier) newSupplierContact.trim() else "",
+            supplierNotes = if (isNewSupplier) newSupplierNotes.trim() else "",
+            supplierPartNumber = supplierPartNumber.trim(),
+        ))
     }
 }
 

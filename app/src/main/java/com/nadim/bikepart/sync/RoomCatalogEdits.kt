@@ -374,38 +374,105 @@ private suspend fun <T> Task<T>.awaitCatalogWrite(): T = try {
     throw cancelled
 }
 
-private fun CatalogRecordEdit.merge(
+internal fun CatalogRecordEdit.merge(
     current: Map<String, Any?>?,
     operationId: String,
     reviewed: Boolean,
 ): Map<String, Any?>? {
+    val incomingLww = (after["_lww"] as? Map<*, *>)?.mapNotNull { (k, v) ->
+        val field = k as? String ?: return@mapNotNull null
+        val stamp = com.nadim.bikepart.shop.LwwStamp.fromMap(v as? Map<*, *>) ?: return@mapNotNull null
+        field to stamp
+    }?.toMap().orEmpty()
+    val currentLww = (current?.get("_lww") as? Map<*, *>)?.mapNotNull { (k, v) ->
+        val field = k as? String ?: return@mapNotNull null
+        val stamp = com.nadim.bikepart.shop.LwwStamp.fromMap(v as? Map<*, *>) ?: return@mapNotNull null
+        field to stamp
+    }?.toMap().orEmpty()
+
     if (before == null) {
         if (current != null) return null
-        return if (key.startsWith("products-")) after + mapOf("priceVersion" to 1L, "priceOperationId" to operationId)
-        else after
+        val base = if (key.startsWith("products-")) {
+            (after - "_lww") + mapOf("priceVersion" to 1L, "priceOperationId" to operationId)
+        } else {
+            after - "_lww"
+        }
+        return if (incomingLww.isNotEmpty()) base + ("_lww" to incomingLww.mapValues { it.value.toMap() }) else base
     }
     if (current == null) return null
     val merged = current.toMutableMap()
-    for ((key, value) in fields()) {
-        if (key == "details") {
-            val base = JSONObject(before[key] as String).toCatalogMap()
+    val mergedLww = currentLww.mapValues { it.value.toMap() }.toMutableMap()
+
+    for ((fieldKey, value) in fields()) {
+        if (fieldKey == "details") {
+            val base = JSONObject(before[fieldKey] as String).toCatalogMap()
             val proposed = JSONObject(value as String).toCatalogMap()
-            val confirmed = JSONObject(current[key] as String).toCatalogMap()
+            val confirmed = JSONObject(current[fieldKey] as String).toCatalogMap()
             val details = confirmed.toMutableMap()
-            for ((field, next) in proposed) {
+            val changedDetailsKeys = (proposed.keys + base.keys).distinct()
+            for (field in changedDetailsKeys) {
+                val next = proposed[field]
                 if (next == base[field]) continue
-                if (!reviewed && confirmed[field] != base[field] && confirmed[field] != next) return null
-                details[field] = next
+                if (confirmed[field] == next) {
+                    incomingLww[field]?.let { stamp ->
+                        if (stamp >= currentLww[field]) mergedLww[field] = stamp.toMap()
+                    }
+                    continue
+                }
+                if (!reviewed && confirmed[field] != base[field]) {
+                    val incomingStamp = incomingLww[field]
+                    val confirmedStamp = currentLww[field]
+                    if (com.nadim.bikepart.shop.LwwCatalogFields.isProductDetailLwwField(field) && incomingStamp != null) {
+                        if (confirmedStamp == null || incomingStamp > confirmedStamp) {
+                            if (next == null) details.remove(field) else details[field] = next
+                            mergedLww[field] = incomingStamp.toMap()
+                        }
+                        // else confirmedStamp wins deterministically: retain confirmed value without conflict
+                        continue
+                    }
+                    return null
+                }
+                if (next == null) details.remove(field) else details[field] = next
+                incomingLww[field]?.let { stamp ->
+                    if (stamp >= currentLww[field]) mergedLww[field] = stamp.toMap()
+                }
             }
-            merged[key] = JSONObject(details).toString()
+            merged[fieldKey] = JSONObject(details).toString()
         } else {
-            if (!reviewed && current[key] != before[key] && current[key] != value) return null
-            merged[key] = value
+            if (current[fieldKey] == value) {
+                incomingLww[fieldKey]?.let { stamp ->
+                    if (stamp >= currentLww[fieldKey]) mergedLww[fieldKey] = stamp.toMap()
+                }
+                continue
+            }
+            if (!reviewed && current[fieldKey] != before[fieldKey]) {
+                val incomingStamp = incomingLww[fieldKey]
+                val confirmedStamp = currentLww[fieldKey]
+                val isLwwTopLevel = (key.startsWith("products-") && com.nadim.bikepart.shop.LwwCatalogFields.isProductTopLevelLwwField(fieldKey)) ||
+                    (key.startsWith("suppliers-") && com.nadim.bikepart.shop.LwwCatalogFields.isSupplierLwwField(fieldKey))
+                if (isLwwTopLevel && incomingStamp != null) {
+                    if (confirmedStamp == null || incomingStamp > confirmedStamp) {
+                        merged[fieldKey] = value
+                        mergedLww[fieldKey] = incomingStamp.toMap()
+                    }
+                    // else confirmedStamp wins deterministically without conflict
+                    continue
+                }
+                return null
+            }
+            merged[fieldKey] = value
+            incomingLww[fieldKey]?.let { stamp ->
+                if (stamp >= currentLww[fieldKey]) mergedLww[fieldKey] = stamp.toMap()
+            }
         }
     }
     if (merged["price"] != current["price"]) {
         merged["priceVersion"] = Math.addExact(current["priceVersion"] as Long, 1)
         merged["priceOperationId"] = operationId
     }
+    if (mergedLww.isNotEmpty()) merged["_lww"] = mergedLww
     return merged
 }
+
+private operator fun com.nadim.bikepart.shop.LwwStamp.compareTo(other: com.nadim.bikepart.shop.LwwStamp?): Int =
+    if (other == null) 1 else this.compareTo(other)

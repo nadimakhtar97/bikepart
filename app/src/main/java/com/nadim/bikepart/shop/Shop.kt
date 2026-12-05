@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 data class Category(val id: String, val name: String)
-data class Product(val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val quantity: Long, val attributes: Map<String, AttributeValue> = emptyMap(), val historicalAttributes: List<HistoricalAttribute> = emptyList(), val modelIds: Set<String> = emptySet(), val locationIds: Set<String> = emptySet(), val photo: PhotoReference? = null, val lowStockThreshold: Long? = null, val archived: Boolean = false, val additionalPhotos: List<PhotoReference> = emptyList(), val buyingPriceRupees: Long = 0, internal val sellingPriceOperationId: String = "")
+data class Product(val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val quantity: Long, val attributes: Map<String, AttributeValue> = emptyMap(), val historicalAttributes: List<HistoricalAttribute> = emptyList(), val modelIds: Set<String> = emptySet(), val locationIds: Set<String> = emptySet(), val photo: PhotoReference? = null, val lowStockThreshold: Long? = null, val archived: Boolean = false, val additionalPhotos: List<PhotoReference> = emptyList(), val buyingPriceRupees: Long = 0, internal val sellingPriceOperationId: String = "", val unitOfMeasure: String = "pcs", val supplierId: String? = null, val supplierPartNumber: String = "")
 data class HistoricalAttribute(val id: String, val definitionId: String, val value: AttributeValue)
 
 data class OpeningStock(val quantity: Long, val recordedAt: Long, val buyingPriceRupees: Long = 0)
@@ -29,8 +29,8 @@ data class OfflineStockAllocation(val designationId: String, val remaining: Long
 enum class Appearance(@param:androidx.annotation.StringRes val label: Int) {
     System(R.string.system), Light(R.string.light), Dark(R.string.dark)
 }
-data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap())
-enum class ProductField(@param:androidx.annotation.StringRes val label: Int) { Title(R.string.title), Category(R.string.category_2), OpeningStock(R.string.opening_stock), SellingPrice(R.string.selling_price_2), Attribute(R.string.category_field), DefinitionName(R.string.field_name_label), DefinitionType(R.string.field_type), Fitment(R.string.finding_fitment_only), Location(R.string.location_2), Photo(R.string.photo), CorrectionQuantity(R.string.correction_quantity), CorrectionReason(R.string.correction_reason), LowStockThreshold(R.string.threshold_field_label), CartQuantity(R.string.cart_quantity), CashReceived(R.string.cash_received_3), ArrivalQuantity(R.string.arrival_quantity), PurchaseCost(R.string.buying_price), LabelCopies(R.string.label_copies_label) }
+data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap(), val suppliers: List<Supplier> = emptyList())
+enum class ProductField(@param:androidx.annotation.StringRes val label: Int) { Title(R.string.title), Category(R.string.category_2), OpeningStock(R.string.opening_stock), SellingPrice(R.string.selling_price_2), Attribute(R.string.category_field), DefinitionName(R.string.field_name_label), DefinitionType(R.string.field_type), Fitment(R.string.finding_fitment_only), Location(R.string.location_2), Photo(R.string.photo), CorrectionQuantity(R.string.correction_quantity), CorrectionReason(R.string.correction_reason), LowStockThreshold(R.string.threshold_field_label), CartQuantity(R.string.cart_quantity), CashReceived(R.string.cash_received_3), ArrivalQuantity(R.string.arrival_quantity), PurchaseCost(R.string.buying_price), LabelCopies(R.string.label_copies_label), UnitOfMeasure(R.string.unit_of_measure_label), SupplierName(R.string.supplier_name_label), SupplierContact(R.string.supplier_contact_label), SupplierPartNumber(R.string.supplier_part_number_label) }
 class ShopValidation(val field: ProductField, message: String, val definitionId: String? = null) : IllegalArgumentException(message)
 
 class Shop private constructor(private val database: ShopDatabase, private val photos: ProductPhotos, private val backupDirectory: java.io.File, private val driveDirectory: java.io.File, private val context: Context, private val storage: ShopStorage? = null, private val generation: String? = null) : AutoCloseable {
@@ -135,7 +135,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val pendingPrices = dao.allPendingSellingPrices().associateBy { it.productId }
         ShopSnapshot(dao.categories().map { Category(it.id, it.name) }, dao.products().map {
             val productPhotos = photoRows[it.id].orEmpty().map { row -> PhotoReference(row.sha256, row.sizeBytes) }
-            Product(it.id, it.sku, it.title, it.categoryId, it.description, it.priceRupees, requireNotNull(balances[it.id]).quantity, values[it.id].orEmpty().filter { it.historyId.isEmpty() }.associate { value -> value.definitionId to decodeValue(value) }, values[it.id].orEmpty().filter { it.historyId.isNotEmpty() }.map { value -> HistoricalAttribute(value.historyId, value.definitionId, decodeValue(value)) }, fitments[it.id].orEmpty().map { row -> row.modelId }.toSet(), locations[it.id].orEmpty().map { row -> row.locationId }.toSet(), productPhotos.firstOrNull(), it.lowStockThreshold, it.archived, productPhotos.drop(1), it.buyingPriceRupees, pendingPrices[it.id]?.operationId ?: confirmedPrices[it.id]?.operationId.orEmpty())
+            Product(it.id, it.sku, it.title, it.categoryId, it.description, it.priceRupees, requireNotNull(balances[it.id]).quantity, values[it.id].orEmpty().filter { it.historyId.isEmpty() }.associate { value -> value.definitionId to decodeValue(value) }, values[it.id].orEmpty().filter { it.historyId.isNotEmpty() }.map { value -> HistoricalAttribute(value.historyId, value.definitionId, decodeValue(value)) }, fitments[it.id].orEmpty().map { row -> row.modelId }.toSet(), locations[it.id].orEmpty().map { row -> row.locationId }.toSet(), productPhotos.firstOrNull(), it.lowStockThreshold, it.archived, productPhotos.drop(1), it.buyingPriceRupees, pendingPrices[it.id]?.operationId ?: confirmedPrices[it.id]?.operationId.orEmpty(), it.unitOfMeasure, it.supplierId, it.supplierPartNumber)
         }, state.revision, Appearance.valueOf(state.appearance),
             dao.attributes().map { CategoryAttribute(it.id, it.categoryId, it.name, AttributeType.valueOf(it.type), it.required, it.unit, it.productId, it.retired) },
             dao.options().map { AttributeOption(it.id, it.definitionId, it.name, it.retired) }, state.datasetId,
@@ -146,7 +146,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.carts().map { cart -> Cart(cart.id, cart.number, cart.customer, cart.editVersion, cartLines[cart.id].orEmpty().map { CartLine(it.productId, it.quantity, it.quotedPriceRupees) },
                 cart.readStockReductions()) },
             dao.barcodeAliases().map { it.toAlias() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies),
-            dao.offlineAllocations().associate { it.productId to OfflineStockAllocation(it.designationId, it.remaining) })
+            dao.offlineAllocations().associate { it.productId to OfflineStockAllocation(it.designationId, it.remaining) },
+            dao.suppliers().map { Supplier(it.id, it.name, it.contact, it.notes, it.retired) })
     }
 
     internal suspend fun <T> writeCatalog(actorUid: String, action: suspend Shop.() -> T): T = activeTransaction {
@@ -156,8 +157,57 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val after = snapshot()
         val changes = catalogRecordEdits(before, after)
         if (changes.isNotEmpty()) {
-            dao.insertCatalogMutation(CatalogMutation(UUID.randomUUID().toString(), after.revision,
-                actorUid, changes.encodeCatalogEdits()))
+            val operationId = UUID.randomUUID().toString()
+            val updatedAtMillis = System.currentTimeMillis()
+            val lwwRows = mutableListOf<CatalogLwwRow>()
+            val stamped = changes.map { edit ->
+                val lww = mutableMapOf<String, Map<String, Any>>()
+                val stamp = LwwStamp(updatedAtMillis, actorUid, operationId)
+                val beforeDetails = (edit.before?.get("details") as? String)?.let(::decodeCatalog)
+                val afterDetails = (edit.after["details"] as? String)?.let(::decodeCatalog)
+                for (field in edit.fields().keys) {
+                    when {
+                        edit.key.startsWith("products-") && LwwCatalogFields.isProductTopLevelLwwField(field) -> {
+                            lww[field] = stamp.toMap()
+                            lwwRows += CatalogLwwRow(edit.key, field, updatedAtMillis, actorUid, operationId)
+                        }
+                        edit.key.startsWith("suppliers-") && LwwCatalogFields.isSupplierLwwField(field) -> {
+                            lww[field] = stamp.toMap()
+                            lwwRows += CatalogLwwRow(edit.key, field, updatedAtMillis, actorUid, operationId)
+                        }
+                        field == "details" && afterDetails != null -> {
+                            if (beforeDetails == null || beforeDetails.title != afterDetails.title) {
+                                lww["title"] = stamp.toMap()
+                                lwwRows += CatalogLwwRow(edit.key, "title", updatedAtMillis, actorUid, operationId)
+                            }
+                            if (beforeDetails == null || beforeDetails.description != afterDetails.description) {
+                                lww["description"] = stamp.toMap()
+                                lwwRows += CatalogLwwRow(edit.key, "description", updatedAtMillis, actorUid, operationId)
+                            }
+                            if (beforeDetails == null || beforeDetails.unitOfMeasure != afterDetails.unitOfMeasure) {
+                                lww["unitOfMeasure"] = stamp.toMap()
+                                lwwRows += CatalogLwwRow(edit.key, "unitOfMeasure", updatedAtMillis, actorUid, operationId)
+                            }
+                            if (beforeDetails == null || beforeDetails.supplierId != afterDetails.supplierId) {
+                                lww["supplierId"] = stamp.toMap()
+                                lwwRows += CatalogLwwRow(edit.key, "supplierId", updatedAtMillis, actorUid, operationId)
+                            }
+                            if (beforeDetails == null || beforeDetails.supplierPartNumber != afterDetails.supplierPartNumber) {
+                                lww["supplierPartNumber"] = stamp.toMap()
+                                lwwRows += CatalogLwwRow(edit.key, "supplierPartNumber", updatedAtMillis, actorUid, operationId)
+                            }
+                            if (beforeDetails == null || beforeDetails.modelIds != afterDetails.modelIds) {
+                                lww["models"] = stamp.toMap()
+                                lwwRows += CatalogLwwRow(edit.key, "models", updatedAtMillis, actorUid, operationId)
+                            }
+                        }
+                    }
+                }
+                if (lww.isEmpty()) edit else edit.copy(after = edit.after + ("_lww" to lww))
+            }
+            if (lwwRows.isNotEmpty()) dao.putLwwStamps(lwwRows)
+            dao.insertCatalogMutation(CatalogMutation(operationId, after.revision,
+                actorUid, stamped.encodeCatalogEdits()))
         }
         dao.deleteLegacyCatalogChangesAfter(before.revision)
         result
@@ -347,17 +397,20 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         checkout(completedCart, version, "1500")
     }
 
-    suspend fun createProduct(title: String, categoryId: String, description: String, openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(), locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
+    suspend fun createProduct(title: String, categoryId: String, description: String, openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(), locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String = "0", photoActorUid: String? = null, unitOfMeasure: String = "pcs", lowStockThreshold: String? = null, supplierId: String? = null, supplierPartNumber: String = ""): String {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         return activeTransaction {
-            validateProduct(title, categoryId)
+            validateProduct(title, categoryId, unitOfMeasure, supplierId, previousSupplierId = null)
             val values = validateAttributes(categoryId, attributes)
             val quantity = parseWhole(context, openingPieces, ProductField.OpeningStock)
             val price = parseWhole(context, priceRupees, ProductField.SellingPrice)
             val buyingPrice = parseWhole(context, buyingPriceRupees, ProductField.PurchaseCost)
+            val threshold = lowStockThreshold?.takeIf { it.isNotBlank() }?.let { parseWhole(context, it, ProductField.LowStockThreshold) }
+            val normalizedUnit = unitOfMeasure.trim()
+            val normalizedSupplierPart = supplierPartNumber.trim()
             if (!allowSimilar && dao.products().any { LookupNames.key(it.title) == LookupNames.key(title) && it.categoryId == categoryId }) throw SimilarProduct(context.getString(R.string.a_similar_product_already_exists_open))
             val id = UUID.randomUUID().toString()
-            dao.insertProduct(ProductRow(id, "BP-${id.uppercase(Locale.ROOT)}", title.trim(), categoryId, description.trim(), price, buyingPriceRupees = buyingPrice))
+            dao.insertProduct(ProductRow(id, "BP-${id.uppercase(Locale.ROOT)}", title.trim(), categoryId, description.trim(), price, threshold, buyingPriceRupees = buyingPrice, unitOfMeasure = normalizedUnit, supplierId = supplierId, supplierPartNumber = normalizedSupplierPart))
             dao.insertValues(values.map { it.copy(productId = id) })
             saveFindingDetails(id, modelIds, locationIds)
             if (imported != null) {
@@ -372,11 +425,17 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
-    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, actorUid: String? = null, baseSellingPriceRupees: Long? = null, baseSellingPriceOperationId: String? = null, photoActorUid: String? = null) {
+    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, actorUid: String? = null, baseSellingPriceRupees: Long? = null, baseSellingPriceOperationId: String? = null, photoActorUid: String? = null, unitOfMeasure: String? = null, lowStockThreshold: String? = null, updateLowStockThreshold: Boolean = false, supplierId: String? = null, updateSupplier: Boolean = false, supplierPartNumber: String? = null) {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         activeTransaction {
-            validateProduct(title, categoryId)
             val product = requireActiveProduct(id)
+            val resolvedUnit = (unitOfMeasure ?: product.unitOfMeasure).trim()
+            val resolvedSupplierId = if (updateSupplier) supplierId else product.supplierId
+            val resolvedSupplierPart = (supplierPartNumber ?: product.supplierPartNumber).trim()
+            val resolvedThreshold = if (updateLowStockThreshold) {
+                lowStockThreshold?.takeIf { it.isNotBlank() }?.let { parseWhole(context, it, ProductField.LowStockThreshold) }
+            } else product.lowStockThreshold
+            validateProduct(title, categoryId, resolvedUnit, resolvedSupplierId, product.supplierId)
             val before = dao.catalogProductState(id)
             val buyingPrice = buyingPriceRupees?.let { parseWhole(context, it, ProductField.PurchaseCost) } ?: product.buyingPriceRupees
             val proposedPrice = sellingPriceRupees?.let { parseWhole(context, it, ProductField.SellingPrice) }
@@ -417,7 +476,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             if (photoActorUid != null && photo != PhotoChange.Keep) dao.queueProductPhotos(id, photoActorUid)
             repriceUnfinishedCarts(product, sellingPrice)
             dao.updateProduct(product.copy(title = title.trim(), categoryId = categoryId, description = description.trim(),
-                priceRupees = sellingPrice, buyingPriceRupees = buyingPrice))
+                priceRupees = sellingPrice, buyingPriceRupees = buyingPrice,
+                lowStockThreshold = resolvedThreshold,
+                unitOfMeasure = resolvedUnit,
+                supplierId = resolvedSupplierId,
+                supplierPartNumber = resolvedSupplierPart))
             advanceRevision()
             val changedPriceBase = priceBase?.takeIf { it.rupees != proposedPrice }
             dao.queueCatalogProduct(id, before, actorUid.takeIf { changedPriceBase != null }, changedPriceBase)
@@ -586,7 +649,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     suspend fun createFromCatalog(catalog: CatalogDraft, openingPieces: String, priceRupees: String,
         allowSimilar: Boolean = false, locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep,
-        additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
+        additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0", photoActorUid: String? = null,
+        lowStockThreshold: String? = null): String {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         val importedAdditional = additionalPhotos.map { photos.import(it) }
         return activeTransaction {
@@ -599,7 +663,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val draft = entered.independent()
             val customIds = draft.customFields.map { it.id }.toSet()
             val id = createProduct(draft.title, draft.categoryId, draft.description, openingPieces, priceRupees,
-                allowSimilar, draft.attributes.filterKeys { it !in customIds }, draft.modelIds, locationIds, buyingPriceRupees = buyingPriceRupees)
+                allowSimilar, draft.attributes.filterKeys { it !in customIds }, draft.modelIds, locationIds,
+                buyingPriceRupees = buyingPriceRupees,
+                unitOfMeasure = draft.unitOfMeasure,
+                lowStockThreshold = lowStockThreshold,
+                supplierId = draft.supplierId,
+                supplierPartNumber = draft.supplierPartNumber)
             for (field in draft.customFields) {
                 dao.insertAttribute(field.row(draft.categoryId, id))
                 field.options.forEach { dao.insertOption(OptionRow(it.id, field.id, it.name, LookupNames.key(it.name))) }
@@ -619,7 +688,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     private suspend fun validateCatalog(draft: CatalogDraft, previous: CatalogDraft? = null, allowIncomplete: Boolean = false) {
-        validateProduct(draft.title, draft.categoryId)
+        validateProduct(draft.title, draft.categoryId, draft.unitOfMeasure, draft.supplierId, previous?.supplierId)
         draft.requireDistinctCustomIdentities()
         val repeated = draft.customFields.groupBy { LookupNames.key(it.name) }.values.firstOrNull { it.size > 1 }?.last()
         if (repeated != null) throw ShopValidation(ProductField.DefinitionName, context.getString(R.string.custom_field_names_must_be_distinct), repeated.id)
@@ -666,6 +735,51 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             require(!it.retired) { context.getString(R.string.that_location_is_retired_choose_another) }
         }?.id ?: UUID.randomUUID().toString().also {
             dao.insertLocation(LocationRow(it, display, LookupNames.key(display))); advanceRevision()
+        }
+    }
+
+    suspend fun findOrCreateSupplier(name: String, contact: String = "", notes: String = ""): String = activeTransaction {
+        val display = LookupNames.display(name)
+        if (display.isEmpty()) throw ShopValidation(ProductField.SupplierName, context.getString(R.string.enter_a_supplier_name))
+        val key = LookupNames.key(display)
+        val existing = dao.suppliers().find { it.normalizedName == key }
+        if (existing != null) {
+            if (existing.retired) throw ShopValidation(ProductField.SupplierName, context.getString(R.string.supplier_retired_choose_another))
+            val nextContact = contact.trim().takeIf { it.isNotEmpty() } ?: existing.contact
+            val nextNotes = notes.trim().takeIf { it.isNotEmpty() } ?: existing.notes
+            if (nextContact != existing.contact || nextNotes != existing.notes) {
+                dao.updateSupplier(existing.copy(contact = nextContact, notes = nextNotes))
+                advanceRevision()
+            }
+            existing.id
+        } else {
+            val id = UUID.randomUUID().toString()
+            dao.insertSupplier(SupplierRow(id, display, key, contact.trim(), notes.trim(), retired = false))
+            advanceRevision()
+            id
+        }
+    }
+
+    suspend fun updateSupplier(id: String, name: String, contact: String, notes: String = "") = activeTransaction {
+        val row = dao.suppliers().single { it.id == id }
+        val display = LookupNames.display(name)
+        if (display.isEmpty()) throw ShopValidation(ProductField.SupplierName, context.getString(R.string.enter_a_supplier_name))
+        val key = LookupNames.key(display)
+        if (dao.suppliers().any { it.id != id && it.normalizedName == key }) {
+            throw ShopValidation(ProductField.SupplierName, context.getString(R.string.supplier_already_exists))
+        }
+        val next = row.copy(name = display, normalizedName = key, contact = contact.trim(), notes = notes.trim())
+        if (next != row) {
+            dao.updateSupplier(next)
+            advanceRevision()
+        }
+    }
+
+    suspend fun retireSupplier(id: String) = activeTransaction {
+        val row = dao.suppliers().single { it.id == id }
+        if (!row.retired) {
+            dao.updateSupplier(row.copy(retired = true))
+            advanceRevision()
         }
     }
 
@@ -1625,9 +1739,22 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return product
     }
 
-    private suspend fun validateProduct(title: String, categoryId: String) {
+    private suspend fun validateProduct(
+        title: String,
+        categoryId: String,
+        unitOfMeasure: String = "pcs",
+        supplierId: String? = null,
+        previousSupplierId: String? = null,
+    ) {
         if (title.isBlank()) throw ShopValidation(ProductField.Title, context.getString(R.string.enter_a_product_title))
         if (dao.categories().none { it.id == categoryId }) throw ShopValidation(ProductField.Category, context.getString(R.string.choose_a_category))
+        if (unitOfMeasure.isBlank()) throw ShopValidation(ProductField.UnitOfMeasure, context.getString(R.string.enter_a_unit_of_measure))
+        if (supplierId != null) {
+            val supplier = dao.suppliers().find { it.id == supplierId }
+            if (supplier == null || (supplier.retired && supplierId != previousSupplierId)) {
+                throw ShopValidation(ProductField.SupplierName, context.getString(R.string.choose_an_active_supplier))
+            }
+        }
     }
 
     private suspend fun advanceRevision() {
@@ -1653,7 +1780,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
                 .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
                     CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION,
-                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20)
+                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20,
+                    SHOP_SCHEMA_20_TO_21)
                 .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =

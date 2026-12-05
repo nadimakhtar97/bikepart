@@ -42,13 +42,24 @@ internal val BikepartDarkColors = darkColorScheme(
 )
 
 @Composable
-fun BikepartTheme(appearance: Appearance = Appearance.System, content: @Composable () -> Unit) {
+fun BikepartTheme(
+    appearance: Appearance = Appearance.System,
+    dynamicColor: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val dark = when (appearance) {
         Appearance.System -> isSystemInDarkTheme()
         Appearance.Light -> false
         Appearance.Dark -> true
     }
     val context = LocalContext.current
+    val colorScheme = when {
+        dynamicColor && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S -> {
+            if (dark) androidx.compose.material3.dynamicDarkColorScheme(context) else androidx.compose.material3.dynamicLightColorScheme(context)
+        }
+        dark -> BikepartDarkColors
+        else -> BikepartLightColors
+    }
     SideEffect {
         (context as? Activity)?.window?.let { window ->
             WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -57,7 +68,7 @@ fun BikepartTheme(appearance: Appearance = Appearance.System, content: @Composab
             }
         }
     }
-    MaterialTheme(colorScheme = if (dark) BikepartDarkColors else BikepartLightColors, content = content)
+    MaterialTheme(colorScheme = colorScheme, content = content)
 }
 
 @Composable

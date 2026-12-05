@@ -14,6 +14,7 @@ import com.nadim.bikepart.shop.MotorcycleMake
 import com.nadim.bikepart.shop.MotorcycleModel
 import com.nadim.bikepart.shop.ProductTemplate
 import com.nadim.bikepart.shop.StorageLocation
+import com.nadim.bikepart.shop.Supplier
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.decodeCatalog
 import com.nadim.bikepart.shop.encode
@@ -29,6 +30,9 @@ internal object RoomCatalogWire {
 
     private fun publication(catalog: ConfirmedCatalog) = record(
         "categories" to catalog.categories.rows { record("id" to it.id, "name" to it.name) },
+        "suppliers" to catalog.suppliers.rows {
+            record("id" to it.id, "name" to it.name, "contact" to it.contact, "notes" to it.notes, "retired" to it.retired)
+        },
         "products" to catalog.products.rows {
             record("id" to it.id, "sku" to it.price.sku, "price" to it.price.priceRupees,
                 "priceVersion" to it.price.version, "priceOperationId" to it.price.operationId,
@@ -60,7 +64,16 @@ internal object RoomCatalogWire {
     }
 
     private fun decode(source: JSONObject, datasetId: String, sequence: Long): ConfirmedCatalog {
-        source.requireFields("categories", "products", "attributes", "options", "makes", "models", "locations", "templates", "aliases")
+        source.requireFieldsWithOptional(
+            required = setOf("categories", "products", "attributes", "options", "makes", "models", "locations", "templates", "aliases"),
+            optional = setOf("suppliers"),
+        )
+        val suppliers = if (source.has("suppliers")) {
+            source.rows("suppliers") {
+                requireFields("id", "name", "contact", "notes", "retired")
+                Supplier(text("id"), text("name"), text("contact"), text("notes"), bool("retired"))
+            }
+        } else emptyList()
         return ConfirmedCatalog(
             datasetId, sequence,
             source.rows("categories") {
@@ -104,10 +117,11 @@ internal object RoomCatalogWire {
                 requireFields("namespace", "code", "kind", "target")
                 ConfirmedBarcodeAlias(text("namespace"), text("code"), BarcodeTarget(BarcodeTargetKind.valueOf(text("kind")), text("target")))
             },
+            suppliers = suppliers,
         )
     }
 
-    private val kinds = listOf("categories", "products", "attributes", "options", "makes",
+    private val kinds = listOf("categories", "suppliers", "products", "attributes", "options", "makes",
         "models", "locations", "templates", "aliases")
 
     fun rows(catalog: ConfirmedCatalog): Map<String, Map<String, Any?>> {
@@ -129,8 +143,8 @@ internal object RoomCatalogWire {
     fun assemble(seed: ConfirmedCatalog, rows: Map<String, Map<String, Any?>>): ConfirmedCatalog {
         val result = JSONObject()
         for (kind in kinds) {
-            val values = rows.filterKeys { it.startsWith("$kind-") }.values
-            result.put(kind, JSONArray(values.map(::JSONObject)))
+            val values = rows.filterKeys { it.startsWith("$kind-") }.values.map { row -> JSONObject(row - "_lww") }
+            result.put(kind, JSONArray(values))
         }
         return decode(result, seed.datasetId, seed.sequence)
     }
@@ -163,6 +177,13 @@ internal object RoomCatalogWire {
 
     private fun JSONObject.requireFields(vararg fields: String) {
         require(keys().asSequence().toSet() == fields.toSet()) { "Invalid public catalog fields" }
+    }
+
+    private fun JSONObject.requireFieldsWithOptional(required: Set<String>, optional: Set<String>) {
+        val present = keys().asSequence().toSet()
+        require(present.containsAll(required) && (present - required).all { it in optional }) {
+            "Invalid public catalog fields"
+        }
     }
 }
 

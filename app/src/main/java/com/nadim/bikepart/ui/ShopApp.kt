@@ -153,16 +153,28 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     updater: @Composable () -> AppUpdater = { viewModel<UpdateViewModel>().updater },
     reminders: @Composable () -> UpdateReminders = { viewModel<UpdateViewModel>().reminders },
     installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer }) {
+    val onboardingProfile by model.onboardingProfile.collectAsStateWithLifecycle()
+    val effectiveMembership by model.effectiveMembership.collectAsStateWithLifecycle()
     val access by model.access.collectAsStateWithLifecycle()
-    val membership = access.membership
-    key(access.uid, membership) {
-        if (membership == null) {
+
+    key(onboardingProfile.completed, effectiveMembership?.uid, access.uid) {
+        if (!onboardingProfile.completed && effectiveMembership == null) {
+            BikepartTheme {
+                com.nadim.bikepart.ui.onboarding.OnboardingRoute(
+                    onboardingStore = model.onboardingStore,
+                    auth = model.auth,
+                    onCompleted = {
+                        model.refreshAccess()
+                    },
+                )
+            }
+        } else if (effectiveMembership == null) {
             BikepartTheme {
                 GoogleAccountRoute(null, access, model, showBack = false)
             }
         } else {
-            CompositionLocalProvider(LocalShopMembership provides membership) {
-                AuthorizedShopApp(model, membership, camera, labelUsb, updater, reminders, installer)
+            CompositionLocalProvider(LocalShopMembership provides effectiveMembership!!) {
+                AuthorizedShopApp(model, effectiveMembership!!, camera, labelUsb, updater, reminders, installer)
             }
         }
     }
@@ -433,7 +445,19 @@ private fun AuthorizedShopApp(
                             .fillMaxHeight(),
                         contentAlignment = Alignment.TopCenter,
                     ) {
-                        ErrorSnackbarHost(route) {
+                        val syncBannerState by model.syncBannerState.collectAsStateWithLifecycle()
+                        Column(Modifier.fillMaxSize()) {
+                            com.nadim.bikepart.ui.components.SyncStatusBanner(
+                                state = syncBannerState,
+                                onClick = { navigateTo(Screen.CatalogSync) },
+                            )
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                                ErrorSnackbarHost(route) {
                             val displayedError = shopOpenError ?: error
                             ErrorSnackbar(displayedError?.message, blocking = state == null, attempt = displayedError)
                             val shop = state
@@ -512,10 +536,18 @@ private fun AuthorizedShopApp(
                                     }
                                     model.writeProduct(
                                         { actor ->
+                                            val resolvedSupplierId = if (input.supplierName.isNotBlank() && input.supplierId == null) {
+                                                findOrCreateSupplier(input.supplierName, input.supplierContact, input.supplierNotes)
+                                            } else input.supplierId
+                                            val draftWithSupplier = input.catalog.copy(
+                                                unitOfMeasure = input.unitOfMeasure,
+                                                supplierId = resolvedSupplierId,
+                                                supplierPartNumber = input.supplierPartNumber,
+                                            )
                                             when (mode) {
                                                 ProductFormMode.Template -> {
                                                     templateId = saveTemplate(
-                                                        input.catalog,
+                                                        draftWithSupplier,
                                                         templateId,
                                                         photo
                                                     )
@@ -539,12 +571,18 @@ private fun AuthorizedShopApp(
                                                         baseSellingPriceRupees = input.baseSellingPriceRupees,
                                                         baseSellingPriceOperationId = input.baseSellingPriceOperationId,
                                                         photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
+                                                        unitOfMeasure = input.unitOfMeasure,
+                                                        lowStockThreshold = input.lowStockThreshold,
+                                                        updateLowStockThreshold = true,
+                                                        supplierId = resolvedSupplierId,
+                                                        updateSupplier = true,
+                                                        supplierPartNumber = input.supplierPartNumber,
                                                     )
                                                 }
 
                                                 ProductFormMode.Create -> {
                                                     selectedId = createFromCatalog(
-                                                        input.catalog,
+                                                        draftWithSupplier,
                                                         input.openingPieces,
                                                         input.priceRupees,
                                                         input.allowSimilar,
@@ -553,6 +591,7 @@ private fun AuthorizedShopApp(
                                                         additionalPhotos = if (keepCatalogPhoto) selectedPhotos else selectedPhotos.drop(1),
                                                         buyingPriceRupees = if (actor.role == ShopRole.Admin) input.buyingPriceRupees else "0",
                                                         photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
+                                                        lowStockThreshold = input.lowStockThreshold,
                                                     )
                                                 }
                                             }
@@ -1305,6 +1344,8 @@ private fun AuthorizedShopApp(
                     }
                 }
             }
+        }
+    }
 
             var reminderRevision by remember { mutableIntStateOf(0) }
             val availableUpdate = (updateState as? UpdateState.Available)?.release

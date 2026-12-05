@@ -22,6 +22,10 @@ internal suspend fun ShopDao.preserveCutoverLookups(local: ShopSnapshot, seed: C
         { "" }, { "" },
     ) { row, name -> updateCategory(row.copy(name = name, normalizedName = LookupNames.key(name))) }
     preserveLookupNames(
+        suppliers(), seed.suppliers, SupplierRow::id, Supplier::id, SupplierRow::name, Supplier::name,
+        { "" }, { "" },
+    ) { row, name -> updateSupplier(row.copy(name = name, normalizedName = LookupNames.key(name))) }
+    preserveLookupNames(
         makes(), seed.makes, MakeRow::id, MotorcycleMake::id, MakeRow::name, MotorcycleMake::name, { "" }, { "" },
     ) { row, name -> updateMake(row.copy(name = name, normalizedName = LookupNames.key(name))) }
     preserveLookupNames(

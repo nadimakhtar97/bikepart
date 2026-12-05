@@ -68,7 +68,15 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         Text(shop.categories.single { it.id == product.categoryId }.name, style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
-        Text(stringResource(R.string.pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.headlineSmall)
+        val quantityText = if (product.unitOfMeasure.isNotBlank() && product.unitOfMeasure != "pcs") {
+            "${indianNumber(product.quantity)} ${product.unitOfMeasure}"
+        } else {
+            stringResource(R.string.pieces, indianNumber(product.quantity))
+        }
+        Text(quantityText, style = MaterialTheme.typography.headlineSmall)
+        if (product.lowStockThreshold != null) {
+            Text(stringResource(R.string.threshold_value, indianNumber(product.lowStockThreshold)), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
         if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.selling_price, indianNumber(product.priceRupees)), style = MaterialTheme.typography.titleMedium)
         val statusLabel = when (sellingPriceStatus) {
@@ -152,10 +160,27 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
         }
         HorizontalDivider(color = colors.outlineVariant)
         Text(stringResource(R.string.sku, product.sku), style = MaterialTheme.typography.bodyMedium)
+        if (product.unitOfMeasure.isNotBlank()) {
+            Text("${stringResource(R.string.unit_of_measure_label)}: ${product.unitOfMeasure}", style = MaterialTheme.typography.bodyMedium)
+        }
         val opening = shop.openings[product.id]
         Text(stringResource(R.string.opening_stock_pieces, indianNumber(opening?.quantity ?: 0L)), style = MaterialTheme.typography.bodyMedium)
         if (opening != null && canReadBuyingPrices) {
             Text(stringResource(R.string.opening_buying_price, indianNumber(opening.buyingPriceRupees)), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    val supplier = shop.suppliers.firstOrNull { it.id == product.supplierId }
+    if (supplier != null || product.supplierPartNumber.isNotBlank()) {
+        ShopSection(stringResource(R.string.supplier_details_section)) {
+            if (supplier != null) {
+                Text("${stringResource(R.string.supplier_select_label)}: ${supplier.name}", style = MaterialTheme.typography.bodyMedium)
+                if (supplier.contact.isNotBlank()) {
+                    Text("${stringResource(R.string.supplier_contact_label)}: ${supplier.contact}", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+            }
+            if (product.supplierPartNumber.isNotBlank()) {
+                Text("${stringResource(R.string.supplier_part_number_label)}: ${product.supplierPartNumber}", style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
     if (product.historicalAttributes.isNotEmpty()) ShopSection(stringResource(R.string.product_historical_attributes)) {

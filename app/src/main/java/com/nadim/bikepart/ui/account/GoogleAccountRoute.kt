@@ -1,7 +1,11 @@
 package com.nadim.bikepart.ui.account
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +22,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -157,6 +162,7 @@ private fun ShopMembershipStatus(
     accountBusy: Boolean,
     model: ShopViewModel,
 ) {
+    val context = LocalContext.current
     val member = access.membership
     val status = when (member?.role) {
         ShopRole.Admin -> R.string.shop_membership_admin
@@ -171,6 +177,50 @@ private fun ShopMembershipStatus(
     Text(stringResource(status), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (access.status == ShopAccess.Status.Offline) {
         Text(stringResource(R.string.shop_membership_offline))
+    }
+    if (member == null && access.uid != null) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        var copied by remember { mutableStateOf(false) }
+
+        androidx.compose.material3.Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        ) {
+            androidx.compose.foundation.layout.Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            ) {
+                SelectionContainer {
+                    Text(
+                        stringResource(R.string.firebase_uid_label, access.uid),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                ShopSecondaryButton(
+                    onClick = {
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("Firebase UID", access.uid))
+                        copied = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(if (copied) R.string.uid_copied else R.string.copy_uid))
+                }
+                Text(
+                    stringResource(R.string.firestore_setup_help, access.uid),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        ShopPrimaryButton(
+            stringResource(R.string.work_offline_with_local_shop),
+            enabled = !accountBusy,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { model.enableOfflineMode() },
+        )
     }
     if (access.status != ShopAccess.Status.Checking) {
         ShopSecondaryButton(enabled = !accountBusy, onClick = model::refreshAccess) {
