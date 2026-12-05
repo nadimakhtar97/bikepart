@@ -11,6 +11,9 @@ data class CatalogDraft(
     val customFields: List<DraftField> = emptyList(), val modelIds: Set<String> = emptySet(),
     val photo: PhotoReference? = null,
     val historicalAttributes: List<HistoricalAttribute> = emptyList(),
+    val unitOfMeasure: String = "pcs",
+    val supplierId: String? = null,
+    val supplierPartNumber: String = "",
 )
 data class DraftField(val id: String, val name: String, val type: AttributeType, val required: Boolean,
     val unit: String, val options: List<AttributeOption> = emptyList())
@@ -28,7 +31,15 @@ fun ShopSnapshot.copyCatalog(productId: String): CatalogDraft {
     val custom = attributes.filter { it.productId == productId && !it.retired }.map { field ->
         DraftField(field.id, field.name, field.type, field.required, field.unit, options.filter { it.definitionId == field.id && !it.retired })
     }
-    return selectable(CatalogDraft(product.title, product.categoryId, product.description, product.attributes, custom, product.modelIds, product.photo)).independent()
+    return selectable(
+        CatalogDraft(
+            product.title, product.categoryId, product.description, product.attributes, custom,
+            product.modelIds, product.photo,
+            unitOfMeasure = product.unitOfMeasure,
+            supplierId = product.supplierId,
+            supplierPartNumber = product.supplierPartNumber,
+        )
+    ).independent()
 }
 
 fun ShopSnapshot.prefillTemplate(id: String): CatalogDraft {
@@ -41,9 +52,15 @@ fun ShopSnapshot.prefillTemplate(id: String): CatalogDraft {
 private fun ShopSnapshot.selectable(draft: CatalogDraft): CatalogDraft {
     val allowed = attributes.filter { it.productId == null && it.categoryId == draft.categoryId && !it.retired }.map { it.id }.toSet() + draft.customFields.map { it.id }
     val activeOptions = options.filter { !it.retired }.map { it.id }.toSet() + draft.customFields.flatMap { it.options }.filter { !it.retired }.map { it.id }
-    return draft.copy(attributes = draft.attributes.filterKeys { it in allowed }.mapValues { (_, value) ->
-        if (value is AttributeValue.Choices) AttributeValue.Choices(value.optionIds.intersect(activeOptions)) else value
-    }, modelIds = draft.modelIds.filter { id -> models.any { it.id == id && !it.retired && makes.any { make -> make.id == it.makeId && !make.retired } } }.toSet(), historicalAttributes = emptyList())
+    return draft.copy(
+        attributes = draft.attributes.filterKeys { it in allowed }.mapValues { (_, value) ->
+            if (value is AttributeValue.Choices) AttributeValue.Choices(value.optionIds.intersect(activeOptions)) else value
+        },
+        modelIds = draft.modelIds.filter { id -> models.any { it.id == id && !it.retired && makes.any { make -> make.id == it.makeId && !make.retired } } }.toSet(),
+        historicalAttributes = emptyList(),
+        unitOfMeasure = draft.unitOfMeasure.trim().ifBlank { "pcs" },
+        supplierId = draft.supplierId?.takeIf { id -> suppliers.any { it.id == id && !it.retired } },
+    )
 }
 
 internal fun CatalogDraft.independent(): CatalogDraft {
@@ -58,6 +75,10 @@ internal fun CatalogDraft.encode(): String = JSONObject().apply {
     put("models", JSONArray(modelIds.sorted()))
     put("history", JSONArray(historicalAttributes.map { item -> JSONObject().put("id", item.id).put("definition", item.definitionId).put("value", encodeValue(item.value)) }))
     photo?.let { put("photo", JSONObject().put("hash", it.sha256).put("size", it.sizeBytes)) }
+    val normalizedUnit = unitOfMeasure.trim().ifBlank { "pcs" }
+    if (normalizedUnit != "pcs") put("unitOfMeasure", normalizedUnit)
+    supplierId?.takeIf { it.isNotBlank() }?.let { put("supplierId", it) }
+    if (supplierPartNumber.isNotBlank()) put("supplierPartNumber", supplierPartNumber.trim())
     put("fields", JSONArray(customFields.map { field -> JSONObject().apply {
         put("id", field.id); put("name", field.name); put("type", field.type.name); put("required", field.required); put("unit", field.unit)
         put("options", JSONArray(field.options.map { JSONObject().put("id", it.id).put("name", it.name) }))
@@ -71,6 +92,9 @@ internal fun decodeCatalog(payload: String): CatalogDraft {
     val fields = json.getJSONArray("fields")
     val values = json.getJSONObject("values")
     val history = json.optJSONArray("history") ?: JSONArray()
+    val unit = json.optString("unitOfMeasure", "").trim().ifBlank { "pcs" }
+    val supplierId = if (json.has("supplierId") && !json.isNull("supplierId")) json.optString("supplierId", "").takeIf { it.isNotBlank() } else null
+    val supplierPartNumber = json.optString("supplierPartNumber", "").trim()
     return CatalogDraft(json.getString("title"), json.getString("category"), json.getString("description"), values.keys().asSequence().associateWith { id ->
         decodeValue(values.getJSONObject(id))
     }, (0 until fields.length()).map { index ->
@@ -80,7 +104,8 @@ internal fun decodeCatalog(payload: String): CatalogDraft {
         DraftField(id, field.getString("name"), AttributeType.valueOf(field.getString("type")), field.getBoolean("required"), field.getString("unit"),
             (0 until options.length()).map { options.getJSONObject(it).let { option -> AttributeOption(option.getString("id"), id, option.getString("name")) } })
     }, json.getJSONArray("models").strings(), json.optJSONObject("photo")?.let { PhotoReference(it.getString("hash"), it.getLong("size")) },
-        (0 until history.length()).map { history.getJSONObject(it).let { item -> HistoricalAttribute(item.getString("id"), item.getString("definition"), decodeValue(item.getJSONObject("value"))) } })
+        (0 until history.length()).map { history.getJSONObject(it).let { item -> HistoricalAttribute(item.getString("id"), item.getString("definition"), decodeValue(item.getJSONObject("value"))) } },
+        unitOfMeasure = unit, supplierId = supplierId, supplierPartNumber = supplierPartNumber)
 }
 private fun encodeValue(value: AttributeValue): JSONObject = JSONObject().apply {
     when (value) {

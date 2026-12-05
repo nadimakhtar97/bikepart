@@ -36,8 +36,8 @@ object LocalBackup {
         }
     }
     // Explicit coverage: a future entity must be classified before this codec can capture it.
-    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "catalog_sync_outbox", "catalog_confirmed_prices", "catalog_receive_checkpoint", "catalog_confirmed_aliases", "catalog_mutations", "product_photo_sync", "stock_sync_outbox", "stock_sync_heads", "online_checkout_receipts")
-    internal val businessTables = setOf("categories", "products", "balances", "opening_stock", "shop_state",
+    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "catalog_sync_outbox", "catalog_confirmed_prices", "catalog_receive_checkpoint", "catalog_confirmed_aliases", "catalog_mutations", "catalog_lww_state", "product_photo_sync", "stock_sync_outbox", "stock_sync_heads", "online_checkout_receipts")
+    internal val businessTables = setOf("categories", "suppliers", "products", "balances", "opening_stock", "shop_state",
         "category_attributes", "attribute_options", "attribute_values", "motorcycle_makes", "motorcycle_models",
         "storage_locations", "product_fitments", "product_locations", "product_photos", "product_templates",
         "stock_corrections", "carts", "cart_lines", "cart_sequence", "sales", "sale_lines", "stock_arrivals",
@@ -101,7 +101,10 @@ object LocalBackup {
             require((rows.size - 1).toLong() == integer(context, metadata, "rowCount")) { context.getString(R.string.invalid_row_count, name) }
             tables[name] = BackupTable(columns, rows.drop(1).map { row -> require(row.size == columns.size); columns.zip(row).toMap() })
         }
-        val expectedTables = if (schema.getInt("roomVersion") < 4) businessTables - "catalog_stock_confirmations" else businessTables
+        val roomVersion = schema.getInt("roomVersion")
+        val expectedTables = businessTables
+            .let { if (roomVersion < 4) it - "catalog_stock_confirmations" else it }
+            .let { if (roomVersion < 21) it - "suppliers" else it }
         require(tables.keys == expectedTables)
         require(verified.keys == tables.keys.map { "tables/$it.csv" }.toSet() + "schema.json" + verified.keys.filter { it.startsWith("blobs/") }) { context.getString(R.string.unexpected_files_outside_the_declared_schema) }
         val state = tables.getValue("shop_state").records.single()

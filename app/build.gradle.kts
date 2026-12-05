@@ -16,7 +16,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.nadim.bikepart"
+        applicationId = "com.nadim.bikepart.dev"
         minSdk = 33
         targetSdk = 37
         versionCode = 1
@@ -29,8 +29,14 @@ android {
     sourceSets.getByName("main").assets.directories.add("$projectDir/schemas")
 
     val releaseStoreFile = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
-    if (releaseStoreFile != null) {
-        signingConfigs {
+    signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+        if (releaseStoreFile != null) {
             create("release") {
                 storeFile = file(releaseStoreFile)
                 storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").get()
@@ -41,6 +47,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
         release {
             if (releaseStoreFile != null) {
                 signingConfig = signingConfigs.getByName("release")
@@ -104,6 +113,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
     testImplementation(libs.junit)
     androidTestImplementation(libs.hilt.testing)
     kspAndroidTest(libs.hilt.compiler)

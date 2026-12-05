@@ -47,7 +47,9 @@ internal data class CatalogRecordEdit(
     val before: Map<String, Any?>?,
     val after: Map<String, Any?>,
 ) {
-    fun fields() = after.filter { (field, value) -> before == null || before[field] != value }
+    fun fields() = after.filter { (field, value) ->
+        field != "_lww" && (before == null || before[field] != value)
+    }
 
     fun dependencies(): Set<String> = buildSet {
         fun reference(kind: String, id: Any?) { if (id is String) add("$kind-$id") }
@@ -61,6 +63,7 @@ internal data class CatalogRecordEdit(
             "products", "templates" -> {
                 val draft = decodeCatalog(after["details"] as String)
                 reference("categories", draft.categoryId)
+                reference("suppliers", draft.supplierId)
                 draft.modelIds.forEach { reference("models", it) }
                 (after["locations"] as? List<*>)?.forEach { reference("locations", it) }
                 val templateFields = draft.customFields.map { it.id }.toSet()

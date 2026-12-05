@@ -10,6 +10,7 @@ internal suspend fun ShopDao.applyCatalogRecords(
     pendingRecords: Map<String, List<CatalogRecordEdit>>,
 ): Map<String, Long> {
     val categoryIds = categories().map { it.id }.toSet()
+    val supplierIds = suppliers().map { it.id }.toSet()
     val makeIds = makes().map { it.id }.toSet()
     val modelIds = models().map { it.id }.toSet()
     val locationIds = locations().map { it.id }.toSet()
@@ -26,6 +27,11 @@ internal suspend fun ShopDao.applyCatalogRecords(
         if ("categories-${category.id}" in pendingRecords) return@forEachIndexed
         val row = CategoryRow(category.id, category.name, LookupNames.key(category.name), position)
         if (category.id in categoryIds) updateCategory(row) else insertCategory(row)
+    }
+    for (supplier in catalog.suppliers) {
+        if ("suppliers-${supplier.id}" in pendingRecords) continue
+        val row = SupplierRow(supplier.id, supplier.name, LookupNames.key(supplier.name), supplier.contact, supplier.notes, supplier.retired)
+        if (supplier.id in supplierIds) updateSupplier(row) else insertSupplier(row)
     }
     for (make in catalog.makes) {
         if ("makes-${make.id}" in pendingRecords) continue
@@ -59,14 +65,19 @@ internal suspend fun ShopDao.applyCatalogRecords(
         val preservePrice = pendingPrice[product.id] != null || "priceRupees" in changed
         val visiblePrice = if (preservePrice && existing != null) existing.priceRupees else latestPrice.priceRupees
         val details = product.details
-        val row = ProductRow(product.id, remotePrice.sku,
+        val row = ProductRow(
+            product.id, remotePrice.sku,
             if ("title" in changed) requireNotNull(existing).title else details.title,
             if ("categoryId" in changed) requireNotNull(existing).categoryId else details.categoryId,
             if ("description" in changed) requireNotNull(existing).description else details.description,
             visiblePrice,
             if ("lowStockThreshold" in changed) requireNotNull(existing).lowStockThreshold else product.lowStockThreshold,
             if ("archived" in changed) requireNotNull(existing).archived else product.archived,
-            existing?.buyingPriceRupees ?: 0L)
+            existing?.buyingPriceRupees ?: 0L,
+            if ("unitOfMeasure" in changed) requireNotNull(existing).unitOfMeasure else details.unitOfMeasure,
+            if ("supplierId" in changed) requireNotNull(existing).supplierId else details.supplierId,
+            if ("supplierPartNumber" in changed) requireNotNull(existing).supplierPartNumber else details.supplierPartNumber,
+        )
         if (row.archived && product.quantity != 0L) throw CatalogReceiveConflict("Archived product has confirmed stock")
         if (existing == null) insertProduct(row) else {
             updateProduct(row)
@@ -127,6 +138,9 @@ private fun List<CatalogRecordEdit>.optimisticProductFields(): Set<String> = bui
         if (old["title"] != new["title"]) add("title")
         if (old["category"] != new["category"]) add("categoryId")
         if (old["description"] != new["description"]) add("description")
+        if (old["unitOfMeasure"] != new["unitOfMeasure"]) add("unitOfMeasure")
+        if (old["supplierId"] != new["supplierId"]) add("supplierId")
+        if (old["supplierPartNumber"] != new["supplierPartNumber"]) add("supplierPartNumber")
         if (old["models"] != new["models"]) add("modelIds")
         if (old["values"] != new["values"] || old["history"] != new["history"]) add("attributeValues")
     }

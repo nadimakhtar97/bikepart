@@ -181,6 +181,11 @@ service cloud.firestore {
           return row.keys().hasAll(fields) && row.keys().hasOnly(fields);
         }
 
+        function matchesRowShape(row, fields) {
+          return row.keys().hasAll(fields)
+            && (row.keys().hasOnly(fields) || (row.keys().removeAll(fields).hasOnly(['_lww']) && row._lww is map));
+        }
+
         function uuid(value) {
           return value is string && value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
         }
@@ -191,7 +196,7 @@ service cloud.firestore {
 
         function validProduct(key, row) {
           return key == 'products-' + row.id
-            && matchesShape(row, ['id', 'sku', 'price', 'priceVersion', 'priceOperationId',
+            && matchesRowShape(row, ['id', 'sku', 'price', 'priceVersion', 'priceOperationId',
               'details', 'locations', 'quantity', 'threshold', 'archived'])
             && row.sku == 'BP-' + row.id.upper()
             && nonnegative(row.price) && nonnegative(row.priceVersion)
@@ -203,14 +208,16 @@ service cloud.firestore {
 
         function validNamedRow(key, row) {
           return row.name is string && row.name.size() > 0
-            && ((key == 'categories-' + row.id && matchesShape(row, ['id', 'name']))
+            && ((key == 'categories-' + row.id && matchesRowShape(row, ['id', 'name']))
+              || (key == 'suppliers-' + row.id && matchesRowShape(row, ['id', 'name', 'contact', 'notes', 'retired'])
+                && row.contact is string && row.notes is string && row.retired is bool)
               || (row.retired is bool && (
                 ((key == 'makes-' + row.id || key == 'locations-' + row.id)
-                  && matchesShape(row, ['id', 'name', 'retired']))
-                || (key == 'models-' + row.id && matchesShape(row, ['id', 'name', 'make', 'retired']) && uuid(row.make))
-                || (key == 'options-' + row.id && matchesShape(row, ['id', 'name', 'definition', 'retired']) && uuid(row.definition))
+                  && matchesRowShape(row, ['id', 'name', 'retired']))
+                || (key == 'models-' + row.id && matchesRowShape(row, ['id', 'name', 'make', 'retired']) && uuid(row.make))
+                || (key == 'options-' + row.id && matchesRowShape(row, ['id', 'name', 'definition', 'retired']) && uuid(row.definition))
                 || (key == 'attributes-' + row.id
-                  && matchesShape(row, ['id', 'category', 'name', 'type', 'required', 'unit', 'product', 'retired'])
+                  && matchesRowShape(row, ['id', 'category', 'name', 'type', 'required', 'unit', 'product', 'retired'])
                   && uuid(row.category) && (row.product == null || uuid(row.product))
                   && row.type in ['Text', 'Decimal', 'SingleChoice', 'MultipleChoice']
                   && row.required is bool && row.unit is string))));
@@ -222,7 +229,7 @@ service cloud.firestore {
               && row.namespace is string && row.code is string && row.kind in ['Product', 'Template'] && uuid(row.target)
             : uuid(row.id) && (key == 'products-' + row.id ? validProduct(key, row)
               : key == 'templates-' + row.id
-                ? matchesShape(row, ['id', 'details', 'retired']) && row.details is string && row.retired is bool
+                ? matchesRowShape(row, ['id', 'details', 'retired']) && row.details is string && row.retired is bool
                 : validNamedRow(key, row)));
         }
 

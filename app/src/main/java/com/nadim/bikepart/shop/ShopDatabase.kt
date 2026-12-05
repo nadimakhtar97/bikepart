@@ -18,8 +18,47 @@ import kotlinx.coroutines.flow.Flow
 @Entity(tableName = "categories", indices = [Index(value = ["normalizedName"], unique = true)])
 internal data class CategoryRow(@PrimaryKey val id: String, val name: String, val normalizedName: String, val position: Int)
 
-@Entity(tableName = "products", foreignKeys = [ForeignKey(entity = CategoryRow::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("categoryId"), Index(value = ["sku"], unique = true)])
-internal data class ProductRow(@PrimaryKey val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val lowStockThreshold: Long? = null, @ColumnInfo(defaultValue = "0") val archived: Boolean = false, @ColumnInfo(defaultValue = "0") val buyingPriceRupees: Long = 0)
+@Entity(tableName = "suppliers", indices = [Index(value = ["normalizedName"], unique = true)])
+internal data class SupplierRow(
+    @PrimaryKey val id: String,
+    val name: String,
+    val normalizedName: String,
+    @ColumnInfo(defaultValue = "''") val contact: String = "",
+    @ColumnInfo(defaultValue = "''") val notes: String = "",
+    @ColumnInfo(defaultValue = "0") val retired: Boolean = false,
+)
+
+@Entity(tableName = "catalog_lww_state", primaryKeys = ["recordKey", "fieldName"])
+internal data class CatalogLwwRow(
+    val recordKey: String,
+    val fieldName: String,
+    val updatedAtMillis: Long,
+    val actorUid: String,
+    val operationId: String,
+)
+
+@Entity(
+    tableName = "products",
+    foreignKeys = [
+        ForeignKey(entity = CategoryRow::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT),
+        ForeignKey(entity = SupplierRow::class, parentColumns = ["id"], childColumns = ["supplierId"], onDelete = ForeignKey.RESTRICT),
+    ],
+    indices = [Index("categoryId"), Index(value = ["sku"], unique = true), Index("supplierId")],
+)
+internal data class ProductRow(
+    @PrimaryKey val id: String,
+    val sku: String,
+    val title: String,
+    val categoryId: String,
+    val description: String,
+    val priceRupees: Long,
+    val lowStockThreshold: Long? = null,
+    @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val buyingPriceRupees: Long = 0,
+    @ColumnInfo(defaultValue = "'pcs'") val unitOfMeasure: String = "pcs",
+    val supplierId: String? = null,
+    @ColumnInfo(defaultValue = "''") val supplierPartNumber: String = "",
+)
 
 @Entity(tableName = "balances", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
 internal data class BalanceRow(@PrimaryKey val productId: String, val quantity: Long)
@@ -357,6 +396,13 @@ internal interface ShopDao {
     fun observeBarcodeAssignments(namespace: String, code: String, after: Long, limit: Int): Flow<List<BarcodeAssignmentRow>>
     @Upsert suspend fun putBarcodeAlias(row: BarcodeAliasRow)
     @Insert suspend fun insertBarcodeAssignment(row: BarcodeAssignmentRow)
+    @Query("SELECT * FROM suppliers ORDER BY name, id") suspend fun suppliers(): List<SupplierRow>
+    @Insert suspend fun insertSupplier(row: SupplierRow)
+    @Update suspend fun updateSupplier(row: SupplierRow)
+    @Query("SELECT * FROM catalog_lww_state") suspend fun lwwStamps(): List<CatalogLwwRow>
+    @Query("SELECT * FROM catalog_lww_state WHERE recordKey = :recordKey") suspend fun lwwStampsForRecord(recordKey: String): List<CatalogLwwRow>
+    @Upsert suspend fun putLwwStamp(row: CatalogLwwRow)
+    @Upsert suspend fun putLwwStamps(rows: List<CatalogLwwRow>)
     @Query("SELECT * FROM categories ORDER BY position, name") suspend fun categories(): List<CategoryRow>
     @Query("SELECT * FROM products ORDER BY title, id") suspend fun products(): List<ProductRow>
     @Query("SELECT * FROM balances") suspend fun balances(): List<BalanceRow>
@@ -379,9 +425,9 @@ internal interface ShopDao {
 )])
 internal data class OnlineCheckoutReceiptOwner(@PrimaryKey val saleId: String, val actorUid: String)
 
-internal const val SHOP_SCHEMA_VERSION = 20
+internal const val SHOP_SCHEMA_VERSION = 21
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [CategoryRow::class, ProductRow::class, SupplierRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, CatalogLwwRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

@@ -22,6 +22,20 @@ internal data class RestoreHistory(
     val barcodeAssignments: List<BarcodeAssignmentRow>,
 )
 
+data class RestorePreviewSummary(
+    val sourceDatasetId: String,
+    val sourceCaptureId: String,
+    val sourceRevision: Long,
+    val sourceCapturedAt: Long,
+    val productCount: Int,
+    val supplierCount: Int,
+    val cartCount: Int,
+    val saleCount: Int,
+    val arrivalCount: Int,
+    val correctionCount: Int,
+    val photoCount: Int,
+)
+
 /** A disposable, migrated copy. No operation here can switch the active database or photo root. */
 class ValidatedRestore internal constructor(
     internal val directory: File,
@@ -34,6 +48,21 @@ class ValidatedRestore internal constructor(
                 .put("sourceRevision", it.getString("revision")).put("sourceCapturedAt", it.getString("capturedAt"))
         }
     }
+
+    fun summary(): RestorePreviewSummary = RestorePreviewSummary(
+        sourceDatasetId = snapshot.datasetId,
+        sourceCaptureId = provenance.getString("sourceCapture"),
+        sourceRevision = snapshot.revision,
+        sourceCapturedAt = provenance.getString("sourceCapturedAt").toLongOrNull() ?: 0L,
+        productCount = snapshot.products.size,
+        supplierCount = snapshot.suppliers.size,
+        cartCount = snapshot.carts.size,
+        saleCount = history.sales.size,
+        arrivalCount = history.arrivals.size,
+        correctionCount = history.corrections.size,
+        photoCount = File(directory, "blobs").listFiles()?.size ?: 0,
+    )
+
     fun readPhoto(reference: PhotoReference): ByteArray? = File(directory, "blobs/${reference.sha256}")
         .takeIf { it.isFile }?.readBytes()?.takeIf { it.size.toLong() == reference.sizeBytes && LocalBackup.hash(it) == reference.sha256 }
     override fun close() { directory.deleteRecursively() }
@@ -163,7 +192,7 @@ internal object RestoreValidation {
         Appearance.valueOf(state.appearance); LabelMedia.valueOf(state.labelMedia)
         require(state.labelCopies > 0) { context.getString(R.string.invalid_label_copies) }
         tables.forEach { (name, rows) -> rows.forEach { row ->
-            listOf("id", "productId", "categoryId", "definitionId", "makeId", "modelId", "locationId", "saleId", "cartId").filter { it in row }.forEach { key ->
+            listOf("id", "productId", "categoryId", "supplierId", "definitionId", "makeId", "modelId", "locationId", "saleId", "cartId").filter { it in row }.forEach { key ->
                 row[key]?.let { if (name !in setOf("shop_state", "cart_sequence")) uuid(context, it) }
             }
             listOf("archived", "retired", "required").filter { it in row }.forEach { require(row[it] in setOf("0", "1")) { "$name: invalid boolean." } }
@@ -173,12 +202,24 @@ internal object RestoreValidation {
             row["operationId"]?.let { require(it.isNotBlank()) { "$name: empty operation identity." } }
         } }
         val products = dao.products().associateBy { it.id }
+        val supplierIds = dao.suppliers().map { row ->
+            require(row.name.isNotBlank()) { "suppliers: invalid supplier name." }
+            row.id
+        }.toSet()
         require(tables.getValue("categories").all { requireNotNull(it["position"]).toLong() in 0..Int.MAX_VALUE.toLong() }) { context.getString(R.string.category_position_exceeds_the_supported_whole) }
         require(dao.categories().all { it.name.isNotBlank() && it.position >= 0 }) { context.getString(R.string.invalid_category_name_or_position) }
         val balances = dao.balances().associate { it.productId to it.quantity }
         require(balances.keys == products.keys && balances.values.all { it >= 0 }) { context.getString(R.string.every_product_needs_one_nonnegative_balance) }
         products.values.forEach { product ->
-            require(product.sku == "BP-${product.id.uppercase(java.util.Locale.ROOT)}" && product.title.isNotBlank() && product.priceRupees >= 0 && product.buyingPriceRupees >= 0 && product.lowStockThreshold?.let { it >= 0 } != false) { context.getString(R.string.invalid_product_identity_title_price_or) }
+            require(
+                product.sku == "BP-${product.id.uppercase(java.util.Locale.ROOT)}" &&
+                    product.title.isNotBlank() &&
+                    product.unitOfMeasure.isNotBlank() &&
+                    product.supplierId?.let { it in supplierIds } != false &&
+                    product.priceRupees >= 0 &&
+                    product.buyingPriceRupees >= 0 &&
+                    product.lowStockThreshold?.let { it >= 0 } != false
+            ) { context.getString(R.string.invalid_product_identity_title_price_or) }
         }
         val attributes = dao.attributes().associateBy { it.id }
         val options = dao.options()
@@ -355,6 +396,18 @@ internal object RestoreValidation {
         json.optJSONObject("photo")?.let { photo ->
             strings(photo, "hash")
             require(photo.get("size") is Int || photo.get("size") is Long) { context.getString(R.string.invalid_template_photo_size) }
+        }
+        if (json.has("unitOfMeasure") && !json.isNull("unitOfMeasure")) {
+            require(json.get("unitOfMeasure") is String && json.getString("unitOfMeasure").isNotBlank()) {
+                context.getString(R.string.template_must_be_text, "unitOfMeasure")
+            }
+        }
+        if (json.has("supplierId") && !json.isNull("supplierId")) {
+            require(json.get("supplierId") is String) { context.getString(R.string.template_must_be_text, "supplierId") }
+            uuid(context, json.getString("supplierId"))
+        }
+        if (json.has("supplierPartNumber") && !json.isNull("supplierPartNumber")) {
+            require(json.get("supplierPartNumber") is String) { context.getString(R.string.template_must_be_text, "supplierPartNumber") }
         }
     }
     private fun validateValue(context: Context, type: AttributeType, value: AttributeValue, options: Set<String>) {

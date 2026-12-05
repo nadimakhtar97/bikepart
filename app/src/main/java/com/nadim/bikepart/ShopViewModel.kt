@@ -56,8 +56,11 @@ class ShopViewModel @Inject internal constructor(
     internal val sharedShop: SharedShop,
     internal val usbLabelPrinterFactory: UsbLabelPrinter.Factory,
     private val labelPrinter: Provider<LabelPrinter>,
+    internal val onboardingStore: com.nadim.bikepart.ui.onboarding.OnboardingStore,
 ) : ViewModel() {
     internal fun createLabelPrinter(): LabelPrinter = labelPrinter.get()
+
+    val onboardingProfile = onboardingStore.state
 
     private var shop: Shop? = null
     private val readyShop = kotlinx.coroutines.flow.MutableStateFlow<Shop?>(null)
@@ -274,7 +277,139 @@ class ShopViewModel @Inject internal constructor(
     }
     internal fun refreshAccess() = accessObserver.refresh()
 
-    private val isAdmin get() = _access.value.membership?.role == ShopRole.Admin
+    companion object {
+        internal val LOCAL_OFFLINE_MEMBERSHIP = ShopMembership("local-offline", ShopRole.Admin, ShopPermission.entries.toSet())
+    }
+
+    internal val effectiveMembership: kotlinx.coroutines.flow.StateFlow<ShopMembership?> = combine(
+        access,
+        onboardingStore.state,
+    ) { accessState, onboarding ->
+        val member = accessState.membership
+        if (member != null) {
+            member
+        } else if (onboarding.offlineMode || (onboarding.completed && auth.currentUser == null)) {
+            LOCAL_OFFLINE_MEMBERSHIP
+        } else {
+            null
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val syncBannerState: kotlinx.coroutines.flow.StateFlow<com.nadim.bikepart.ui.components.SyncBannerState> = combine(
+        access,
+        effectiveMembership,
+        catalogSync,
+        stockSync,
+        onboardingStore.state,
+    ) { accessState, effective, catalog, stock, onboarding ->
+        val totalConflicts = catalog.localConflicts + catalog.permissionConflicts.size
+        if (effective == null) {
+            com.nadim.bikepart.ui.components.SyncBannerState.Hidden
+        } else if (onboarding.offlineMode || effective.uid == "local-offline") {
+            com.nadim.bikepart.ui.components.SyncBannerState.OfflineLocal
+        } else if (totalConflicts > 0) {
+            com.nadim.bikepart.ui.components.SyncBannerState.Conflicts(totalConflicts)
+        } else if (stock.pending > 0) {
+            com.nadim.bikepart.ui.components.SyncBannerState.Pending(stock.pending)
+        } else when (accessState.status) {
+            ShopAccess.Status.Checking -> com.nadim.bikepart.ui.components.SyncBannerState.Syncing()
+            ShopAccess.Status.Offline -> com.nadim.bikepart.ui.components.SyncBannerState.OfflineLocal
+            ShopAccess.Status.Verified -> com.nadim.bikepart.ui.components.SyncBannerState.Synced(null)
+            else -> com.nadim.bikepart.ui.components.SyncBannerState.Hidden
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.nadim.bikepart.ui.components.SyncBannerState.Hidden)
+
+    fun enableOfflineMode() {
+        val current = onboardingStore.current()
+        val user = auth.currentUser
+        onboardingStore.updateProfile(
+            name = current.name.ifBlank { user?.displayName ?: "" },
+            phone = current.phone,
+            email = current.email.ifBlank { user?.email ?: "" },
+            googleUid = user?.uid,
+            offlineMode = true,
+            completed = true,
+        )
+        latestSnapshot?.let { publishSnapshot(it) }
+    }
+
+    val localRestorePreview = kotlinx.coroutines.flow.MutableStateFlow<RestorePreviewSummary?>(null)
+    val localRestoreWarningPending = kotlinx.coroutines.flow.MutableStateFlow<Int>(0)
+    private var stagedLocalRestore: ValidatedRestore? = null
+
+    fun inspectLocalBackup(uri: android.net.Uri) {
+        if (!isAdmin || backupBusy.value) return
+        backupBusy.value = true
+        backupError.value = null
+        viewModelScope.launch {
+            try {
+                clearStagedLocalRestore()
+                val tempFile = java.io.File.createTempFile("bikepart_local_restore", ".zip", context.cacheDir)
+                try {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                            tempFile.outputStream().use { input.copyTo(it) }
+                        }
+                    }
+                    val validated = shop!!.validateLocalRestore(tempFile)
+                    stagedLocalRestore = validated
+                    localRestorePreview.value = validated.summary()
+                    val pending = syncCoordinator.stockSync.value.pending
+                    localRestoreWarningPending.value = pending
+                } finally {
+                    tempFile.delete()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Timber.w("Could not inspect local backup (%s)", e.message)
+                backupError.value = e.message ?: context.getString(R.string.unsupported_backup_format)
+                clearStagedLocalRestore()
+            } finally {
+                backupBusy.value = false
+            }
+        }
+    }
+
+    fun cancelLocalRestorePreview() {
+        clearStagedLocalRestore()
+    }
+
+    fun confirmLocalRestore(done: () -> Unit = {}) {
+        if (!isAdmin || backupBusy.value || busy.value || stagedLocalRestore == null || shop == null) return
+        busy.value = true
+        viewModelScope.launch {
+            try {
+                require(cartDraft.value?.dirty != true) { context.getString(R.string.save_or_reload_the_unfinished_cart) }
+                val current = requireNotNull(shop)
+                val staged = requireNotNull(stagedLocalRestore)
+                recoveryCapture.value = current.activateRestore(staged, confirmed = true)
+                localCapture.value = null
+                clearStagedLocalRestore()
+                val reopened = shopRepository.currentShop()
+                try { automaticBackup.reconcile(reopened, policyChanged = true) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) {}
+                restoreComplete.value = true
+                done()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Timber.e(e, "Could not activate local restore")
+                backupError.value = e.message ?: context.getString(R.string.could_not_save_try_again)
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun clearStagedLocalRestore() {
+        localRestorePreview.value = null
+        localRestoreWarningPending.value = 0
+        stagedLocalRestore?.close()
+        stagedLocalRestore = null
+    }
+
+    private val currentMembership get() = effectiveMembership.value ?: _access.value.membership
+    private val isAdmin get() = currentMembership?.role == ShopRole.Admin
 
     internal suspend fun updateMembership(uid: String, original: ShopMember, updated: ShopMember) =
         submitAdminChange(uid) { sharedShop.updateMembership(uid, original, updated) }
@@ -297,7 +432,7 @@ class ShopViewModel @Inject internal constructor(
     }
 
     internal fun can(permission: ShopPermission): Boolean =
-        _access.value.membership?.allows(permission) == true
+        currentMembership?.allows(permission) == true
 
     private fun updateAccess(next: ShopAccess) {
         val previous = _access.value
@@ -322,17 +457,20 @@ class ShopViewModel @Inject internal constructor(
             restorePoints.value = null
             selectedRestore.value = null
             clearStagedRestore()
+            clearStagedLocalRestore()
             exportedCaptureId.value = null
             backupSaved.value = false
             backupError.value = null
         }
-        _state.value = latestSnapshot?.visibleTo(next.membership)
+        val membership = effectiveMembership.value ?: next.membership
+        _state.value = latestSnapshot?.visibleTo(membership)
         _access.value = next
     }
 
     private fun publishSnapshot(snapshot: ShopSnapshot) {
         latestSnapshot = snapshot
-        _state.value = snapshot.visibleTo(_access.value.membership)
+        val membership = effectiveMembership.value ?: _access.value.membership
+        _state.value = snapshot.visibleTo(membership)
     }
 
     val error = kotlinx.coroutines.flow.MutableStateFlow<ShopError?>(null)
@@ -523,7 +661,7 @@ class ShopViewModel @Inject internal constructor(
         writeAuthorized(isAdmin, action, done, failed)
 
     internal fun write(permission: ShopPermission, action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) {
-        val actor = _access.value.membership
+        val actor = currentMembership
         val commit: suspend Shop.() -> Unit = if (permission == ShopPermission.EditProducts && actor != null) {
             { writeCatalog(actor.uid, action) }
         } else action
@@ -531,24 +669,29 @@ class ShopViewModel @Inject internal constructor(
     }
 
     internal fun writeProduct(action: suspend Shop.(ShopMembership) -> Unit, done: () -> Unit) {
-        val actor = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
+        val actor = currentMembership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
         writeAuthorized(true, { writeCatalog(actor.uid) { action(actor) } }, done, {})
     }
 
     internal fun changeAppearance(appearance: Appearance) =
-        writeAuthorized(_access.value.membership != null, { setAppearance(appearance) }, {}, {})
+        writeAuthorized(currentMembership != null, { setAppearance(appearance) }, {}, {})
 
     internal fun completeCheckout(cart: Cart, version: Long, cash: String, done: () -> Unit) {
         if (state.value?.carts?.none { it.id == cart.id } != false) return
         val checkoutShop = readyShop.value ?: return
         var sale: Sale? = null
-        val actorUid = access.value.membership?.uid ?: return
+        val actor = currentMembership ?: return
+        val actorUid = actor.uid
         val revision = accessRevision
         watchCheckoutReceipt(cart.id)
         val commit: suspend Shop.() -> Unit = {
-            sale = shopRepository.checkout(this, cart.id, version, cash, actorUid) {
-                revision == accessRevision &&
-                    access.value.membership?.let { it.uid == actorUid && it.allows(ShopPermission.Checkout) } == true
+            if (actorUid == "local-offline" || access.value.membership == null) {
+                sale = checkout(cart.id, version, cash)
+            } else {
+                sale = shopRepository.checkout(this, cart.id, version, cash, actorUid) {
+                    revision == accessRevision &&
+                        access.value.membership?.let { it.uid == actorUid && it.allows(ShopPermission.Checkout) } == true
+                }
             }
         }
         write(ShopPermission.Checkout, commit, {
@@ -678,5 +821,6 @@ class ShopViewModel @Inject internal constructor(
     override fun onCleared() {
         accessObserver.close()
         clearStagedRestore()
+        clearStagedLocalRestore()
     }
 }

@@ -23,19 +23,26 @@ internal data class ConfirmedCatalog(
     val locations: List<StorageLocation>,
     val templates: List<ProductTemplate>,
     val aliases: List<ConfirmedBarcodeAlias>,
+    val suppliers: List<Supplier> = emptyList(),
 ) {
     companion object {
         fun fromSnapshot(snapshot: ShopSnapshot, sequence: Long, prices: Map<String, ConfirmedSellingPrice> = emptyMap()) =
             ConfirmedCatalog(snapshot.datasetId, sequence, snapshot.categories, snapshot.products.map { product ->
                 ConfirmedCatalogProduct(
                     prices[product.id] ?: ConfirmedSellingPrice(product.id, product.sku, product.priceRupees, 0, ""),
-                    CatalogDraft(product.title, product.categoryId, product.description, product.attributes,
-                        modelIds = product.modelIds, historicalAttributes = product.historicalAttributes),
+                    CatalogDraft(
+                        product.title, product.categoryId, product.description, product.attributes,
+                        modelIds = product.modelIds, historicalAttributes = product.historicalAttributes,
+                        unitOfMeasure = product.unitOfMeasure,
+                        supplierId = product.supplierId,
+                        supplierPartNumber = product.supplierPartNumber,
+                    ),
                     product.locationIds, product.quantity, product.lowStockThreshold, product.archived,
                 )
             }, snapshot.attributes, snapshot.options, snapshot.makes, snapshot.models, snapshot.locations,
                 snapshot.templates.map { it.copy(catalog = it.catalog.copy(photo = null)) },
-                snapshot.barcodeAliases.map { ConfirmedBarcodeAlias(it.namespace, it.code, it.target) })
+                snapshot.barcodeAliases.map { ConfirmedBarcodeAlias(it.namespace, it.code, it.target) },
+                snapshot.suppliers)
     }
 }
 
@@ -58,6 +65,7 @@ internal fun ConfirmedCatalog.validate(context: Context) {
     require(sequence > 0)
     val categoryIds = identities(categories.map { it.id })
     val productIds = identities(products.map { it.id })
+    val supplierIds = identities(suppliers.map { it.id })
     val attributeIds = identities(attributes.map { it.id })
     identities(options.map { it.id })
     val makeIds = identities(makes.map { it.id })
@@ -68,6 +76,7 @@ internal fun ConfirmedCatalog.validate(context: Context) {
     val choiceDomains = options.groupBy { it.definitionId }.mapValues { (_, choices) -> choices.map { it.id }.toSet() }
 
     requireDistinctCatalogNames(categories.map { "" to it.name })
+    requireDistinctCatalogNames(suppliers.map { "" to it.name })
     requireDistinctCatalogNames(makes.map { "" to it.name })
     requireDistinctCatalogNames(models.map { it.makeId to it.name })
     requireDistinctCatalogNames(locations.map { "" to it.name })
@@ -79,6 +88,8 @@ internal fun ConfirmedCatalog.validate(context: Context) {
 
     fun validateDetails(draft: CatalogDraft, productId: String?) {
         require(draft.title.isNotBlank() && draft.categoryId in categoryIds && draft.photo == null)
+        require(draft.unitOfMeasure.isNotBlank())
+        require(draft.supplierId?.let { it in supplierIds } != false)
         require(draft.modelIds.all { it in modelIds })
         require(productId == null || draft.customFields.isEmpty())
         draft.requireDistinctCustomIdentities()
