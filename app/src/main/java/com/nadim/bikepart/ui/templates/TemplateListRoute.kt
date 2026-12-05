@@ -1,0 +1,34 @@
+package com.nadim.bikepart.ui.templates
+
+import com.nadim.bikepart.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.Composable
+import androidx.compose.material3.Scaffold
+import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.ui.components.ShopRouteAppBar
+import com.nadim.bikepart.ui.components.ShopRouteColumn
+import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
+
+@Composable
+internal fun TemplateListRoute(
+    shop: ShopSnapshot,
+    busy: Boolean,
+    onCreate: () -> Unit,
+    onOpen: (String) -> Unit,
+    onUse: (String) -> Unit,
+) {
+    Scaffold(
+        modifier = ShopRouteScaffoldModifier,
+        topBar = { ShopRouteAppBar(title = stringResource(R.string.title_product_templates), showBack = true, enabled = !busy) },
+    ) { padding ->
+        ShopRouteColumn(contentPadding = padding) {
+            TemplateList(
+                shop = shop,
+                busy = busy,
+                onCreate = onCreate,
+                onOpen = onOpen,
+                onUse = onUse,
+            )
+        }
+    }
+}

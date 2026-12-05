@@ -5,6 +5,7 @@ import androidx.navigation3.runtime.NavKey
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.ui.products.ArchivedProducts
 import kotlinx.serialization.Serializable
 
 @Serializable

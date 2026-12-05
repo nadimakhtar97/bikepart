@@ -1,6 +1,6 @@
 package com.nadim.bikepart
 
-import com.nadim.bikepart.ui.groupedRupees
+import com.nadim.bikepart.ui.sales.groupedRupees
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
