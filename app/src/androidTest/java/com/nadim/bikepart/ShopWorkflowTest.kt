@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -14,11 +15,32 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import android.provider.Settings
 
-class ShopWorkflowTest {
+@HiltAndroidTest
+class ShopWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private lateinit var scenario: ActivityScenario<MainActivity>
     @Before fun launchApp() { scenario = ActivityScenario.launch(MainActivity::class.java) }
     @After fun closeApp() { scenario.close() }
+
+    @Test fun addingAndRetiringLocationUpdatesTheOpenScreen() {
+        val name = "Test shelf ${System.nanoTime()}"
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("More") and hasClickAction()).performClick()
+        compose.onNodeWithText("Manage fitment and locations").performScrollTo().performClick()
+        val add = compose.onNode(hasText("Add location") and hasClickAction())
+        add.performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput(name)
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        compose.onNode(hasText("Add location") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+
+        val retire = "Retire option: $name"
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(retire).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(retire).performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("$name (retired)").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(retire).assertDoesNotExist()
+    }
 
     @Test fun stockCorrectionsValidatePersistAndRemainUsableAcrossAppearances() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -32,7 +54,7 @@ class ShopWorkflowTest {
             try { compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
             catch (failure: AssertionError) { throw AssertionError("Waiting for $text\n" + compose.onRoot().printToString(), failure) }
         }
-        fun click(text: String) {
+        fun scrollToDisplayed(text: String): SemanticsNodeInteraction {
             val node = compose.onNodeWithText(text)
             // Keyboard insets can still be animating after text input. Scroll against
             // the settled viewport before asserting that the actual target is visible.
@@ -40,7 +62,10 @@ class ShopWorkflowTest {
                 node.performScrollTo()
                 node.isDisplayed()
             }
-            node.assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
+            return node
+        }
+        fun click(text: String) {
+            scrollToDisplayed(text).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
         }
         fun capture(name: String) {
             val file = java.io.File(context.getExternalFilesDir(null), "$name.png")
@@ -68,8 +93,8 @@ class ShopWorkflowTest {
                 click("Save correction")
                 await("Explain why this stock correction is needed")
                 compose.onNodeWithText("Reason").performScrollTo().performTextInput("All shelves counted and unchanged")
-                compose.onNodeWithText("Save correction").performScrollTo().assertHeightIsAtLeast(48.dp).assertIsDisplayed()
                 capture("correction-keyboard-${mode.name.lowercase()}-$scale")
+                scrollToDisplayed("Save correction").assertHeightIsAtLeast(48.dp)
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
                 scenario.recreate()
                 compose.onNodeWithText("Reason").performScrollTo().assertTextContains("All shelves counted and unchanged")
@@ -131,12 +156,13 @@ class ShopWorkflowTest {
                 compose.onNodeWithText("Assigned fitment").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 compose.onNodeWithText("Save product").performScrollTo().performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Choose at least one motorcycle model").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("Search or add make").performScrollTo().performTextInput(suffix)
+                compose.onNodeWithContentDescription("Search motorcycle makes").performScrollTo().performTextInput(suffix)
                 compose.onNodeWithText(make).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
-                compose.onNodeWithText(model).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+                compose.onNodeWithContentDescription("Search models").performScrollTo().performTextInput(suffix)
+                compose.onNodeWithText(model).assertHeightIsAtLeast(48.dp).performClick()
                 scenario.recreate()
                 val fitmentName = "fitment-${mode.name.lowercase()}-$scale"
-                compose.onNodeWithText("Search or add make").performScrollTo()
+                compose.onNodeWithContentDescription("Search motorcycle makes").performScrollTo()
                 java.io.File(context.getExternalFilesDir(null), "$fitmentName.png").let { file ->
                     instrumentation.uiAutomation.takeScreenshot().let { bitmap ->
                         file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
@@ -144,7 +170,7 @@ class ShopWorkflowTest {
                     }
                     shell("cp ${file.absolutePath} /data/local/tmp/$fitmentName.png")
                 }
-                compose.onNodeWithText("Search or add location").performScrollTo().performTextInput(suffix)
+                compose.onNodeWithContentDescription("Search locations").performScrollTo().performTextInput(suffix)
                 compose.onNodeWithText(location).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 val name = "finding-${mode.name.lowercase()}-$scale"
                 val file = java.io.File(context.getExternalFilesDir(null), "$name.png")
@@ -154,13 +180,13 @@ class ShopWorkflowTest {
                 }
                 shell("cp ${file.absolutePath} /data/local/tmp/$name.png")
             }
-            compose.onNodeWithText("Back").performClick()
+            compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithText("More").performClick()
             compose.onNodeWithText("Manage fitment and locations").performScrollTo().performClick()
-            compose.onNodeWithText("Find make, model or location").performTextInput(suffix)
-            compose.onNodeWithText("Retire: $make").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Find make, model or location").performTextInput(suffix)
+            compose.onNodeWithText("Retire option: $make").performScrollTo().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("$make (retired)").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Retire: $location").performScrollTo().performClick()
+            compose.onNodeWithText("Retire option: $location").performScrollTo().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("$location (retired)").fetchSemanticsNodes().isNotEmpty() }
         } finally { shell("settings put system font_scale $original") }
     }
@@ -176,7 +202,7 @@ class ShopWorkflowTest {
             node.performClick()
         }
         fun add(label: String, button: String, name: String) {
-            compose.onNodeWithText(label).performScrollTo().performTextInput(name)
+            compose.onNodeWithContentDescription(label).performScrollTo().performTextInput(name)
             click(button)
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(name) and isSelected()).fetchSemanticsNodes().isNotEmpty() }
         }
@@ -254,7 +280,7 @@ class ShopWorkflowTest {
                 compose.onNodeWithText("Historical attributes").performScrollTo().assertExists()
                 compose.onNodeWithText("Original diameter: 008.00 mm").performScrollTo().assertExists()
                 screenshot("evolution-history-${mode.name.lowercase()}-$scale")
-                compose.onNodeWithText("Manage fields").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+                compose.onNodeWithText("Manage product fields").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 compose.onNodeWithText("Manage custom Workshop specification for unusual replacement parts").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 compose.onNodeWithText("Category field name").performScrollTo().performTextReplacement("Workshop specification for unusual replacement parts")
                 compose.onNodeWithText("Promote to category").performScrollTo().assertHeightIsAtLeast(48.dp)
@@ -295,7 +321,7 @@ class ShopWorkflowTest {
         compose.onNodeWithText("Stock").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(title).performScrollTo().performClick()
-        compose.onNodeWithText("Manage fields").performScrollTo().performClick()
+        compose.onNodeWithText("Manage product fields").performScrollTo().performClick()
         compose.onNodeWithText("Add product custom field").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("Field name").performScrollTo().performTextInput("Finish")
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("Create field") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -305,12 +331,12 @@ class ShopWorkflowTest {
         } catch (failure: AssertionError) {
             throw AssertionError(compose.onRoot().printToString(), failure)
         }
-        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Edit details").performScrollTo().performClick()
         compose.onNodeWithText("Finish (optional) · product only").performScrollTo().performTextInput("Special")
         activate("Save product")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Finish: Special").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Manage fields").performScrollTo().performClick()
+        compose.onNodeWithText("Manage product fields").performScrollTo().performClick()
         compose.onNodeWithText("Manage custom Finish").performScrollTo().performClick()
         compose.onNodeWithText("Replace field type").performScrollTo().performClick()
         compose.onNodeWithText("Promote to category").assertDoesNotExist()
@@ -328,7 +354,7 @@ class ShopWorkflowTest {
         compose.onNodeWithText("Manage Finish").performScrollTo().performClick()
         activate("Make required")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Make optional").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Special finish (retired): Special").performScrollTo().assertExists()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("Catalog incomplete", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("12 pieces").performScrollTo().assertExists()
@@ -359,10 +385,13 @@ class ShopWorkflowTest {
             compose.waitUntil(15_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
             for (mode in listOf("Light", "Dark")) {
                 compose.onNodeWithText("More").performClick()
+                compose.onNodeWithText("Appearance").performClick()
                 compose.onNodeWithText(mode).performScrollTo().assertIsDisplayed().performClick()
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(mode) and isSelected()).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(mode).assertIsSelected()
-                screenshot("more-${mode.lowercase()}-200")
+                screenshot("appearance-${mode.lowercase()}-200")
+                androidx.test.espresso.Espresso.pressBack()
+                compose.onNodeWithText("Appearance").assertIsDisplayed()
                 compose.onNodeWithText("Home", useUnmergedTree = true).performClick()
                 compose.onNodeWithText("Add product").assertHeightIsAtLeast(48.dp).performClick()
                 compose.onNodeWithText("Title (required)").assertExists()
@@ -370,15 +399,17 @@ class ShopWorkflowTest {
                 compose.onNodeWithText("Save product").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Enter a product title").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("Title (required)").performScrollTo().performTextInput("Validation $mode")
-                compose.onNodeWithText("Bolts", useUnmergedTree = true).performScrollTo().performClick()
+                compose.onNodeWithContentDescription("Search categories").performScrollTo().performTextInput("Bolts")
+                compose.onNode(hasText("Bolts") and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
                 compose.onNodeWithText("Selling price (whole rupees)").performScrollTo().performTextInput("1.5")
                 compose.onNodeWithText("Save product").performScrollTo().performClick()
                 try { compose.waitUntil(10_000) { compose.onAllNodesWithText("Selling price must be a nonnegative whole number").fetchSemanticsNodes().isNotEmpty() } } catch (failure: Exception) { compose.onRoot().printToLog("ValidationFailure"); throw failure }
-                compose.onNodeWithText("Back").performClick()
+                compose.onNodeWithContentDescription("Back").performClick()
                 compose.onNodeWithText("Carts").performClick()
                 compose.onNodeWithText("No unfinished carts").assertExists()
             }
             compose.onNodeWithText("More").performClick()
+            compose.onNodeWithText("Appearance").performClick()
             compose.onNodeWithText("System").performScrollTo().performClick()
         } finally { shell("settings put system font_scale $original") }
     }
@@ -406,14 +437,16 @@ class ShopWorkflowTest {
                 scenario = ActivityScenario.launch(MainActivity::class.java)
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("Add product").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("Add product").performClick()
-                compose.onNodeWithText("Search or add category").performTextInput(category.dropLast(1))
+                compose.onNodeWithContentDescription("Search categories").performTextInput(category.dropLast(1))
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
-                compose.onNodeWithText(category, useUnmergedTree = true).performScrollTo().performClick()
+                compose.onNode(hasText(category) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
                 compose.onNodeWithText("Bottle volume (ml) (required)").performScrollTo().performTextInput("0.123456789012")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
                 compose.onNodeWithText("Viscosity grade (optional)").performScrollTo().assertIsDisplayed()
                 val file = java.io.File(context.getExternalFilesDir(null), "typed-fields-" + mode.name.lowercase() + "-" + scale + ".png")
                 instrumentation.uiAutomation.takeScreenshot().let { bitmap -> file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle() }
+                compose.onNodeWithText("Front and rear replacement assemblies with extended workshop description").assertDoesNotExist()
+                compose.onNodeWithContentDescription("Search Compatible positions options").performScrollTo().performTextInput("workshop")
                 compose.onNodeWithText("Front and rear replacement assemblies with extended workshop description").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 compose.onNodeWithText("Save product").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Enter a product title").fetchSemanticsNodes().isNotEmpty() }
@@ -421,44 +454,34 @@ class ShopWorkflowTest {
         } finally { shell("settings put system font_scale " + original) }
     }
 
-    @Test fun allTypedControlsAndInlineOptionsPersistThroughCancellationAndEditing() {
+    @Test fun typedControlsAndExistingOptionsPersistThroughEditing() {
         val category = "Typed parts " + System.nanoTime()
-        fun field(name: String, type: String) {
-            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Add category field") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Add category field").performScrollTo().performClick()
-            compose.onNodeWithText("Field name").performScrollTo().performTextInput(name)
-            compose.onNodeWithText(type, useUnmergedTree = true).performScrollTo().performClick()
-            compose.onNodeWithText("Create field").performScrollTo().performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("Create field").fetchSemanticsNodes().isEmpty() }
-        }
-        fun option(field: String, name: String) {
-            compose.onNodeWithText("Search or add " + field + " option").performScrollTo().performTextInput(name)
-            compose.onNodeWithText("Add option").performScrollTo().performClick()
-            compose.waitUntil(10_000) { compose.onAllNodes(hasText(name) and isSelected()).fetchSemanticsNodes().isNotEmpty() }
-        }
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("Add product").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Add product").performClick()
-        compose.onNodeWithText("Search or add category").performTextInput(category)
-        compose.onNodeWithText("Add category").performScrollTo().performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Add category field").fetchSemanticsNodes().isNotEmpty() }
-        field("Grade", "Text")
-        field("Size", "Decimal number")
-        field("Shade", "Single choice")
-        option("Shade", "Black")
-        field("Treatments", "Multiple choice")
-        option("Treatments", "Zinc")
-        option("Treatments", "Oil")
-        compose.onNodeWithText("Back").performClick()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         scenario.close()
+        kotlinx.coroutines.runBlocking {
+            com.nadim.bikepart.shop.Shop.open(context).use { shop ->
+                val id = shop.createCategory(category)
+                shop.createAttribute(id, "Grade", com.nadim.bikepart.shop.AttributeType.Text)
+                shop.createAttribute(id, "Size", com.nadim.bikepart.shop.AttributeType.Decimal)
+                val shade = shop.createAttribute(id, "Shade", com.nadim.bikepart.shop.AttributeType.SingleChoice)
+                shop.createOption(shade, "Black")
+                val treatments = shop.createAttribute(id, "Treatments", com.nadim.bikepart.shop.AttributeType.MultipleChoice)
+                shop.createOption(treatments, "Zinc")
+                shop.createOption(treatments, "Oil")
+            }
+        }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Add product").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Add product").performClick()
         compose.onNodeWithText("Title (required)").performTextInput(category + " product")
-        compose.onNodeWithText("Search or add category").performTextInput(category.dropLast(1))
-        compose.onNodeWithText(category, useUnmergedTree = true).performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Search categories").performTextInput(category.dropLast(1))
+        compose.onNode(hasText(category) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
         compose.onNodeWithText("Grade (optional)").performScrollTo().performTextInput("SAE 10W-40")
         compose.onNodeWithText("Size (optional)").performScrollTo().performTextInput("10.2500")
-        for (choice in listOf("Black", "Zinc", "Oil")) compose.onNodeWithText(choice, useUnmergedTree = true).performScrollTo().performClick()
+        for ((field, choice) in listOf("Shade" to "Black", "Treatments" to "Zinc", "Treatments" to "Oil")) {
+            compose.onNodeWithContentDescription("Search $field options").performScrollTo().performTextReplacement(choice)
+            compose.onNode(hasText(choice) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
+        }
         compose.onNodeWithText("Selling price (whole rupees)").performScrollTo().performTextInput("80")
         scenario.recreate()
         compose.onNodeWithText("Save product").performScrollTo().performClick()
@@ -474,12 +497,22 @@ class ShopWorkflowTest {
         compose.onNodeWithText("Grade: SAE 10W-40").assertExists()
     }
 
-    @Test fun inlineCategoryAndRequiredDecimalSurviveCancellingTheirProductDraft() {
+    @Test fun requiredDecimalSurvivesCancellingItsProductDraft() {
         val category = "Hardware " + System.nanoTime()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        scenario.close()
+        kotlinx.coroutines.runBlocking {
+            com.nadim.bikepart.shop.Shop.open(context).use { it.createCategory(category) }
+        }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Add product").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Add product").performClick()
-        compose.onNodeWithText("Search or add category").performTextInput(category)
-        compose.onNodeWithText("Add category").performScrollTo().performClick()
+        val categorySearch = compose.onNodeWithContentDescription("Search categories")
+        categorySearch.performTextInput("Missing $category")
+        compose.onNodeWithText("No matching categories.", substring = true).assertExists()
+        compose.onNodeWithText("Add category “Missing $category”").assertDoesNotExist()
+        categorySearch.performTextReplacement(category)
+        compose.onNode(hasText(category) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText(category).fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("Add category field") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Add category field").performScrollTo().performClick()
@@ -489,14 +522,14 @@ class ShopWorkflowTest {
         compose.onNodeWithText("Required field").performScrollTo().performClick()
         compose.onNodeWithText("Create field").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Diameter (mm) (required)").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         scenario.close()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Add product").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Add product").performClick()
         compose.onNodeWithText("Title (required)").performTextInput("Precision bolt")
-        compose.onNodeWithText("Search or add category").performTextInput(category.dropLast(1))
-        compose.onNodeWithText(category, useUnmergedTree = true).performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Search categories").performTextInput(category.dropLast(1))
+        compose.onNode(hasText(category) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
         compose.onNodeWithText("Selling price (whole rupees)").performScrollTo().performTextInput("25")
         compose.onNodeWithText("Save product").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Diameter: Required").fetchSemanticsNodes().isNotEmpty() }
@@ -511,15 +544,18 @@ class ShopWorkflowTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Add product").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Add product").performClick()
         compose.onNodeWithText("Title (required)").performTextInput(title)
-        compose.onNodeWithText("Bolts", useUnmergedTree = true).performScrollTo().performClick()
-        compose.onNodeWithText("Opening stock (pieces)").performScrollTo().performTextReplacement("12")
-        compose.onNodeWithText("Selling price (whole rupees)").performScrollTo().performTextInput("9223372036854775807")
+        compose.onNodeWithContentDescription("Search categories").performScrollTo().performTextInput("Bolts")
+        compose.onNode(hasText("Bolts") and !hasSetTextAction(), useUnmergedTree = true)
+            .performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Opening stock (pieces)").performScrollTo().performTextReplacement("12")
+        compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextInput("9223372036854775807")
         compose.onNodeWithText("Save product").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("12 pieces").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
         val sku = compose.onAllNodes(hasText("SKU:", substring = true)).fetchSemanticsNodes().single().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
         compose.onNodeWithText("Edit details").performScrollTo().performClick()
         compose.onNodeWithText("Description").performScrollTo().performTextInput("Zinc finish")
+        compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextReplacement("180")
         compose.onNodeWithText("Save product").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Zinc finish").fetchSemanticsNodes().isNotEmpty() }
         scenario.close()
@@ -531,6 +567,7 @@ class ShopWorkflowTest {
         compose.onNodeWithText(sku).assertExists()
         compose.onNodeWithText("Zinc finish").assertExists()
         compose.onNodeWithText("12 pieces").assertExists()
-        compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Selling price: ₹180").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Selling price pending sync").performScrollTo().assertIsDisplayed()
     }
 }

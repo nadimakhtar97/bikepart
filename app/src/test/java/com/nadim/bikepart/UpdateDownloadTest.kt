@@ -10,9 +10,6 @@ import com.nadim.bikepart.updates.UpdateDownloads
 import com.nadim.bikepart.updates.UpdateHttp
 import com.nadim.bikepart.updates.sha256
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.io.ByteArrayInputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.net.InetAddress
@@ -22,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,9 +44,7 @@ class UpdateDownloadTest {
     private fun downloads(directory: File, server: ApkServer, identity: ApkIdentity? = identity(),
         space: () -> Long = { Long.MAX_VALUE }): UpdateDownloads = UpdateDownloads(
         directory, installed, inspector(identity),
-        transfer = { _, destination, maxBytes, onProgress ->
-            UpdateHttp().download(server.url, destination, maxBytes, onProgress)
-        },
+        transfer = server.http::download,
         availableBytes = { space() },
     )
 
@@ -164,41 +160,37 @@ class UpdateDownloadTest {
         val entered = CountDownLatch(1)
         val releaseWriter = CountDownLatch(1)
         val requests = AtomicInteger()
-        val http = UpdateHttp(openConnection = {
-            val attempt = requests.incrementAndGet()
-            object : HttpURLConnection(URL("http://localhost/update.apk")) {
-                override fun connect() {}
-                override fun disconnect() {}
-                override fun usingProxy() = false
-                override fun getResponseCode(): Int {
-                    if (attempt == 1) {
-                        entered.countDown()
-                        check(releaseWriter.await(5, TimeUnit.SECONDS))
+        ApkServer { Reply(payload) }.use { server ->
+            val target = UpdateDownloads(directory, installed, inspector(),
+                transfer = { url, destination, maxBytes, onProgress ->
+                    val attempt = requests.incrementAndGet()
+                    server.http.download(url, destination, maxBytes) { written ->
+                        if (attempt == 1) {
+                            entered.countDown()
+                            check(releaseWriter.await(5, TimeUnit.SECONDS))
+                        }
+                        onProgress(written)
                     }
-                    return 200
-                }
-                override fun getContentLengthLong() = payload.size.toLong()
-                override fun getInputStream() = ByteArrayInputStream(payload)
+                },
+                availableBytes = { Long.MAX_VALUE })
+            try {
+                target.awaitRestored()
+                target.start(release())
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                target.cancel()
+                target.start(release())
+                kotlinx.coroutines.delay(300)
+                assertEquals("Retry started before cancelled writer exited", 1, requests.get())
+                assertTrue("Partial cleaned up while the writer still held it", File(directory, "update.partial").isFile)
+                releaseWriter.countDown()
+                assertTrue(target.await(DownloadState::isReady) is DownloadState.Ready)
+                assertArrayEquals(payload, File(directory, "update.apk").readBytes())
+                assertEquals(2, requests.get())
+            } finally {
+                releaseWriter.countDown()
+                target.close()
+                directory.deleteRecursively()
             }
-        })
-        val target = UpdateDownloads(directory, installed, inspector(), transfer = http::download,
-            availableBytes = { Long.MAX_VALUE })
-        try {
-            target.awaitRestored()
-            target.start(release())
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
-            target.cancel()
-            target.start(release())
-            kotlinx.coroutines.delay(300)
-            assertEquals("Retry started before cancelled writer exited", 1, requests.get())
-            releaseWriter.countDown()
-            assertTrue(target.await(DownloadState::isReady) is DownloadState.Ready)
-            assertArrayEquals(payload, File(directory, "update.apk").readBytes())
-            assertEquals(2, requests.get())
-        } finally {
-            releaseWriter.countDown()
-            target.close()
-            directory.deleteRecursively()
         }
     }
 
@@ -206,8 +198,10 @@ class UpdateDownloadTest {
         val cases = listOf(
             FailureCase("wrong checksum", identity(), release().copy(sha256 = "c".repeat(64)), { Reply(payload) }, DownloadFailure.Integrity),
             FailureCase("truncated response", identity(), release(),
-                { Reply(payload, declaredLength = payload.size + 64L, closeAfter = payload.size / 2) }, DownloadFailure.Integrity),
+                { Reply(payload, declaredLength = payload.size.toLong(), closeAfter = payload.size / 2) }, DownloadFailure.Integrity),
             FailureCase("oversized response", identity(), release(), { Reply(payload + payload) }, DownloadFailure.Integrity),
+            FailureCase("oversized response without a declared length", identity(), release(),
+                { Reply(payload + payload, omitLength = true) }, DownloadFailure.Integrity),
             FailureCase("wrong package", identity(packageId = "other.app"), release(), { Reply(payload) }, DownloadFailure.Identity),
             FailureCase("older or equal version", identity(code = 1), release(), { Reply(payload) }, DownloadFailure.Identity),
             FailureCase("incompatible api", identity(minSdk = 34), release(), { Reply(payload) }, DownloadFailure.Identity),
@@ -232,6 +226,45 @@ class UpdateDownloadTest {
                 assertEquals(case.name, 1, server.requests.get())
             }
             directory.deleteRecursively()
+        }
+    }
+
+    @Test fun apkCanFollowAnApprovedReleaseAssetRedirect() = runBlocking {
+        val directory = temporaryDirectory()
+        ApkServer { request ->
+            if (request == 1) Reply(byteArrayOf(), status = 302,
+                location = "https://release-assets.githubusercontent.com/bikepart.apk")
+            else Reply(payload)
+        }.use { server ->
+            val target = downloads(directory, server)
+            try {
+                target.awaitRestored()
+                target.start(release())
+                val ready = target.await(DownloadState::isReady) as DownloadState.Ready
+                assertArrayEquals(payload, ready.apk.readBytes())
+                assertEquals(2, server.requests.get())
+            } finally {
+                target.close()
+                directory.deleteRecursively()
+            }
+        }
+    }
+
+    @Test fun apkRejectsUnapprovedRedirectBeforeRequestingIt() = runBlocking {
+        val directory = temporaryDirectory()
+        ApkServer { Reply(byteArrayOf(), status = 302, location = "https://example.test/bikepart.apk") }.use { server ->
+            val target = downloads(directory, server)
+            try {
+                target.awaitRestored()
+                target.start(release())
+                val failure = target.await { it is DownloadState.Failed } as DownloadState.Failed
+                assertEquals(DownloadFailure.Connection, failure.reason)
+                assertEquals(1, server.requests.get())
+                assertTrue(directory.listFiles().orEmpty().isEmpty())
+            } finally {
+                target.close()
+                directory.deleteRecursively()
+            }
         }
     }
 
@@ -268,12 +301,12 @@ class UpdateDownloadTest {
         ApkServer { Reply(payload) }.use { server ->
             var failWrite = true
             val target = UpdateDownloads(directory, installed, inspector(),
-                transfer = { _, destination, maxBytes, onProgress ->
+                transfer = { url, destination, maxBytes, onProgress ->
                     if (failWrite) {
                         destination.writeBytes(payload.copyOf(1_000))
                         throw java.io.IOException("No space left on device")
                     }
-                    UpdateHttp().download(server.url, destination, maxBytes, onProgress)
+                    server.http.download(url, destination, maxBytes, onProgress)
                 },
                 availableBytes = { Long.MAX_VALUE })
             try {
@@ -372,14 +405,19 @@ private class FailureCase(val name: String, val identity: ApkIdentity?, val offe
     val reply: () -> Reply, val expected: DownloadFailure)
 
 private data class Reply(val body: ByteArray, val status: Int = 200, val declaredLength: Long? = null,
-    val closeAfter: Int? = null, val chunkSize: Int = Int.MAX_VALUE, val chunkMillis: Long = 0)
+    val closeAfter: Int? = null, val chunkSize: Int = Int.MAX_VALUE, val chunkMillis: Long = 0,
+    val location: String? = null, val omitLength: Boolean = false)
 
 /** Loopback APK server exercising the production HTTP transfer without credentials. */
 private class ApkServer(@Volatile var reply: (Int) -> Reply) : AutoCloseable {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     private val executor = Executors.newCachedThreadPool()
     val requests = AtomicInteger()
-    val url get() = "http://127.0.0.1:${server.localPort}/bikepart.apk"
+    val http = UpdateHttp(client = OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        val url = "http://127.0.0.1:${server.localPort}${request.url.encodedPath}"
+        chain.proceed(request.newBuilder().url(url).build())
+    }.build())
 
     init {
         executor.execute {
@@ -398,7 +436,9 @@ private class ApkServer(@Volatile var reply: (Int) -> Reply) : AutoCloseable {
                             val output = it.getOutputStream()
                             val length = response.declaredLength ?: response.body.size.toLong()
                             output.write(("HTTP/1.1 ${response.status} Test\r\nContent-Type: application/vnd.android.package-archive\r\n" +
-                                "Content-Length: $length\r\nConnection: close\r\n\r\n").toByteArray())
+                                (if (response.omitLength) "" else "Content-Length: $length\r\n") +
+                                (response.location?.let { "Location: $it\r\n" } ?: "") +
+                                "Connection: close\r\n\r\n").toByteArray())
                             if (response.status == 200) {
                                 val limit = response.closeAfter ?: response.body.size
                                 var sent = 0

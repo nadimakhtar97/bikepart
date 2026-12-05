@@ -73,7 +73,7 @@ class ProductArchivalTest {
         } finally { context.deleteDatabase(name) }
     }
 
-    @Test fun archivalRechecksChangedStockAndUnfinishedCartReferencesWithoutPartialWrites() = runBlocking {
+    @Test fun archivalRechecksChangedStockAndAllowsArchivalAfterCartReduction() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "archive-guards-${UUID.randomUUID()}.db"
         try {
@@ -84,17 +84,16 @@ class ProductArchivalTest {
                     var before = shop.snapshot()
                     rejects("stock") { stale.archiveProduct(product) }
                     assertEquals(before, shop.snapshot())
-                    shop.correctStock("lost", product, CorrectionKind.Loss, "1", "Lost one")
                     val cart = shop.createCart()
                     shop.addCartProduct(cart, 0, product, "1")
+                    shop.correctStock("lost", product, CorrectionKind.Loss, "1", "Lost one")
                     before = shop.snapshot()
-                    rejects("unfinished cart") { stale.archiveProduct(product) }
-                    assertEquals(before, shop.snapshot())
-                    shop.saveCart(cart, 1, "", emptyMap())
+                    assertTrue(before.carts.single().lines.isEmpty())
+                    val corrections = shop.correctionHistory(product)
                     stale.archiveProduct(product)
                     assertTrue(shop.snapshot().products.single().archived)
                     assertEquals(0L, shop.snapshot().products.single().quantity)
-                    assertEquals(before.corrections, shop.snapshot().corrections)
+                    assertEquals(corrections, shop.correctionHistory(product))
                 }
             }
         } finally { context.deleteDatabase(name) }
@@ -145,13 +144,13 @@ class ProductArchivalTest {
                 shop.correctStock("damage", product, CorrectionKind.Damage, "1", "Damaged thread")
                 val cart = shop.createCart()
                 shop.addCartProduct(cart, 0, product, "2")
-                shop.checkout(cart, 1, "160")
+                val sale = shop.checkout(cart, 1, "160")
                 val snapshot = shop.snapshot()
                 shop.archiveProduct(product)
                 val archived = shop.snapshot()
                 assertEquals(snapshot.copy(products = snapshot.products.map { it.copy(archived = true) }, revision = snapshot.revision + 1), archived)
                 assertTrue(CatalogSearch(archived).find().isEmpty())
-                assertEquals(snapshot.sales.single(), shop.checkout(cart, 0, "invalid retry"))
+                assertEquals(sale, shop.checkout(cart, 0, "invalid retry"))
                 shop.archiveProduct(product)
                 assertEquals(archived, shop.snapshot())
                 archived

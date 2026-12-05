@@ -10,14 +10,58 @@ import org.junit.Test
 import java.util.UUID
 
 class CheckoutTest {
-    @Test fun invalidTenderStaleVersionAndEveryShortagePreserveTheWholeCart() = runBlocking {
+    @Test fun offlineAllocationProtectsUnitsFromTheOtherPhoneAndTagsTheQueuedSale() = runBlocking {
         withShop { shop, _, _ ->
+            val product = shop.createProduct("Offline brake pad", shop.snapshot().categories.first().id, "", "3", "80")
+            shop.installOfflineAllocation("phone-b", mapOf(product to 2L))
+            val cart = shop.createCart()
+            shop.saveCart(cart, 0, "", mapOf(product to "2"))
+
+            rejects { shop.checkoutNew(cart, 1, "160", "phone-a-user") }
+            val sale = shop.checkoutOffline(cart, 1, "160", "phone-b", "phone-b-user")
+            val queued = shop.stockSyncOutbox().single { it.operationId == sale.id }
+            assertEquals("phone-b", org.json.JSONObject(queued.payload).getString("designationId"))
+            assertEquals(1L, shop.snapshot().products.single { it.id == product }.quantity)
+            assertEquals(0L, shop.snapshot().offlineStockAllocations.getValue(product).remaining)
+        }
+    }
+
+    @Test fun offlineCheckoutConsumesItsAllocationAndQueuesTheSaleOnce() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Bolt", shop.snapshot().categories.first().id, "", "3", "80")
+            shop.installOfflineAllocation("phone", mapOf(product to 1L))
+            val cart = shop.createCart()
+            shop.saveCart(cart, 0, "", mapOf(product to "1"))
+            rejects { shop.checkoutOffline(cart, 1, "80", "other-phone", "owner") }
+            val sale = shop.checkoutOffline(cart, 1, "80", "phone", "owner")
+            assertEquals(sale, shop.checkoutOffline(cart, 1, "80", "phone", "owner"))
+            rejects { shop.checkoutOffline(cart, 1, "80", "phone", "another-account") }
+            rejects { shop.checkoutOffline(cart, 1, "80", "another-phone", "owner") }
+            Shop.open(context, name).use { reopened ->
+                assertEquals(sale.id, reopened.queuedOfflineSales().single().saleId)
+                val second = reopened.createCart()
+                reopened.saveCart(second, 0, "", mapOf(product to "1"))
+                rejects { reopened.checkoutOffline(second, 1, "80", "phone", "owner") }
+                assertEquals(2L, reopened.snapshot().products.single { it.id == product }.quantity)
+                assertEquals(sale.id, reopened.queuedOfflineSales().single().saleId)
+                reopened.acknowledgeOfflineSale(sale.id)
+                assertTrue(reopened.queuedOfflineSales().isEmpty())
+            }
+        }
+    }
+
+    @Test fun invalidTenderStaleVersionAndEveryShortagePreserveTheWholeCart() = runBlocking {
+        withShop { shop, context, name ->
             val category = shop.snapshot().categories.first().id
-            val first = shop.createProduct("Bolt", category, "", "1", "80")
-            val second = shop.createProduct("Nut", category, "", "0", "5")
+            val first = shop.createProduct("Bolt", category, "", "2", "80")
+            val second = shop.createProduct("Nut", category, "", "3", "5")
             val cart = shop.createCart()
             rejects { shop.checkout(cart, 0, "0") }
             shop.saveCart(cart, 0, "Ravi", mapOf(first to "2", second to "3"))
+            // Simulate an older writer leaving a shortage after the cart was saved.
+            android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
+                db.execSQL("UPDATE balances SET quantity = CASE WHEN productId = ? THEN 1 ELSE 0 END", arrayOf(first))
+            }
             val before = shop.snapshot()
             for (cash in listOf("", "-1", "1.5", "₹175", "١٧٥", "9223372036854775808", "174")) {
                 rejects { shop.checkout(cart, 1, cash) }
@@ -67,12 +111,13 @@ class CheckoutTest {
                         async { runCatching { other.checkout(second, 1, "80") } }).map { it.await() }
                 }
                 assertEquals(1, outcomes.count { it.isSuccess })
-                assertTrue(outcomes.single { it.isFailure }.exceptionOrNull() is CheckoutShortage)
+                assertTrue(outcomes.single { it.isFailure }.exceptionOrNull() is StaleCart)
                 val after = shop.snapshot()
-                assertEquals(1, after.sales.size)
-                assertEquals(1, after.carts.size)
+                assertEquals(1, shop.salesForTest().size)
+                assertTrue(after.carts.single().lines.isEmpty())
+                assertEquals(mapOf(product to 0L), after.carts.single().stockReductions)
                 assertEquals(0L, after.products.single().quantity)
-                assertEquals(0L, after.openings.getValue(product).quantity + after.sales.flatMap { it.lines }.sumOf { it.movement })
+                assertEquals(0L, after.openings.getValue(product).quantity + shop.salesForTest().flatMap { it.lines }.sumOf { it.movement })
             }
         }
     }
@@ -104,14 +149,14 @@ class CheckoutTest {
                 }
                 assertEquals(sales.first(), sales.last())
                 assertEquals(revision + 1, shop.snapshot().revision)
-                assertEquals(1, shop.snapshot().sales.size)
+                assertEquals(1, shop.salesForTest().size)
                 assertEquals(5L, shop.snapshot().products.single().quantity)
             }
             shop.correctStock("count-after-sale", product, CorrectionKind.PhysicalCount, "4", "Count after sale")
             Shop.open(context, name).use { reopened ->
                 val snapshot = reopened.snapshot()
                 assertEquals(4L, snapshot.products.single().quantity)
-                assertEquals(4L, snapshot.openings.getValue(product).quantity + snapshot.corrections.sumOf { it.movement ?: 0 } + snapshot.sales.flatMap { it.lines }.sumOf { it.movement })
+                assertEquals(4L, snapshot.openings.getValue(product).quantity + reopened.correctionHistory(product).sumOf { it.movement ?: 0 } + reopened.salesForTest().flatMap { it.lines }.sumOf { it.movement })
             }
         }
     }
@@ -150,7 +195,7 @@ class CheckoutTest {
             Shop.open(context, name).use { reopened ->
                 assertEquals(sale, reopened.checkout(cart, 0, "invalid"))
                 assertEquals(sale, reopened.receipt(cart))
-                assertEquals(listOf(sale), reopened.snapshot().sales)
+                assertEquals(listOf(sale), reopened.salesForTest())
                 assertEquals(committed, reopened.snapshot())
                 assertEquals(1L, reopened.snapshot().products.single().quantity)
             }

@@ -33,13 +33,13 @@ class RestoreValidationTest {
                 shop.discardCart(cart, 0)
                 val before = shop.snapshot()
                 val capture = shop.captureLocalBackup()
-                val values = LocalBackup.read(capture.file).tables.getValue("attribute_values")
+                val values = LocalBackup.read(context, capture.file).tables.getValue("attribute_values")
                 val historical = rewriteCapture(capture.file, File(fixtures, "history.zip")) { entries, _, _ ->
                     val row = values.records.single().toMutableMap().apply { put("productId", second); put("historyId", UUID.randomUUID().toString()) }
                     entries["tables/attribute_values.csv"] = LocalBackup.csv(listOf(values.columns, values.columns.map { row[it] }))
                 }
                 reject(shop, historical, "another product's historical custom value")
-                val templates = LocalBackup.read(capture.file).tables.getValue("product_templates")
+                val templates = LocalBackup.read(context, capture.file).tables.getValue("product_templates")
                 val collision = rewriteCapture(capture.file, File(fixtures, "template.zip")) { entries, _, _ ->
                     val row = templates.records.single().toMutableMap()
                     val catalog = JSONObject(row.getValue("catalog")!!)
@@ -48,7 +48,7 @@ class RestoreValidationTest {
                     entries["tables/product_templates.csv"] = LocalBackup.csv(listOf(templates.columns, templates.columns.map { row[it] }))
                 }
                 reject(shop, collision, "colliding template definition/option identities")
-                val counter = LocalBackup.read(capture.file).tables.getValue("cart_sequence")
+                val counter = LocalBackup.read(context, capture.file).tables.getValue("cart_sequence")
                 val invalidCounter = rewriteCapture(capture.file, File(fixtures, "counter.zip")) { entries, _, _ ->
                     val row = counter.records.single() + ("id" to "0")
                     entries["tables/cart_sequence.csv"] = LocalBackup.csv(listOf(counter.columns, counter.columns.map { row[it] }))
@@ -93,7 +93,7 @@ class RestoreValidationTest {
                     Triple("categories", "position", "4294967296"), Triple("shop_state", "appearance", "Unknown")
                 )
                 for ((index, mutation) in mutations.withIndex()) {
-                    val contents = LocalBackup.read(capture.file)
+                    val contents = LocalBackup.read(context, capture.file)
                     val table = contents.tables.getValue(mutation.first)
                     val rows = table.records.mapIndexed { rowIndex, row -> if (rowIndex == 0) row + (mutation.second to mutation.third) else row }
                     val file = rewriteCapture(capture.file, File(fixtures, "$index.zip")) { entries, _, _ ->
@@ -123,7 +123,7 @@ class RestoreValidationTest {
                 val unsupported = rewriteCapture(capture.file, File(fixtures, "version.zip")) { _, manifest, _ -> manifest.put("exportVersion", 99) }
                 reject(shop, unsupported, "unsupported format")
                 val duplicate = rewriteCapture(capture.file, File(fixtures, "duplicate.zip")) { entries, _, _ ->
-                    val table = LocalBackup.read(capture.file).tables.getValue("categories")
+                    val table = LocalBackup.read(context, capture.file).tables.getValue("categories")
                     val rows = table.records.toMutableList()
                     rows[1] = rows[1] + ("normalizedName" to rows[0]["normalizedName"])
                     entries["tables/categories.csv"] = LocalBackup.csv(listOf(table.columns) + rows.map { row -> table.columns.map { row[it] } })
@@ -137,29 +137,55 @@ class RestoreValidationTest {
         } finally { context.deleteDatabase(name); fixtures.deleteRecursively() }
     }
 
-    @Test fun supportedHistoricalSchemaMigratesOnlyInsideStaging() = runBlocking {
+    @Test fun schema18BackupRetainsActiveAliasesAndCompleteAssignments() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val name = "restore-migrate-${UUID.randomUUID()}.db"
+        val name = "restore-aliases-${UUID.randomUUID()}.db"
+        val fixture = File(context.cacheDir, "$name.zip")
+        try {
+            Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val product = BarcodeTarget(BarcodeTargetKind.Product, shop.createProduct("Pad", category, "", "0", "80"))
+                val template = BarcodeTarget(BarcodeTargetKind.Template, shop.saveTemplate(CatalogDraft("Template", category)))
+                shop.linkBarcode("00Pad", product)
+                val revision = shop.snapshot().barcodeAliases.single().revision
+                shop.linkBarcode("00Pad", template, expectedAssignmentRevision = revision)
+                shop.linkBarcode("00pad", product)
+
+                val capture = shop.captureLocalBackup()
+                val previousIdentity = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/18.json")
+                    .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database").getString("identityHash") }
+                // The v19 schema adds only an index, so the archive retains v18's table data.
+                rewriteCapture(capture.file, fixture) { _, manifest, schema ->
+                    schema.put("roomVersion", 18).put("roomIdentity", previousIdentity)
+                    manifest.put("roomVersion", 18)
+                }
+
+                shop.validateLocalRestore(fixture).use { staged ->
+                    assertEquals(shop.snapshot().barcodeAliases, staged.snapshot.barcodeAliases)
+                    assertEquals(listOf("00Pad", "00Pad", "00pad"), staged.history.barcodeAssignments.map { it.code })
+                    assertEquals(listOf(product.id, template.id, product.id), staged.history.barcodeAssignments.map { it.targetId })
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+            fixture.delete()
+        }
+    }
+
+    @Test fun preReleaseSchemaBackupsAreRejectedWithoutReplacingLiveState() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "restore-old-schema-${UUID.randomUUID()}.db"
         val fixture = File(context.cacheDir, "$name.zip")
         try {
             Shop.open(context, name).use { shop ->
                 shop.createProduct("Preserved", shop.snapshot().categories.first().id, "", "4", "50")
                 val before = shop.snapshot()
                 val capture = shop.captureLocalBackup()
-                val table = LocalBackup.read(capture.file).tables.getValue("shop_state")
-                val columns = table.columns - setOf("labelMedia", "labelCopies")
-                rewriteCapture(capture.file, fixture) { entries, manifest, schema ->
-                    entries["tables/shop_state.csv"] = LocalBackup.csv(listOf(columns) + table.records.map { row -> columns.map { row[it] } })
-                    val metadata = schema.getJSONArray("tables").let { array -> (0 until array.length()).map { array.getJSONObject(it) }.single { it.getString("name") == "shop_state" } }
-                    metadata.put("columns", JSONArray().apply { val old = metadata.getJSONArray("columns"); for (i in 0 until old.length()) if (old.getJSONObject(i).getString("name") in columns) put(old.getJSONObject(i)) })
-                    val trusted = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/13.json").bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
-                    schema.put("roomVersion", 13).put("roomIdentity", trusted.getString("identityHash"))
-                    manifest.put("roomVersion", 13)
-                    // A category created before lookup-normalizer v1 retains its legacy key.
-                    val categories = LocalBackup.read(capture.file).tables.getValue("categories")
-                    entries["tables/categories.csv"] = LocalBackup.csv(listOf(categories.columns) + categories.records.mapIndexed { index, row -> categories.columns.map { if (index == 0 && it == "normalizedName") "legacy-category-key" else row[it] } })
+                rewriteCapture(capture.file, fixture) { _, manifest, schema ->
+                    schema.put("roomVersion", 17)
+                    manifest.put("roomVersion", 17)
                 }
-                shop.validateLocalRestore(fixture).use { assertEquals(before, it.snapshot) }
+                reject(shop, fixture, "pre-release schema")
                 assertEquals(before, shop.snapshot())
             }
         } finally { context.deleteDatabase(name); fixture.delete() }
@@ -179,14 +205,17 @@ class RestoreValidationTest {
                 val decimal = shop.createAttribute(category, "Diameter", AttributeType.Decimal)
                 val product = shop.createProduct("पुर्जा, \"A\"", category, "Line\nsecond", "12", "80",
                     attributes = mapOf(decimal to AttributeValue.Decimal("123456789012345678.123456789012")),
-                    photo = PhotoChange.Import { "shared-photo".byteInputStream() })
+                    photo = PhotoChange.Import { "shared-photo".byteInputStream() }, buyingPriceRupees = "35")
                 shop.saveTemplate(shop.snapshot().copyCatalog(product))
                 shop.receiveStock("arrival", product, "3", "40")
                 shop.correctStock("count", product, CorrectionKind.PhysicalCount, "14", "Count")
                 val cart = shop.createCart()
                 val version = shop.saveCart(cart, 0, "ग्राहक", mapOf(product to "2"))
+                val paused = shop.createCart()
+                shop.saveCart(paused, 0, "Waiting", mapOf(product to "13"))
                 shop.checkout(cart, version, "200")
                 val expected = shop.snapshot()
+                assertEquals(mapOf(product to 12L), expected.carts.single().stockReductions)
                 val capture = shop.captureLocalBackup()
                 shop.setSellingPrice(product, "99")
                 val live = shop.snapshot()

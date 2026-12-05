@@ -1,46 +1,66 @@
-# Project guidance
+# BikePart agent guide
 
-## Git Flow
+BikePart is an Android inventory and cash POS app for a motorcycle-parts shop. The Kotlin app uses Compose Material 3, Navigation 3, Hilt, Room, and WorkManager. Room backs the normal shop screens. Firebase supports sign-in and shared-shop sync; Google Drive backup and restore are separate from live sync.
 
-Use Git Flow for all project work:
+## Start here
 
-- `main` contains production-ready code. Do not commit directly to it; publish app
-  releases from version tags on `main` as described in [release instructions](docs/releases.md).
-- `develop` is the integration branch. Start feature branches from `develop`, and
-  name them `feature/<short-description>` (or `bugfix/<short-description>` for
-  non-urgent fixes). Merge completed work back into `develop` through a pull request.
-- Cut `release/<version>` branches from `develop` when preparing a release. Limit
-  them to release fixes and metadata, then merge to `main` and back to `develop`.
-  Create the version tag on the resulting `main` commit.
-- Cut `hotfix/<short-description>` branches from `main` for urgent production
-  fixes. Merge each hotfix to `main` and back to `develop`, then tag the release
-  commit on `main` when a shipped app version is required.
-- Do not merge feature or bugfix branches directly into `main`. Keep branch names
-  lowercase and use hyphens in descriptions.
+- Read this file and any applicable, more specific `AGENTS.md` before editing. Read the nearest implementation and tests before proposing changes. Verify commands and architecture against source, not against another project's example.
+- For domain work, use [the glossary](GLOSSARY.md), [domain guidance](docs/agents/domain.md), and relevant [ADRs](docs/adr/). For UI, start with the current [Material 3 guidelines](docs/ui-guidelines.md); older Fluent UI decisions are historical, not the current design reference.
+- Keep the diff focused. Preserve existing work and local changes. For multi-step work that affects stored data, sync, permissions, or release behavior, identify the affected contract, failure cases, and verification plan before editing.
+- For GitHub issues, use [issue tracker guidance](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when the task calls for them.
 
-For build setup or Gradle/theme commands, read [SETUP.md](SETUP.md) first. It
-records the required toolchain and build entry points.
+## Repository map
 
-For Android UI, themes, navigation, shared components or visual validation, read
-[UI guidelines](docs/ui-guidelines.md) before editing. They identify the approved
-Figma reference, token precedence, shop adaptations and verification requirements.
+| Area | Entry points |
+| --- | --- |
+| Build and dependencies | [settings.gradle.kts](settings.gradle.kts), [app/build.gradle.kts](app/build.gradle.kts), [version catalog](gradle/libs.versions.toml) |
+| UI, state, and navigation | [ShopViewModel](app/src/main/java/com/nadim/bikepart/ShopViewModel.kt), [Compose UI](app/src/main/java/com/nadim/bikepart/ui/) |
+| Business logic and persistence | [Shop](app/src/main/java/com/nadim/bikepart/shop/Shop.kt), [ShopDatabase](app/src/main/java/com/nadim/bikepart/shop/ShopDatabase.kt), [Room schema history](app/schemas/README.md) |
+| Sync and access | [sync code](app/src/main/java/com/nadim/bikepart/sync/), [Firestore rules](firestore.rules), [emulator checks](tools/firestore/README.md) |
+| Tests and releases | [JVM tests](app/src/test/), [device tests](app/src/androidTest/), [release workflow](.github/workflows/release.yml), [release procedure](docs/releases.md) |
 
-Use [GLOSSARY.md](GLOSSARY.md) for shop vocabulary and
-[schema history](app/schemas/README.md) for persistence changes.
+## Build and verify
 
-## Agent skills
+Read [SETUP.md](SETUP.md) first. The current setup uses JDK 25, Android SDK API 37.1,
+Build Tools 37.0.0, and a local `app/google-services.json`. Use the checked-in Gradle
+wrapper from the repo root. There is one Gradle module, `:app`, with debug and release
+build types and no product flavors.
 
-### Issue tracker
+Use the Android CLI (`android`) for supported operations; see the
+[Android CLI skill](.agents/skills/android-cli/SKILL.md). Use the documented Gradle
+and ADB entry points for the rest. Run `adb devices` before device checks. Prefer an
+authorized physical test device with sample data, or use an emulator. Never install
+over a live shop device or test against live shop data without explicit approval.
 
-For specs, tickets and issue operations, use GitHub Issues in
-nadimakhtar97/bikepart. Read docs/agents/issue-tracker.md.
+| Change | Relevant checks |
+| --- | --- |
+| Documentation only | Check relative links and commands against the target branch; inspect the diff and run `git diff --check` before committing. No APK build needed. |
+| Kotlin logic | Run `./gradlew :app:testDebugUnitTest`; focus with `--tests '*ThemeContrastTest'` (or the relevant test class). Add a regression test for a bug fix where practical. |
+| App code, dependencies, or resources | Run `./gradlew :app:assembleDebug :app:lintDebug` in addition to relevant tests. |
+| Compose, navigation, Room, restore, or checkout | Run the relevant tests via `./gradlew :app:connectedDebugAndroidTest`. For UI changes, also exercise the affected flow, light/dark themes, and accessibility as applicable. |
+| Firestore rules or sync | Follow the [emulator guide](tools/firestore/README.md) with its isolated test project and any required instrumentation arguments. A skipped emulator test is not a pass. |
+| Printing or other hardware behavior | Use the intended hardware with sample data. State exactly what was tested; an emulator does not verify USB printing. |
 
-### Triage labels
+If setup, an emulator, credentials, or hardware are missing, report the exact blocker
+and the checks that did run. Do not invent results, weaken tests, or change production
+configuration just to make local validation pass.
 
-For issue classification and readiness, use the roles in
-docs/agents/triage-labels.md.
+## Keep BikePart's data safe
 
-### Domain docs
+- Keep business rules out of composables; follow neighboring state and dependency patterns. Use Android string resources and shared Material 3 components for user-facing UI.
+- Preserve stable product, cart, sale, dataset, and operation identities. Keep the receipt, stock deduction, and cart completion consistent across retries, offline use, and process restart. Do not use a catalog refresh to overwrite confirmed live stock or pending local stock changes.
+- For schema changes, export the new Room schema and test upgrade from actual supported installed schemas and restore from supported portable backups. Check stock, carts, receipts, history, and attachments. Never use destructive fallback to make an upgrade pass.
+- For shared-shop changes, test reconnects, duplicate delivery, out-of-order catalog/stock/sale updates, and relevant permission changes. Keep role checks in place and use isolated fixtures, not production accounts.
+- Do not commit local Firebase configs, signing credentials, tokens, customer records, or shop data. Use synthetic data in logs, screenshots, fixtures, and PRs. Do not deploy rules, publish releases, or change production data without explicit authorization.
 
-Before domain exploration or design, read docs/agents/domain.md.
-This repo uses one root glossary and docs/adr/ for decisions.
+## Git and handoff
+
+- Branch from `develop` for normal work using `feature/<short-description>` or `bugfix/<short-description>`; open a PR back to `develop`. Keep branch names lowercase and hyphenated. Do not push directly to `main` or merge feature/fix branches into it.
+- Cut `release/<version>` from `develop` for release fixes and metadata only; cut `hotfix/<short-description>` from `main` for urgent production fixes. Merge release and hotfix work to both branches and tag the resulting `main` release commit only when authorized. Follow the [release procedure](docs/releases.md).
+- In the handoff or PR, say what changed and why, list the checks and results, and identify anything not verified. Include a synthetic screenshot for a meaningful visual change when available. Do not merge or publish as part of an ordinary implementation request.
+
+## Code Review Rules
+
+- Lead with actionable defects introduced by the change. Give severity, a file and line range, the scenario that triggers it, and the user impact. Skip formatting preferences and speculative findings.
+- Prioritize data loss, broken upgrade or restore, incorrect stock and duplicate or missing receipts, permission regressions, and blocked builds. For these areas, look for a regression test that exercises the real entry point.
+- Distinguish what source review establishes from what you reproduced on a device or emulator. State when you did not run the tests.

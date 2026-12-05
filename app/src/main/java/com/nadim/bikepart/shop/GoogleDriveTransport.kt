@@ -1,52 +1,244 @@
 package com.nadim.bikepart.shop
 
+
+import android.content.Context
+import com.nadim.bikepart.R
+import com.nadim.bikepart.sync.PrivatePhotoDrive
+import com.nadim.bikepart.sync.requireDriveId
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
+import retrofit2.Call
+import retrofit2.Retrofit
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.HeaderMap
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Streaming
+import retrofit2.http.Tag
+import retrofit2.http.Url
+
+private val driveJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class DriveGeneratedIds(val ids: List<String>)
+
+@Serializable
+private data class DriveFileMetadata(
+    val id: String,
+    val mimeType: String,
+    val trashed: Boolean = false,
+    val ownedByMe: Boolean = false,
+    val capabilities: DriveCapabilities? = null,
+    val parents: List<String>? = null,
+)
+
+@Serializable
+private data class DriveCapabilities(
+    val canListChildren: Boolean = false,
+    val canDelete: Boolean = false,
+)
+
+@Serializable
+private data class DriveInventoryEntry(
+    val id: String,
+    val name: String,
+    val size: JsonPrimitive? = null,
+    val version: JsonPrimitive? = null,
+    val capabilities: DriveCapabilities? = null,
+)
+
+@Serializable
+private data class DriveFilePage(
+    val files: List<DriveInventoryEntry>,
+    val nextPageToken: String? = null,
+    val incompleteSearch: Boolean = false,
+)
+
+@Serializable
+private data class DriveFileCreate(
+    val name: String,
+    val mimeType: String,
+    val id: String? = null,
+    val parents: List<String>? = null,
+)
+
+@Serializable
+private data class DrivePermissionList(val permissions: List<DrivePermission>)
+
+@Serializable
+private data class DrivePermission(val type: String, val role: String)
+
+private const val DRIVE_HOST = "www.googleapis.com"
+private const val DRIVE_BASE_URL = "https://$DRIVE_HOST/"
+
+private data class DriveResponseLimit(val bytes: Int, val message: () -> String)
+
+private val driveClient = OkHttpClient.Builder()
+    .connectTimeout(30, TimeUnit.SECONDS)
+    .readTimeout(60, TimeUnit.SECONDS)
+    .writeTimeout(60, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .addNetworkInterceptor { chain ->
+        val response = chain.proceed(chain.request())
+        // OkHttp can retry a 503 with Retry-After: 0 independently of retryOnConnectionFailure.
+        // Leave retries to callers so every request runs the transfer's beforeRequest check.
+        if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
+    }
+    .addInterceptor { chain ->
+        val request = chain.request()
+        val response = chain.proceed(request)
+        val limit = request.tag(DriveResponseLimit::class.java)
+        if (limit != null) {
+            // Retrofit buffers error responses even when the endpoint is marked @Streaming.
+            // Apply the limit before Retrofit handles either a successful or unsuccessful body.
+            try {
+                if (response.body?.source()?.request(limit.bytes.toLong() + 1) == true) {
+                    throw IOException(limit.message())
+                }
+            } catch (error: IOException) {
+                response.close()
+                throw error
+            }
+        }
+        response
+    }
+    .build()
+
+private interface DriveApi {
+    @Streaming
+    @GET
+    fun get(@Url url: String, @HeaderMap headers: Map<String, String>, @Tag limit: DriveResponseLimit?): Call<ResponseBody>
+
+    @Streaming
+    @DELETE
+    fun delete(@Url url: String, @HeaderMap headers: Map<String, String>): Call<ResponseBody>
+
+    @Streaming
+    @PATCH
+    fun patch(@Url url: String, @HeaderMap headers: Map<String, String>, @Body body: RequestBody): Call<ResponseBody>
+
+    @Streaming
+    @POST
+    fun post(@Url url: String, @HeaderMap headers: Map<String, String>, @Body body: RequestBody): Call<ResponseBody>
+
+    @Streaming
+    @PUT
+    fun put(@Url url: String, @HeaderMap headers: Map<String, String>, @Body body: RequestBody): Call<ResponseBody>
+}
+
+private fun driveApi(client: OkHttpClient): DriveApi = Retrofit.Builder()
+    .baseUrl(DRIVE_BASE_URL)
+    .client(client)
+    .build()
+    .create(DriveApi::class.java)
+
+private val defaultDriveApi = driveApi(driveClient)
+
+private data class DriveHttpResponse(val code: Int, val bytes: ByteArray, val location: String?, val range: String?)
 
 /** Token stays in memory; session URLs stay in the non-exported operational journal. */
-internal data class DriveHttpResponse(val code: Int, val bytes: ByteArray, val location: String?, val range: String?)
-
-class GoogleDriveTransport internal constructor(private val token: String,
+internal class GoogleDriveTransport(
+    private val context: Context,
+    private val token: String,
     private val fullMetadataAccess: Boolean = false,
-    private val exchange: (suspend (String, String, ByteArray?, Map<String, String>) -> DriveHttpResponse)?
-) : DriveTransport {
-    constructor(token: String) : this(token, false, null)
-    constructor(token: String, fullMetadataAccess: Boolean) : this(token, fullMetadataAccess, null)
-    constructor(token: String, beforeRequest: suspend () -> Unit) : this(token, false, null) {
-        this.beforeRequest = beforeRequest
+    private val privateUploads: Boolean = false,
+    interceptor: Interceptor? = null,
+    private val beforeRequest: suspend () -> Unit = {},
+) : PrivatePhotoDrive {
+    private val api = if (interceptor == null) {
+        defaultDriveApi
+    } else {
+        driveApi(driveClient.newBuilder().addInterceptor(interceptor).build())
     }
-    private var beforeRequest: suspend () -> Unit = {}
-    companion object { private const val API = "https://www.googleapis.com/drive/v3" }
-    private suspend fun request(url: String, method: String = "GET", bytes: ByteArray? = null, headers: Map<String, String> = emptyMap()): DriveHttpResponse = withContext(Dispatchers.IO) {
+
+    companion object {
+        private const val API = "${DRIVE_BASE_URL}drive/v3"
+        private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+
+        fun forProductPhotos(context: Context, token: String, beforeRequest: () -> Unit) =
+            GoogleDriveTransport(context, token, privateUploads = true, beforeRequest = { beforeRequest() })
+    }
+
+    private fun validateDriveUrl(url: String) {
+        val uri = try {
+            URI(url)
+        } catch (_: URISyntaxException) {
+            null
+        }
+        require(uri?.scheme == "https" && uri.host == DRIVE_HOST && uri.rawUserInfo == null) {
+            context.getString(R.string.invalid_drive_upload_session)
+        }
+    }
+
+    private suspend fun request(
+        url: String,
+        method: String = "GET",
+        bytes: ByteArray? = null,
+        headers: Map<String, String> = emptyMap(),
+        maxResponseBytes: Int? = null,
+    ): DriveHttpResponse = withContext(Dispatchers.IO) {
         beforeRequest()
-        val uri = java.net.URI(url)
-        require(uri.scheme == "https" && uri.host == "www.googleapis.com") { "Invalid Drive upload session" }
-        exchange?.let { return@withContext it(url, method, bytes, headers) }
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = method; connection.instanceFollowRedirects = false
-            connection.connectTimeout = 30_000; connection.readTimeout = 60_000
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
-            if (bytes != null) { connection.doOutput = true; connection.setFixedLengthStreamingMode(bytes.size); connection.outputStream.use { it.write(bytes) } }
-            val code = connection.responseCode
-            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)?.use { it.readBytes() } ?: byteArrayOf()
-            DriveHttpResponse(code, body, connection.getHeaderField("Location"), connection.getHeaderField("Range"))
-        } finally { connection.disconnect() }
+        ensureActive()
+        validateDriveUrl(url)
+        val requestHeaders = headers + ("Authorization" to "Bearer $token")
+        val call = when (method) {
+            "GET" -> api.get(url, requestHeaders, maxResponseBytes?.let { limit ->
+                DriveResponseLimit(limit) { context.getString(R.string.choose_a_photo_no_larger_than) }
+            })
+            "DELETE" -> api.delete(url, requestHeaders)
+            "PATCH" -> api.patch(url, requestHeaders, requireNotNull(bytes).toRequestBody())
+            "POST" -> api.post(url, requestHeaders, requireNotNull(bytes).toRequestBody())
+            "PUT" -> api.put(url, requestHeaders, requireNotNull(bytes).toRequestBody())
+            else -> error("Unsupported Drive request method")
+        }
+        val response = call.execute()
+        val body = if (response.isSuccessful) response.body() else response.errorBody()
+        DriveHttpResponse(
+            response.code(),
+            body?.use { it.byteStream().readBytes() } ?: byteArrayOf(),
+            response.headers()["Location"],
+            response.headers()["Range"],
+        )
     }
     private fun DriveHttpResponse.checked(): DriveHttpResponse {
-        if (code !in 200..299) throw IOException(if (code == 401 || code == 403) "Drive access needs repair. Reconnect the selected account." else "Drive request failed ($code). Retry; the previous backup is preserved.")
+        if (code !in 200..299) throw IOException(if (code == 401 || code == 403) context.getString(R.string.drive_access_needs_repair_reconnect_the) else context.getString(R.string.drive_request_failed_retry_the_previous, code.toString()))
         return this
     }
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
-    override suspend fun newId(): String = JSONObject(request("$API/files/generateIds?count=1&space=drive&type=files").checked().bytes.toString(Charsets.UTF_8)).getJSONArray("ids").getString(0)
+    private inline fun <reified T> DriveHttpResponse.decode(): T =
+        driveJson.decodeFromString(checked().bytes.decodeToString())
+
+    override suspend fun newId(): String =
+        request("$API/files/generateIds?count=1&space=drive&type=files")
+            .decode<DriveGeneratedIds>().ids.first()
     override suspend fun download(id: String): ByteArray? {
         val response = request("$API/files/${encode(id)}?alt=media")
+        return if (response.code == 404) null else response.checked().bytes
+    }
+    override suspend fun downloadPhoto(id: String): ByteArray? {
+        val response = request("$API/files/${encode(id)}?alt=media", maxResponseBytes = MAX_PHOTO_BYTES.toInt())
         return if (response.code == 404) null else response.checked().bytes
     }
     override suspend fun replace(id: String, bytes: ByteArray) {
@@ -55,14 +247,20 @@ class GoogleDriveTransport internal constructor(private val token: String,
     }
     override suspend fun list(folder: String): List<DriveEntry> = listQuery("'${folder.replace("'", "\\'")}' in parents and trashed = false")
     override suspend fun inventory(folder: String): DriveInventory {
-        check(fullMetadataAccess) { "Complete Drive metadata access is required to inspect storage safely. Grant it when Google asks, or leave cleanup paused." }
-        val metadata = JSONObject(request("$API/files/${encode(folder)}?fields=id,mimeType,trashed,ownedByMe,capabilities(canListChildren)").checked().bytes.toString(Charsets.UTF_8))
-        val owner = metadata.getString("id") == folder && metadata.getString("mimeType") == "application/vnd.google-apps.folder" &&
-            !metadata.optBoolean("trashed") && metadata.optBoolean("ownedByMe") && metadata.optJSONObject("capabilities")?.optBoolean("canListChildren") == true
-        check(owner) { "Folder ownership or listing permissions are uncertain. Cleanup is paused." }
+        check(fullMetadataAccess) { context.getString(R.string.complete_drive_metadata_access_is_required) }
+        val metadata = request("$API/files/${encode(folder)}?fields=id,mimeType,trashed,ownedByMe,capabilities(canListChildren)")
+            .decode<DriveFileMetadata>()
+        val owner = metadata.id == folder && metadata.mimeType == FOLDER_MIME_TYPE &&
+            !metadata.trashed && metadata.ownedByMe && metadata.capabilities?.canListChildren == true
+        check(owner) { context.getString(R.string.folder_ownership_or_listing_permissions_are_2) }
         val entries = queryFiles("'${folder.replace("'", "\\'")}' in parents and trashed = false", "id,name,size,version,capabilities(canDelete)").map { file ->
-            DriveStoredFile(file.getString("id"), file.getString("name"), if (file.has("size")) file.getString("size").toLongOrNull() else null,
-                file.optJSONObject("capabilities")?.optBoolean("canDelete") == true, file.optString("version").ifBlank { null })
+            DriveStoredFile(
+                file.id,
+                file.name,
+                file.size?.contentOrNull?.toLongOrNull(),
+                file.capabilities?.canDelete == true,
+                file.version?.contentOrNull?.takeIf(String::isNotBlank),
+            )
         }
         return DriveInventory(entries, owner)
     }
@@ -70,28 +268,69 @@ class GoogleDriveTransport internal constructor(private val token: String,
         request("$API/files/${encode(id)}", "DELETE").checked()
     }
     suspend fun folders(): List<DriveEntry> = listQuery("mimeType = 'application/vnd.google-apps.folder' and trashed = false")
-    private suspend fun listQuery(query: String): List<DriveEntry> {
-        return queryFiles(query, "id,name").map { DriveEntry(it.getString("id"), it.getString("name")) }
-    }
-    private suspend fun queryFiles(query: String, fields: String): List<JSONObject> {
-        val result = mutableListOf<JSONObject>(); var page = ""
+    private suspend fun listQuery(query: String): List<DriveEntry> =
+        queryFiles(query, "id,name").map { DriveEntry(it.id, it.name) }
+
+    private suspend fun queryFiles(query: String, fields: String): List<DriveInventoryEntry> {
+        val result = mutableListOf<DriveInventoryEntry>()
+        var page = ""
         val pages = mutableSetOf<String>()
         do {
-            check(pages.add(page)) { "Drive pagination repeated. Listing is uncertain; retry later." }
-            val json = JSONObject(request("$API/files?q=${encode(query)}&fields=nextPageToken,incompleteSearch,files($fields)&pageSize=1000&pageToken=${encode(page)}").checked().bytes.toString(Charsets.UTF_8))
-            check(!json.optBoolean("incompleteSearch")) { "Drive listing was incomplete. Retry later." }
-            val files = json.getJSONArray("files")
-            for (index in 0 until files.length()) result += files.getJSONObject(index)
-            page = json.optString("nextPageToken")
+            check(pages.add(page)) { context.getString(R.string.drive_pagination_repeated_listing_is_uncertain) }
+            val listing = request("$API/files?q=${encode(query)}&fields=nextPageToken,incompleteSearch,files($fields)&pageSize=1000&pageToken=${encode(page)}")
+                .decode<DriveFilePage>()
+            check(!listing.incompleteSearch) { context.getString(R.string.drive_listing_was_incomplete_retry_later) }
+            result += listing.files
+            page = listing.nextPageToken.orEmpty()
         } while (page.isNotEmpty())
-        check(result.map { it.getString("id") }.toSet().size == result.size) { "Drive listing duplicated a file. Retry later." }
+        check(result.map { it.id }.toSet().size == result.size) { context.getString(R.string.drive_listing_duplicated_a_file_retry) }
         return result
     }
+
     suspend fun createFolder(name: String): DriveEntry {
         require(name.isNotBlank())
-        val json = JSONObject(request("$API/files?fields=id,name", "POST", JSONObject().put("name", name.trim()).put("mimeType", "application/vnd.google-apps.folder").toString().toByteArray(), mapOf("Content-Type" to "application/json; charset=UTF-8")).checked().bytes.toString(Charsets.UTF_8))
-        return DriveEntry(json.getString("id"), json.getString("name"))
+        val metadata = DriveFileCreate(name.trim(), FOLDER_MIME_TYPE)
+        val file = request(
+            "$API/files?fields=id,name", "POST", driveJson.encodeToString(metadata).encodeToByteArray(),
+            mapOf("Content-Type" to "application/json; charset=UTF-8"),
+        ).decode<DriveInventoryEntry>()
+        return DriveEntry(file.id, file.name)
     }
+    override suspend fun ensurePrivatePhotoFolder(id: String) {
+        requireDriveId(id)
+        val existing = request("$API/files/$id?fields=id")
+        if (existing.code == 404) {
+            val folder = DriveFileCreate(context.getString(R.string.private_product_photos), FOLDER_MIME_TYPE, id)
+            val created = request("$API/files?ignoreDefaultVisibility=true&fields=id", "POST", driveJson.encodeToString(folder).encodeToByteArray(),
+                mapOf("Content-Type" to "application/json; charset=UTF-8"))
+            if (created.code != 409) created.checked()
+        } else existing.checked()
+        verifyPrivatePhotoFolder(id)
+    }
+
+    override suspend fun verifyPrivatePhotoFolder(id: String) = verifyPrivatePhotoEntry(id, parent = null)
+
+    override suspend fun verifyPrivatePhotoFile(id: String, folderId: String) = verifyPrivatePhotoEntry(id, parent = folderId)
+
+    private suspend fun verifyPrivatePhotoEntry(id: String, parent: String?) {
+        requireDriveId(id)
+        val metadata = request("$API/files/$id?fields=id,mimeType,trashed,ownedByMe,driveId,parents")
+            .decode<JsonObject>()
+        val file = driveJson.decodeFromJsonElement<DriveFileMetadata>(metadata)
+        val expectedType = if (parent == null) FOLDER_MIME_TYPE else "application/octet-stream"
+        val belongsToFolder = parent == null || file.parents?.singleOrNull() == parent
+        if (file.id != id || file.trashed || !file.ownedByMe ||
+            "driveId" in metadata || file.mimeType != expectedType || !belongsToFolder) {
+            throw IOException(context.getString(R.string.private_photo_drive_error))
+        }
+        val response = request("$API/files/$id/permissions?pageSize=100&fields=nextPageToken,permissions(type,role)")
+            .decode<JsonObject>()
+        val permissions = driveJson.decodeFromJsonElement<DrivePermissionList>(response).permissions
+        if ("nextPageToken" in response || permissions.singleOrNull() != DrivePermission("user", "owner")) {
+            throw IOException(context.getString(R.string.private_photo_drive_error))
+        }
+    }
+
     override suspend fun upload(id: String, folder: String, name: String, bytes: ByteArray, session: String?, progress: suspend (String?, Long) -> Unit) {
         var uri = session
         var offset = 0L
@@ -105,10 +344,13 @@ class GoogleDriveTransport internal constructor(private val token: String,
             }
         }
         if (uri == null) {
-            val metadata = JSONObject().put("id", id).put("name", name).put("parents", org.json.JSONArray().put(folder)).put("mimeType", "application/octet-stream")
-            val response = request("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable", "POST", metadata.toString().toByteArray(),
+            val metadata = DriveFileCreate(name, "application/octet-stream", id, listOf(folder))
+            val visibility = if (privateUploads) "&ignoreDefaultVisibility=true" else ""
+            val response = request("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable$visibility", "POST", driveJson.encodeToString(metadata).encodeToByteArray(),
                 mapOf("Content-Type" to "application/json; charset=UTF-8", "X-Upload-Content-Type" to "application/octet-stream", "X-Upload-Content-Length" to bytes.size.toString())).checked()
-            uri = requireNotNull(response.location); progress(uri, 0)
+            uri = requireNotNull(response.location)
+            validateDriveUrl(uri)
+            progress(uri, 0)
         }
         do {
             val end = minOf(offset + 256 * 1024, bytes.size.toLong())
@@ -116,9 +358,9 @@ class GoogleDriveTransport internal constructor(private val token: String,
             if (response.code in 200..299) { progress(uri, bytes.size.toLong()); return }
             if (response.code != 308) response.checked()
             val accepted = response.range?.substringAfterLast('-')?.toLong()?.plus(1) ?: 0L
-            check(accepted > offset && accepted <= end) { "Drive upload made no progress. Retry." }
+            check(accepted > offset && accepted <= end) { context.getString(R.string.drive_upload_made_no_progress_retry) }
             offset = accepted; progress(uri, offset)
         } while (offset < bytes.size)
-        throw IOException("Upload completion requires reconciliation. Retry.")
+        throw IOException(context.getString(R.string.upload_completion_requires_reconciliation_retry))
     }
 }

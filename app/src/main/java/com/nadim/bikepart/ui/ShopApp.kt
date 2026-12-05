@@ -1,62 +1,185 @@
 package com.nadim.bikepart.ui
 
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import com.nadim.bikepart.updates.*
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.nadim.bikepart.shop.SaleListEntry
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
-import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.shop.Appearance
+import com.nadim.bikepart.shop.CatalogDraft
+import com.nadim.bikepart.shop.CorrectionKind
+import com.nadim.bikepart.shop.ProductField
+import com.nadim.bikepart.shop.StockHealth
+import com.nadim.bikepart.shop.copyCatalog
+import com.nadim.bikepart.shop.decodeCatalog
+import com.nadim.bikepart.shop.encode
+import com.nadim.bikepart.shop.prefillTemplate
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import com.nadim.bikepart.ui.theme.ShopSpacing
+import com.nadim.bikepart.ui.theme.shopIconVector
+import com.nadim.bikepart.updates.AppInstaller
+import com.nadim.bikepart.updates.AppUpdater
+import com.nadim.bikepart.updates.DownloadState
+import com.nadim.bikepart.updates.InstallResult
+import com.nadim.bikepart.updates.UpdateReminders
+import com.nadim.bikepart.updates.UpdateState
+import com.nadim.bikepart.updates.UpdateViewModel
+import com.nadim.bikepart.ui.account.GoogleAccountRoute
+import com.nadim.bikepart.ui.backups.BackupsRoute
+import com.nadim.bikepart.ui.backups.PrivatePhotoDriveControls
+import com.nadim.bikepart.ui.carts.CartProductsRoute
+import com.nadim.bikepart.ui.carts.CartRoute
+import com.nadim.bikepart.ui.carts.CartsRoute
+import com.nadim.bikepart.ui.catalog.CatalogFieldsRoute
+import com.nadim.bikepart.ui.catalog.CatalogSearchRoute
+import com.nadim.bikepart.ui.catalog.CategoriesRoute
+import com.nadim.bikepart.ui.catalog.CategoryDetailRoute
+import com.nadim.bikepart.ui.catalog.CategoryFieldActions
+import com.nadim.bikepart.ui.catalog.FindingLookupsRoute
+import com.nadim.bikepart.ui.catalog.ProductLookups
+import com.nadim.bikepart.ui.catalogsync.CatalogSyncRoute
+import com.nadim.bikepart.ui.checkout.CheckoutRoute
+import com.nadim.bikepart.ui.components.ErrorSnackbar
+import com.nadim.bikepart.ui.components.ErrorSnackbarHost
+import com.nadim.bikepart.ui.components.LocalShopRouteBack
+import com.nadim.bikepart.ui.components.ShopRouteAppBar
+import com.nadim.bikepart.ui.components.ShopSearchField
+import com.nadim.bikepart.ui.corrections.CorrectionRoute
+import com.nadim.bikepart.ui.home.HomeRoute
+import com.nadim.bikepart.ui.labels.LabelsRoute
+import com.nadim.bikepart.ui.products.ArchivedProducts
+import com.nadim.bikepart.ui.products.ArchivedProductsRoute
+import com.nadim.bikepart.ui.products.CatalogActions
+import com.nadim.bikepart.ui.products.CreateProductRoute
+import com.nadim.bikepart.ui.products.EditProductRoute
+import com.nadim.bikepart.ui.products.ProductDetailRoute
+import com.nadim.bikepart.ui.products.ProductFormMode
+import com.nadim.bikepart.ui.products.ProductFormRouteContext
+import com.nadim.bikepart.ui.receiving.ArrivalRoute
+import com.nadim.bikepart.ui.receiving.ReceiveProductsRoute
+import com.nadim.bikepart.ui.sales.ReceiptRoute
+import com.nadim.bikepart.ui.sales.SalesRoute
+import com.nadim.bikepart.ui.scanner.ScanCamera
+import com.nadim.bikepart.ui.scanner.ScanCameraContent
+import com.nadim.bikepart.ui.scanner.ScanPurpose
+import com.nadim.bikepart.ui.scanner.ScanRoute
+import com.nadim.bikepart.ui.scanner.canScan
+import com.nadim.bikepart.ui.settings.AppearanceRoute
+import com.nadim.bikepart.ui.settings.DeveloperOptionRoute
+import com.nadim.bikepart.ui.settings.MoreRoute
+import com.nadim.bikepart.ui.settings.UpdateControls
+import com.nadim.bikepart.ui.settings.UpdateReminderDialog
+import com.nadim.bikepart.ui.stock.StockRoute
+import com.nadim.bikepart.ui.templates.TemplateDetailRoute
+import com.nadim.bikepart.ui.templates.TemplateFormRoute
+import com.nadim.bikepart.ui.templates.TemplateListRoute
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
-private data class MainDestination(val label: String, val outlined: Int, val filled: Int)
+
+private data class MainDestination(val screen: Screen, val label: Int, val outlined: Int, val filled: Int)
 private val destinations = listOf(
-    MainDestination("Home", R.drawable.ic_home, R.drawable.ic_home_filled),
-    MainDestination("Stock", R.drawable.ic_stock, R.drawable.ic_stock_filled),
-    MainDestination("Carts", R.drawable.ic_carts, R.drawable.ic_carts_filled),
-    MainDestination("More", R.drawable.ic_more, R.drawable.ic_more_filled),
+    MainDestination(Screen.Home, R.string.dest_home, R.drawable.ic_home, R.drawable.ic_home_filled),
+    MainDestination(Screen.Stock, R.string.dest_stock, R.drawable.ic_stock, R.drawable.ic_stock_filled),
+    MainDestination(Screen.Carts, R.string.dest_carts, R.drawable.ic_carts, R.drawable.ic_carts_filled),
+    MainDestination(Screen.More, R.string.dest_more, R.drawable.ic_more, R.drawable.ic_more_filled),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { result, failed -> ScanCamera(result, failed) },
-    labelUsb: (android.content.Context, () -> Boolean) -> com.nadim.bikepart.printing.LabelUsbAccess = { context, cancelled ->
-        com.nadim.bikepart.printing.UsbLabelPrinter(context, cancelled)
+    labelUsb: (android.content.Context, () -> Boolean) -> com.nadim.bikepart.printing.LabelUsbAccess = { _, cancelled ->
+        model.usbLabelPrinterFactory.create(cancelled)
     },
     updater: @Composable () -> AppUpdater = { viewModel<UpdateViewModel>().updater },
     reminders: @Composable () -> UpdateReminders = { viewModel<UpdateViewModel>().reminders },
     installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer }) {
+    val access by model.access.collectAsStateWithLifecycle()
+    val membership = access.membership
+    key(access.uid, membership) {
+        if (membership == null) {
+            BikepartTheme {
+                GoogleAccountRoute(null, access, model, showBack = false)
+            }
+        } else {
+            CompositionLocalProvider(LocalShopMembership provides membership) {
+                AuthorizedShopApp(model, membership, camera, labelUsb, updater, reminders, installer)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthorizedShopApp(
+    model: ShopViewModel,
+    membership: ShopMembership,
+    camera: ScanCameraContent,
+    labelUsb: (android.content.Context, () -> Boolean) -> com.nadim.bikepart.printing.LabelUsbAccess,
+    updater: @Composable () -> AppUpdater,
+    reminders: @Composable () -> UpdateReminders,
+    installer: @Composable () -> AppInstaller,
+) {
+    val availableDestinations = destinations.filter { membership.allows(it.screen) }
     val updateService = updater()
     val reminderService = reminders()
     val installService = installer()
@@ -70,6 +193,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     var installError by remember { mutableStateOf<String?>(null) }
     var installing by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val photoUnavailable = stringResource(R.string.photo_unavailable_choose_it_again_or)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, updateService, reminderService) {
         val observer = LifecycleEventObserver { _, event ->
@@ -82,8 +206,6 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                 }
             } else if (event == Lifecycle.Event.ON_STOP) {
                 updateJob?.cancel()
-                // Rotation and in-app navigation keep a transfer; only actual
-                // backgrounding stops it. Process death leaves temporary files.
                 if (context.findActivity()?.isChangingConfigurations != true) updateService.cancelDownload()
             }
         }
@@ -94,6 +216,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     val resolver = androidx.compose.ui.platform.LocalContext.current.contentResolver
     val state by model.state.collectAsStateWithLifecycle()
     val error by model.error.collectAsStateWithLifecycle()
+    val shopOpenError by model.shopOpenError.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
     val cartDraft by model.cartDraft.collectAsStateWithLifecycle()
     val localCapture by model.localCapture.collectAsStateWithLifecycle()
@@ -103,10 +226,40 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     val backupSaved by model.backupSaved.collectAsStateWithLifecycle()
     val exportedCaptureId by model.exportedCaptureId.collectAsStateWithLifecycle()
     val recoveryExport = exportedCaptureId != null && exportedCaptureId == recoveryCapture?.id
+    val backStack = rememberSaveable(
+        saver = listSaver(
+            save = { stack -> stack.toList() },
+            restore = { screens -> mutableStateListOf<Screen>().apply { addAll(screens) } },
+        ),
+    ) { mutableStateListOf<Screen>(Screen.Home) }
+    var stockQuery by rememberSaveable { mutableStateOf("") }
     var stockHealth by rememberSaveable { mutableStateOf<String?>(null) }
     var stockSession by rememberSaveable { mutableIntStateOf(0) }
-    var destination by rememberSaveable { mutableStateOf("Home") }
-    var route by rememberSaveable { mutableStateOf("main") }
+    var destination by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
+    var route by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
+    var selectedId by rememberSaveable { mutableStateOf("") }
+    val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
+    val readSession by model.salesReadSession.collectAsStateWithLifecycle()
+    val salesSession = readSession?.takeIf { it.member == membership }
+    fun mayOpen(screen: Screen): Boolean = membership.allows(screen) ||
+        (screen == Screen.Receipt && model.checkoutReceipt.value?.cartId == selectedId)
+
+    fun selectTab(screen: Screen) {
+        if (!mayOpen(screen)) return
+        model.error.value = null
+        destination = screen
+        route = screen
+        backStack.clear()
+        backStack.add(screen)
+    }
+    fun navigateTo(targetRoute: Screen) {
+        if (!mayOpen(targetRoute)) return
+        model.error.value = null
+        route = targetRoute
+        if (backStack.lastOrNull() != targetRoute) {
+            backStack.add(targetRoute)
+        }
+    }
     val currentRoute by rememberUpdatedState(route)
     val currentDestination by rememberUpdatedState(destination)
     val currentBusy by rememberUpdatedState(busy)
@@ -114,347 +267,1040 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     val currentDownloadState by rememberUpdatedState(downloadState)
     var correctionKind by rememberSaveable { mutableStateOf(CorrectionKind.PhysicalCount.name) }
     var correctionOperation by rememberSaveable { mutableStateOf("") }
-    var selectedId by rememberSaveable { mutableStateOf("") }
     var newCartId by rememberSaveable { mutableStateOf("") }
     var scanPurpose by rememberSaveable { mutableStateOf(ScanPurpose.Catalog.name) }
-    var scanReturn by rememberSaveable { mutableStateOf("create") }
+    var scanReturn by rememberSaveable { mutableStateOf<Screen>(Screen.Create) }
     var arrivalOperation by rememberSaveable { mutableStateOf("") }
-    fun scan(purpose: ScanPurpose, returnRoute: String) { scanPurpose = purpose.name; scanReturn = returnRoute; model.error.value = null; route = "scan" }
-    fun receive(id: String) { selectedId = id; arrivalOperation = java.util.UUID.randomUUID().toString(); model.error.value = null; route = "arrival" }
+    fun canScan(purpose: ScanPurpose) = membership.canScan(purpose)
+    fun scan(purpose: ScanPurpose, returnRoute: Screen) {
+        if (!canScan(purpose)) return
+        scanPurpose = purpose.name
+        scanReturn = returnRoute
+        navigateTo(Screen.Scan)
+    }
+    fun receive(id: String) { selectedId = id; arrivalOperation = java.util.UUID.randomUUID().toString(); navigateTo(Screen.Arrival) }
     var checkoutVersion by rememberSaveable { mutableLongStateOf(0L) }
-    // A persisted cart identity also recovers a committed receipt after a lost checkout response.
-    val selectedSale = state?.sales?.find { it.cartId == selectedId }
-    LaunchedEffect(state?.revision, route, selectedId) {
-        if (route in listOf("cart", "checkout") && selectedSale != null) { route = "receipt"; model.error.value = null }
+    var attemptedCheckoutCart by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(route, selectedId, attemptedCheckoutCart, state != null, membership) {
+        if (route == Screen.Checkout && state != null && selectedId.isNotEmpty() && selectedId == attemptedCheckoutCart) {
+            model.watchCheckoutReceipt(selectedId)
+        }
+    }
+    val currentCheckoutReceipt = checkoutReceipt?.takeIf { it.cartId == selectedId }
+    val historicalReceipt = if (
+        salesSession != null && selectedId.isNotBlank() &&
+        route in listOf(Screen.Cart, Screen.Checkout, Screen.Receipt) && currentCheckoutReceipt == null
+    ) key(salesSession, selectedId) {
+        val results = remember(salesSession, selectedId) {
+            salesSession.receipt(selectedId)
+        }
+        results.collectAsStateWithLifecycle(initialValue = null).value
+    } else null
+    val selectedSale = currentCheckoutReceipt ?: historicalReceipt
+    LaunchedEffect(route, selectedSale) {
+        if (!mayOpen(route) || route == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))) selectTab(Screen.Home)
+    }
+    LaunchedEffect(route, selectedSale) {
+        if (route in listOf(Screen.Cart, Screen.Checkout) && selectedSale != null) { navigateTo(Screen.Receipt) }
     }
     LaunchedEffect(state != null, route) {
-        if (state != null && (route in listOf("cart", "cart-products") || route == "scan" && scanPurpose == ScanPurpose.Sale.name) && cartDraft == null) model.openCart(selectedId)
+        if (state != null && (route in listOf(Screen.Cart, Screen.CartProducts) || route is Screen.Scan && scanPurpose == ScanPurpose.Sale.name) && cartDraft == null) model.openCart(selectedId)
     }
     var catalogPayload by rememberSaveable { mutableStateOf<String?>(null) }
     var formSession by rememberSaveable { mutableIntStateOf(0) }
     var templateId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedCategoryId by rememberSaveable { mutableStateOf("") }
     val catalog = catalogPayload?.let { decodeCatalog(it) }
     val template = state?.templates?.find { it.id == templateId }
-    fun beginCatalog(draft: CatalogDraft, target: String, id: String? = null) { model.error.value = null; formSession++; catalogPayload = draft.encode(); templateId = id; route = target }
+    fun beginCatalog(draft: CatalogDraft, target: Screen, id: String? = null) { formSession++; catalogPayload = draft.encode(); templateId = id; navigateTo(target) }
     val product = state?.products?.find { it.id == selectedId }
+
     fun back() {
-        if (route == "scan") { route = scanReturn; model.error.value = null; return }
-        if (route == "cart") {
-            val draft = cartDraft
-            val isUntouchedNewCart = newCartId == selectedId && draft != null &&
-                draft.customer.isBlank() && draft.quantities.isEmpty()
-            if (isUntouchedNewCart) {
-                model.write({ discardCart(draft.cart.id, draft.cart.editVersion) }, {
-                    newCartId = ""; route = "main"; destination = "Carts"
-                })
+        if (route is Screen.Scan) {
+            if (backStack.getOrNull(backStack.lastIndex - 1) == scanReturn) {
+                backStack.removeLastOrNull()
+                route = scanReturn
+                model.error.value = null
             } else {
-                model.flushCart { newCartId = ""; route = "main"; destination = "Carts" }
+                navigateTo(scanReturn)
             }
             return
         }
-        route = when (route) { "checkout", "cart-products" -> "cart"; "receipt" -> "sales"; "detail" -> if (product?.archived == true) "archived-products" else "main"; "edit", "fields", "correction", "labels" -> "detail"; "arrival" -> "receive-products"; "template-detail", "template-form" -> "templates"; else -> "main" }
+        if (route is Screen.Cart) {
+            val draft = cartDraft
+            val isUntouchedNewCart = newCartId == selectedId && draft != null &&
+                draft.cart.editVersion == 0L && draft.customer.isBlank() && draft.quantities.isEmpty()
+            if (isUntouchedNewCart) {
+                model.write(ShopPermission.Checkout, { discardCart(draft.cart.id, draft.cart.editVersion) }, {
+                    newCartId = ""; selectTab(Screen.Carts)
+                })
+            } else {
+                model.flushCart { newCartId = ""; selectTab(Screen.Carts) }
+            }
+            return
+        }
+        val target = when (route) {
+            Screen.Checkout, Screen.CartProducts -> Screen.Cart
+            Screen.Receipt -> Screen.Sales
+            Screen.Detail -> if (product?.archived == true) Screen.ArchivedProducts else destination
+            Screen.Edit, Screen.Fields, Screen.Correction, Screen.Labels -> Screen.Detail
+            Screen.Arrival -> Screen.ReceiveProducts
+            Screen.TemplateDetail, Screen.TemplateForm -> Screen.Templates
+            is Screen.CategoryDetail -> Screen.Categories
+            else -> destination
+        }
+        if (backStack.size > 1) {
+            backStack.removeLastOrNull()
+        }
         model.error.value = null
+        route = backStack.lastOrNull() ?: target
     }
-    fun newCart() { model.write({ selectedId = createCart() }, { newCartId = selectedId; model.openCart(selectedId); destination = "Carts"; route = "cart" }) }
-    fun addProduct() { model.error.value = null; formSession++; catalogPayload = null; route = "create" }
-    fun openStock(health: StockHealth?) {
+    fun newCart() { model.write(ShopPermission.Checkout, { selectedId = createCart() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
+    fun addProduct() { catalogPayload = null; formSession++; navigateTo(Screen.Create) }
+    fun openStock(health: StockHealth?, query: String = "") {
         stockState.removeState("stock:$stockSession")
         stockSession++
         stockHealth = health?.name
-        destination = "Stock"
-        model.error.value = null
+        stockQuery = query
+        selectTab(Screen.Stock)
     }
-    BackHandler(route != "main") { if (!busy) back() }
+    BackHandler(route !in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More)) { if (!busy) back() }
     val selectedCart = state?.carts?.find { it.id == selectedId }
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchBarContent: @Composable RowScope.() -> Unit = {
+        ShopSearchField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = stringResource(R.string.search_products),
+            enabled = !busy,
+            onSubmit = {
+                val query = searchQuery.trim()
+                if (query.isNotEmpty()) openStock(null, query)
+            },
+            scanLabel = stringResource(R.string.search_scan_stock),
+            onScan = { scan(ScanPurpose.Catalog, Screen.Home) },
+        )
+    }
+
     BikepartTheme(appearance = state?.appearance ?: Appearance.System) {
-        val colors = MaterialTheme.colorScheme
-        // Material 3 scroll behaviour: the bar keeps its height, gains a tonal surface
-        // once content has scrolled under it, and resets when the screen changes.
-        // contentOffset accumulates negative consumed.y as content moves under the bar.
-        val topBarScroll = TopAppBarDefaults.pinnedScrollBehavior()
-        val scrolled by remember { derivedStateOf { topBarScroll.state.contentOffset < 0f } }
-        val topBarColor by animateColorAsState(
-            if (scrolled) colors.surfaceContainer else colors.surface, label = "topAppBarColor")
-        LaunchedEffect(route, destination, selectedId) { topBarScroll.state.contentOffset = 0f }
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp && route == "main"
+        val canvas = MaterialTheme.colorScheme.surface
+        BoxWithConstraints(Modifier
+            .fillMaxSize()
+            .background(canvas)) {
+            val useRail = maxWidth >= 600.dp && route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More)
             Scaffold(
-                modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
-                containerColor = colors.surface,
-                topBar = {
-                    if (route != "main") CenterAlignedTopAppBar(
-                        title = { Text(when (route) {
-                            "labels" -> "Product labels"; "scan" -> "Scan Barcode"; "receive-products", "arrival" -> "Receive stock"; "catalog-search" -> "Find catalog details"
-                            "templates" -> "Product templates"; "template-detail" -> template?.catalog?.title ?: "Template"
-                            "template-form" -> if (templateId == null) "New template" else "Edit template"; "create" -> "New product"
-                            "detail" -> "Product details"; "edit" -> "Edit details"
-                            "archived-products" -> "Archived products"; "checkout" -> "Cash checkout"; "receipt" -> "Receipt"; "sales" -> "Sales history"
-                            "cart" -> selectedCart?.name ?: "Unfinished bill"; "cart-products" -> "Add to cart"
-                            "backups" -> "Shop backups"; "correction" -> CorrectionKind.valueOf(correctionKind).label; "finding-lookups" -> "Fitment and locations"; "categories" -> "Categories"; "fields" -> "Catalog fields"; else -> destination
-                        }, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        navigationIcon = {
-                            ShopBackButton(onClick = { back() }, enabled = !busy)
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarColor),
-                    )
-                },
-                floatingActionButton = {
-                    if (route == "main" && state != null && !busy && destination in listOf("Stock", "Carts")) {
-                        ExtendedFloatingActionButton(
-                            onClick = { if (destination == "Stock") addProduct() else newCart() },
-                            icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
-                            text = { Text(if (destination == "Stock") "Add product" else "New sale") },
-                            containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
-                            modifier = Modifier.imePadding().semantics {
-                                text = AnnotatedString(if (destination == "Stock") "Add product" else "New sale")
-                            })
-                    }
-                },
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    if (route == "main" && !useRail) NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
-                        destinations.forEach { item ->
-                            val selected = destination == item.label
-                            NavigationBarItem(
-                                enabled = !busy,
-                                selected = selected,
-                                onClick = { if (item.label == "Stock") openStock(null) else { destination = item.label; model.error.value = null } },
-                                icon = { Icon(painterResource(if (selected) item.filled else item.outlined), contentDescription = null) },
-                                label = { Text(item.label, style = MaterialTheme.typography.labelMedium) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = colors.primaryContainer, selectedIconColor = colors.onPrimaryContainer,
-                                    selectedTextColor = colors.primary, unselectedIconColor = colors.onSurface,
-                                    unselectedTextColor = colors.onSurface,
-                                ),
-                            )
+                    if (route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && !useRail) {
+                        NavigationBar {
+                            availableDestinations.forEach { item ->
+                                val selected = item.screen == destination
+                                NavigationBarItem(
+                                    selected = selected,
+                                    enabled = !busy,
+                                    onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
+                                    icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
+                                    label = { Text(stringResource(item.label)) },
+                                )
+                            }
                         }
                     }
                 },
             ) { padding ->
-                val scrollState = key(route, destination, selectedId) { rememberScrollState() }
-                Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-                    if (useRail) NavigationRail(containerColor = colors.surface) {
-                        Spacer(Modifier.height(ShopSpacing.section))
-                        destinations.forEach { item ->
-                            val selected = destination == item.label
-                            NavigationRailItem(selected = selected, enabled = !busy,
-                                onClick = { if (item.label == "Stock") openStock(null) else { destination = item.label; model.error.value = null } },
-                                icon = { Icon(painterResource(if (selected) item.filled else item.outlined), contentDescription = null) },
-                                label = { Text(item.label, style = MaterialTheme.typography.labelMedium) },
-                                colors = NavigationRailItemDefaults.colors(indicatorColor = colors.primaryContainer,
-                                    selectedIconColor = colors.onPrimaryContainer, selectedTextColor = colors.primary,
-                                    unselectedIconColor = colors.onSurface, unselectedTextColor = colors.onSurface))
+                Row(Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .imePadding()) {
+                    if (useRail) {
+                        NavigationRail {
+                            availableDestinations.forEach { item ->
+                                val selected = item.screen == destination
+                                NavigationRailItem(
+                                    selected = selected,
+                                    enabled = !busy,
+                                    onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
+                                    icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
+                                    label = { Text(stringResource(item.label)) },
+                                )
+                            }
                         }
                     }
-                    Box(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)), contentAlignment = Alignment.TopCenter) {
-                        Column(
-                            if (route == "scan") Modifier.fillMaxSize() else
-                                Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth().verticalScroll(scrollState).padding(ShopSpacing.content)
-                                    .padding(bottom = if (route == "main" && destination in listOf("Stock", "Carts")) 88.dp else 0.dp),
-                            verticalArrangement = Arrangement.spacedBy(ShopSpacing.content),
-                        ) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        ErrorSnackbarHost(route) {
+                            val displayedError = shopOpenError ?: error
+                            ErrorSnackbar(displayedError?.message, blocking = state == null, attempt = displayedError)
                             val shop = state
                             if (shop == null) {
-                                val openingError = error?.message
-                                if (openingError != null) Text(openingError)
-                                else Column(Modifier.fillMaxWidth().padding(top = ShopSpacing.section),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
-                                    CircularProgressIndicator()
-                                    Text(stringResource(R.string.opening_shop), style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                                Scaffold(
+                                    modifier = Modifier.fillMaxSize(),
+                                    topBar = { ShopRouteAppBar(title = stringResource(R.string.dest_home), showBack = false) },
+                                ) { loadingPadding ->
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(loadingPadding)
+                                            .consumeWindowInsets(loadingPadding),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (displayedError == null) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(
+                                                    ShopSpacing.content
+                                                ),
+                                            ) {
+                                                CircularProgressIndicator()
+                                                Text(
+                                                    stringResource(R.string.opening_shop),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.semantics {
+                                                        liveRegion = LiveRegionMode.Polite
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                                return@Column
+                                return@ErrorSnackbarHost
                             }
-                            when (route) {
-                                "backups" -> {
-                                    DriveBackupControls(model, shop.revision)
-                                    LocalBackupControls(localCapture, shop.revision, backupBusy, backupError.takeUnless { recoveryExport }, backupSaved && !recoveryExport, model::captureBackup, model::saveBackupCopy)
-                                    if (recoveryCapture != null) LocalBackupControls(recoveryCapture, shop.revision, backupBusy, backupError.takeIf { recoveryExport }, backupSaved && recoveryExport,
-                                        model::captureBackup, model::saveBackupCopy, recovery = true)
-                                }
-                                "scan" -> ContextualScanner(shop, ScanPurpose.valueOf(scanPurpose), busy, error, camera,
-                                    manual = { route = when (ScanPurpose.valueOf(scanPurpose)) { ScanPurpose.Sale -> "cart-products"; ScanPurpose.Receiving -> "receive-products"; ScanPurpose.Catalog -> "catalog-search" } },
-                                    onChange = { model.error.value = null },
-                                    add = { id, pieces -> cartDraft?.let { draft -> model.write({ addCartProduct(draft.cart.id, draft.cart.editVersion, id, pieces) }, { model.openCart(draft.cart.id); route = "cart" }) } },
-                                    receive = ::receive, open = { selectedId = it; route = "detail" }, copy = { beginCatalog(it, "create") }, cart = cartDraft?.cart,
-                                    link = { code, target, revision, done -> model.write({ linkBarcode(code, target, expectedAssignmentRevision = revision) }, done) })
-                                "receive-products", "catalog-search" -> {
-                                    val forCatalog = route == "catalog-search"
-                                    ScanManualPicker(shop, forCatalog, busy, model::readPhoto,
-                                        onScan = { scan(if (forCatalog) ScanPurpose.Catalog else ScanPurpose.Receiving, route) },
-                                        select = { if (forCatalog) { selectedId = it; route = "detail" } else receive(it) },
-                                        template = { beginCatalog(shop.prefillTemplate(it), "create") }, create = { route = "create" })
-                                }
-                                "arrival" -> if (product != null && !product.archived) key(arrivalOperation) {
-                                    StockArrivalForm(product, busy, error, onChange = { model.error.value = null },
-                                        save = { pieces, cost -> model.write({ receiveStock(arrivalOperation, product.id, pieces, cost) }, { route = "detail" }) })
-                                }
-                                "cart" -> CartEditor(shop, cartDraft, busy, error,
-                                    edit = model::editCart, pause = ::back, add = { route = "cart-products" },
-                                    retry = { model.flushCart() }, reload = model::reloadCart,
-                                    checkout = { model.flushCart { checkoutVersion = requireNotNull(model.cartDraft.value).cart.editVersion; model.error.value = null; route = "checkout" } },
-                                    remove = { productId -> cartDraft?.let { draft ->
-                                        model.write({ saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities - productId) }, { model.openCart(draft.cart.id) })
-                                    } },
-                                    discard = { cartDraft?.let { draft -> model.write({ discardCart(draft.cart.id, draft.cart.editVersion) }, { newCartId = ""; route = "main"; destination = "Carts" }) } })
-                                "checkout" -> {
-                                    val cart = shop.carts.find { it.id == selectedId }
-                                    if (selectedSale != null) SaleReceipt(selectedSale) { model.error.value = null; route = "sales" }
-                                    else if (cart != null) CashCheckout(shop, cart, busy, error,
-                                        onChange = { model.error.value = null }, edit = { model.openCart(cart.id); route = "cart" },
-                                        complete = { cash ->
-                                            model.write({ checkout(cart.id, checkoutVersion, cash) }, { route = "receipt" })
-                                        })
-                                    else Text(stringResource(R.string.cart_unavailable))
-                                }
-                                "sales" -> SalesHistory(shop) { selectedId = it; model.error.value = null; route = "receipt" }
-                                "receipt" -> if (selectedSale != null) SaleReceipt(selectedSale) { model.error.value = null; route = "sales" }
-                                    else Text(stringResource(R.string.receipt_unavailable))
-                                "cart-products" -> cartDraft?.let { draft ->
-                                    CartProductPicker(shop, shop.carts.find { it.id == draft.cart.id } ?: draft.cart, busy, error, model::readPhoto,
-                                        onScan = { scan(ScanPurpose.Sale, "cart-products") },
-                                        onChange = { model.error.value = null }, add = { productId, pieces ->
-                                            model.write({ addCartProduct(draft.cart.id, draft.cart.editVersion, productId, pieces) }, { model.openCart(draft.cart.id); route = "cart" })
-                                        })
-                                }
-                                "create", "edit", "template-form" -> stockState.SaveableStateProvider("form:$formSession:$route:$selectedId:$catalogPayload") { key(route, selectedId, catalogPayload) {
-                                    if (route == "create") ShopSecondaryButton(onClick = { scan(ScanPurpose.Catalog, "create") }, enabled = !busy) { Text(stringResource(R.string.manual_scan_catalog)) }
-                                    if (route == "create" && catalog == null) ShopSecondaryButton(onClick = { route = "templates" }, enabled = !busy) { Text(stringResource(R.string.btn_choose_template)) }
-                                    ProductForm(shop, if (route == "edit") product else null, busy, error,
-                                        onChange = { model.error.value = null },
-                                        lookups = ProductLookups(
-                                            category = { name, selected -> model.write({ val id = createCategory(name); selected(id) }) },
-                                            attribute = { input, done -> model.write({ createAttribute(categoryId = input.categoryId, name = input.name, type = input.type, required = input.required, unit = input.unit) }, done) },
-                                            option = { definition, name, selected -> model.write({ val id = createOption(definition, name); selected(id) }) },
-                                        ),
-                                        findingLookups = FindingLookups(
-                                            make = { name, selected -> model.write({ selected(createMake(name)) }) },
-                                            model = { make, name, selected -> model.write({ selected(createModel(make, name)) }) },
-                                            location = { name, selected -> model.write({ selected(createLocation(name)) }) },
-                                        ),
-                                        loadPhoto = model::readPhoto,
-                                        initialCatalog = if (route == "edit") null else catalog,
-                                        templateMode = route == "template-form",
-                                        save = { input ->
-                                            val editing = if (route == "edit") product else null
-                                            val photo = input.photoUri?.let { uri -> com.nadim.bikepart.shop.PhotoChange.Import {
-                                                resolver.openInputStream(uri.toUri()) ?: throw com.nadim.bikepart.shop.ShopValidation(com.nadim.bikepart.shop.ProductField.Photo, "Photo unavailable. Choose it again or remove it.")
-                                            } } ?: if (input.photoRemoved) com.nadim.bikepart.shop.PhotoChange.Remove else com.nadim.bikepart.shop.PhotoChange.Keep
-                                            model.write({
-                                                if (route == "template-form") templateId = saveTemplate(input.catalog, templateId, photo)
-                                                else if (editing != null) {
-                                                    editProduct(editing.id, input.catalog.title, input.catalog.categoryId, input.catalog.description, input.catalog.attributes, input.categoryMappings, input.catalog.modelIds, input.locationIds, photo)
-                                                    setSellingPrice(editing.id, input.priceRupees)
+                            val formContext = ProductFormRouteContext(
+                                shop = shop,
+                                product = product,
+                                busy = busy,
+                                error = error,
+                                stateHolder = stockState,
+                                stateKey = "form:$formSession:$route:$selectedId:$catalogPayload",
+                                routeKey = "$route:$selectedId:$catalogPayload",
+                                lookups = ProductLookups(
+                                    option = { definition, name, selected ->
+                                        model.write(ShopPermission.EditProducts, { selected(createOption(definition, name)) })
+                                    },
+                                ),
+                                loadPhoto = model::readPhoto,
+                                onManageCategory = { id ->
+                                    selectedCategoryId = id
+                                    navigateTo(Screen.CategoryDetail(id))
+                                },
+                                onChange = { model.error.value = null },
+                                onSave = { mode, input ->
+                                    val editing =
+                                        if (mode == ProductFormMode.Edit) product else null
+                                    val selectedPhotos = input.photoUris.map { uri ->
+                                        com.nadim.bikepart.shop.PhotoChange.Import {
+                                            resolver.openInputStream(uri.toUri())
+                                                ?: throw com.nadim.bikepart.shop.ShopValidation(
+                                                    com.nadim.bikepart.shop.ProductField.Photo,
+                                                    photoUnavailable,
+                                                )
+                                        }
+                                    }
+                                    val keepCatalogPhoto = input.catalog.photo != null && !input.photoRemoved
+                                    val photo = if (mode == ProductFormMode.Create && keepCatalogPhoto) {
+                                        com.nadim.bikepart.shop.PhotoChange.Keep
+                                    } else selectedPhotos.firstOrNull() ?: if (input.photoRemoved) {
+                                        com.nadim.bikepart.shop.PhotoChange.Remove
+                                    } else {
+                                        com.nadim.bikepart.shop.PhotoChange.Keep
+                                    }
+                                    model.writeProduct(
+                                        { actor ->
+                                            when (mode) {
+                                                ProductFormMode.Template -> {
+                                                    templateId = saveTemplate(
+                                                        input.catalog,
+                                                        templateId,
+                                                        photo
+                                                    )
                                                 }
-                                                else selectedId = createFromCatalog(input.catalog, input.openingPieces, input.priceRupees, input.allowSimilar, input.locationIds, photo)
-                                            }, { route = if (route == "template-form") "template-detail" else "detail" })
+
+                                                ProductFormMode.Edit -> {
+                                                    val existing = requireNotNull(editing)
+                                                    editProduct(
+                                                        existing.id,
+                                                        input.catalog.title,
+                                                        input.catalog.categoryId,
+                                                        input.catalog.description,
+                                                        input.catalog.attributes,
+                                                        input.categoryMappings,
+                                                        input.catalog.modelIds,
+                                                        input.locationIds,
+                                                        photo,
+                                                        buyingPriceRupees = input.buyingPriceRupees.takeIf { actor.role == ShopRole.Admin },
+                                                        sellingPriceRupees = input.priceRupees,
+                                                        actorUid = actor.uid,
+                                                        baseSellingPriceRupees = input.baseSellingPriceRupees,
+                                                        baseSellingPriceOperationId = input.baseSellingPriceOperationId,
+                                                        photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
+                                                    )
+                                                }
+
+                                                ProductFormMode.Create -> {
+                                                    selectedId = createFromCatalog(
+                                                        input.catalog,
+                                                        input.openingPieces,
+                                                        input.priceRupees,
+                                                        input.allowSimilar,
+                                                        input.locationIds,
+                                                        photo,
+                                                        additionalPhotos = if (keepCatalogPhoto) selectedPhotos else selectedPhotos.drop(1),
+                                                        buyingPriceRupees = if (actor.role == ShopRole.Admin) input.buyingPriceRupees else "0",
+                                                        photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        {
+                                            navigateTo(
+                                                if (mode == ProductFormMode.Template) {
+                                                    Screen.TemplateDetail
+                                                } else {
+                                                    Screen.Detail
+                                                },
+                                            )
                                         },
                                     )
-                                }
-                                }
-                                "templates" -> TemplateList(shop, busy,
-                                    onCreate = { beginCatalog(CatalogDraft(), "template-form") },
-                                    onOpen = { templateId = it; route = "template-detail" },
-                                    onUse = { beginCatalog(shop.prefillTemplate(it), "create") })
-                                "template-detail" -> if (template != null) TemplateDetails(shop, template, busy, model::readPhoto,
-                                    onEdit = { beginCatalog(template.catalog, "template-form", template.id) },
-                                    onUse = { beginCatalog(shop.prefillTemplate(template.id), "create") },
-                                    onRetire = { model.write({ retireTemplate(template.id) }) })
-                                "correction" -> if (product != null) key(correctionOperation) {
-                                    StockCorrectionForm(product, CorrectionKind.valueOf(correctionKind), busy, error,
-                                        onChange = { model.error.value = null },
-                                        save = { quantity, reason -> model.write({ correctStock(correctionOperation, product.id, CorrectionKind.valueOf(correctionKind), quantity, reason) }, { route = "detail" }) })
-                                }
-                                "archived-products" -> ArchivedProducts(shop, model::readPhoto) { selectedId = it; route = "detail" }
-                                "labels" -> if (product != null) LabelPreview(shop, product, busy, error, usbAccess = labelUsb,
-                                    onChange = { model.error.value = null }, save = { media, copies -> model.write({ setLabelPreferences(media, copies) }) })
-                                "detail" -> if (product != null) {
-                                    ProductDetails(shop, product, onEdit = { route = "edit" }, onManage = { route = "fields" }, loadPhoto = model::readPhoto, busy = busy, onCopy = { beginCatalog(shop.copyCatalog(product.id), "create") }, onTemplate = { beginCatalog(shop.copyCatalog(product.id), "template-form") }, onCorrection = { kind ->
-                                    model.error.value = null; correctionKind = kind.name; correctionOperation = java.util.UUID.randomUUID().toString(); route = "correction"
-                                }, onArchive = { model.write({ archiveProduct(product.id) }) }, archiveError = error?.takeIf { it.field == null }?.message,
-                                    onReceive = { receive(product.id) }, onLabels = { model.error.value = null; route = "labels" })
-                                    if (!product.archived) ThresholdForm(product, busy, error, onChange = { model.error.value = null },
-                                        save = { pieces -> model.write({ setLowStockThreshold(product.id, pieces) }) })
-                                    SaleStockHistory(shop, product.id)
-                                    ArrivalHistory(shop.arrivals.filter { it.productId == product.id })
-                                }
-                                "fields" -> if (product != null) CatalogManagement(shop, product, busy, error, { model.error.value = null }, CatalogActions(
-                                    custom = { input, done -> model.write({ createCustomAttribute(product.id, input.name, input.type, input.required, input.unit) }, done) },
-                                    promote = { id, name -> model.write({ promoteCustomAttribute(id, name) }) },
-                                    retire = { id -> model.write({ retireAttribute(id) }) },
-                                    retireOption = { id -> model.write({ retireOption(id) }) },
-                                    required = { id, required -> model.write({ setAttributeRequired(id, required) }) },
-                                    replace = { id, input, done -> model.write({ replaceAttribute(id, input.name, input.type, input.required, input.unit) }, done) },
-                                ))
-                                "finding-lookups" -> FindingLookupSettings(shop, busy,
-                                    retireMake = { model.write({ retireMake(it) }) },
-                                    retireModel = { model.write({ retireModel(it) }) },
-                                    retireLocation = { model.write({ retireLocation(it) }) })
-                                "categories" -> CategorySettings(shop, busy, onRename = { id, name -> model.write({ renameCategory(id, name) }) })
-                                else -> when (destination) {
-                                    "Home" -> HomeScreen(shop, onAdd = { addProduct() }, onStock = ::openStock, onNewSale = ::newCart,
-                                        onCarts = { destination = "Carts" }, onReceive = { route = "receive-products" },
-                                        onSales = { route = "sales" }, onSale = { selectedId = it; model.error.value = null; route = "receipt" },
-                                        busy = busy)
-                                    "Stock" -> stockState.SaveableStateProvider("stock:$stockSession") {
-                                        StockScreen(shop, onAdd = { addProduct() }, onOpen = { selectedId = it; route = "detail" }, loadPhoto = model::readPhoto, initialHealth = stockHealth, busy = busy,
-                                            onScan = { scan(ScanPurpose.Catalog, "main") },
-                                            onProductAction = { item, action ->
-                                                selectedId = item.id; model.error.value = null
-                                                when (action) {
-                                                    "edit" -> route = "edit"
-                                                    "copy" -> beginCatalog(shop.copyCatalog(item.id), "create")
-                                                    "labels" -> route = "labels"
-                                                    "receive" -> receive(item.id)
-                                                }
-                                            })
+                                },
+                            )
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                LocalShopRouteBack provides ::back,
+                            ) {
+                                ShopNavigationDisplay(
+                                    backStack = backStack,
+                                    onBack = { if (backStack.size > 1) back() },
+                                    modifier = Modifier.fillMaxSize(),
+                                    content = { key ->
+                                    if (!mayOpen(key) || key == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))) {
+                                        return@ShopNavigationDisplay
                                     }
-                                    "Carts" -> CartList(shop, busy, ::newCart, onOpen = { newCartId = ""; selectedId = it; model.openCart(it); route = "cart" })
-                                    "More" -> {
-                                        MoreScreen(shop, shop.appearance, busy,
-                                            onAppearance = { model.write({ setAppearance(it) }) },
-                                            onCategories = { route = "categories" },
-                                            onFindingLookups = { route = "finding-lookups" },
-                                            onArchived = { route = "archived-products" },
-                                            onSales = { route = "sales" },
-                                            onTemplates = { route = "templates" }, onBackups = { route = "backups" },
-                                            updates = { UpdateControls(updateService.installed, updateState, downloadState, {
-                                                if (updateJob?.isActive != true && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                                                    updateJob = updateScope.launch { updateService.check() }
+                                    when (key) {
+                                        is Screen.Home -> {
+                                            val recentSales = if (salesSession != null) key(salesSession) {
+                                                val results = remember(salesSession) {
+                                                    salesSession.recentSales()
                                                 }
-                                            }, { installError = null; updateService.startDownload() }, updateService::cancelDownload,
-                                            installError = installError, installing = installing, installNow = {
-                                                val ready = downloadState as? DownloadState.Ready
-                                                if (ready != null && !busy && !installing) {
-                                                    installing = true
-                                                    installError = null
-                                                    updateScope.launch {
-                                                        try {
-                                                            when (installService.install(ready.apk, ready.release) {
-                                                                currentRoute == "main" && currentDestination == "More" && !currentBusy && !currentBackupBusy &&
-                                                                    lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && currentDownloadState == ready
-                                                            }) {
-                                                                InstallResult.InvalidApk -> {
-                                                                    updateService.discardInvalidDownload()
-                                                                    installError = invalidApkMsg
-                                                                }
-                                                                InstallResult.PermissionRequired -> installError = permissionNeededMsg
-                                                                InstallResult.Failed -> installError = installFailedMsg
-                                                                InstallResult.Success, InstallResult.Cancelled -> Unit
-                                                            }
-                                                        } finally { installing = false }
+                                                results.collectAsStateWithLifecycle(initialValue = emptyList<SaleListEntry>()).value
+                                            } else emptyList()
+                                            HomeRoute(
+                                                shop = shop,
+                                                recentSales = recentSales,
+                                                busy = busy,
+                                                onAdd = ::addProduct,
+                                                onStock = { openStock(it) },
+                                                onNewSale = ::newCart,
+                                                onCarts = { selectTab(Screen.Carts) },
+                                                onReceive = { navigateTo(Screen.ReceiveProducts) },
+                                                onSales = { navigateTo(Screen.Sales) },
+                                                onSale = {
+                                                    selectedId = it
+                                                    model.error.value = null
+                                                    navigateTo(Screen.Receipt)
+                                                },
+                                                searchBar = searchBarContent,
+                                            )
+                                        }
+                                        is Screen.Stock -> {
+                                            StockRoute(
+                                                shop = shop,
+                                                busy = busy,
+                                                stateHolder = stockState,
+                                                session = stockSession,
+                                                initialHealth = stockHealth,
+                                                initialQuery = stockQuery,
+                                                loadPhoto = model::readPhoto,
+                                                onAdd = ::addProduct,
+                                                onOpen = {
+                                                    selectedId = it; navigateTo(Screen.Detail)
+                                                },
+                                                onScan = { scan(ScanPurpose.Catalog, Screen.Stock) },
+                                                onProductAction = { item, action ->
+                                                    selectedId = item.id
+                                                    model.error.value = null
+                                                    when (action) {
+                                                        "edit" -> navigateTo(Screen.Edit)
+                                                        "copy" -> beginCatalog(
+                                                            shop.copyCatalog(item.id),
+                                                            Screen.Create
+                                                        )
+
+                                                        "labels" -> navigateTo(Screen.Labels)
+                                                        "receive" -> receive(item.id)
                                                     }
-                                                }
-                                            },
-                                            installLater = {
-                                                // Retain completed file in ready state, keeping it accessible in More
-                                            }) })
+                                                },
+                                            )
+                                        }
+                                        is Screen.Carts -> {
+                                            CartsRoute(
+                                                shop = shop,
+                                                busy = busy,
+                                                onNewCart = ::newCart,
+                                                onOpenCart = { cartId ->
+                                                    newCartId = ""
+                                                    selectedId = cartId
+                                                    model.openCart(cartId)
+                                                    navigateTo(Screen.Cart)
+                                                },
+                                                onDeleteCarts = { versions ->
+                                                    model.write({
+                                                        versions.forEach { (id, version) -> discardCart(id, version) }
+                                                    })
+                                                },
+                                            )
+                                        }
+                                        is Screen.More -> {
+                                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
+                                                MoreRoute(
+                                                    shop = shop,
+                                                    busy = busy,
+                                                    onOpenAppearance = { navigateTo(Screen.AppearanceSettings) },
+                                                    onGoogleAccount = { navigateTo(Screen.GoogleAccount) },
+                                                    onCatalogSync = { navigateTo(Screen.CatalogSync) },
+                                                    onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
+                                                    onCategories = { navigateTo(Screen.Categories) },
+                                                    onFindingLookups = { navigateTo(Screen.FindingLookups) },
+                                                    onArchived = { navigateTo(Screen.ArchivedProducts) },
+                                                    onSales = { navigateTo(Screen.Sales) },
+                                                    onTemplates = { navigateTo(Screen.Templates) }, onBackups = { navigateTo(Screen.Backups) },
+                                                    updates = { UpdateControls(updateService.installed, updateState, downloadState, {
+                                                        if (updateJob?.isActive != true && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                                            updateJob = updateScope.launch { updateService.check() }
+                                                        }
+                                                    }, { installError = null; updateService.startDownload() }, updateService::cancelDownload,
+                                                    installError = installError, installing = installing, installNow = {
+                                                        val ready = downloadState as? DownloadState.Ready
+                                                        if (ready != null && !busy && !installing) {
+                                                            installing = true
+                                                            installError = null
+                                                            updateScope.launch {
+                                                                try {
+                                                                    when (installService.install(ready.apk, ready.release) {
+                                                                        currentRoute in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && currentDestination == Screen.More && !currentBusy && !currentBackupBusy &&
+                                                                            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && currentDownloadState == ready
+                                                                    }) {
+                                                                        InstallResult.InvalidApk -> {
+                                                                            updateService.discardInvalidDownload()
+                                                                            installError = invalidApkMsg
+                                                                        }
+                                                                        InstallResult.PermissionRequired -> installError = permissionNeededMsg
+                                                                        InstallResult.Failed -> installError = installFailedMsg
+                                                                        InstallResult.Success, InstallResult.Cancelled -> Unit
+                                                                    }
+                                                                } finally { installing = false }
+                                                            }
+                                                        }
+                                                    },
+                                                    installLater = {
+                                                        // Retain completed file in ready state, keeping it accessible in More
+                                                    }) })
+                                            }
+                                        }
+                                        is Screen.AppearanceSettings -> {
+                                            AppearanceRoute(
+                                                appearance = shop.appearance,
+                                                busy = busy,
+                                                onAppearance = model::changeAppearance,
+                                            )
+                                        }
+                                        is Screen.CatalogSync -> {
+                                            val sync by model.catalogSync.collectAsStateWithLifecycle()
+                                            val stockSync by model.stockSync.collectAsStateWithLifecycle()
+                                            CatalogSyncRoute(shop, sync, stockSync, busy, model.offlineDeviceDesignationId,
+                                                model::assignOfflineCheckout, model::retryStockChange,
+                                                model::reconcileOfflineSale, model::retireOfflineCheckout,
+                                                model::resolveCatalogConflict)
+                                        }
+                                        is Screen.GoogleAccount -> {
+                                            val access by model.access.collectAsStateWithLifecycle()
+                                            GoogleAccountRoute(shop, access, model,
+                                                photoControls = { uid, email -> PrivatePhotoDriveControls(model, uid, email, shop.datasetId) })
+                                        }
+                                        is Screen.DeveloperOption -> {
+                                            DeveloperOptionRoute(busy = busy) { onAdded ->
+                                                model.write(action = { addDummyData() }, done = onAdded)
+                                            }
+                                        }
+                                        is Screen.Backups -> {
+                                            BackupsRoute(
+                                                model = model,
+                                                shop = shop,
+                                                localCapture = localCapture,
+                                                recoveryCapture = recoveryCapture,
+                                                busy = backupBusy,
+                                                error = backupError,
+                                                saved = backupSaved,
+                                                recoveryExport = recoveryExport,
+                                            )
+                                        }
+                                        is Screen.Scan -> {
+                                            ScanRoute(
+                                                shop = shop,
+                                                purpose = ScanPurpose.valueOf(scanPurpose),
+                                                barcodeHistory = model.barcodeHistory,
+                                                busy = busy,
+                                                error = error,
+                                                camera = camera,
+                                                manual = {
+                                                    navigateTo(
+                                                        when (ScanPurpose.valueOf(scanPurpose)) {
+                                                            ScanPurpose.Sale -> Screen.CartProducts
+                                                            ScanPurpose.Receiving -> Screen.ReceiveProducts
+                                                            ScanPurpose.Catalog, ScanPurpose.ProductDetail -> Screen.CatalogSearch
+                                                        },
+                                                    )
+                                                },
+                                                onChange = { model.error.value = null },
+                                                add = { id, pieces ->
+                                                    cartDraft?.let { draft ->
+                                                        model.write(
+                                                            ShopPermission.Checkout,
+                                                            {
+                                                                addCartProduct(
+                                                                    draft.cart.id,
+                                                                    draft.cart.editVersion,
+                                                                    id,
+                                                                    pieces
+                                                                )
+                                                            },
+                                                            {
+                                                                model.openCart(draft.cart.id); navigateTo(
+                                                                Screen.Cart
+                                                            )
+                                                            },
+                                                        )
+                                                    }
+                                                },
+                                                receive = ::receive,
+                                                open = {
+                                                    selectedId = it; navigateTo(Screen.Detail)
+                                                },
+                                                copy = { beginCatalog(it, Screen.Create) },
+                                                cart = cartDraft?.cart,
+                                                link = { code, target, revision, done ->
+                                                    model.write(ShopPermission.EditProducts, {
+                                                        linkBarcode(
+                                                            code,
+                                                            target,
+                                                            expectedAssignmentRevision = revision
+                                                        )
+                                                    }, done)
+                                                },
+                                            )
+                                        }
+
+                                        is Screen.ReceiveProducts -> {
+                                            ReceiveProductsRoute(
+                                                shop = shop,
+                                                busy = busy,
+                                                loadPhoto = model::readPhoto,
+                                                onScan = {
+                                                    scan(
+                                                        ScanPurpose.Receiving,
+                                                        Screen.ReceiveProducts
+                                                    )
+                                                },
+                                                onSelect = ::receive,
+                                                onUseTemplate = {
+                                                    beginCatalog(
+                                                        shop.prefillTemplate(
+                                                            it
+                                                        ), Screen.Create
+                                                    )
+                                                },
+                                                onCreate = { navigateTo(Screen.Create) },
+                                            )
+                                        }
+
+                                        is Screen.CatalogSearch -> {
+                                            CatalogSearchRoute(
+                                                shop = shop,
+                                                busy = busy,
+                                                loadPhoto = model::readPhoto,
+                                                onScan = {
+                                                    scan(
+                                                        ScanPurpose.Catalog,
+                                                        Screen.CatalogSearch
+                                                    )
+                                                },
+                                                onSelect = {
+                                                    selectedId = it
+                                                    navigateTo(Screen.Detail)
+                                                },
+                                                onUseTemplate = {
+                                                    beginCatalog(
+                                                        shop.prefillTemplate(
+                                                            it
+                                                        ), Screen.Create
+                                                    )
+                                                },
+                                                onCreate = { navigateTo(Screen.Create) },
+                                            )
+                                        }
+                                        is Screen.Arrival -> {
+                                            ArrivalRoute(
+                                                product = product,
+                                                operationId = arrivalOperation,
+                                                busy = busy,
+                                                error = error,
+                                                onChange = { model.error.value = null },
+                                                save = { pieces, cost, sellingPrice ->
+                                                    model.write(
+                                                        ShopPermission.ReceiveStock,
+                                                        {
+                                                            receiveStock(
+                                                                arrivalOperation,
+                                                                requireNotNull(product).id,
+                                                                pieces,
+                                                                cost,
+                                                                sellingPrice,
+                                                                model.access.value.membership?.uid,
+                                                                model.access.value.membership?.role == ShopRole.Admin,
+                                                            )
+                                                        },
+                                                        { navigateTo(Screen.Detail) },
+                                                    )
+                                                },
+                                            )
+                                        }
+                                        is Screen.Cart -> {
+                                            CartRoute(
+                                                shop = shop,
+                                                draft = cartDraft,
+                                                busy = busy,
+                                                error = error,
+                                                edit = model::editCart,
+                                                pause = ::back,
+                                                addProduct = { navigateTo(Screen.CartProducts) },
+                                                retry = { model.flushCart() },
+                                                reload = model::reloadCart,
+                                                checkout = {
+                                                    model.flushCart {
+                                                        val saved = requireNotNull(model.cartDraft.value).cart
+                                                        if (saved.lines.isNotEmpty()) {
+                                                            checkoutVersion = saved.editVersion
+                                                            model.error.value = null
+                                                            navigateTo(Screen.Checkout)
+                                                        }
+                                                    }
+                                                },
+                                                dismissStockNotice = {
+                                                    cartDraft?.let { draft ->
+                                                        model.write(
+                                                            ShopPermission.Checkout,
+                                                            { dismissCartStockNotice(draft.cart.id, draft.cart.editVersion) },
+                                                            { model.openCart(draft.cart.id) },
+                                                        )
+                                                    }
+                                                },
+                                                discard = {
+                                                    cartDraft?.let { draft ->
+                                                        model.write(
+                                                            ShopPermission.Checkout,
+                                                            {
+                                                                discardCart(
+                                                                    draft.cart.id,
+                                                                    draft.cart.editVersion
+                                                                )
+                                                            },
+                                                            {
+                                                                newCartId =
+                                                                    ""; selectTab(Screen.Carts)
+                                                            },
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        is Screen.Checkout -> {
+                                            CheckoutRoute(
+                                                shop = shop,
+                                                cart = shop.carts.find { it.id == selectedId },
+                                                sale = selectedSale,
+                                                busy = busy,
+                                                error = error,
+                                                onChange = { model.error.value = null },
+                                                onEdit = { cart ->
+                                                    model.openCart(cart.id); navigateTo(
+                                                    Screen.Cart
+                                                )
+                                                },
+                                                onComplete = { cart, cash ->
+                                                    attemptedCheckoutCart = cart.id
+                                                    model.completeCheckout(cart, checkoutVersion, cash) {
+                                                        navigateTo(Screen.Receipt)
+                                                    }
+                                                },
+                                                onOpenSales = {
+                                                    model.error.value = null
+                                                    navigateTo(Screen.Sales)
+                                                },
+                                            )
+                                        }
+                                        is Screen.Sales -> {
+                                            SalesRoute(salesSession) {
+                                                selectedId = it
+                                                model.error.value = null
+                                                navigateTo(Screen.Receipt)
+                                            }
+                                        }
+                                        is Screen.Receipt -> {
+                                            ReceiptRoute(
+                                                selectedSale,
+                                                showSales = membership.allows(Screen.Sales),
+                                            ) {
+                                                model.error.value = null
+                                                if (membership.allows(Screen.Sales)) navigateTo(Screen.Sales) else selectTab(Screen.Carts)
+                                            }
+                                        }
+                                        is Screen.CartProducts -> {
+                                            CartProductsRoute(
+                                                shop = shop,
+                                                draft = cartDraft,
+                                                busy = busy,
+                                                error = error,
+                                                loadPhoto = model::readPhoto,
+                                                onScan = {
+                                                    scan(
+                                                        ScanPurpose.Sale,
+                                                        Screen.CartProducts
+                                                    )
+                                                },
+                                                onChange = { model.error.value = null },
+                                                onAdd = { productId, pieces ->
+                                                    val draft =
+                                                        cartDraft ?: return@CartProductsRoute
+                                                    model.write(
+                                                        ShopPermission.Checkout,
+                                                        {
+                                                            addCartProduct(
+                                                                draft.cart.id,
+                                                                draft.cart.editVersion,
+                                                                productId,
+                                                                pieces
+                                                            )
+                                                        },
+                                                        {
+                                                            model.openCart(draft.cart.id); navigateTo(
+                                                            Screen.Cart
+                                                        )
+                                                        },
+                                                    )
+                                                },
+                                            )
+                                        }
+
+                                        is Screen.Create -> {
+                                            CreateProductRoute(formContext, catalog)
+                                        }
+
+                                        is Screen.Edit -> {
+                                            EditProductRoute(formContext)
+                                        }
+
+                                        is Screen.TemplateForm -> {
+                                            TemplateFormRoute(
+                                                formContext,
+                                                catalog,
+                                                editing = templateId != null
+                                            )
+                                        }
+                                        is Screen.Templates -> {
+                                            TemplateListRoute(
+                                                shop = shop,
+                                                busy = busy,
+                                                onCreate = {
+                                                    beginCatalog(
+                                                        CatalogDraft(),
+                                                        Screen.TemplateForm
+                                                    )
+                                                },
+                                                onOpen = {
+                                                    templateId =
+                                                        it; navigateTo(Screen.TemplateDetail)
+                                                },
+                                                onUse = {
+                                                    beginCatalog(
+                                                        shop.prefillTemplate(it),
+                                                        Screen.Create
+                                                    )
+                                                },
+                                            )
+                                        }
+                                        is Screen.TemplateDetail -> {
+                                            TemplateDetailRoute(
+                                                shop = shop,
+                                                template = template,
+                                                busy = busy,
+                                                loadPhoto = model::readPhoto,
+                                                onEdit = {
+                                                    template?.let {
+                                                        beginCatalog(
+                                                            it.catalog,
+                                                            Screen.TemplateForm,
+                                                            it.id
+                                                        )
+                                                    }
+                                                },
+                                                onUse = {
+                                                    template?.let {
+                                                        beginCatalog(
+                                                            shop.prefillTemplate(
+                                                                it.id
+                                                            ), Screen.Create
+                                                        )
+                                                    }
+                                                },
+                                                onRetire = {
+                                                    template?.let { selected ->
+                                                        model.write(ShopPermission.EditProducts, {
+                                                            retireTemplate(
+                                                                selected.id
+                                                            )
+                                                        })
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        is Screen.Correction -> {
+                                            CorrectionRoute(
+                                                product = product,
+                                                operationId = correctionOperation,
+                                                kind = CorrectionKind.valueOf(correctionKind),
+                                                busy = busy,
+                                                error = error,
+                                                onChange = { model.error.value = null },
+                                                save = { quantity, reason ->
+                                                    product?.let { selected ->
+                                                        model.write(
+                                                            ShopPermission.CorrectStock,
+                                                            {
+                                                                correctStock(
+                                                                    correctionOperation,
+                                                                    selected.id,
+                                                                    CorrectionKind.valueOf(
+                                                                        correctionKind
+                                                                    ),
+                                                                    quantity,
+                                                                    reason,
+                                                                    model.access.value.membership?.uid,
+                                                                )
+                                                            },
+                                                            { navigateTo(Screen.Detail) },
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        is Screen.ArchivedProducts -> {
+                                            ArchivedProductsRoute(shop, model::readPhoto) {
+                                                selectedId = it
+                                                navigateTo(Screen.Detail)
+                                            }
+                                        }
+                                        is Screen.Labels -> {
+                                            LabelsRoute(shop, product, busy, error, labelUsb, model)
+                                        }
+                                        is Screen.Detail -> {
+                                            val priceStatuses by model.sellingPriceStatuses.collectAsStateWithLifecycle()
+                                            ProductDetailRoute(
+                                                shop = shop,
+                                                product = product,
+                                                salesSession = salesSession,
+                                                busy = busy,
+                                                error = error,
+                                                loadPhoto = model::readPhoto,
+                                                sellingPriceStatus = priceStatuses[product?.id],
+                                                stockHistory = model.stockHistory,
+                                                onEdit = { navigateTo(Screen.Edit) },
+                                                onManageFields = { navigateTo(Screen.Fields) },
+                                                onCopy = {
+                                                    product?.let {
+                                                        beginCatalog(
+                                                            shop.copyCatalog(
+                                                                it.id
+                                                            ), Screen.Create
+                                                        )
+                                                    }
+                                                },
+                                                onMakeTemplate = {
+                                                    product?.let {
+                                                        beginCatalog(
+                                                            shop.copyCatalog(
+                                                                it.id
+                                                            ), Screen.TemplateForm
+                                                        )
+                                                    }
+                                                },
+                                                onCorrection = { kind ->
+                                                    model.error.value = null
+                                                    correctionKind = kind.name
+                                                    correctionOperation =
+                                                        java.util.UUID.randomUUID().toString()
+                                                    navigateTo(Screen.Correction)
+                                                },
+                                                onArchive = {
+                                                    product?.let {
+                                                        model.write(ShopPermission.EditProducts, {
+                                                            archiveProduct(
+                                                                it.id
+                                                            )
+                                                        })
+                                                    }
+                                                },
+                                                onReceive = { product?.let { receive(it.id) } },
+                                                onLabels = { navigateTo(Screen.Labels) },
+                                                onChange = { model.error.value = null },
+                                                onThresholdSave = { pieces ->
+                                                    product?.let {
+                                                        model.write(ShopPermission.EditProducts, {
+                                                            setLowStockThreshold(
+                                                                it.id,
+                                                                pieces
+                                                            )
+                                                        })
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        is Screen.Fields -> {
+                                            CatalogFieldsRoute(
+                                                shop = shop,
+                                                product = product,
+                                                busy = busy,
+                                                error = error,
+                                                onChange = { model.error.value = null },
+                                                actions = CatalogActions(
+                                                    custom = { input, done ->
+                                                        product?.let { selected ->
+                                                            model.write(ShopPermission.EditProducts, {
+                                                                createCustomAttribute(
+                                                                    selected.id,
+                                                                    input.name,
+                                                                    input.type,
+                                                                    input.required,
+                                                                    input.unit
+                                                                )
+                                                            }, done)
+                                                        }
+                                                    },
+                                                    promote = { id, name -> model.write(ShopPermission.EditProducts, { promoteCustomAttribute(id, name) }) },
+                                                    retire = { id -> model.write(ShopPermission.EditProducts, { retireAttribute(id) }) },
+                                                    retireOption = { id -> model.write(ShopPermission.EditProducts, { retireOption(id) }) },
+                                                    required = { id, required -> model.write(ShopPermission.EditProducts, { setAttributeRequired(id, required) }) },
+                                                    replace = { id, input, done ->
+                                                        model.write(ShopPermission.EditProducts, {
+                                                            replaceAttribute(
+                                                                id,
+                                                                input.name,
+                                                                input.type,
+                                                                input.required,
+                                                                input.unit
+                                                            )
+                                                        }, done)
+                                                    },
+                                                ),
+                                            )
+                                        }
+                                        is Screen.FindingLookups -> {
+                                            FindingLookupsRoute(
+                                                shop = shop,
+                                                busy = busy,
+                                                onRetireMake = { model.write(ShopPermission.EditProducts, { retireMake(it) }) },
+                                                onRetireModel = { model.write(ShopPermission.EditProducts, { retireModel(it) }) },
+                                                onRetireLocation = { model.write(ShopPermission.EditProducts, { retireLocation(it) }) },
+                                                onCreateMake = { model.write(ShopPermission.EditProducts, { createMake(it) }) },
+                                                onCreateModel = { make, name ->
+                                                    model.write(ShopPermission.EditProducts, {
+                                                        createModel(
+                                                            make,
+                                                            name
+                                                        )
+                                                    })
+                                                },
+                                                onCreateLocation = { model.write(ShopPermission.EditProducts, { createLocation(it) }) },
+                                            )
+                                        }
+                                        is Screen.Categories -> {
+                                            CategoriesRoute(
+                                                shop = shop,
+                                                busy = busy,
+                                                onOpen = { id ->
+                                                    selectedCategoryId = id
+                                                    navigateTo(Screen.CategoryDetail(id))
+                                                },
+                                                onRename = { id, name ->
+                                                    model.write(ShopPermission.EditProducts, { renameCategory(id, name) })
+                                                },
+                                                onCreate = { name ->
+                                                    model.write(ShopPermission.EditProducts, {
+                                                        createCategory(
+                                                            name
+                                                        )
+                                                    })
+                                                },
+                                            )
+                                        }
+
+                                        is Screen.CategoryDetail -> {
+                                            CategoryDetailRoute(
+                                                shop = shop,
+                                                categoryId = selectedCategoryId,
+                                                busy = busy,
+                                                error = error,
+                                                onChange = { model.error.value = null },
+                                                actions = CategoryFieldActions(
+                                                    create = { input, done ->
+                                                        model.write(ShopPermission.EditProducts, {
+                                                            createAttribute(
+                                                                categoryId = input.categoryId,
+                                                                name = input.name,
+                                                                type = input.type,
+                                                                required = input.required,
+                                                                unit = input.unit,
+                                                            )
+                                                        }, done)
+                                                    },
+                                                    createOption = { fieldId, name, done ->
+                                                        model.write(
+                                                            ShopPermission.EditProducts,
+                                                            { createOption(fieldId, name) },
+                                                            done
+                                                        )
+                                                    },
+                                                    retire = { model.write(ShopPermission.EditProducts, { retireAttribute(it) }) },
+                                                    retireOption = { model.write(ShopPermission.EditProducts, { retireOption(it) }) },
+                                                    required = { id, required ->
+                                                        model.write(ShopPermission.EditProducts, {
+                                                            setAttributeRequired(
+                                                                id,
+                                                                required
+                                                            )
+                                                        })
+                                                    },
+                                                    replace = { id, input, done ->
+                                                        model.write(ShopPermission.EditProducts, {
+                                                            replaceAttribute(
+                                                                id,
+                                                                input.name,
+                                                                input.type,
+                                                                input.required,
+                                                                input.unit,
+                                                            )
+                                                        }, done)
+                                                    },
+                                                ),
+                                            )
+                                        }
+                                        }
                                     }
-                                }
+                                )
                             }
-                            if (error != null && route != "scan" && route != "arrival" && route != "receipt" && route != "checkout" && route != "cart" && route != "cart-products" && !(route == "detail" && (error?.field == ProductField.LowStockThreshold || error?.field == null)) && route != "correction" && route != "create" && route != "edit" && route != "template-form" &&
-                                !(route == "fields" && error?.field in listOf(com.nadim.bikepart.shop.ProductField.DefinitionName, com.nadim.bikepart.shop.ProductField.DefinitionType))) FormError(requireNotNull(error).message)
                         }
                     }
                 }
@@ -462,7 +1308,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
 
             var reminderRevision by remember { mutableIntStateOf(0) }
             val availableUpdate = (updateState as? UpdateState.Available)?.release
-            val isIdle = route == "main" && destination == "Home" && !busy && !backupBusy && error == null
+            val isIdle = route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && destination == Screen.Home && !busy && !backupBusy && error == null
             if (isIdle && availableUpdate != null &&
                 reminderRevision >= 0 && reminderService.shouldShowReminder(availableUpdate) && downloadState !is DownloadState.Downloading &&
                 downloadState !is DownloadState.Verifying) {
@@ -471,7 +1317,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                     onUpdate = {
                         reminderService.dismissReminder(availableUpdate)
                         reminderRevision++
-                        destination = "More"
+                        selectTab(Screen.More)
                         updateService.startDownload()
                     },
                     onDismiss = {

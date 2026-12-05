@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -17,7 +18,8 @@ import org.junit.Test
 import java.io.File
 
 /** Exercises the actual app and Room state across the compact/rail breakpoint. */
-class LayoutWorkflowTest {
+@HiltAndroidTest
+class LayoutWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     private fun shell(command: String): String =
@@ -56,7 +58,7 @@ class LayoutWorkflowTest {
                     compose.waitUntil(30_000) { compose.onAllNodesWithText("Stock").fetchSemanticsNodes().isNotEmpty() }
                     capture("home-${mode.name}-$scale")
                     compose.onNodeWithText("Stock").performClick()
-                    compose.onNodeWithText("Search products").performTextInput(title)
+                    compose.onNodeWithContentDescription("Search products").performTextInput(title)
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
                     // Test resizing a settled search, without a text cursor competing
                     // with scroll-to actions while Android changes the window bounds.
@@ -75,7 +77,7 @@ class LayoutWorkflowTest {
                         val more = compose.onNodeWithText("More").fetchSemanticsNode().boundsInRoot
                         more.top > home.bottom
                     }
-                    compose.onNodeWithText("Search products").performScrollTo().assertTextContains(title)
+                    compose.onNodeWithContentDescription("Search products").performScrollTo().assertTextContains(title)
                     compose.onNode(result).performScrollTo().assertIsDisplayed()
                     capture("stock-wide-${mode.name}-$scale")
                     val home = compose.onNodeWithText("Home").fetchSemanticsNode().boundsInRoot
@@ -86,8 +88,8 @@ class LayoutWorkflowTest {
                     compose.onNodeWithText("Connect or repair Drive").performScrollTo()
                         .assertHeightIsAtLeast(48.dp).assertIsDisplayed()
                     capture("backups-${mode.name}-$scale")
-                    compose.onNodeWithText("Back").performClick()
-                    compose.onNodeWithText("Your shop").assertIsDisplayed()
+                    compose.onNodeWithContentDescription("Back").performClick()
+                    compose.onNodeWithText("Appearance").performScrollTo().assertIsDisplayed()
                 }
             }
         } finally {

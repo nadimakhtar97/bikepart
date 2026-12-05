@@ -1,20 +1,32 @@
 package com.nadim.bikepart.shop
 
-import androidx.room.*
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.RoomDatabase
+import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "categories", indices = [Index(value = ["normalizedName"], unique = true)])
 internal data class CategoryRow(@PrimaryKey val id: String, val name: String, val normalizedName: String, val position: Int)
 
 @Entity(tableName = "products", foreignKeys = [ForeignKey(entity = CategoryRow::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("categoryId"), Index(value = ["sku"], unique = true)])
-internal data class ProductRow(@PrimaryKey val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val lowStockThreshold: Long? = null, @ColumnInfo(defaultValue = "0") val archived: Boolean = false)
+internal data class ProductRow(@PrimaryKey val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val lowStockThreshold: Long? = null, @ColumnInfo(defaultValue = "0") val archived: Boolean = false, @ColumnInfo(defaultValue = "0") val buyingPriceRupees: Long = 0)
 
 @Entity(tableName = "balances", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
 internal data class BalanceRow(@PrimaryKey val productId: String, val quantity: Long)
 
 // Zero opening stock has a balance but no invented movement.
 @Entity(tableName = "opening_stock", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
-internal data class OpeningRow(@PrimaryKey val productId: String, val quantity: Long, val recordedAt: Long)
+internal data class OpeningRow(@PrimaryKey val productId: String, val quantity: Long, val recordedAt: Long, @ColumnInfo(defaultValue = "0") val buyingPriceRupees: Long = 0)
 
 @Entity(tableName = "shop_state")
 internal data class StateRow(@PrimaryKey val id: Int = 1, val datasetId: String, val revision: Long = 0, val appearance: String = "System", @ColumnInfo(defaultValue = "1") val normalizerVersion: Int = LookupNames.VERSION, @ColumnInfo(defaultValue = "'Package'") val labelMedia: String = "Package", @ColumnInfo(defaultValue = "1") val labelCopies: Long = 1)
@@ -43,8 +55,8 @@ internal data class FitmentRow(val productId: String, val modelId: String)
 @Entity(tableName = "product_locations", primaryKeys = ["productId", "locationId"], foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT), ForeignKey(entity = LocationRow::class, parentColumns = ["id"], childColumns = ["locationId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("locationId")])
 internal data class ProductLocationRow(val productId: String, val locationId: String)
 
-@Entity(tableName = "product_photos", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
-internal data class ProductPhotoRow(@PrimaryKey val productId: String, val sha256: String, val sizeBytes: Long)
+@Entity(tableName = "product_photos", primaryKeys = ["productId", "position"], foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
+internal data class ProductPhotoRow(val productId: String, val sha256: String, val sizeBytes: Long, val position: Int = 0)
 
 @Entity(tableName = "product_templates", foreignKeys = [ForeignKey(entity = CategoryRow::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("categoryId")])
 internal data class TemplateRow(@PrimaryKey val id: String, val categoryId: String, val catalog: String, val retired: Boolean = false)
@@ -54,12 +66,13 @@ internal data class TemplateRow(@PrimaryKey val id: String, val categoryId: Stri
 internal data class CorrectionRow(@PrimaryKey val operationId: String, val productId: String, val kind: String, val quantity: Long, val reason: String, val previousBalance: Long, val resultingBalance: Long, val movement: Long?, val recordedAt: Long, val revision: Long)
 
 @Entity(tableName = "carts", indices = [Index(value = ["number"], unique = true)])
-internal data class CartRow(@PrimaryKey val id: String, val number: Long, val customer: String, val editVersion: Long)
+internal data class CartRow(@PrimaryKey val id: String, val number: Long, val customer: String, val editVersion: Long,
+    @ColumnInfo(defaultValue = "'{}'") val stockReductions: String = "{}")
 
 @Entity(tableName = "cart_lines", primaryKeys = ["cartId", "productId"], foreignKeys = [ForeignKey(entity = CartRow::class, parentColumns = ["id"], childColumns = ["cartId"], onDelete = ForeignKey.CASCADE), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class CartLineRow(val cartId: String, val productId: String, val quantity: Long, val quotedPriceRupees: Long)
 
-// A durable counter prevents name reuse after discarding the most recent cart.
+// The high-water mark validates cart numbers retained in carts and receipts.
 @Entity(tableName = "cart_sequence")
 internal data class CartSequenceRow(@PrimaryKey val id: Int = 1, val lastNumber: Long)
 
@@ -74,18 +87,210 @@ internal data class SaleLineRow(val saleId: String, val productId: String, val s
     val category: String, val description: String, val fitment: String, val quantity: Long,
     val quotedPriceRupees: Long, val previousBalance: Long, val resultingBalance: Long, val movement: Long)
 
+@Entity(tableName = "offline_allocations")
+internal data class OfflineAllocationRow(
+    @PrimaryKey val productId: String,
+    val designationId: String,
+    val remaining: Long,
+)
+
+@Entity(tableName = "offline_sale_queue")
+internal data class OfflineSaleRow(
+    @PrimaryKey val saleId: String,
+    val designationId: String,
+    val actorUid: String,
+    val revision: Long,
+)
+
+private const val SALES_FILTER = """
+    (:from IS NULL OR recordedAt >= :from) AND (:before IS NULL OR recordedAt < :before)
+    AND (:pattern IS NULL OR id GLOB :pattern OR customer GLOB :pattern
+         OR (:prefix || cartNumber || :suffix) GLOB :pattern)
+"""
+
 @Dao
 internal interface ShopDao {
+    @Query("SELECT sequence FROM catalog_receive_checkpoint WHERE id = 1") suspend fun appliedCatalogSequence(): Long?
+    @Query("SELECT * FROM catalog_receive_checkpoint WHERE id = 1")
+    suspend fun catalogCheckpoint(): CatalogReceiveCheckpoint?
+    @Query("SELECT EXISTS (SELECT 1 FROM catalog_receive_checkpoint WHERE id = 1)")
+    fun observeCatalogReady(): kotlinx.coroutines.flow.Flow<Boolean>
+    @Upsert suspend fun putCatalogCheckpoint(row: CatalogReceiveCheckpoint)
+    @Upsert suspend fun putConfirmedCatalogAlias(alias: ConfirmedCatalogAlias)
+    @Query("SELECT * FROM catalog_confirmed_aliases") suspend fun confirmedCatalogAliases(): List<ConfirmedCatalogAlias>
+    @Insert suspend fun insertCatalogStockConfirmation(row: CatalogStockConfirmation)
+    @Query("SELECT * FROM catalog_stock_confirmations ORDER BY revision") suspend fun catalogStockConfirmations(): List<CatalogStockConfirmation>
+    @Query("DELETE FROM attribute_options") suspend fun deletePristineOptions()
+    @Query("DELETE FROM category_attributes") suspend fun deletePristineAttributes()
+    @Query("DELETE FROM categories") suspend fun deletePristineCategories()
+
+
+    @Query("SELECT * FROM products WHERE id = :id") suspend fun product(id: String): ProductRow?
+    @Query("SELECT modelId FROM product_fitments WHERE productId = :id ORDER BY modelId")
+    suspend fun productModelIds(id: String): List<String>
+    @Query("SELECT locationId FROM product_locations WHERE productId = :id ORDER BY locationId")
+    suspend fun productLocationIds(id: String): List<String>
+    @Query("SELECT * FROM attribute_values WHERE productId = :id ORDER BY definitionId, historyId")
+    suspend fun catalogValues(id: String): List<AttributeValueRow>
+    @Query("SELECT SUM(quantity) FROM opening_stock WHERE productId = :id")
+    suspend fun catalogOpeningStock(id: String): Long?
+    @Upsert suspend fun putCatalogSyncRow(row: CatalogSyncRow)
+    @Insert suspend fun insertCatalogMutation(mutation: CatalogMutation)
+
+    @Query("SELECT * FROM catalog_mutations ORDER BY revision, operationId")
+    fun observeCatalogMutations(): kotlinx.coroutines.flow.Flow<List<CatalogMutation>>
+
+    @Query("SELECT * FROM catalog_mutations ORDER BY revision, operationId")
+    suspend fun catalogMutations(): List<CatalogMutation>
+
+    @Query("DELETE FROM catalog_mutations WHERE operationId IN (:operations)")
+    suspend fun deleteCatalogMutations(operations: List<String>)
+
+    @Query("UPDATE catalog_mutations SET conflict = :conflict WHERE operationId = :operationId")
+    suspend fun markCatalogMutationConflict(operationId: String, conflict: String)
+
+    @Query("UPDATE catalog_mutations SET conflict = NULL WHERE actorUid = :actorUid AND conflict = :reason")
+    suspend fun retryCatalogMutations(actorUid: String, reason: String)
+
+    @Query("DELETE FROM catalog_sync_outbox WHERE beforeJson IS NOT NULL AND productId IN (:products)")
+    suspend fun retireSeededLegacyProductEdits(products: List<String>)
+
+    @Query("DELETE FROM catalog_sync_outbox WHERE revision > :previousRevision")
+    suspend fun deleteLegacyCatalogChangesAfter(previousRevision: Long)
+
+    @Query("SELECT * FROM catalog_sync_outbox ORDER BY revision, operationId")
+    suspend fun pendingCatalogSync(): List<CatalogSyncRow>
+
+    @Query("SELECT * FROM catalog_sync_outbox WHERE priceActorUid = :actorUid AND priceSyncState = 'pending' ORDER BY revision, operationId")
+    fun pendingSellingPrices(actorUid: String): kotlinx.coroutines.flow.Flow<List<CatalogSyncRow>>
+    @Query("SELECT * FROM catalog_sync_outbox WHERE productId = :productId AND priceSyncState = 'pending' ORDER BY revision DESC LIMIT 1")
+    suspend fun latestPendingSellingPrice(productId: String): CatalogSyncRow?
+    @Query("SELECT * FROM catalog_sync_outbox WHERE priceSyncState IN ('pending', 'conflict') AND (priceActorUid = :actorUid OR :admin)")
+    fun sellingPriceStatuses(actorUid: String, admin: Boolean): kotlinx.coroutines.flow.Flow<List<CatalogSyncRow>>
+    @Query("UPDATE catalog_sync_outbox SET priceSyncState = :state WHERE productId = :productId AND operationId = :operationId AND priceSyncState = 'pending'")
+    suspend fun resolveSellingPrice(productId: String, operationId: String, state: String): Int
+    @Query("SELECT * FROM catalog_confirmed_prices WHERE productId = :productId")
+    suspend fun confirmedSellingPrice(productId: String): ConfirmedSellingPrice?
+    @Query("SELECT * FROM catalog_confirmed_prices")
+    suspend fun confirmedSellingPrices(): List<ConfirmedSellingPrice>
+    @Query("SELECT * FROM catalog_sync_outbox WHERE priceSyncState = 'pending' ORDER BY revision, operationId")
+    suspend fun allPendingSellingPrices(): List<CatalogSyncRow>
+    @Upsert suspend fun putConfirmedSellingPrice(price: ConfirmedSellingPrice)
+
+    @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
+    @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
+    @Query("DELETE FROM offline_allocations WHERE productId = :productId") suspend fun deleteOfflineAllocation(productId: String)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putOfflineAllocations(rows: List<OfflineAllocationRow>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putOfflineAllocation(row: OfflineAllocationRow)
+    @Insert suspend fun enqueueOfflineSale(row: OfflineSaleRow)
+    @Query("SELECT * FROM offline_sale_queue ORDER BY revision")
+    suspend fun queuedOfflineSales(): List<OfflineSaleRow>
+    @Query("DELETE FROM offline_sale_queue WHERE saleId = :saleId")
+    suspend fun acknowledgeOfflineSale(saleId: String)
+
+    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, kind != '$ONLINE_CHECKOUT_ATTEMPT', operationId")
+    fun observeStockSyncOutbox(): Flow<List<StockSyncOutboxRow>>
+    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, kind != '$ONLINE_CHECKOUT_ATTEMPT', operationId")
+    suspend fun stockSyncOutbox(): List<StockSyncOutboxRow>
+    @Query("SELECT * FROM stock_sync_outbox WHERE operationId = :operationId")
+    suspend fun stockSyncOperation(operationId: String): StockSyncOutboxRow?
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun enqueueStockSync(row: StockSyncOutboxRow)
+    @Query("DELETE FROM stock_sync_outbox WHERE operationId = :operationId")
+    suspend fun acknowledgeStockSync(operationId: String)
+    @Query("UPDATE stock_sync_outbox SET conflict = :conflict, remoteBalance = :remoteBalance WHERE operationId = :operationId")
+    suspend fun markStockSyncConflict(operationId: String, conflict: String, remoteBalance: Long)
+    @Query("""
+        UPDATE stock_sync_outbox SET conflict = NULL, remoteBalance = NULL
+        WHERE operationId = :operationId AND actorUid = :actorUid AND datasetId = :datasetId AND conflict = :reason
+    """)
+    suspend fun retryStockSync(operationId: String, actorUid: String, datasetId: String, reason: String)
+    @Query("SELECT * FROM stock_sync_heads WHERE productId = :productId")
+    suspend fun stockSyncHead(productId: String): StockSyncHead?
+    @Query("SELECT productId FROM stock_sync_heads WHERE datasetId = :datasetId")
+    suspend fun stockSyncProducts(datasetId: String): List<String>
+    @Upsert suspend fun putStockSyncHead(row: StockSyncHead)
+
     @Query("SELECT * FROM stock_arrivals ORDER BY revision") suspend fun arrivals(): List<ArrivalRow>
+    @Query("""
+        SELECT * FROM stock_arrivals WHERE productId = :productId
+        AND (:revision IS NULL OR revision < :revision OR (revision = :revision AND operationId < :operationId))
+        ORDER BY revision DESC, operationId DESC LIMIT :limit
+    """)
+    fun observeArrivalPage(productId: String, revision: Long?, operationId: String?, limit: Int): Flow<List<ArrivalRow>>
     @Query("SELECT * FROM stock_arrivals WHERE operationId = :id") suspend fun arrival(id: String): ArrivalRow?
     @Insert suspend fun insertArrival(row: ArrivalRow)
     @Query("SELECT * FROM sales ORDER BY revision DESC") suspend fun sales(): List<SaleRow>
     @Query("SELECT * FROM sales WHERE cartId = :cartId") suspend fun saleForCart(cartId: String): SaleRow?
+    @Query("""
+        SELECT sales.* FROM sales JOIN offline_sale_queue ON sales.id = offline_sale_queue.saleId
+        WHERE sales.cartId = :cartId AND offline_sale_queue.actorUid = :actorUid
+            AND offline_sale_queue.designationId = :designationId
+    """)
+    suspend fun offlineReceiptForActor(cartId: String, actorUid: String, designationId: String): SaleRow?
+    @Insert suspend fun insertOnlineCheckoutReceipt(owner: OnlineCheckoutReceiptOwner)
+    @Query("""
+        SELECT sales.* FROM sales JOIN online_checkout_receipts ON sales.id = online_checkout_receipts.saleId
+        WHERE sales.id = :cartId AND sales.cartId = :cartId AND online_checkout_receipts.actorUid = :actorUid
+    """)
+    suspend fun onlineReceiptForActor(cartId: String, actorUid: String): SaleRow?
+    @Query("SELECT * FROM sales WHERE id = :id") suspend fun saleById(id: String): SaleRow?
     @Query("SELECT * FROM sale_lines ORDER BY saleId, productId") suspend fun saleLines(): List<SaleLineRow>
+    @Query("SELECT * FROM sale_lines WHERE saleId = :id ORDER BY productId")
+    suspend fun receiptLines(id: String): List<SaleLineRow>
+
+    @Query("""
+        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+               (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
+        FROM sales ORDER BY recordedAt DESC, revision DESC, id LIMIT 3
+    """)
+    fun recentSales(): Flow<List<SaleListEntry>>
+
+    @Query("""
+        SELECT sales.id, sales.cartNumber, sales.recordedAt,
+               sale_lines.quantity, sale_lines.previousBalance, sale_lines.resultingBalance
+        FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sale_lines.productId = :productId
+        ORDER BY sales.revision DESC, sales.id LIMIT :limit OFFSET :offset
+    """)
+    suspend fun productSaleWindow(productId: String, limit: Int, offset: Long): List<ProductSaleEntry>
+
+    @Query("""
+        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+               (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
+        FROM sales WHERE
+    """ + SALES_FILTER + """
+        AND (:afterAt IS NULL OR recordedAt < :afterAt OR (recordedAt = :afterAt AND id > :afterId))
+        AND (:throughAt IS NULL OR recordedAt > :throughAt OR (recordedAt = :throughAt AND id <= :throughId))
+        ORDER BY recordedAt DESC, id LIMIT :limit
+    """)
+    suspend fun saleWindow(
+        from: Long?, before: Long?, pattern: String?, prefix: String, suffix: String,
+        afterAt: Long?, afterId: String?, throughAt: Long?, throughId: String?, limit: Int,
+    ): List<SaleListEntry>
+
+    @Query("SELECT COUNT(*) FROM sales WHERE " + SALES_FILTER)
+    suspend fun matchingSaleCount(from: Long?, before: Long?, pattern: String?, prefix: String, suffix: String): Long
+
+    @Query("""
+        SELECT totalRupees, COUNT(*) AS receiptCount FROM sales WHERE
+    """ + SALES_FILTER + """
+        AND (:afterAmount IS NULL OR totalRupees > :afterAmount)
+        GROUP BY totalRupees ORDER BY totalRupees LIMIT :limit
+    """)
+    suspend fun saleAmounts(
+        from: Long, before: Long, pattern: String?, prefix: String, suffix: String,
+        afterAmount: Long?, limit: Int,
+    ): List<SaleAmountCount>
     @Insert suspend fun insertSale(row: SaleRow)
     @Insert suspend fun insertSaleLines(rows: List<SaleLineRow>)
     @Query("SELECT * FROM carts ORDER BY number DESC") suspend fun carts(): List<CartRow>
     @Query("SELECT * FROM carts WHERE id = :id") suspend fun cart(id: String): CartRow?
+    @Update suspend fun updateCartLine(row: CartLineRow)
+    @Query("DELETE FROM cart_lines WHERE cartId = :cartId AND productId = :productId")
+    suspend fun deleteCartLine(cartId: String, productId: String)
     @Query("SELECT * FROM cart_lines ORDER BY cartId, productId") suspend fun cartLines(): List<CartLineRow>
     @Query("UPDATE cart_lines SET quotedPriceRupees = :price WHERE productId = :productId") suspend fun repriceCartLines(productId: String, price: Long)
     @Query("SELECT * FROM cart_sequence WHERE id = 1") suspend fun cartSequence(): CartSequenceRow?
@@ -96,15 +301,28 @@ internal interface ShopDao {
     @Query("DELETE FROM cart_lines WHERE cartId = :id") suspend fun deleteCartLines(id: String)
     @Insert suspend fun insertCartLines(rows: List<CartLineRow>)
     @Query("SELECT * FROM stock_corrections ORDER BY revision") suspend fun corrections(): List<CorrectionRow>
+    @Query("""
+        SELECT * FROM stock_corrections WHERE productId = :productId
+        AND (:revision IS NULL OR revision < :revision OR (revision = :revision AND operationId < :operationId))
+        ORDER BY revision DESC, operationId DESC LIMIT :limit
+    """)
+    fun observeCorrectionPage(productId: String, revision: Long?, operationId: String?, limit: Int): Flow<List<CorrectionRow>>
+    @Query("SELECT * FROM stock_corrections WHERE productId = :productId ORDER BY revision, operationId")
+    suspend fun correctionsForProduct(productId: String): List<CorrectionRow>
     @Query("SELECT * FROM stock_corrections WHERE operationId = :id") suspend fun correction(id: String): CorrectionRow?
     @Insert suspend fun insertCorrection(row: CorrectionRow)
     @Update suspend fun updateBalance(row: BalanceRow)
     @Query("SELECT * FROM product_templates ORDER BY id") suspend fun templates(): List<TemplateRow>
     @Insert suspend fun insertTemplate(row: TemplateRow)
     @Update suspend fun updateTemplate(row: TemplateRow)
-    @Query("SELECT * FROM product_photos") suspend fun productPhotos(): List<ProductPhotoRow>
+    @Query("SELECT * FROM product_photos ORDER BY productId, position") suspend fun productPhotos(): List<ProductPhotoRow>
+    @Query("SELECT * FROM product_photos WHERE productId = :id ORDER BY position") suspend fun photosForProduct(id: String): List<ProductPhotoRow>
+    @Query("DELETE FROM product_photos WHERE productId = :id") suspend fun deleteAllProductPhotos(id: String)
+    @Query("SELECT * FROM product_photo_sync WHERE productId = :id") suspend fun photoSyncRow(id: String): ProductPhotoSyncRow?
+    @Query("SELECT * FROM product_photo_sync") suspend fun photoSyncRows(): List<ProductPhotoSyncRow>
+    @Upsert suspend fun putPhotoSyncRow(row: ProductPhotoSyncRow)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putPhoto(row: ProductPhotoRow)
-    @Query("DELETE FROM product_photos WHERE productId = :id") suspend fun deletePhoto(id: String)
+    @Query("DELETE FROM product_photos WHERE productId = :id AND position = (SELECT MIN(position) FROM product_photos WHERE productId = :id)") suspend fun deletePhoto(id: String)
     @Query("SELECT * FROM motorcycle_makes ORDER BY name, id") suspend fun makes(): List<MakeRow>
     @Query("SELECT * FROM motorcycle_models ORDER BY name, id") suspend fun models(): List<ModelRow>
     @Query("SELECT * FROM storage_locations ORDER BY name, id") suspend fun locations(): List<LocationRow>
@@ -131,6 +349,12 @@ internal interface ShopDao {
     @Query("DELETE FROM attribute_values WHERE productId = :id") suspend fun deleteValues(id: String)
     @Query("SELECT * FROM barcode_aliases ORDER BY namespace, code") suspend fun barcodeAliases(): List<BarcodeAliasRow>
     @Query("SELECT * FROM barcode_assignments ORDER BY revision") suspend fun barcodeAssignments(): List<BarcodeAssignmentRow>
+    @Query("""
+        SELECT * FROM barcode_assignments
+        WHERE namespace = :namespace COLLATE BINARY AND code = :code COLLATE BINARY AND revision > :after
+        ORDER BY revision LIMIT :limit
+    """)
+    fun observeBarcodeAssignments(namespace: String, code: String, after: Long, limit: Int): Flow<List<BarcodeAssignmentRow>>
     @Upsert suspend fun putBarcodeAlias(row: BarcodeAliasRow)
     @Insert suspend fun insertBarcodeAssignment(row: BarcodeAssignmentRow)
     @Query("SELECT * FROM categories ORDER BY position, name") suspend fun categories(): List<CategoryRow>
@@ -139,6 +363,7 @@ internal interface ShopDao {
     @Query("SELECT * FROM opening_stock") suspend fun allOpenings(): List<OpeningRow>
     @Query("SELECT * FROM opening_stock WHERE productId = :id") suspend fun openings(id: String): List<OpeningRow>
     @Query("SELECT * FROM shop_state WHERE id = 1") suspend fun state(): StateRow?
+    @Query("SELECT datasetId FROM shop_state WHERE id = 1") suspend fun datasetId(): String?
     @Query("SELECT revision FROM shop_state WHERE id = 1") fun revisions(): Flow<Long>
     @Insert suspend fun insertCategory(row: CategoryRow)
     @Update suspend fun updateCategory(row: CategoryRow)
@@ -149,18 +374,25 @@ internal interface ShopDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
 }
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class], version = 14, exportSchema = true)
+@Entity(tableName = "online_checkout_receipts", foreignKeys = [ForeignKey(
+    entity = SaleRow::class, parentColumns = ["id"], childColumns = ["saleId"], onDelete = ForeignKey.CASCADE,
+)])
+internal data class OnlineCheckoutReceiptOwner(@PrimaryKey val saleId: String, val actorUid: String)
+
+internal const val SHOP_SCHEMA_VERSION = 20
+
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])
 internal data class BarcodeAliasRow(val namespace: String, val code: String, val kind: String, val targetId: String, val revision: Long)
 
 // Append-only assignment history, including the initial link. Targets retain stable identities.
-@Entity(tableName = "barcode_assignments")
+@Entity(tableName = "barcode_assignments", indices = [Index("namespace", "code", "revision")])
 internal data class BarcodeAssignmentRow(@PrimaryKey val revision: Long, val namespace: String, val code: String,
     val previousKind: String?, val previousTargetId: String?, val kind: String, val targetId: String, val recordedAt: Long)
 
 @Entity(tableName = "stock_arrivals", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class ArrivalRow(@PrimaryKey val operationId: String, val productId: String, val quantity: Long,
     val unitCostRupees: Long, val previousBalance: Long, val resultingBalance: Long,
-    val recordedAt: Long, val revision: Long)
+    val recordedAt: Long, val revision: Long, val requestedSellingPriceRupees: Long? = null)

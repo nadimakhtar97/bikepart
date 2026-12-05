@@ -1,5 +1,7 @@
 package com.nadim.bikepart.shop
 
+
+import com.nadim.bikepart.R
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
@@ -29,9 +31,9 @@ internal const val MAX_PHOTO_BYTES = 20L * 1024 * 1024
 /** Publishes complete, synced files without replacing an existing content identity.
  * Unreferenced blobs are retained: deletion needs the future backup pin registry.
  */
-internal class ProductPhotos(private val directory: File) {
-    suspend fun import(source: PhotoChange.Import): PhotoReference = withContext(Dispatchers.IO) {
-        check(directory.isDirectory || directory.mkdirs()) { "Could not create photo storage" }
+internal class ProductPhotos(private val directory: File, private val context: android.content.Context) {
+    suspend fun import(source: PhotoChange.Import, repairCorrupt: Boolean = false): PhotoReference = withContext(Dispatchers.IO) {
+        check(directory.isDirectory || directory.mkdirs()) { context.getString(R.string.could_not_create_photo_storage) }
         val temporary = File.createTempFile("import-", ".tmp", directory)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -44,11 +46,11 @@ internal class ProductPhotos(private val directory: File) {
                         val count = input.read(buffer)
                         if (count < 0) break
                         size += count
-                        if (size > MAX_PHOTO_BYTES) throw ShopValidation(ProductField.Photo, "Choose a photo no larger than 20 MB")
+                        if (size > MAX_PHOTO_BYTES) throw ShopValidation(ProductField.Photo, context.getString(R.string.choose_a_photo_no_larger_than))
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
                     }
-                    if (size == 0L) throw ShopValidation(ProductField.Photo, "The selected photo is empty")
+                    if (size == 0L) throw ShopValidation(ProductField.Photo, context.getString(R.string.the_selected_photo_is_empty))
                     output.fd.sync()
                 }
             }
@@ -59,11 +61,13 @@ internal class ProductPhotos(private val directory: File) {
             synchronized(publicationLock) {
                 RandomAccessFile(File(directory, ".publication.lock"), "rw").use { lockFile ->
                     lockFile.channel.lock().use {
-                        if (!target.exists()) Os.rename(temporary.path, target.path)
+                        if (!target.exists() || repairCorrupt && verifiedBytes(target, reference) == null) {
+                            Os.rename(temporary.path, target.path)
+                        }
                     }
                 }
             }
-            check(read(reference) != null) { "Stored photo failed verification" }
+            check(read(reference) != null) { context.getString(R.string.stored_photo_failed_verification) }
             // Persist the directory entries too, including newly created ancestors.
             for (folder in listOf(directory, directory.parentFile, directory.parentFile?.parentFile).filterNotNull()) {
                 val descriptor = Os.open(folder.path, OsConstants.O_RDONLY, 0)
@@ -74,11 +78,14 @@ internal class ProductPhotos(private val directory: File) {
     }
 
     suspend fun read(reference: PhotoReference): ByteArray? = withContext(Dispatchers.IO) {
-        val file = File(directory, reference.sha256)
-        if (!file.isFile || file.length() != reference.sizeBytes) return@withContext null
-        val bytes = file.inputStream().use { it.readBytes() }
+        verifiedBytes(File(directory, reference.sha256), reference)
+    }
+
+    private fun verifiedBytes(file: File, reference: PhotoReference): ByteArray? {
+        if (!file.isFile || file.length() != reference.sizeBytes) return null
+        val bytes = file.inputStream().use { it.readNBytes(reference.sizeBytes.toInt() + 1) }
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        bytes.takeIf { it.size.toLong() == reference.sizeBytes && hash == reference.sha256 }
+        return bytes.takeIf { it.size.toLong() == reference.sizeBytes && hash == reference.sha256 }
     }
 
     private companion object { val publicationLock = Any() }

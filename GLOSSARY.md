@@ -4,6 +4,10 @@ The shop's inventory and cash-sale vocabulary.
 
 ## Language
 
+**Catalog**:
+The shop's single collection of stocked product records. Archived products remain in its history.
+_Avoid_: Shared catalog, local catalog, when referring to the shop's product records
+
 **Stocked product**:
 A distinct kind of item whose quantity the shop tracks separately. Brake pads and loose nuts or bolts have separate stock records.
 
@@ -29,6 +33,12 @@ The product's selling price for a line in an unfinished cart, including addition
 **Opening stock**:
 The starting quantity of a stocked product when the shop begins tracking it.
 
+**On-hand stock**:
+The current quantity of a stocked product recorded by the shop. Quantities in unfinished carts do not reserve any of it.
+
+**Buying price**:
+The latest known amount the shop pays per piece for a stocked product. An unknown buying price is recorded as ₹0.
+
 **Low-stock threshold**:
 An optional whole-number quantity set for a stocked product. Stock at or below this quantity is low; zero stock is always out of stock, even without a threshold.
 
@@ -43,6 +53,15 @@ A completed cash sale retained in the shop's history. An unfinished customer bil
 
 **Product template**:
 A reusable set of catalog details copied into a new stocked product for editing. Later template changes do not change products already created from it.
+
+**Product category**:
+A classification for stocked products that can define shared descriptive fields.
+
+**Motorcycle make**:
+The manufacturer that identifies a group of motorcycle models, such as Honda.
+
+**Motorcycle model**:
+A motorcycle model belonging to one make and used to describe product compatibility.
 
 **Fitment**:
 The motorcycle compatibility assigned to a product by the shopkeeper or staff, potentially covering several makes and models. Fitment starts as unknown until staff identify it.
@@ -64,3 +83,18 @@ A complete shop backup representing one consistent shop state, available for rec
 
 **Active shop phone**:
 The single phone designated for current shop work and backups. Replacing it requires explicitly activating the replacement and retiring the old installation.
+
+**Offline stock allocation**:
+The quantity of a stocked product held for sales on the designated offline checkout phone. Other phones cannot sell the held units.
+
+**Offline sale review**:
+A completed cash sale awaiting Admin review because the designated phone could not sync it after access changed. The shared stock deduction remains uncommitted until the Admin records the receipt.
+
+**Admin**:
+The shop role with full access, including control over memberships, permissions, and offline stock allocations.
+
+**Owner**:
+The shop role that can complete sales and has any additional permissions granted by an Admin.
+
+**Staff**:
+The shop role that starts with read access to the catalog, selling prices, storage locations, and on-hand stock. An Admin can grant additional permissions.

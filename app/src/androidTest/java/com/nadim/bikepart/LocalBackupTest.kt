@@ -5,11 +5,47 @@ import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.*
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class LocalBackupTest {
+    @Test fun upgradingSchema19PreservesSalesAndPendingCheckoutWithoutGrantingReceiptOwnership() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "checkout-schema-19-${UUID.randomUUID()}.db"
+        try {
+            lateinit var sale: Sale
+            lateinit var pending: StockSyncOutboxRow
+            Shop.open(context, name).use { shop ->
+                val product = shop.createProduct("Brake pads", shop.snapshot().categories.first().id, "", "2", "10")
+                val sold = shop.createCart()
+                val soldVersion = shop.saveCart(sold, 0, "", mapOf(product to "1"))
+                sale = shop.checkoutNew(sold, soldVersion, "10")
+                val cart = shop.createCart()
+                val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
+                pending = shop.prepareOnlineCheckout(cart, version, "10", "cashier")
+            }
+            val path = context.getDatabasePath(name)
+            android.database.sqlite.SQLiteDatabase.openDatabase(path.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db ->
+                db.execSQL("DROP TABLE online_checkout_receipts")
+                db.version = 19
+            }
+            Shop.open(context, name).use { shop ->
+                assertEquals(sale, shop.receipt(sale.cartId))
+                assertEquals(pending, shop.stockSyncOutbox().single())
+                assertNull(shop.observeCheckoutReceipt(sale.cartId, "cashier", "").first())
+            }
+            android.database.sqlite.SQLiteDatabase.openDatabase(path.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("PRAGMA integrity_check", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("ok", it.getString(0))
+                }
+                db.rawQuery("PRAGMA foreign_key_check", null).use { assertFalse(it.moveToFirst()) }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun reopeningChoosesHighestCommittedRevisionWhenThePhoneClockMovesBackward() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "backup-clock-${UUID.randomUUID()}.db"
@@ -58,10 +94,13 @@ class LocalBackupTest {
                 val make = shop.createMake("मोटर")
                 val model = shop.createModel(make, "Model, \"A\"")
                 val location = shop.createLocation("Shelf १")
-                val id = shop.createProduct("पुर्जा", category, "", "12", "80", attributes = mapOf(
+                val id = shop.createFromCatalog(CatalogDraft("पुर्जा", category, "", attributes = mapOf(
                     decimal to AttributeValue.Decimal("123456789012345678.123456789012"), text to AttributeValue.Text("\\N\n\"quoted\", text"),
                     choice.id to AttributeValue.Choices(setOf(option.id))),
-                    modelIds = setOf(model), locationIds = setOf(location), photo = PhotoChange.Import { "shared photo".byteInputStream() })
+                    modelIds = setOf(model)), "12", "80", locationIds = setOf(location),
+                    photo = PhotoChange.Import { "shared photo".byteInputStream() },
+                    additionalPhotos = listOf(PhotoChange.Import { "second photo".byteInputStream() }),
+                )
                 val template = shop.saveTemplate(shop.snapshot().copyCatalog(id))
                 shop.retireTemplate(template)
                 shop.retireAttribute(text)
@@ -70,17 +109,17 @@ class LocalBackupTest {
                 shop.correctStock("correction", id, CorrectionKind.PhysicalCount, "14", "Count\nchecked")
                 val sold = shop.createCart()
                 val edit = shop.saveCart(sold, 0, "Customer", mapOf(id to "2"))
-                shop.checkout(sold, edit, "200")
+                val sale = shop.checkout(sold, edit, "200")
                 val pending = shop.createCart()
                 shop.saveCart(pending, 0, "", mapOf(id to "1"))
                 shop.setAppearance(Appearance.Dark)
                 shop.setLabelPreferences(LabelMedia.SharedBin, "3")
                 val expected = shop.snapshot()
                 val capture = shop.captureLocalBackup(destination)
-                val portable = LocalBackup.read(capture.file)
+                val portable = LocalBackup.read(context, capture.file)
                 assertEquals("123456789012345678.123456789012", portable.tables.getValue("attribute_values").records.single { it["definitionId"] == decimal }["decimalValue"])
                 assertEquals("", portable.tables.getValue("products").records.single()["description"])
-                assertEquals(1, portable.blobs.size) // Shared product/template dependency is exported once.
+                assertEquals(2, portable.blobs.size) // The cover is shared with the template.
                 // Independent fixture importer: reconstruct the exported schema and values, then use Shop.
                 val schema = java.util.zip.ZipFile(capture.file).use { zip -> org.json.JSONObject(zip.getInputStream(zip.getEntry("schema.json")).bufferedReader(Charsets.UTF_8).readText()) }
                 android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(restoredName), null).use { db ->
@@ -99,7 +138,9 @@ class LocalBackupTest {
                 Shop.open(context, restoredName).use { restored ->
                     assertEquals(expected, restored.snapshot())
                     assertArrayEquals("shared photo".toByteArray(), restored.readPhoto(expected.products.single().photo!!))
-                    assertEquals(expected.sales.single(), restored.receipt(expected.sales.single().cartId))
+                    val second = restored.snapshot().products.single().additionalPhotos.single()
+                    assertArrayEquals("second photo".toByteArray(), restored.readPhoto(second))
+                    assertEquals(sale, restored.receipt(sale.cartId))
                 }
             }
         } finally { context.deleteDatabase(name); context.deleteDatabase(restoredName); destination.deleteRecursively() }
@@ -118,7 +159,7 @@ class LocalBackupTest {
                 File(photoRoot, before.products.single().photo!!.sha256).delete()
                 try { shop.captureLocalBackup(destination); fail("Missing dependency must fail") } catch (_: IllegalStateException) { }
                 assertEquals(listOf(good.file), destination.listFiles()!!.filter { it.extension == "zip" })
-                assertEquals(before.revision, LocalBackup.read(good.file).revision)
+                assertEquals(before.revision, LocalBackup.read(context, good.file).revision)
                 assertEquals(before, shop.snapshot())
                 val corrupt = File(destination, "corrupt.zip")
                 java.util.zip.ZipFile(good.file).use { source ->
@@ -130,12 +171,12 @@ class LocalBackupTest {
                         }
                     }
                 }
-                try { LocalBackup.read(corrupt); fail("Corrupt bytes must fail") } catch (_: IllegalArgumentException) { }
+                try { LocalBackup.read(context, corrupt); fail("Corrupt bytes must fail") } catch (_: IllegalArgumentException) { }
                 // A new identity is required after incomplete output and a newer shop write.
                 shop.editProduct(before.products.single().id, "No photo", before.categories.first().id, "", photo = PhotoChange.Remove)
                 val retry = shop.captureLocalBackup(destination)
                 assertNotEquals(good.id, retry.id)
-                assertEquals(before.revision + 1, LocalBackup.read(retry.file).revision)
+                assertEquals(before.revision + 1, LocalBackup.read(context, retry.file).revision)
             }
         } finally { context.deleteDatabase(name); destination.deleteRecursively() }
     }
@@ -170,7 +211,7 @@ class LocalBackupTest {
                     }
                 }
                 assertNotEquals(abandoned, capture.id)
-                val backup = LocalBackup.read(capture.file)
+                val backup = LocalBackup.read(context, capture.file)
                 assertEquals(before.revision, backup.revision)
                 assertEquals("Original", backup.tables.getValue("products").records.single()["title"])
                 assertEquals("12", backup.tables.getValue("balances").records.single()["quantity"])
@@ -194,7 +235,7 @@ class LocalBackupTest {
                     photo = PhotoChange.Import { "photo bytes".byteInputStream() })
                 val before = shop.snapshot()
                 val capture = shop.captureLocalBackup(destination)
-                val backup = LocalBackup.read(capture.file)
+                val backup = LocalBackup.read(context, capture.file)
                 assertEquals(before.revision, backup.revision)
                 assertEquals(before.datasetId, backup.datasetId)
                 val product = backup.tables.getValue("products").records.single()

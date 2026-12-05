@@ -133,10 +133,13 @@ class UpdateDiscoveryTest {
             catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         }
         try {
-            val job = launch { UpdateHttp().get("http://127.0.0.1:${server.localPort}/") }
+            val client = loopbackUpdateClient { "http://127.0.0.1:${server.localPort}/" }
+            val updater = GitHubUpdater(InstalledApp("com.nadim.bikepart", 1, "1", 33), get = UpdateHttp(client = client)::get)
+            val job = launch { updater.check() }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { assertTrue(started.await(3, java.util.concurrent.TimeUnit.SECONDS)) }
             job.cancel()
             kotlinx.coroutines.withTimeout(1_000) { job.join() }
+            assertEquals(UpdateState.Idle, updater.state.value)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { assertTrue("Socket remained open after cancellation", disconnected.await(2, java.util.concurrent.TimeUnit.SECONDS)) }
         } finally { server.close(); executor.shutdownNow() }
     }
@@ -155,6 +158,88 @@ class UpdateDiscoveryTest {
             }
         }
     }
+    private data class Reply(val status: Int, val body: String, val location: String? = null)
+
+    @Test fun discoveryFollowsApprovedReleaseAssetRedirects() = runBlocking {
+        val requests = mutableListOf<String>()
+        val updater = updaterOverHttp { request ->
+            val url = request.url
+            requests += url.host
+            assertNull(request.header("Authorization"))
+            when {
+                url.host == "api.github.com" -> Reply(200, "[${release(2)}]")
+                url.host == "github.com" -> Reply(302, "", "https://release-assets.githubusercontent.com${url.encodedPath}")
+                url.encodedPath.endsWith("update.json") -> Reply(200, metadata(2))
+                else -> Reply(200, "${"a".repeat(64)}  bikepart.apk\n${"b".repeat(64)}  bikepart.aab\n")
+            }
+        }
+        updater.check()
+        assertEquals(2L, (updater.state.value as UpdateState.Available).release.versionCode)
+        assertEquals(listOf("api.github.com", "github.com", "release-assets.githubusercontent.com",
+            "github.com", "release-assets.githubusercontent.com"), requests)
+    }
+
+    @Test fun discoveryRejectsRedirectsBeforeRequestingUnapprovedDestinations() = runBlocking {
+        for (destination in listOf(
+            "http://release-assets.githubusercontent.com/asset",
+            "https://release-assets.githubusercontent.com.example.test/asset",
+            "https://release-assets.githubusercontent.com:8443/asset",
+            "https://user@release-assets.githubusercontent.com/asset",
+            "https://github.com/another/repository/releases/download/v2/asset",
+            "//example.test/asset",
+        )) {
+            val requests = mutableListOf<String>()
+            val updater = updaterOverHttp { request ->
+                requests += request.url.host
+                if (request.url.host == "api.github.com") Reply(200, "[${release(2)}]")
+                else Reply(302, "", destination)
+            }
+            updater.check()
+            assertEquals(destination, UpdateState.Failed(UpdateFailure.Connection), updater.state.value)
+            assertEquals(destination, listOf("api.github.com", "github.com"), requests)
+        }
+    }
+
+    @Test fun discoveryBoundsRedirectLoops() = runBlocking {
+        var assetRequests = 0
+        val updater = updaterOverHttp { request ->
+            if (request.url.host == "api.github.com") Reply(200, "[${release(2)}]")
+            else {
+                assetRequests++
+                Reply(307, "", "https://release-assets.githubusercontent.com/asset")
+            }
+        }
+        updater.check()
+        assertEquals(UpdateState.Failed(UpdateFailure.Connection), updater.state.value)
+        assertEquals(6, assetRequests)
+    }
+
+    @Test fun discoveryRejectsOversizedMetadataWithoutADeclaredSize() = runBlocking {
+        val updater = updaterOverHttp { request ->
+            if (request.url.host == "api.github.com") Reply(200, "[${release(2)}]")
+            else Reply(200, "x".repeat(1_048_577))
+        }
+        updater.check()
+        assertEquals(UpdateState.Failed(UpdateFailure.Connection), updater.state.value)
+    }
+
+    private fun updaterOverHttp(respond: (okhttp3.Request) -> Reply): GitHubUpdater {
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val reply = respond(request)
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(reply.status).message("Test").apply {
+                    reply.location?.let { header("Location", it) }
+                }.body(object : okhttp3.ResponseBody() {
+                    private val input = okio.Buffer().writeUtf8(reply.body)
+                    override fun contentType(): okhttp3.MediaType? = null
+                    override fun contentLength() = -1L
+                    override fun source(): okio.BufferedSource = input
+                }).build()
+        }.build()
+        return GitHubUpdater(InstalledApp("com.nadim.bikepart", 1, "1", 33), get = UpdateHttp(client = client)::get)
+    }
+
     private fun release(code: Int) = """{"id":$code,"draft":false,"prerelease":false,"body":"## Workshop improvements","assets":[${listOf("bikepart.apk", "bikepart.aab", "SHA256SUMS.txt", "update.json").joinToString { """{"name":"$it","size":1024,"state":"uploaded","browser_download_url":"https://github.com/nadimakhtar97/bikepart/releases/download/v$code/$it"}""" }}]}"""
     private fun metadata(code: Int) = """{"formatVersion":1,"packageId":"com.nadim.bikepart","versionCode":$code,"versionName":"1.$code","minSdk":33,"apkAssetName":"bikepart.apk","sizeBytes":1024,"sha256":"${"a".repeat(64)}"}"""
 }

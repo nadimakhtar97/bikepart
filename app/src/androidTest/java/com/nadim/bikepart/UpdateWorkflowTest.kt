@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
@@ -17,12 +18,25 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-class UpdateWorkflowTest {
+@HiltAndroidTest
+class UpdateWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
     private fun await(text: String) { compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
     private fun click(text: String) { val node = compose.onNodeWithText(text); if (text !in listOf("Home", "More", "Stock")) node.performScrollTo(); node.performClick() }
+
+    @Test fun appUpdateSectionLoadsWithProductionBindings() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            await("Stock")
+            click("More")
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val version = info.versionName ?: info.longVersionCode.toString()
+            compose.onNodeWithText(context.getString(R.string.installed_version, version, info.longVersionCode))
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+    }
 
     @Test fun manualChecksShowCheckingFailureRetryAndNoUpdateWithoutChangingShop() {
         var seededCartId = ""
@@ -169,10 +183,10 @@ class UpdateWorkflowTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { ShopApp(updater = { updater }, reminders = { reminders }) } }
             await("Stock"); click("Stock"); click("More filters"); click("Category: Any")
-            compose.onNodeWithText("Find Category").performTextInput("brake")
+            compose.onNodeWithContentDescription("Find Category").performTextInput("brake")
             compose.runOnIdle { visible.value = UpdateState.Available(release) }
             compose.waitForIdle()
-            compose.onNodeWithText("Find Category").assertTextContains("brake")
+            compose.onNodeWithContentDescription("Find Category").assertTextContains("brake")
             compose.onNodeWithText("Update available").assertDoesNotExist()
             click("Close"); click("Show results"); click("Home")
             await("Update available")

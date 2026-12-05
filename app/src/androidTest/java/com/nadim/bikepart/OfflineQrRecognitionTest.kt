@@ -7,7 +7,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.oned.Code128Writer
-import com.nadim.bikepart.ui.shopBarcodeScanner
+import com.nadim.bikepart.ui.scanner.shopBarcodeScanner
 import com.nadim.bikepart.shop.ItemQr
 import org.junit.Assert.assertEquals
 import org.junit.Test

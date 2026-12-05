@@ -6,6 +6,8 @@ import java.net.ServerSocket
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.Executors
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
 
 /** Loopback serves controlled external responses through the production HTTP implementation. */
 class UpdateTestServer(private val respond: (String) -> UpdateHttpResponse) : AutoCloseable {
@@ -38,7 +40,15 @@ class UpdateTestServer(private val respond: (String) -> UpdateHttpResponse) : Au
             }
         }
     }
-    suspend fun get(url: String, timeoutMillis: Int = 10_000) = UpdateHttp(timeoutMillis).get(
-        "http://127.0.0.1:${server.localPort}/?url=" + URLEncoder.encode(url, "UTF-8"))
+    suspend fun get(url: String, timeoutMillis: Int = 10_000) = UpdateHttp(timeoutMillis, loopbackUpdateClient { requested ->
+        "http://127.0.0.1:${server.localPort}/?url=" + URLEncoder.encode(requested.toString(), "UTF-8")
+    }).get(url)
     override fun close() { server.close(); executor.shutdownNow() }
 }
+
+/** Routes only requests that have passed the updater's HTTPS destination checks. */
+internal fun loopbackUpdateClient(localUrl: (HttpUrl) -> String): OkHttpClient =
+    OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        chain.proceed(request.newBuilder().url(localUrl(request.url)).build())
+    }.build()

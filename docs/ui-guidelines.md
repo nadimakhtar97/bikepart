@@ -1,76 +1,39 @@
 # Android UI guidelines
 
-Approved 2026-11-11: adapt Now in Android design-system patterns to the existing
-shop screens and adopt the reference's colors and appearance behavior. This
-supersedes the earlier fixed Shop teal visual decision. Shop workflows retain
-their existing behavior.
-
-## Scope of the Android guidance
-
-Reviewed 2026-11-14 against the full [Mobile design guides](https://developer.android.com/design/ui/mobile):
-Foundations, Styles, Layout and content, Components, Patterns, Home screen and
-Widgets, including nested navigation entries and linked Mobile guide pages.
-The sections below paraphrase actionable guidance; linked sources retain the
-full examples, diagrams and implementation references. Follow links for the
-feature being changed rather than treating example apps as shop requirements.
-
-Android accessibility, safe areas and system behavior apply throughout. The
-approved Figma reference supplies the shop's visual tokens and component
-adaptations. Where a generic recommendation differs, the shop decisions here
-are explicit: centered titles, the existing four destinations, reference button
-colors and a static Default color scheme remain intentional adaptations.
-Guidance for authentication, onboarding, notifications, live updates, widgets,
-media and cross-platform migration applies when those features are designed;
-this document does not introduce them into the product.
+Google's Material Design 3 governs BikePart's in-app Android UI. Use public
+Jetpack Compose Material 3 APIs from the project's Compose BOM. Android
+accessibility, safe areas and system behavior apply across the app.
 
 ## Reference and precedence
 
-Use the user's [Now in Android file](https://www.figma.com/design/MapX1cK2WjBKsPS0ZDLIbw/?node-id=544-19305).
-The Community listing alone is not sufficient for inspecting components.
-
-| Reference | Node | Project use |
-| --- | --- | --- |
-| Guide | `544:19305` | Design intent and companion-project links |
-| Light / Dark palettes | `2:10800`, `2:10871` | Semantic Material color roles |
-| Typography | `12:138` | Roboto role sizes, weights, line heights and spacing |
-| Phone onboarding example | `654:31518` | Content hierarchy, rounded surfaces, spacing and current light variables |
-| Light / Dark settings | `654:31767`, `218:318102` | Appearance choices, radio rows, tonal settings surface and dark variables |
-| Bottom navigation | `49:12083` | Label hierarchy, selected indicator and compact navigation |
-
-Use current bound variables first, then applied styles, then specimen captions.
-The file contains older swatches/captions: its light primary-container swatch is
-`#8C4190`, while the phone's bound variable is `#FFA9FE` with `#732A78` content.
-The title-medium caption says 18sp but the applied style is 16sp; label-small's
-caption says 10sp but its applied style is 11sp. Follow the applied values.
-
-For Figma-driven changes, read the Figma design-to-code skill, create a file
-session, and inspect the concrete nodes with design context and screenshots.
-Use the existing native components where they express the reference accurately.
-Record deliberate adaptations rather than claiming the shop is a pixel copy of
-the news app. Recheck source nodes when changing an inherited design decision.
+Follow [Google's Material Design 3](https://m3.material.io/) for visual roles
+and interaction patterns and the [Compose Material 3 API](https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary)
+for implementation. Shared shop components compose these APIs and retain shop
+workflow, labels and semantics. Use platform behavior for system-owned surfaces.
 
 ## Theme and tokens
 
-The adopted variant is the reference's Default theme: purple primary, orange
-secondary, blue tertiary, and neutral light/dark surfaces. System / Light / Dark
-controls brightness and remains stored through `Shop.setAppearance`. System
-follows device brightness. This adoption does not add the reference's illustrative
-account controls or its separate Android brand variant to the shop.
+`BikepartTheme` applies a fixed BikePart Material 3 color scheme with light and
+dark variants, standard Material typography and shapes, and matching system bar
+icons. Appearance offers System, Light and Dark. System follows device
+configuration changes. Explicit choices use the existing Shop/Room persistence
+and backup contract.
 
-`tools/theme/figma-tokens.json` records inspected roles and source nodes.
-`tools/theme/generate.mjs` generates `ui/theme/Theme.kt`; edit the snapshot or
-generator and regenerate rather than changing generated Kotlin alone. Newer
-Material roles missing from the reference are derived from its neutral/accent
-palettes. Wallpaper-derived colors are not enabled for the Default reference
-theme. System-bar icon brightness must follow the effective app appearance.
+Use semantic roles from `MaterialTheme.colorScheme`, `typography` and `shapes`.
+Pair container and foreground roles. Use `ShopSpacing` for layout and 48dp
+interactive targets. Amounts retain whole rupees and Indian grouping. Use the
+locally bundled Material Symbols through semantic `ic_*` resources.
 
-`ui/theme/ShopTokens.kt` owns typography, spacing and shapes. Screens consume
-Material roles rather than defining local colors or font sizes. Use system
-sans-serif/Roboto without runtime font downloads. Titles and labels use the
-reference's bold weights; body text remains regular. Amounts retain Indian
-grouping and whole rupees.
+Use Material 3 buttons with wrapping labels, navigation bar and rail items
+with visible text labels, and a selectable Appearance row with a passive
+`RadioButton`. Shared components support screen-specific accessibility labels,
+long text, disabled states and keyboard navigation.
 
 ## Platform foundations and visual styles
+
+Use `ShopTextField` for form inputs. It wraps Compose Material 3's
+`OutlinedTextField` with the shared Material theme and supports each field's
+keyboard, line mode and validation. Search bars use `ShopSearchField`.
 
 ### Accessibility
 
@@ -129,9 +92,9 @@ When adapting an external platform design:
 - Use Android navigation, app bars, switches, radio buttons, checkboxes, fields,
   pickers, dialogs and sheets. Keep primary navigation on parent destinations;
   use tabs for sibling content, Up for the parent and close for a modal.
-- Use sparse list dividers and avoid redundant disclosure indicators. Apply
-  Material Symbols, Roboto, touch feedback and Android transition patterns;
-  avoid lateral transitions between primary destinations.
+- Follow the [list guidance](#lists) when adapting list rows.
+  Apply shared Material icon and typography roles, touch feedback and Android
+  transition patterns. Avoid lateral transitions between primary destinations.
 - Review margins, resizing, modal behavior and the rewired prototype before
   handoff. Keep a shared style guide and document platform adaptations.
 
@@ -146,13 +109,11 @@ Source: [Android color for mobile design](https://developer.android.com/design/u
   alone to communicate availability, errors or actions. Test foreground and
   background combinations, including opacity and disabled states.
 - HCT separates hue, chroma and tone; accessible contrast depends on tone, not
-  merely different hues. Generate harmonious palettes with Material tooling
-  when deriving roles rather than assuming a source color is the primary role.
+  merely different hues. Use the shared Material 3 color roles.
 - Limit competing color sources and decorative or custom semantic colors.
   Content-derived color, if introduced, should use a clear dominant source.
 - Maintain light and dark schemes and assess contrast preferences. Dynamic color
-  normally needs a static fallback; this shop intentionally uses its approved
-  static reference scheme. Check real displays because calibration and settings
+  normally needs a static fallback; this shop uses a fixed Material 3 scheme. Check real displays because calibration and settings
   affect perceived colors.
 
 ### Themes
@@ -170,8 +131,7 @@ Source: [Themes](https://developer.android.com/design/ui/mobile/guides/styles/th
   shapes through shared tokens rather than screen-specific overrides.
 - If a WebView is justified, its light/dark behavior must agree with the app.
   Manufacturer themes can affect system UI and should not break legibility.
-- Material Theme Builder can produce paired light/dark schemes, but any change
-  to the adopted reference must go through the existing token-generation path.
+- Theme changes use the shared Material 3 scheme and its contrast test.
 
 ## Layout and content
 
@@ -368,6 +328,27 @@ Source: [Images and graphics](https://developer.android.com/design/ui/mobile/gui
   gradients and supported blend modes; check blur support and rendering cost.
   Animated vectors or Compose animation suit small scalable UI motion.
 
+## Lists
+
+Use Material 3 Expressive segmented lists across app-owned screens, dialogs
+and sheets, including editable cart lines. The Material segmented gap separates
+adjacent rows. Use the first, middle, last and single-item shapes for the rows
+visible in each group.
+
+- Use consistent leading, label, supporting and trailing slots for comparable
+  records. Keep names, amounts and controls readable at large font sizes.
+- Build ordinary rows with Compose `SegmentedListItem` through `ShopListRow`.
+  Group related rows with `ShopListGroup`. Use BikePart’s Material color scheme
+  and the component’s state roles.
+- Keep inline fields and independent actions operable on their own. Expose
+  selection and disabled states, retain keyboard focus, and use 48dp targets.
+- Use the component intended for anchored dropdown menus, chips and system
+  pickers.
+
+[Material 3 Lists overview](https://m3.material.io/components/lists/overview) ·
+[Guidelines](https://m3.material.io/components/lists/guidelines) ·
+[Specs](https://m3.material.io/components/lists/specs)
+
 ## Shop component and screen patterns
 
 - Use centered 22/28 bold app titles. Preserve labelled Home, Stock, Carts and
@@ -376,10 +357,11 @@ Source: [Images and graphics](https://developer.android.com/design/ui/mobile/gui
 - Phone content uses 16dp margins, 8–16dp internal spacing and 16dp between
   grouped sections. Forms constrain width on larger windows. Content scrolls
   safely above the keyboard and system bars.
-- Use 16dp rounded grouped surfaces and 8dp compact stock rows. Settings/form
-  groups use the reference's primary-at-8%-over-surface treatment. Group titles
+- Use 16dp rounded surfaces for grouped forms and settings. Use the
+  reference's primary-at-8%-over-surface treatment for those groups. Group titles
   use title-medium, supporting text uses body-medium, and important stock/price
   values use title or headline roles.
+- Follow the project-wide [list guidance](#lists) for shop collections.
 - Use the reference's neutral inverse-surface filled button for the main action;
   outlined buttons are secondary. Buttons grow for wrapped text and have at
   least 48dp targets. Reuse `ShopPrimaryButton` in `ui/ShopScreens.kt` and the
@@ -389,10 +371,18 @@ Source: [Images and graphics](https://developer.android.com/design/ui/mobile/gui
   detail screen may repeat the item name it was opened for, because the app bar
   truncates long names. Stat and action tiles reserve two label lines so
   neighbours keep equal heights.
-- Category chips wrap and retain the required single-category selection. Use
-  labelled fields, useful keyboards, typed errors, announced feedback and
-  automatic scrolling to validation errors. Disable edits during a pending save.
-  Autosaved cart text uses the [buffered draft pattern](quoted-carts.md#persistence-and-save-behavior)
+- Use Material `InputChip` for removable lookup selections and `FilterChip`
+  for filters. Category chips wrap and retain the required single-category selection. Once a
+  category is selected, show every applicable category field directly without a
+  secondary field-search control. Keep retired fields visible only when the
+  product already has a value for them. Product and template forms search and
+  select existing categories, motorcycle makes and models, and storage locations.
+  Create those lookups from More > Manage categories and fields or More > Manage
+  fitment and locations. Keep Unknown / Assigned fitment available in the form,
+  and explain the manager path when a lookup search has no match. Use labelled
+  fields, useful keyboards, typed errors, announced feedback and automatic
+  scrolling to validation errors. Disable edits during a pending save. Autosaved cart text uses
+  the [buffered draft pattern](quoted-carts.md#persistence-and-save-behavior)
   to preserve typing and the keyboard session; structural actions and leaving the
   cart wait for all pending drafts to commit.
 - Product rows show title, category, combined quantity/price, stock status and
@@ -403,11 +393,8 @@ Source: [Images and graphics](https://developer.android.com/design/ui/mobile/gui
   moves under the title instead, and detail headers stack the photo above the
   summary.
 
-The shop keeps its domain-specific destinations, inventory controls and bundled
-Material Symbols. Reference news illustrations, avatars, account data, content
-photos and news actions are not shop content. There are no runtime Figma asset
-URLs. For new applicable static assets, download the exact assets supplied by
-Figma and verify their native size, placement and local file before shipping.
+Bundle official Material Symbols locally and record their provenance and terms
+under `third_party`. Verify icon size, placement and contrast on the device.
 
 ## Components
 
@@ -682,7 +669,7 @@ Source: [Adapt widgets across form factors](https://developer.android.com/design
 ## Screenshot-inspired refinement
 
 Approved 2026-11-14 in the [UI refinement brief](ui-refinement-brief.md): retain
-Now in Android Default tokens while adapting the user's shop-app screenshots
+the shared semantic token interface while adapting the user's shop-app screenshots
 for quieter search surfaces, creation FABs, product overflow actions, filter
 sheets and chronological sales logs. The screenshots supplement the existing
 reference; their payment/order model does not replace the shop's cart/cash-sale
@@ -699,13 +686,21 @@ model.
 - Stock-health/category chips expose common selections; advanced filters use a
   scrollable sheet. Retain every existing lookup/decimal filter, active selection
   summaries, validation and explicit clearing.
+- The open Cart groups product lines and Add products on one surface. The
+  pinned footer shows the saved cart total and Checkout, stacking at narrow
+  widths, large text sizes or long totals. At large text sizes it yields space
+  to the keyboard while editing. An inline Pieces field supports direct entry
+  alongside increment and decrement controls. See the [cart stock decision](adr/0005-cap-unfinished-carts-at-on-hand-stock.md)
+  for the approved zero-quantity removal and stock-limit behavior. Each line has
+  expandable details for SKU, stock, other carts and quoted unit price. Cart actions in the app bar provide
+  Save and return to carts and Discard cart.
 - Sales history groups receipts newest-first by device-local calendar day, with
   Today / Yesterday / date headings, count and exact whole-rupee daily total.
   Totals must support the sum of multiple maximum-value receipts without overflow.
   Date ranges include both endpoints. Search matches receipt, cart or customer.
   Completed cash receipts remain immutable.
 - Bundle official Material Symbols locally and record provenance under
-  `third_party`; retain a consistent icon family and semantic theme colors.
+  `third_party`, and use semantic theme colors.
 
 ## Verification
 
@@ -715,6 +710,9 @@ identity and stock reconciliation behavior green. For visual changes inspect
 actual app screenshots in both brightness modes, at normal and 200% system font
 scale, including long names, large prices, empty states and keyboard insets.
 Check labelled controls, selected semantics, 48dp targets and announced errors.
+For list changes, check the segmented gap, endpoint shapes, row alignment and
+separation, readable labels and metadata at 200% font scale, and TalkBack and
+keyboard access to row and trailing actions.
 
 For layout changes, check portrait/landscape, representative window sizes,
 aspect ratios and densities, safe areas, keyboard focus visibility, reachability,
@@ -728,8 +726,7 @@ checks from Accessibility when controls or navigation change. For optional
 system surfaces, verify their actual host, permissions, entry/exit and empty
 states; an in-app screenshot alone does not validate a notification or widget.
 
-Run `node tools/theme/validate.mjs` for normal-text contrast of at least 4.5:1
-and essential outlines of at least 3:1. Token checks complement rendered-screen
+Run `:app:testDebugUnitTest` to check Material theme text and outline contrast. Token checks complement rendered-screen
 inspection. Keep UI inspection helpers idle while instrumentation tests run;
 Android's UI automation connection is shared. Finish with unit/instrumentation
 tests and Android lint, and report physical-device or screen-reader checks

@@ -1,28 +1,19 @@
 package com.nadim.bikepart.updates
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.NonCancellable
+import java.io.IOException
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 
 /** Installation-local application boundary. No shop data or credentials enter discovery. */
 data class InstalledApp(val packageId: String, val versionCode: Long, val versionName: String, val androidApi: Int,
@@ -50,97 +41,7 @@ interface AppUpdater {
     fun discardInvalidDownload() {}
     fun close() {}
 }
-data class UpdateHttpResponse(val status: Int, val body: String)
-
-/** Public GitHub requests only. Timeouts and response limits bound offline and hostile responses. */
-class UpdateHttp(private val timeoutMillis: Int = 10_000,
-    private val openConnection: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection }) {
-    suspend fun get(url: String): UpdateHttpResponse = suspendCancellableCoroutine { continuation ->
-        val connection = openConnection(url)
-        connection.connectTimeout = timeoutMillis
-        connection.readTimeout = timeoutMillis
-        connection.setRequestProperty("Accept", "application/vnd.github+json")
-        connection.setRequestProperty("User-Agent", "Bikepart-updater")
-        // Cancelling a coroutine alone cannot interrupt a blocking socket read. Close
-        // the actual connection on cancellation, including foreground exit/total timeout.
-        continuation.invokeOnCancellation { connection.disconnect() }
-        Dispatchers.IO.dispatch(continuation.context, Runnable {
-            try {
-                if (!continuation.isActive) return@Runnable
-                val status = connection.responseCode
-                val body = if (status == 200) connection.inputStream.use { stream ->
-                    val bytes = stream.readNBytes(1_048_577)
-                    if (bytes.size > 1_048_576) throw IOException("Update response is too large")
-                    bytes.toString(Charsets.UTF_8)
-                } else ""
-                continuation.resume(UpdateHttpResponse(status, body))
-            } catch (error: Exception) {
-                continuation.resumeWithException(error)
-            } finally { connection.disconnect() }
-        })
-    }
-
-    /**
-     * Streams an APK into [destination] and reports cumulative bytes. The declared
-     * body length is checked when present, [maxBytes] prevents oversized content
-     * filling private storage, and cancellation disconnects the real socket.
-     */
-    suspend fun download(url: String, destination: File, maxBytes: Long, onProgress: (Long) -> Unit): Long {
-        val workerFinished = CompletableDeferred<Unit>()
-        var dispatched = false
-        try {
-            return suspendCancellableCoroutine { continuation ->
-                val connection = openConnection(url)
-                connection.connectTimeout = timeoutMillis
-                connection.readTimeout = timeoutMillis
-                connection.setRequestProperty("Accept", "application/octet-stream")
-                connection.setRequestProperty("User-Agent", "Bikepart-updater")
-                continuation.invokeOnCancellation { connection.disconnect() }
-                Dispatchers.IO.dispatch(continuation.context, Runnable {
-                    try {
-                        if (!continuation.isActive) return@Runnable
-                        val status = connection.responseCode
-                        if (status != 200) throw HttpFailure(status)
-                        val declared = connection.contentLengthLong
-                        if (declared > maxBytes || declared > MAX_UPDATE_BYTES) throw UpdateTooLargeException()
-                        var total = 0L
-                        FileOutputStream(destination).use { output ->
-                            connection.inputStream.use { input ->
-                                val buffer = ByteArray(64 * 1024)
-                                while (true) {
-                                    if (!continuation.isActive) throw CancellationException()
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    total += count
-                                    if (total > maxBytes || total > MAX_UPDATE_BYTES) throw UpdateTooLargeException()
-                                    output.write(buffer, 0, count)
-                                    onProgress(total)
-                                }
-                            }
-                            output.fd.sync()
-                        }
-                        if (declared >= 0 && total != declared) throw UpdateIntegrityException("Update download was truncated")
-                        continuation.resume(total)
-                    } catch (error: Exception) {
-                        continuation.resumeWithException(error)
-                    } finally {
-                        try { connection.disconnect() } finally { workerFinished.complete(Unit) }
-                    }
-                })
-                dispatched = true
-            }
-        } finally {
-            if (!dispatched) workerFinished.complete(Unit)
-            // Cancellation disconnects the socket, but the blocking worker may still
-            // hold the destination file. Do not let cleanup or retry race that worker.
-            withContext(NonCancellable) { workerFinished.await() }
-        }
-    }
-}
-
 private class HttpFailure(val status: Int) : IOException("Update server returned $status")
-
-private const val MAX_UPDATE_BYTES = 256L * 1024 * 1024
 
 class GitHubUpdater(override val installed: InstalledApp,
     private val downloads: UpdateDownloads? = null,

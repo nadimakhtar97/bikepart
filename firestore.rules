@@ -1,0 +1,890 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function memberPath(shopId, uid) {
+      return /databases/$(database)/documents/shops/$(shopId)/members/$(uid);
+    }
+
+    function activeMember(shopId) {
+      return request.auth != null
+        && exists(memberPath(shopId, request.auth.uid))
+        && get(memberPath(shopId, request.auth.uid)).data.active == true
+        && get(memberPath(shopId, request.auth.uid)).data.role in ['admin', 'owner', 'staff'];
+    }
+
+    function role(shopId) {
+      return get(memberPath(shopId, request.auth.uid)).data.role;
+    }
+
+    function admin(shopId) {
+      return activeMember(shopId) && role(shopId) == 'admin';
+    }
+
+    function hasPermission(shopId, permission) {
+      return activeMember(shopId)
+        && (role(shopId) == 'admin'
+          || (role(shopId) == 'owner' && permission == 'checkout')
+          || (role(shopId) in ['owner', 'staff']
+            && get(memberPath(shopId, request.auth.uid)).data.permissions.hasAny([permission])));
+    }
+
+    function validMembership() {
+      let member = request.resource.data;
+      return member.keys().hasAll(['active', 'role', 'permissions'])
+        && member.keys().hasOnly(['active', 'role', 'permissions'])
+        && member.active is bool
+        && member.role in ['admin', 'owner', 'staff']
+        && member.permissions is list
+        && member.permissions.size() <= 5
+        && member.permissions.hasOnly([
+          'editProducts', 'receiveStock', 'correctStock', 'checkout', 'readSales'
+        ]);
+    }
+
+    function catalogImportPath(shopId) {
+      return /databases/$(database)/documents/shops/$(shopId)/imports/initialCatalog;
+    }
+
+    function legacyCatalogOpen(shopId) {
+      return !exists(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/cutover);
+    }
+
+    function validCatalogProduct() {
+      let product = request.resource.data;
+      return product.keys().hasAll(['title', 'sku', 'priceRupees', 'onHand', 'locationNames'])
+        && product.keys().hasOnly(['title', 'sku', 'priceRupees', 'onHand', 'locationNames'])
+        && product.title is string && product.title.size() > 0
+        && product.sku is string && product.sku.size() > 0
+        && product.priceRupees is int && product.priceRupees >= 0
+        && product.onHand is int && product.onHand >= 0
+        && product.locationNames is list;
+    }
+
+    function priceSyncPath(shopId) {
+      return /databases/$(database)/documents/shops/$(shopId)/sync/sellingPrices;
+    }
+
+    function catalogProductPath(shopId, productId) {
+      return /databases/$(database)/documents/shops/$(shopId)/catalog/$(productId);
+    }
+
+    function priceEditPath(shopId, operationId) {
+      return /databases/$(database)/documents/shops/$(shopId)/priceEdits/$(operationId);
+    }
+
+    function priceBaseMatches(edit, product) {
+      return edit.basePriceRupees == product.priceRupees
+        && edit.baseOperationId == product.get('priceOperationId', '');
+    }
+
+    function priceReceiptMatchesUpdate(edit, productId, before, after, operationId) {
+      return edit.outcome == 'confirmed'
+        && edit.productId == productId && edit.sku == before.sku
+        && priceBaseMatches(edit, before)
+        && after.priceRupees == edit.priceRupees
+        && after.priceVersion is int && after.priceVersion == before.get('priceVersion', 0) + 1
+        && after.priceOperationId == operationId
+        && after.diff(before).affectedKeys().hasOnly(['priceRupees', 'priceVersion', 'priceOperationId']);
+    }
+
+    function validPriceEdit(shopId, operationId) {
+      let edit = request.resource.data;
+      let product = catalogProductPath(shopId, edit.productId);
+      let before = get(product).data;
+      let after = getAfter(product).data;
+      return edit.keys().hasAll(['actorUid', 'datasetId', 'productId', 'sku',
+          'basePriceRupees', 'baseOperationId', 'priceRupees', 'outcome'])
+        && edit.keys().hasOnly(['actorUid', 'datasetId', 'productId', 'sku',
+          'basePriceRupees', 'baseOperationId', 'priceRupees', 'outcome'])
+        && edit.actorUid == request.auth.uid
+        && edit.datasetId == get(priceSyncPath(shopId)).data.datasetId
+        && edit.sku == before.sku
+        && edit.basePriceRupees is int && edit.basePriceRupees >= 0
+        && edit.baseOperationId is string
+        && edit.priceRupees is int && edit.priceRupees >= 0 && edit.priceRupees != edit.basePriceRupees
+        && (priceReceiptMatchesUpdate(edit, edit.productId, before, after, operationId)
+          || (edit.outcome == 'conflict' && !priceBaseMatches(edit, before) && before == after));
+    }
+
+    function updateSellingPrice(shopId, productId) {
+      let operationId = request.resource.data.priceOperationId;
+      let receipt = priceEditPath(shopId, operationId);
+      return !exists(receipt)
+        && getAfter(receipt).data.actorUid == request.auth.uid
+        && priceReceiptMatchesUpdate(getAfter(receipt).data, productId, resource.data, request.resource.data, operationId);
+    }
+
+    match /shops/{shopId} {
+      allow get: if activeMember(shopId);
+
+      match /members/{uid} {
+        allow get: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
+        allow list: if admin(shopId);
+        // Bootstrap the first Admin through Firebase IAM. Protect the acting
+        // membership from accidental self-demotion or self-revocation.
+        allow create, update: if admin(shopId)
+          && request.auth.uid != uid
+          && validMembership();
+      }
+
+      // These documents contain only fields that every shop member may see.
+      match /catalog/{productId} {
+        allow read: if activeMember(shopId) && (admin(shopId)
+          || !exists(catalogImportPath(shopId))
+          || get(catalogImportPath(shopId)).data.complete == true);
+        allow create: if admin(shopId) && legacyCatalogOpen(shopId)
+          && get(catalogImportPath(shopId)).data.complete == false
+          && validCatalogProduct();
+        allow update: if legacyCatalogOpen(shopId)
+          && hasPermission(shopId, 'editProducts') && updateSellingPrice(shopId, productId);
+      }
+
+      // Generations are published through trusted tooling. Public pages contain no private fields.
+      match /roomCatalog/cutover {
+        allow get: if activeMember(shopId);
+      }
+
+      match /roomCatalog/active {
+        allow get: if activeMember(shopId);
+      }
+
+      match /roomCatalogGenerations/{generation}/pages/{page} {
+        allow get: if activeMember(shopId);
+      }
+
+      match /roomCatalogEdits/{generation} {
+        function activeSeed() {
+          return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data;
+        }
+
+        function headPath() {
+          return /databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(generation);
+        }
+
+        function receiptPath(operationId) {
+          return /databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(generation)/receipts/$(operationId);
+        }
+
+        function rowPath(key) {
+          return /databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(generation)/records/$(key);
+        }
+
+        function memberCanEdit() {
+          return hasPermission(shopId, 'editProducts') && activeSeed().generation == generation;
+        }
+
+        function priorRevision() {
+          return exists(headPath()) ? get(headPath()).data.revision : 0;
+        }
+
+        function matchesShape(row, fields) {
+          return row.keys().hasAll(fields) && row.keys().hasOnly(fields);
+        }
+
+        function uuid(value) {
+          return value is string && value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
+        }
+
+        function nonnegative(value) {
+          return value is int && value >= 0;
+        }
+
+        function validProduct(key, row) {
+          return key == 'products-' + row.id
+            && matchesShape(row, ['id', 'sku', 'price', 'priceVersion', 'priceOperationId',
+              'details', 'locations', 'quantity', 'threshold', 'archived'])
+            && row.sku == 'BP-' + row.id.upper()
+            && nonnegative(row.price) && nonnegative(row.priceVersion)
+            && row.priceOperationId is string && row.details is string && row.locations is list
+            && nonnegative(row.quantity) && (row.threshold == null || nonnegative(row.threshold))
+            && row.archived is bool && (!row.archived || row.quantity == 0)
+            && (resource == null || row.quantity == resource.data.row.quantity);
+        }
+
+        function validNamedRow(key, row) {
+          return row.name is string && row.name.size() > 0
+            && ((key == 'categories-' + row.id && matchesShape(row, ['id', 'name']))
+              || (row.retired is bool && (
+                ((key == 'makes-' + row.id || key == 'locations-' + row.id)
+                  && matchesShape(row, ['id', 'name', 'retired']))
+                || (key == 'models-' + row.id && matchesShape(row, ['id', 'name', 'make', 'retired']) && uuid(row.make))
+                || (key == 'options-' + row.id && matchesShape(row, ['id', 'name', 'definition', 'retired']) && uuid(row.definition))
+                || (key == 'attributes-' + row.id
+                  && matchesShape(row, ['id', 'category', 'name', 'type', 'required', 'unit', 'product', 'retired'])
+                  && uuid(row.category) && (row.product == null || uuid(row.product))
+                  && row.type in ['Text', 'Decimal', 'SingleChoice', 'MultipleChoice']
+                  && row.required is bool && row.unit is string))));
+        }
+
+        function validPublicRow(key, row) {
+          return row is map && (key.matches('^aliases-[0-9a-f]{64}$')
+            ? matchesShape(row, ['namespace', 'code', 'kind', 'target'])
+              && row.namespace is string && row.code is string && row.kind in ['Product', 'Template'] && uuid(row.target)
+            : uuid(row.id) && (key == 'products-' + row.id ? validProduct(key, row)
+              : key == 'templates-' + row.id
+                ? matchesShape(row, ['id', 'details', 'retired']) && row.details is string && row.retired is bool
+                : validNamedRow(key, row)));
+        }
+
+        allow read: if activeMember(shopId);
+        allow create, update: if memberCanEdit()
+          && matchesShape(request.resource.data, ['revision', 'operationId'])
+          && request.resource.data.revision is int
+          && request.resource.data.revision == priorRevision() + 1
+          && uuid(request.resource.data.operationId)
+          && !exists(receiptPath(request.resource.data.operationId))
+          && getAfter(receiptPath(request.resource.data.operationId)).data.actorUid == request.auth.uid
+          && getAfter(receiptPath(request.resource.data.operationId)).data.revision == request.resource.data.revision
+          && getAfter(receiptPath(request.resource.data.operationId)).data.recordKeys is list;
+
+        match /records/{key} {
+          function validChange() {
+            let next = getAfter(headPath()).data;
+            let receipt = getAfter(receiptPath(next.operationId)).data;
+            return matchesShape(request.resource.data, ['revision', 'row'])
+              && request.resource.data.revision == next.revision
+              && next.revision == priorRevision() + 1
+              && receipt.actorUid == request.auth.uid && receipt.recordKeys.hasAny([key])
+              && validPublicRow(key, request.resource.data.row);
+          }
+
+          allow read: if activeMember(shopId);
+          allow create, update: if memberCanEdit() && validChange();
+        }
+
+        match /receipts/{operationId} {
+          function validPublishedReceipt(receipt, version) {
+            let next = getAfter(headPath()).data;
+            return receipt.revision == version + 1 && receipt.recordKeys is list
+              && next.operationId == operationId && next.revision == receipt.revision
+              && (receipt.recordKeys.size() == 0
+                || getAfter(rowPath(receipt.recordKeys[0])).data.revision == receipt.revision);
+          }
+
+          function reviewMatchesReceipt(receipt) {
+            let conflict = get(receiptPath(receipt.resolves)).data;
+            let review = getAfter(receiptPath(receipt.resolves)).data.resolution;
+            return conflict.conflict is string && !('resolution' in conflict)
+              && conflict.datasetId == receipt.datasetId && conflict.fingerprint == receipt.fingerprint
+              && review.actorUid == receipt.actorUid && review.operationId == operationId
+              && review.revision == receipt.revision
+              && ((review.decision == 'confirmed' && receipt.recordKeys.size() == 0)
+                || (review.decision == 'proposed' && receipt.recordKeys.size() > 0));
+          }
+
+          function validReceipt() {
+            let receipt = request.resource.data;
+            let version = priorRevision();
+            return uuid(operationId) && receipt.actorUid == request.auth.uid
+              && receipt.datasetId == activeSeed().datasetId
+              && receipt.revision is int
+              && receipt.fingerprint is string && receipt.fingerprint.matches('^[0-9a-f]{64}$')
+              && (matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'conflict', 'changes', 'current'])
+                ? receipt.revision == version && receipt.conflict is string && receipt.changes is string && receipt.current is string
+                : validPublishedReceipt(receipt, version)
+                  && ((matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'recordKeys'])
+                      && receipt.recordKeys.size() > 0)
+                    || (matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'recordKeys', 'resolves'])
+                      && admin(shopId) && uuid(receipt.resolves) && reviewMatchesReceipt(receipt))));
+          }
+
+          function validResolution() {
+            let row = request.resource.data;
+            let review = row.resolution;
+            let published = getAfter(receiptPath(review.operationId)).data;
+            return resource.data.conflict is string && !('resolution' in resource.data)
+              && row.diff(resource.data).affectedKeys().hasOnly(['resolution'])
+              && matchesShape(review, ['actorUid', 'operationId', 'decision', 'revision'])
+              && review.actorUid == request.auth.uid && review.decision in ['confirmed', 'proposed']
+              && uuid(review.operationId) && !exists(receiptPath(review.operationId))
+              && published.resolves == operationId && published.actorUid == review.actorUid
+              && published.revision == review.revision;
+          }
+
+          allow get: if admin(shopId) || (hasPermission(shopId, 'editProducts')
+            && (resource == null || resource.data.actorUid == request.auth.uid));
+          allow list: if admin(shopId);
+          allow create: if memberCanEdit() && validReceipt();
+          allow update: if memberCanEdit() && admin(shopId) && validResolution();
+        }
+      }
+
+      match /sync/sellingPrices {
+        allow get: if activeMember(shopId);
+      }
+
+      match /priceEdits/{operationId} {
+        allow get: if admin(shopId) || (hasPermission(shopId, 'editProducts')
+          && (resource == null || resource.data.actorUid == request.auth.uid));
+        allow list: if admin(shopId);
+        allow create: if legacyCatalogOpen(shopId) && hasPermission(shopId, 'editProducts') && validPriceEdit(shopId, operationId);
+      }
+
+      match /imports/initialCatalog {
+        allow get: if admin(shopId);
+        allow create: if admin(shopId) && legacyCatalogOpen(shopId)
+          && request.resource.data.keys().hasAll(['datasetId', 'fingerprint', 'complete'])
+          && request.resource.data.keys().hasOnly(['datasetId', 'fingerprint', 'complete'])
+          && request.resource.data.datasetId is string
+          && request.resource.data.datasetId.size() > 0
+          && request.resource.data.fingerprint is string
+          && request.resource.data.fingerprint.matches('^[a-f0-9]{64}$')
+          && request.resource.data.complete == false;
+        allow update: if admin(shopId) && legacyCatalogOpen(shopId)
+          && resource.data.complete == false
+          && request.resource.data.complete == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['complete']);
+      }
+
+      match /locations/{locationId} {
+        allow read: if activeMember(shopId);
+      }
+
+      function checkoutAttemptPath(saleId) {
+        return /databases/$(database)/documents/shops/$(shopId)/stockCheckoutAttempts/$(saleId);
+      }
+
+      function checkoutSalePath(saleId) {
+        return /databases/$(database)/documents/shops/$(shopId)/sales/$(saleId);
+      }
+
+      function checkoutDataset() {
+        return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId;
+      }
+
+      function checkoutActor(attempt) {
+        let reviewPath = offlineSaleReviewPath(attempt.saleId);
+        let review = get(reviewPath).data;
+        return (hasPermission(shopId, 'checkout') && attempt.actorUid == request.auth.uid)
+          || (admin(shopId) && attempt.reconciliationId == attempt.saleId
+            && exists(reviewPath) && review.state == 'pending' && review.saleId == attempt.saleId
+            && review.actorUid == attempt.actorUid && review.datasetId == attempt.datasetId
+            && review.fingerprint == attempt.fingerprint
+            && review.designationId == attempt.designationId);
+      }
+
+      function offlineCheckoutPath() {
+        return /databases/$(database)/documents/shops/$(shopId)/offlineCheckout/current;
+      }
+
+      function checkoutProofPath(saleId) {
+        return /databases/$(database)/documents/shops/$(shopId)/stockCheckoutProofs/$(saleId);
+      }
+
+      function offlineSaleReviewPath(saleId) {
+        return /databases/$(database)/documents/shops/$(shopId)/offlineSaleReviews/$(saleId);
+      }
+
+      function currentOfflineDesignation(datasetId, designationId) {
+        let current = getAfter(offlineCheckoutPath()).data;
+        return current.datasetId == datasetId && current.designationId == designationId;
+      }
+
+      function activeAttemptDesignation(attempt) {
+        return attempt.designationId == ''
+          || currentOfflineDesignation(attempt.datasetId, attempt.designationId);
+      }
+
+      function validCheckoutProof(proof, attempt) {
+        return proof.keys().hasOnly(['actorUid', 'attemptId', 'secret'])
+          && proof.actorUid == attempt.actorUid && proof.attemptId == attempt.attemptId
+          && proof.secret is string && proof.secret.matches('^[a-f0-9]{64}$')
+          && hashing.sha256(proof.secret.toUtf8()).toHexString().lower() == attempt.designationId;
+      }
+
+      match /offlineCheckout/current {
+        function validDesignation() {
+          let next = request.resource.data;
+          return admin(shopId)
+            && next.keys().hasOnly(['datasetId', 'designationId', 'retiredBy', 'retiredAt'])
+            && next.datasetId == checkoutDataset()
+            && next.designationId is string
+            && (next.designationId == '' || next.designationId.matches('^[a-f0-9]{64}$'))
+            && (next.designationId == ''
+              ? next.retiredBy == request.auth.uid && next.retiredAt is timestamp
+              : !('retiredBy' in next) && !('retiredAt' in next));
+        }
+
+        allow read: if activeMember(shopId);
+        allow create, update: if validDesignation();
+      }
+
+      // Only Firestore rules read installation proofs. The attempt exposes the
+      // designation fingerprint while the credential stays private to checkout.
+      match /stockCheckoutProofs/{saleId} {
+        function startingAttemptWithProof() {
+          let path = checkoutAttemptPath(saleId);
+          let attempt = getAfter(path).data;
+          return checkoutActor(attempt) && attempt.state == 'pending'
+            && attempt.designationId != ''
+            && (!exists(path) || get(path).data.attemptId != attempt.attemptId)
+            && validCheckoutProof(request.resource.data, attempt);
+        }
+
+        function startingReviewWithProof() {
+          let path = offlineSaleReviewPath(saleId);
+          let review = getAfter(path).data;
+          return request.auth != null && existsAfter(path) && review.actorUid == request.auth.uid
+            && review.state == 'pending' && review.designationId != ''
+            && validCheckoutProof(request.resource.data, {
+              'actorUid': review.actorUid, 'attemptId': review.attemptId,
+              'designationId': review.designationId
+            });
+        }
+
+        allow create, update: if startingAttemptWithProof() || startingReviewWithProof();
+      }
+
+      match /offlineSaleReviews/{saleId} {
+        function validOfflineSaleReview() {
+          let review = request.resource.data;
+          let proof = getAfter(checkoutProofPath(saleId)).data;
+          return request.auth != null && review.keys().hasAll(['actorUid', 'datasetId', 'saleId',
+              'attemptId', 'fingerprint', 'designationId', 'payloadJson', 'state'])
+            && review.keys().hasOnly(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
+              'designationId', 'payloadJson', 'state'])
+            && review.actorUid == request.auth.uid && review.datasetId == checkoutDataset()
+            && review.saleId == saleId && review.attemptId is string
+            && review.attemptId.matches('^[A-Za-z0-9_-]{1,128}$')
+            && review.fingerprint is string && review.fingerprint.matches('^[a-f0-9]{64}$')
+            && review.designationId is string
+            && currentOfflineDesignation(review.datasetId, review.designationId)
+            && review.payloadJson is string && review.payloadJson.size() > 0
+            && hashing.sha256(review.payloadJson.toUtf8()).toHexString().lower() == review.fingerprint
+            && review.state == 'pending' && !exists(checkoutSalePath(saleId))
+            && proof.actorUid == review.actorUid && proof.attemptId == review.attemptId
+            && proof.secret is string
+            && hashing.sha256(proof.secret.toUtf8()).toHexString().lower() == review.designationId;
+        }
+
+        function confirmedByAdmin() {
+          let next = request.resource.data;
+          let attempt = getAfter(checkoutAttemptPath(saleId)).data;
+          let sale = getAfter(checkoutSalePath(saleId)).data;
+          return admin(shopId) && resource.data.state == 'pending'
+            && next.state == 'confirmed' && next.reviewedBy == request.auth.uid
+            && next.diff(resource.data).affectedKeys().hasOnly(['state', 'reviewedBy'])
+            && attempt.state == 'committed' && attempt.reconciliationId == saleId
+            && sale.saleId == saleId && sale.actorUid == resource.data.actorUid
+            && sale.payloadJson == resource.data.payloadJson;
+        }
+
+        allow get: if admin(shopId) || (request.auth != null
+          && (!exists(offlineSaleReviewPath(saleId)) || resource.data.actorUid == request.auth.uid));
+        allow list: if admin(shopId);
+        allow create: if validOfflineSaleReview();
+        allow update: if confirmedByAdmin();
+      }
+
+      function checkoutExpired(attempt) {
+        return request.time >= attempt.startedAt + duration.value(10, 'm');
+      }
+
+      function validCheckoutLineReceipt(receipt, productId) {
+        return receipt is map
+          && receipt.keys().hasAll(['sku', 'title', 'category', 'description', 'fitment', 'quotedPriceRupees'])
+          && receipt.keys().hasOnly(['sku', 'title', 'category', 'description', 'fitment', 'quotedPriceRupees'])
+          && receipt.sku == 'BP-' + productId.upper()
+          && receipt.title is string && receipt.title.size() > 0
+          && receipt.category is string && receipt.category.size() > 0
+          && receipt.description is string && receipt.fitment is string
+          && receipt.quotedPriceRupees is int && receipt.quotedPriceRupees >= 0;
+      }
+
+      function validStockLine(head, line, designation, quantity, productId) {
+        let reserved = head.allocatedQuantity;
+        let after = line.allocatedAfter;
+        return line.keys().hasAll(['quantity', 'beforeBalance', 'resultBalance', 'resultRevision',
+              'allocatedBefore', 'allocatedAfter', 'allocationDesignationAfter', 'receipt'])
+          && line.keys().hasOnly(['quantity', 'beforeBalance', 'resultBalance', 'resultRevision',
+              'allocatedBefore', 'allocatedAfter', 'allocationDesignationAfter', 'receipt'])
+          && quantity is int && quantity > 0 && line.quantity is int && line.quantity == quantity
+          && line.beforeBalance is int && line.beforeBalance == head.onHand
+          && line.resultRevision is int && line.resultRevision == head.revision + 1
+          && line.resultBalance is int && line.resultBalance == head.onHand - quantity && line.resultBalance >= 0
+          && line.allocatedBefore is int && line.allocatedBefore == reserved && after is int
+          && validCheckoutLineReceipt(line.receipt, productId)
+          && (designation == ''
+            ? after == reserved && line.resultBalance >= reserved
+                && line.allocationDesignationAfter == head.allocationDesignationId
+            : designation == head.allocationDesignationId && reserved >= quantity
+                && after == reserved - quantity
+                && line.allocationDesignationAfter == (after == 0 ? '' : designation));
+      }
+
+      function validCheckoutReceipt(receipt, totalRupees) {
+        return receipt is map
+          && receipt.keys().hasAll(['cartId', 'cartNumber', 'customer', 'recordedAt', 'cashRupees', 'totalRupees', 'changeRupees'])
+          && receipt.keys().hasOnly(['cartId', 'cartNumber', 'customer', 'recordedAt', 'cashRupees', 'totalRupees', 'changeRupees'])
+          && receipt.cartId is string && receipt.cartId.size() > 0
+          && receipt.cartNumber is int && receipt.cartNumber > 0
+          && receipt.customer is string && receipt.recordedAt is int && receipt.recordedAt >= 0
+          && receipt.totalRupees is int && receipt.totalRupees == totalRupees
+          && receipt.cashRupees is int && receipt.cashRupees >= totalRupees
+          && receipt.changeRupees is int && receipt.changeRupees == receipt.cashRupees - totalRupees;
+      }
+
+      function matchesCommittedSale(sale, attempt, saleId) {
+        return sale.keys().hasAll(['actorUid', 'datasetId', 'operationId', 'payloadJson',
+              'stockLines', 'outcome', 'saleId', 'primaryProductId', 'receipt'])
+          && sale.keys().hasOnly(['actorUid', 'datasetId', 'operationId', 'payloadJson',
+              'stockLines', 'outcome', 'saleId', 'primaryProductId', 'receipt'])
+          && sale.actorUid == attempt.actorUid && sale.datasetId == attempt.datasetId
+          && sale.saleId == saleId && sale.operationId == saleId
+          && sale.outcome == 'confirmed'
+          && sale.payloadJson is string && sale.payloadJson.size() > 0
+          && hashing.sha256(sale.payloadJson.toUtf8()).toHexString().lower() == attempt.fingerprint
+          && sale.stockLines == attempt.lines
+          && sale.primaryProductId in attempt.lines
+          && validCheckoutReceipt(sale.receipt, attempt.totalRupees);
+      }
+
+      // Each pending stage verifies one stock hold. The marker makes every
+      // verified deduction effective when the immutable receipt is published.
+      match /stockCheckoutAttempts/{saleId} {
+        function validAttemptStart() {
+          let next = request.resource.data;
+          return next.keys().hasAll(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
+                'designationId', 'reconciliationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
+            && next.keys().hasOnly(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
+                'designationId', 'reconciliationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
+            && checkoutActor(next) && next.datasetId == checkoutDataset()
+            && next.saleId == saleId
+            && next.attemptId is string && next.attemptId.matches('^[A-Za-z0-9_-]{1,128}$')
+            && next.fingerprint is string && next.fingerprint.matches('^[a-f0-9]{64}$')
+            && next.designationId is string
+            && next.reconciliationId is string
+            && (next.reconciliationId == '' || next.reconciliationId == saleId)
+            && (next.designationId == ''
+              || (currentOfflineDesignation(next.datasetId, next.designationId)
+                && validCheckoutProof(getAfter(checkoutProofPath(saleId)).data, next)))
+            && next.requested is map && next.requested.size() > 0
+            && next.lines == {} && next.lastProductId == ''
+            && next.totalRupees is int && next.totalRupees == 0
+            && next.state == 'pending' && next.startedAt == request.time
+            && !exists(checkoutSalePath(saleId));
+        }
+
+        function stageAttemptProduct(next, before, productId) {
+          let path = /databases/$(database)/documents/shops/$(shopId)/stockBalances/$(productId);
+          let head = get(path).data;
+          let line = next.lines[productId];
+          let hold = getAfter(path).data.get('checkoutHold', {});
+          return checkoutActor(before) && before.datasetId == checkoutDataset() && !checkoutExpired(before)
+            && activeAttemptDesignation(before)
+            && next.state == 'pending'
+            && next.diff(before).affectedKeys().hasOnly(['lines', 'lastProductId', 'totalRupees'])
+            && !(productId in before.lines)
+            && next.lines.diff(before.lines).affectedKeys().hasOnly([productId])
+            && head.datasetId == before.datasetId && !('checkoutHold' in head)
+            && validStockLine(head, line, before.designationId, before.requested[productId], productId)
+            && next.totalRupees is int && next.totalRupees >= before.totalRupees
+            && next.totalRupees == before.totalRupees + line.quantity * line.receipt.quotedPriceRupees
+            && hold == {'saleId': saleId, 'attemptId': before.attemptId, 'line': line};
+        }
+
+        function commitAttempt(next, before) {
+          return checkoutActor(before) && before.datasetId == checkoutDataset() && !checkoutExpired(before)
+            && activeAttemptDesignation(before)
+            && next.state == 'committed' && next.diff(before).affectedKeys().hasOnly(['state'])
+            && before.lines.keys().hasAll(before.requested.keys())
+            && before.lines.size() == before.requested.size()
+            && !exists(checkoutSalePath(saleId))
+            && matchesCommittedSale(getAfter(checkoutSalePath(saleId)).data, before, saleId);
+        }
+
+        function endAttempt(next, before) {
+          return next.diff(before).affectedKeys().hasOnly(['state'])
+            && (next.state == 'canceled' && checkoutActor(before)
+              || next.state == 'expired' && activeMember(shopId) && checkoutExpired(before));
+        }
+
+        allow read: if activeMember(shopId);
+        allow create: if validAttemptStart();
+        allow update: if (resource.data.state in ['canceled', 'expired']
+            && request.resource.data.actorUid == resource.data.actorUid
+            && request.resource.data.datasetId == resource.data.datasetId
+            && request.resource.data.attemptId != resource.data.attemptId && validAttemptStart())
+          || (resource.data.state == 'pending'
+            && (request.resource.data.state == 'committed'
+              ? commitAttempt(request.resource.data, resource.data)
+              : request.resource.data.state in ['canceled', 'expired']
+                ? endAttempt(request.resource.data, resource.data)
+                : request.resource.data.lastProductId is string
+                  && request.resource.data.lastProductId.matches('^[A-Za-z0-9_-]{1,128}$')
+                  && stageAttemptProduct(request.resource.data, resource.data, request.resource.data.lastProductId)));
+      }
+
+      // Stock heads are seeded by the verified pre-release cutover. A
+      // checkout hold pins the head until its attempt reaches a terminal state.
+      match /stockBalances/{productId} {
+        function receiptPath(operationId) {
+          return /databases/$(database)/documents/shops/$(shopId)/stockOperations/$(operationId);
+        }
+
+        function stageCheckoutHold(change, head, hold) {
+          let path = checkoutAttemptPath(hold.saleId);
+          let before = get(path).data;
+          let next = getAfter(path).data;
+          return change.diff(head).affectedKeys().hasOnly(['checkoutHold'])
+            && !('checkoutHold' in head)
+            && checkoutActor(before) && !checkoutExpired(before)
+            && before.state == 'pending' && next.state == 'pending'
+            && before.attemptId == hold.attemptId && next.attemptId == hold.attemptId
+            && before.datasetId == head.datasetId
+            && !(productId in before.lines) && next.lastProductId == productId
+            && next.lines[productId] == hold.line
+            && hold.keys().hasOnly(['saleId', 'attemptId', 'line']);
+        }
+
+        function settleCheckoutHold(change, head, hold) {
+          let attempt = get(checkoutAttemptPath(hold.saleId)).data;
+          let line = hold.line;
+          return !('checkoutHold' in change) && attempt.datasetId == head.datasetId
+            && (attempt.attemptId != hold.attemptId || attempt.state in ['canceled', 'expired']
+                || attempt.lines.get(productId, null) != line
+              ? change.diff(head).affectedKeys().hasOnly(['checkoutHold'])
+              : attempt.state == 'committed'
+                && change.onHand == line.resultBalance && change.revision == line.resultRevision
+                && change.operationId == hold.saleId && change.allocatedQuantity is int
+                && change.allocatedQuantity == line.allocatedAfter
+                && change.allocationDesignationId == line.allocationDesignationAfter
+                && change.diff(head).affectedKeys().hasOnly(['checkoutHold', 'onHand', 'revision',
+                    'operationId', 'allocatedQuantity', 'allocationDesignationId']));
+        }
+
+        function validArrivalChange(change, receipt) {
+          return receipt.kind == 'arrival' && receipt.outcome == 'confirmed'
+            && receipt.quantity is int && receipt.quantity > 0
+            && receipt.productId == productId && receipt.beforeBalance == resource.data.onHand
+            && receipt.resultRevision == change.revision && receipt.resultBalance == change.onHand
+            && change.allocationDesignationId == resource.data.allocationDesignationId
+            && change.allocatedQuantity == resource.data.allocatedQuantity
+            && change.onHand == resource.data.onHand + receipt.quantity;
+        }
+
+        function validCorrectionChange(change, receipt) {
+          return receipt.kind == 'correction' && receipt.quantity is int && receipt.quantity >= 0
+            && receipt.productId == productId && receipt.beforeBalance == resource.data.onHand
+            && receipt.resultRevision == change.revision && receipt.resultBalance == change.onHand
+            && change.allocationDesignationId == resource.data.allocationDesignationId
+            && change.allocatedQuantity == resource.data.allocatedQuantity
+            && change.onHand >= change.allocatedQuantity
+            && ((receipt.correctionKind == 'PhysicalCount'
+                && receipt.expectedBefore == resource.data.onHand
+                && receipt.outcome == 'confirmed' && change.onHand == receipt.quantity)
+              || (receipt.correctionKind in ['Damage', 'Loss']
+                && receipt.outcome == 'confirmed' && resource.data.onHand >= receipt.quantity
+                && change.onHand == resource.data.onHand - receipt.quantity));
+        }
+
+        function validOperationPair() {
+          let change = request.resource.data;
+          let receipt = getAfter(receiptPath(change.operationId)).data;
+          return receipt.actorUid == request.auth.uid
+            && receipt.datasetId == resource.data.datasetId
+            && change.datasetId == resource.data.datasetId
+            && change.revision == resource.data.revision + 1
+            && change.operationId is string
+            && (validArrivalChange(change, receipt) || validCorrectionChange(change, receipt));
+        }
+
+        function validAllocationUpdate() {
+          let change = request.resource.data;
+          return admin(shopId)
+            && change.diff(resource.data).affectedKeys().hasOnly(['allocationDesignationId', 'allocatedQuantity'])
+            && change.datasetId == resource.data.datasetId
+            && change.datasetId == get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId
+            && change.onHand == resource.data.onHand
+            && change.revision == resource.data.revision
+            && change.operationId == resource.data.operationId
+            && change.allocationDesignationId is string
+            && change.allocatedQuantity is int && change.allocatedQuantity >= 0
+            && change.allocatedQuantity <= change.onHand
+            && (change.allocatedQuantity == 0
+              ? change.allocationDesignationId == ''
+              : currentOfflineDesignation(change.datasetId, change.allocationDesignationId));
+        }
+
+        function validInitialStock() {
+          let next = request.resource.data;
+          let catalog = get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data;
+          let key = 'products-' + productId;
+          let product = get(/databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(catalog.generation)/records/$(key)).data.row;
+          return next.keys().hasOnly(['datasetId', 'onHand', 'revision', 'operationId',
+              'allocationDesignationId', 'allocatedQuantity'])
+            && next.datasetId == catalog.datasetId
+            && product.id == productId && !product.archived
+            && next.onHand is int && next.onHand == product.quantity
+            && next.revision == 0 && next.operationId == ''
+            && next.allocationDesignationId == '' && next.allocatedQuantity == 0;
+        }
+
+        allow read: if activeMember(shopId);
+        allow create: if activeMember(shopId) && validInitialStock();
+        allow update: if activeMember(shopId)
+          && request.resource.data.keys().hasOnly(['datasetId', 'onHand', 'revision', 'operationId',
+            'allocationDesignationId', 'allocatedQuantity', 'checkoutHold'])
+          && request.resource.data.onHand is int && request.resource.data.onHand >= 0
+          && request.resource.data.revision is int
+          && ('checkoutHold' in resource.data
+            ? settleCheckoutHold(request.resource.data, resource.data, resource.data.checkoutHold)
+            : 'checkoutHold' in request.resource.data
+              ? stageCheckoutHold(request.resource.data, resource.data, request.resource.data.checkoutHold)
+              : ((!exists(receiptPath(request.resource.data.operationId)) && validOperationPair())
+                || validAllocationUpdate()));
+      }
+
+      match /stockOperations/{operationId} {
+        function activeDataset() {
+          return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId;
+        }
+
+        function permissionFor(kind) {
+          return (kind == 'arrival' && hasPermission(shopId, 'receiveStock'))
+            || (kind == 'correction' && hasPermission(shopId, 'correctStock'))
+            || (kind == 'sale' && hasPermission(shopId, 'checkout'));
+        }
+
+        function validReceipt() {
+          let receipt = request.resource.data;
+          let balance = /databases/$(database)/documents/shops/$(shopId)/stockBalances/$(receipt.productId);
+          let resulting = getAfter(balance).data;
+          return receipt.keys().hasAll(['actorUid', 'datasetId', 'productId', 'kind', 'operationId',
+              'payloadJson', 'quantity', 'expectedBefore', 'beforeBalance', 'correctionKind',
+              'reason', 'saleId', 'designationId', 'outcome', 'conflict', 'resultBalance', 'resultRevision'])
+            && receipt.keys().hasOnly(['actorUid', 'datasetId', 'productId', 'kind', 'operationId',
+              'payloadJson', 'quantity', 'expectedBefore', 'beforeBalance', 'correctionKind',
+              'reason', 'saleId', 'designationId', 'outcome', 'conflict', 'resultBalance', 'resultRevision'])
+            && receipt.actorUid == request.auth.uid
+            && receipt.datasetId == activeDataset()
+            && receipt.productId is string && receipt.productId.size() > 0
+            && receipt.operationId == operationId
+            && receipt.kind in ['arrival', 'correction', 'sale']
+            && permissionFor(receipt.kind)
+            && receipt.payloadJson is string
+            && receipt.quantity is int && receipt.quantity >= 0
+            && receipt.expectedBefore is int && receipt.expectedBefore >= 0
+            && receipt.beforeBalance is int && receipt.beforeBalance >= 0
+            && receipt.resultBalance is int && receipt.resultBalance >= 0
+            && receipt.resultRevision is int && receipt.resultRevision >= 0
+            && receipt.outcome in ['confirmed', 'conflict'] && receipt.conflict is string
+            && resulting.datasetId == receipt.datasetId
+            && resulting.onHand == receipt.resultBalance
+            && resulting.revision == receipt.resultRevision
+            && receipt.kind in ['arrival', 'correction']
+            && (receipt.outcome == 'conflict'
+              ? receipt.conflict.size() > 0
+              : receipt.conflict == ''
+                && resulting.operationId == operationId
+                && resulting.revision == get(balance).data.revision + 1);
+        }
+
+        allow get: if admin(shopId)
+          || (resource == null && (permissionFor('arrival') || permissionFor('correction') || permissionFor('sale')))
+          || (resource != null && resource.data.actorUid == request.auth.uid && permissionFor(resource.data.kind));
+        allow list: if admin(shopId);
+        allow create: if request.auth != null
+          && request.resource.data.kind in ['arrival', 'correction'] && validReceipt();
+      }
+
+      match /sales/{saleId} {
+        function validSaleDocument() {
+          let path = checkoutAttemptPath(saleId);
+          let before = get(path).data;
+          let after = getAfter(path).data;
+          return checkoutActor(before) && before.state == 'pending' && after.state == 'committed'
+            && before.attemptId == after.attemptId
+            && matchesCommittedSale(request.resource.data, after, saleId);
+        }
+
+        allow read: if hasPermission(shopId, 'readSales')
+          || (hasPermission(shopId, 'checkout')
+            && (resource == null || resource.data.actorUid == request.auth.uid));
+        allow create: if request.auth != null && validSaleDocument();
+      }
+
+      match /photoSync/{datasetId} {
+        function settings() {
+          return /databases/$(database)/documents/shops/$(shopId)/photoSync/$(datasetId);
+        }
+
+        function photoOwner() {
+          return admin(shopId) && get(settings()).data.ownerUid == request.auth.uid;
+        }
+
+        allow get: if admin(shopId) && (resource == null || resource.data.ownerUid == request.auth.uid);
+        allow create: if admin(shopId)
+          && request.resource.data.keys().hasOnly(['ownerUid', 'folderId'])
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.folderId is string
+          && request.resource.data.folderId.matches('^[a-zA-Z0-9_-]{1,128}$');
+
+        match /products/{productId} {
+          function validPhotoUpdate(previousVersion) {
+            let change = request.resource.data;
+            let receipt = /databases/$(database)/documents/shops/$(shopId)/photoSync/$(datasetId)/receipts/$(change.operationId);
+            return change.keys().hasOnly(['version', 'operationId', 'photos'])
+              && change.version is int && change.version == previousVersion + 1
+              && change.operationId is string && change.operationId.matches('^[a-zA-Z0-9_-]{1,128}$')
+              && change.photos is list
+              && !exists(receipt) && getAfter(receipt).data.productId == productId
+              && getAfter(receipt).data.version == change.version;
+          }
+
+          allow read: if photoOwner();
+          allow create: if photoOwner() && validPhotoUpdate(0);
+          allow update: if photoOwner() && validPhotoUpdate(resource.data.version);
+        }
+
+        match /receipts/{operationId} {
+          function validPhotoReceipt() {
+            let receipt = request.resource.data;
+            let product = /databases/$(database)/documents/shops/$(shopId)/photoSync/$(datasetId)/products/$(receipt.productId);
+            return receipt.keys().hasOnly(['productId', 'version'])
+              && getAfter(product).data.operationId == operationId
+              && getAfter(product).data.version == receipt.version;
+          }
+
+          allow get: if photoOwner();
+          allow create: if photoOwner() && validPhotoReceipt();
+        }
+      }
+
+      match /privateProducts/{productId} {
+        allow read: if admin(shopId);
+      }
+
+      match /conflicts/{operationId} {
+        allow read: if admin(shopId);
+      }
+
+      // Admission records a request only. It never changes shared stock or sales.
+      match /operations/{operationId} {
+        allow get: if admin(shopId)
+          || (resource.data.actorUid == request.auth.uid && canSubmit(resource.data.kind));
+        allow list: if admin(shopId);
+        allow create: if request.auth != null && validOperation();
+
+        function canSubmit(kind) {
+          return (kind == 'editProduct' && hasPermission(shopId, 'editProducts'))
+            || (kind == 'receiveStock' && hasPermission(shopId, 'receiveStock'))
+            || (kind == 'correctStock' && hasPermission(shopId, 'correctStock'))
+            || (kind == 'checkout' && hasPermission(shopId, 'checkout'));
+        }
+
+        function validOperation() {
+          let operation = request.resource.data;
+          return operation.keys().hasAll(['actorUid', 'deviceId', 'kind', 'payload'])
+            && operation.keys().hasOnly(['actorUid', 'deviceId', 'kind', 'payload'])
+            && operation.actorUid == request.auth.uid
+            && operation.deviceId is string
+            && operation.deviceId.size() > 0
+            && operation.deviceId.size() <= 128
+            && operation.payload is map
+            && canSubmit(operation.kind);
+        }
+      }
+    }
+  }
+}

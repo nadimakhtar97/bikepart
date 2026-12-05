@@ -1,0 +1,118 @@
+package com.nadim.bikepart
+
+import android.content.Context
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
+import com.nadim.bikepart.shop.DriveTransportFactory
+import com.nadim.bikepart.shop.Sale
+import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.sync.OfflineCheckoutDevice
+import com.nadim.bikepart.sync.PrivateProductPhotoSync
+import com.nadim.bikepart.sync.RoomCatalogSync
+import com.nadim.bikepart.sync.SharedShop
+import com.nadim.bikepart.sync.ShopAccess
+import com.nadim.bikepart.sync.ShopAccessObserver
+import com.nadim.bikepart.sync.ShopAccessSubscription
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.StockOutboxRemote
+import com.nadim.bikepart.sync.StockSync
+import com.nadim.bikepart.sync.awaitResult
+import com.nadim.bikepart.sync.privatePhotoAuthorization
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Inject
+import javax.inject.Provider
+import javax.inject.Singleton
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.emptyFlow
+
+/** Opens a handle to the current storage generation. The caller owns that handle. */
+internal class ShopOpener @Inject constructor(@ApplicationContext private val context: Context) {
+    suspend fun open(name: String): Shop = Shop.open(context, name)
+}
+
+internal fun interface OnlineCheckout {
+    suspend fun submit(shop: Shop, cartId: String, version: Long, cash: String,
+        actorUid: String, actorCurrent: () -> Boolean): Sale
+}
+
+internal interface ShopSession {
+    val databaseName: String get() = "shop.db"
+    fun onlineCheckout(): OnlineCheckout? = stockSync()?.let { OnlineCheckout(it::checkoutOnline) }
+    fun roomCatalogSync(): RoomCatalogSync?
+    fun stockSync(): StockSync?
+    fun stockOutboxRemote(): StockOutboxRemote? = stockSync()
+    val outboxActorChanges: Flow<String?> get() = emptyFlow()
+    fun outboxActor(): OutboxActor? = null
+    suspend fun verifyOutboxMembership(uid: String): ShopMembership? = error("Outbox sync is unavailable")
+    fun privateProductPhotoSync(): PrivateProductPhotoSync?
+    fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription
+}
+
+internal class DefaultShopSession @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val sharedShop: SharedShop,
+    private val auth: FirebaseAuth,
+    private val offlineDevice: Provider<OfflineCheckoutDevice>,
+    private val driveTransport: DriveTransportFactory,
+) : ShopSession {
+    private val catalogSync by lazy { RoomCatalogSync(sharedShop.shop(), auth, adoptPristineDataset = true) }
+
+    override fun roomCatalogSync(): RoomCatalogSync = catalogSync
+
+    private val stockSync by lazy { StockSync(sharedShop.shop(), auth, offlineDevice = offlineDevice.get()) }
+
+    override fun stockSync(): StockSync = stockSync
+
+    override val outboxActorChanges: Flow<String?> = callbackFlow {
+        val listener = FirebaseAuth.AuthStateListener { source -> trySend(source.currentUser?.uid) }
+        auth.addAuthStateListener(listener)
+        awaitClose { auth.removeAuthStateListener(listener) }
+    }
+
+    override fun outboxActor(): OutboxActor? {
+        val user = auth.currentUser ?: return null
+        return OutboxActor(user.uid) { auth.currentUser === user }
+    }
+
+    override suspend fun verifyOutboxMembership(uid: String): ShopMembership? {
+        val document = sharedShop.membershipDocument(uid).get(Source.SERVER).awaitResult()
+        if (document.metadata.isFromCache || document.metadata.hasPendingWrites()) {
+            throw FirebaseFirestoreException("Server membership is unavailable", FirebaseFirestoreException.Code.UNAVAILABLE)
+        }
+        if (!document.exists() || document.get("active") == false) return null
+        return checkNotNull(sharedShop.member(document)?.membership()) { "Invalid server membership" }
+    }
+
+    override fun privateProductPhotoSync(): PrivateProductPhotoSync =
+        PrivateProductPhotoSync(sharedShop.shop(), auth, { uid, active ->
+            val account = auth.currentUser?.takeIf { it.uid == uid }?.email
+            if (account == null || !active()) null else {
+                val client = Identity.getAuthorizationClient(context)
+                val result = client.authorize(privatePhotoAuthorization(account)).awaitResult()
+                result.accessToken?.takeIf { !result.hasResolution() && active() }?.let { token ->
+                    driveTransport.forProductPhotos(token) { check(active()) }
+                }
+            }
+        })
+
+    override fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription =
+        ShopAccessObserver(context, auth, sharedShop, update)
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+internal abstract class ShopSessionModule {
+    @Binds @Singleton
+    abstract fun shopSession(production: DefaultShopSession): ShopSession
+
+    @Binds
+    abstract fun validatedConnectivity(production: AndroidValidatedConnectivity): ValidatedConnectivity
+}
