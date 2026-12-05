@@ -29,7 +29,8 @@ import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.sync.CatalogConflictReview
 import com.nadim.bikepart.sync.CatalogDecision
-import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.CATALOG_PERMISSION_REVOKED
+import com.nadim.bikepart.sync.canResumeAfterStockGrant
 import com.nadim.bikepart.sync.toCatalogMap
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import org.json.JSONObject
@@ -68,7 +69,7 @@ internal fun CatalogSyncRoute(
             }
             var confirmReplacement by rememberSaveable { mutableStateOf(false) }
             var confirmRetirement by rememberSaveable { mutableStateOf(false) }
-            val conflicts = sync.reviews?.size ?: sync.localConflicts
+            val conflicts = sync.reviews?.let { it.size + sync.permissionConflicts.size } ?: sync.localConflicts
             val lastSync = sync.lastSuccessfulSync?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
             ShopGroup(spacing = ShopSpacing.small) {
                 Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
@@ -99,15 +100,9 @@ internal fun CatalogSyncRoute(
                                     Text(stringResource(R.string.stock_sync_conflict_item, title,
                                         row.conflict.orEmpty(), row.remoteBalance?.takeIf { it >= 0 }?.let(::indianNumber)
                                             ?: stringResource(R.string.stock_sync_balance_unknown)))
-                                    val requiredPermission = when (row.kind) {
-                                        "sale" -> ShopPermission.Checkout
-                                        "arrival" -> ShopPermission.ReceiveStock
-                                        "correction" -> ShopPermission.CorrectStock
-                                        else -> null
-                                    }
-                                    if (row.conflict == "permission-revoked" && member?.uid == row.actorUid &&
-                                        requiredPermission != null && member.allows(requiredPermission)
-                                    ) ShopSecondaryButton(onClick = { onRetryStockChange(row) }, enabled = !busy) {
+                                    if (row.canResumeAfterStockGrant(member)) ShopSecondaryButton(
+                                        onClick = { onRetryStockChange(row) }, enabled = !busy,
+                                    ) {
                                         Text(stringResource(R.string.stock_sync_retry_after_access))
                                     }
                                 }
@@ -267,14 +262,27 @@ internal fun CatalogSyncRoute(
                     }
                 }
             }
-            when {
-                sync.reviews == null -> Text(stringResource(R.string.catalog_review_connect))
-                sync.reviews.isEmpty() -> Text(stringResource(R.string.catalog_no_conflicts))
-                else -> ShopListGroup {
-                    sync.reviews.forEachIndexed { index, review ->
-                        CatalogConflictCard(shop, review, busy, ShopListPosition(index, sync.reviews.size)) { decision ->
-                            onDecision(review, decision)
+            if (sync.reviews == null) Text(stringResource(R.string.catalog_review_connect))
+            if (conflicts == 0 && sync.reviews != null) Text(stringResource(R.string.catalog_no_conflicts))
+            val reviews = sync.reviews.orEmpty()
+            val displayedConflicts = reviews.size + sync.permissionConflicts.size
+            if (displayedConflicts > 0) ShopListGroup {
+                sync.permissionConflicts.forEachIndexed { index, mutation ->
+                    ShopListPanel(ShopListPosition(index, displayedConflicts)) {
+                        Text(stringResource(
+                            if (mutation.conflict == CATALOG_PERMISSION_REVOKED) R.string.catalog_access_revoked
+                            else R.string.catalog_access_denied,
+                        ))
+                        mutation.edits().forEach { edit ->
+                            Text(edit.after.catalogName() ?: edit.before.orEmpty().catalogName()
+                                ?: stringResource(R.string.catalog_record))
                         }
+                    }
+                }
+                reviews.forEachIndexed { index, review ->
+                    val position = ShopListPosition(index + sync.permissionConflicts.size, displayedConflicts)
+                    CatalogConflictCard(shop, review, busy, position) { decision ->
+                        onDecision(review, decision)
                     }
                 }
             }

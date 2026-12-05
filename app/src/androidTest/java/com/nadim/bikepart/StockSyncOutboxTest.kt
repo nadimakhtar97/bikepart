@@ -94,7 +94,7 @@ class StockSyncOutboxTest {
                 val cart = before.carts.single()
                 val product = before.products.single()
                 assertEquals(1L, product.quantity)
-                assertEquals(0, before.sales.size)
+                assertEquals(0, shop.salesForTest().size)
                 assertEquals(attempt, shop.prepareOnlineCheckout(cart.id, 1, "80", "owner"))
                 shop.setSellingPrice(product.id, "90")
                 val repriced = shop.snapshot().carts.single()
@@ -115,7 +115,7 @@ class StockSyncOutboxTest {
                 }
                 val confirmed = shop.snapshot()
                 assertEquals(0L, confirmed.products.single().quantity)
-                assertEquals(attempt.operationId, confirmed.sales.single().id)
+                assertEquals(attempt.operationId, shop.receipt(cart.id)?.id)
                 assertEquals(0, confirmed.carts.size)
                 assertEquals(0, shop.stockSyncOutbox().size)
             }
@@ -175,7 +175,7 @@ class StockSyncOutboxTest {
 
                     val snapshot = receiver.snapshot()
                     assertEquals(0L, snapshot.products.single().quantity)
-                    assertEquals(sale.operationId, snapshot.sales.single().id)
+                    assertEquals(sale.operationId, receiver.salesForTest().single().id)
                     assertEquals("insufficient-stock", receiver.stockSyncOutbox().single().conflict)
                 }
             }

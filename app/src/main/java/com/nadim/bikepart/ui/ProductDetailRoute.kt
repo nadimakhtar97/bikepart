@@ -3,21 +3,29 @@ package com.nadim.bikepart.ui
 import com.nadim.bikepart.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Scaffold
+import com.nadim.bikepart.SalesReadSession
 import com.nadim.bikepart.ShopError
+import com.nadim.bikepart.StockHistoryReader
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.SellingPriceSyncStatus
+import com.nadim.bikepart.sync.ShopRole
 
 @Composable
 internal fun ProductDetailRoute(
     shop: ShopSnapshot,
     product: Product?,
+    salesSession: SalesReadSession?,
     busy: Boolean,
     error: ShopError?,
     loadPhoto: PhotoLoader,
     sellingPriceStatus: SellingPriceSyncStatus?,
+    stockHistory: StockHistoryReader,
     onEdit: () -> Unit,
     onManageFields: () -> Unit,
     onCopy: () -> Unit,
@@ -29,6 +37,8 @@ internal fun ProductDetailRoute(
     onChange: () -> Unit,
     onThresholdSave: (String) -> Unit,
 ) {
+    val membership = LocalShopMembership.current
+    val generation by stockHistory.shopGeneration.collectAsStateWithLifecycle()
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = { ShopRouteAppBar(title = stringResource(R.string.title_product_details), showBack = true, enabled = !busy) },
@@ -49,12 +59,35 @@ internal fun ProductDetailRoute(
                     onArchive = onArchive,
                     onReceive = onReceive,
                     onLabels = onLabels,
+                    correctionHistory = {
+                        if (membership?.role == ShopRole.Admin && generation != null) {
+                            key(membership, generation, shop.datasetId, product.id) {
+                                PagedStockHistory(
+                                    observe = { stockHistory.corrections(product.id, it) },
+                                    title = R.string.correction_history,
+                                    newerLabel = R.string.correction_history_newer,
+                                    olderLabel = R.string.correction_history_older,
+                                    rows = { CorrectionHistory(it) },
+                                )
+                            }
+                        }
+                    },
                 )
                 if (!product.archived && LocalShopMembership.current.allows(Screen.Edit)) {
                     ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
                 }
-                if (LocalShopMembership.current.allows(Screen.Sales)) SaleStockHistory(shop, product.id)
-                if (LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin) ArrivalHistory(shop.arrivals.filter { it.productId == product.id })
+                if (salesSession != null) key(salesSession, product.id) { SaleStockHistory(salesSession, product.id) }
+                if (membership?.role == ShopRole.Admin && generation != null) {
+                    key(membership, generation, shop.datasetId, product.id) {
+                        PagedStockHistory(
+                            observe = { stockHistory.arrivals(product.id, it) },
+                            title = R.string.arrival_history,
+                            newerLabel = R.string.arrival_history_newer,
+                            olderLabel = R.string.arrival_history_older,
+                            rows = { ArrivalHistory(it) },
+                        )
+                    }
+                }
             }
         }
     }

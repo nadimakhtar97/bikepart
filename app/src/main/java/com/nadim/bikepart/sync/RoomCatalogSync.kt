@@ -8,6 +8,7 @@ import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.CatalogCutoverReceipt
+import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.shop.requireStableId
 import kotlinx.coroutines.CancellationException
@@ -42,13 +43,25 @@ internal class RoomCatalogSync(
         val isCurrent: () -> Boolean,
     )
 
+    private data class PreparedCatalog(val manifest: Manifest, val seed: ConfirmedCatalog, val edits: RoomCatalogEdits)
+
+    private var preparedCatalog: PreparedCatalog? = null
     private var reviewSession: ReviewSession? = null
     private val _status = MutableStateFlow(CatalogSyncStatus())
     val status = _status.asStateFlow()
 
-    suspend fun resolve(review: CatalogConflictReview, decision: CatalogDecision): Boolean {
+    suspend fun resolve(
+        review: CatalogConflictReview,
+        decision: CatalogDecision,
+        verifiedMember: ShopMembership? = null,
+        sessionCurrent: () -> Boolean = { true },
+    ): Boolean {
         val running = reviewSession ?: return false
-        val resolved = running.edits.resolve(running.shop, running.member, review, decision, running.isCurrent)
+        val member = verifiedMember ?: running.member
+        if (member.uid != running.member.uid) return false
+        val resolved = running.edits.resolve(running.shop, member, review, decision) {
+            running.isCurrent() && sessionCurrent()
+        }
         if (resolved && reviewSession === running && running.isCurrent()) {
             val status = _status.value
             _status.value = status.copy(reviews = status.reviews?.filter { it.operationId != review.operationId })
@@ -56,7 +69,13 @@ internal class RoomCatalogSync(
         return resolved
     }
 
-    suspend fun run(shop: Shop, member: ShopMembership, sessionCurrent: () -> Boolean) {
+    suspend fun listen(
+        shop: Shop,
+        member: ShopMembership,
+        withSyncLock: suspend (suspend () -> Unit) -> Unit,
+        onReceived: suspend (() -> Boolean) -> Boolean,
+        sessionCurrent: () -> Boolean,
+    ) {
         fun authorized() = sessionCurrent() && auth.currentUser?.uid == member.uid
         publications().retryWhen { failure, _ ->
             if (!failure.isRetryable() || !authorized()) return@retryWhen false
@@ -66,32 +85,30 @@ internal class RoomCatalogSync(
             if (!authorized()) return@collectLatest
             try {
                 val manifest = Manifest.read(observed)
-                val payload = withContext(Dispatchers.IO) { download(manifest) }
-                val catalog = withContext(Dispatchers.Default) {
-                    RoomCatalogWire.decode(payload, manifest.datasetId, manifest.sequence)
-                }
-                val latest = active.get(Source.SERVER).awaitResult()
-                if (latest.isServerConfirmed() && Manifest.read(latest) == manifest && authorized()) {
-                    val cutover = cutoverReceipt(manifest)
-                    if (shop.applyConfirmedCatalog(catalog, adoptPristineDataset, cutover = cutover, sessionCurrent = ::authorized) ||
-                        shop.appliedCatalogSequence(catalog.datasetId) == manifest.sequence
-                    ) {
-                        val edits = RoomCatalogEdits(remoteShop, manifest.generation, catalog)
-                        val session = ReviewSession(edits, shop, member, ::authorized)
-                        reviewSession = session
-                        try {
-                            edits.run(shop, member, ::authorized) { reviews, lastSync ->
-                                _status.value = CatalogSyncStatus(
-                                    member.uid, catalog.datasetId, reviews,
-                                    lastSync ?: shop.lastSuccessfulCatalogSync(catalog.datasetId),
-                                )
-                            }
-                        } finally {
-                            if (reviewSession === session) {
-                                reviewSession = null
-                                _status.value = CatalogSyncStatus()
+                var prepared: RoomCatalogEdits? = null
+                withSyncLock { prepared = prepare(shop, manifest, ::authorized) }
+                val edits = prepared ?: return@collectLatest
+                val session = ReviewSession(edits, shop, member, ::authorized)
+                reviewSession = session
+                try {
+                    edits.run(shop, member, ::authorized) {
+                        var received = false
+                        withSyncLock {
+                            if (authorized()) {
+                                received = edits.synchronize(shop, member, ::authorized, upload = false) { reviews, lastSync ->
+                                    _status.value = CatalogSyncStatus(
+                                        member.uid, manifest.datasetId, reviews,
+                                        lastSync ?: shop.lastSuccessfulCatalogSync(manifest.datasetId),
+                                    )
+                                }
                             }
                         }
+                        received && onReceived(::authorized)
+                    }
+                } finally {
+                    if (reviewSession === session) {
+                        reviewSession = null
+                        _status.value = CatalogSyncStatus()
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -102,6 +119,50 @@ internal class RoomCatalogSync(
                 Timber.w("Could not apply confirmed catalog download (%s)", failure.javaClass.simpleName)
             }
         }
+    }
+
+    /** True means a later pass is needed to finish uploading eligible mutations. */
+    suspend fun drain(
+        shop: Shop,
+        datasetId: String,
+        member: ShopMembership,
+        current: () -> Boolean,
+        refreshMembership: (suspend () -> ShopMembership?)? = null,
+    ): Boolean {
+        fun authorized() = current() && auth.currentUser?.uid == member.uid
+        if (!authorized() || !member.allows(ShopPermission.EditProducts)) return false
+        val manifest = serverManifest() ?: return false
+        if (manifest.datasetId != datasetId || !authorized()) return false
+        val edits = prepare(shop, manifest, ::authorized) ?: return authorized()
+        return !edits.synchronize(shop, member, ::authorized, upload = true, refreshMembership = refreshMembership)
+    }
+
+    private suspend fun serverManifest(): Manifest? {
+        val document = active.get(Source.SERVER).awaitResult()
+        if (!document.isServerConfirmed()) {
+            throw FirebaseFirestoreException("Server catalog is unavailable", FirebaseFirestoreException.Code.UNAVAILABLE)
+        }
+        return document.takeIf { it.exists() }?.let(Manifest::read)
+    }
+
+    private suspend fun prepare(shop: Shop, manifest: Manifest, authorized: () -> Boolean): RoomCatalogEdits? {
+        if (!authorized()) return null
+        val prepared = preparedCatalog?.takeIf { it.manifest == manifest } ?: run {
+            val payload = withContext(Dispatchers.IO) { download(manifest) }
+            val catalog = withContext(Dispatchers.Default) {
+                RoomCatalogWire.decode(payload, manifest.datasetId, manifest.sequence)
+            }
+            if (!authorized() || serverManifest() != manifest || !authorized()) return null
+            PreparedCatalog(manifest, catalog, RoomCatalogEdits(remoteShop, manifest.generation, catalog))
+                .also { preparedCatalog = it }
+        }
+        if (shop.appliedCatalogSequence(manifest.datasetId) != manifest.sequence) {
+            val cutover = cutoverReceipt(manifest)
+            if (!shop.applyConfirmedCatalog(prepared.seed, adoptPristineDataset, cutover = cutover, sessionCurrent = authorized)) {
+                return null
+            }
+        }
+        return prepared.edits
     }
 
     private suspend fun cutoverReceipt(manifest: Manifest): CatalogCutoverReceipt? {

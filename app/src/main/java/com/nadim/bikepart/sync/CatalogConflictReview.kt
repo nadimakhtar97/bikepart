@@ -1,5 +1,6 @@
 package com.nadim.bikepart.sync
 
+import com.nadim.bikepart.shop.CUTOVER_LOCAL_RECORDS
 import com.nadim.bikepart.shop.CatalogMutation
 import com.nadim.bikepart.shop.LookupNames
 import com.nadim.bikepart.shop.decodeCatalog
@@ -27,6 +28,12 @@ internal data class CatalogSyncStatus(
 
 internal const val POSSIBLE_DUPLICATE = "possible duplicate product"
 internal const val LOCAL_ONLY_DUPLICATE = "kept on this phone"
+internal const val CATALOG_PERMISSION_REVOKED = "permission-revoked"
+internal const val CATALOG_PERMISSION_DENIED = "permission-denied"
+
+internal fun CatalogMutation.hasRemoteCatalogConflict(): Boolean =
+    conflict != null && conflict != LOCAL_ONLY_DUPLICATE && conflict != CUTOVER_LOCAL_RECORDS &&
+        conflict != CATALOG_PERMISSION_REVOKED && conflict != CATALOG_PERMISSION_DENIED
 
 internal fun matchingProducts(
     key: String,

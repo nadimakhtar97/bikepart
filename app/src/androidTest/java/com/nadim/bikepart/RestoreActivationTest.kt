@@ -6,11 +6,190 @@ import com.nadim.bikepart.shop.*
 import java.util.UUID
 import java.io.File
 import java.io.IOException
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.nadim.bikepart.sync.awaitResult
+import com.nadim.bikepart.sync.submitTrackedFirestoreWrite
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
 class RestoreActivationTest {
+    @Test fun restoreDefersUntilTheSubmittedWriteSettlesEvenAfterItsCallerIsCancelled() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "activation-submission-${UUID.randomUUID()}.db"
+        Shop.open(context, name).use { shop ->
+            val capture = shop.captureLocalBackup()
+            val submitted = TaskCompletionSource<Unit>()
+            val write = launch(start = CoroutineStart.UNDISPATCHED) {
+                shop.withRemoteSubmissions {
+                    submitTrackedFirestoreWrite { submitted.task }.awaitResult()
+                }
+            }
+            write.cancelAndJoin()
+
+            shop.validateLocalRestore(capture.file).use { staged ->
+                val before = shop.snapshot()
+                val failure = runCatching {
+                    withTimeout(10_000) { shop.activateRestore(staged, confirmed = true) }
+                }.exceptionOrNull()
+                assertTrue(failure is RestoreSubmissionPending)
+                assertEquals(before, shop.snapshot())
+
+                submitted.setResult(Unit)
+                val queuedResult = CompletableDeferred<Throwable?>()
+                var queuedWriteStarted = false
+                shop.activateRestore(staged, confirmed = true) { boundary ->
+                    if (boundary == RestoreBoundary.SafetySaved) {
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            queuedResult.complete(runCatching {
+                                shop.withRemoteSubmissions {
+                                    submitTrackedFirestoreWrite {
+                                        queuedWriteStarted = true
+                                        submitted.task
+                                    }.awaitResult()
+                                }
+                            }.exceptionOrNull())
+                        }
+                        assertFalse(queuedWriteStarted)
+                        assertFalse(queuedResult.isCompleted)
+                    }
+                }
+                assertTrue(withTimeout(5_000) { queuedResult.await() } is ShopReplaced)
+                assertFalse(queuedWriteStarted)
+                assertTrue(runCatching { shop.snapshot() }.exceptionOrNull() is ShopReplaced)
+            }
+        }
+        Shop.open(context, name).use { restored ->
+            val recovery = requireNotNull(restored.restoreRecoveryCopy())
+            restored.validateLocalRestore(recovery.file).use { staged ->
+                restored.activateRestore(staged, confirmed = true) { boundary ->
+                    if (boundary == RestoreBoundary.JournalWritten) {
+                        // Observers may still be checking the old handle before the journal rename.
+                        restored.checkActive()
+                    }
+                }
+                assertTrue(runCatching { restored.snapshot() }.exceptionOrNull() is ShopReplaced)
+            }
+        }
+    }
+
+    @Test fun activationRejectsIndividuallyValidChangesToEachHistory() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "activation-history-${UUID.randomUUID()}.db"
+        Shop.open(context, name).use { shop ->
+            val product = recordHistory(shop)
+            val capture = shop.captureLocalBackup()
+            val changes = listOf(
+                Triple("sales", "customer", "Other customer"),
+                Triple("sale_lines", "description", "Different receipt text"),
+                Triple("stock_arrivals", "requestedSellingPriceRupees", "61"),
+                Triple("stock_corrections", "reason", "Recounted"),
+                Triple("barcode_assignments", "recordedAt", "1"),
+            )
+            for ((table, field, value) in changes) {
+                shop.validateLocalRestore(capture.file).use { staged ->
+                    val input = File(staged.directory, "capture.zip")
+                    val changed = File(staged.directory, "changed-history.zip")
+                    changeHistory(context, input, changed, table, field, value)
+                    shop.validateLocalRestore(changed).use { other ->
+                        if (table == "stock_arrivals") assertEquals(staged.snapshot, other.snapshot)
+                    }
+                    changed.copyTo(input, overwrite = true)
+
+                    val error = runCatching { shop.activateRestore(staged, confirmed = true) }.exceptionOrNull()
+                    assertTrue("$table must prevent activation", error is IllegalStateException)
+                    assertEquals(context.getString(R.string.validated_restore_changed_select_and_validate), error?.message)
+                }
+            }
+            shop.setSellingPrice(product, "75")
+        }
+        Shop.open(context, name).use { reopened ->
+            assertEquals(75L, reopened.snapshot().products.single().priceRupees)
+        }
+    }
+
+    @Test fun activationRejectsAnIndividuallyValidSafetyCopyWithDifferentHistory() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "activation-safety-history-${UUID.randomUUID()}.db"
+        Shop.open(context, name).use { shop ->
+            val product = recordHistory(shop)
+            val capture = shop.captureLocalBackup()
+            shop.setSellingPrice(product, "75")
+            shop.validateLocalRestore(capture.file).use { staged ->
+                val error = runCatching {
+                    shop.activateRestore(staged, confirmed = true) { boundary ->
+                        if (boundary == RestoreBoundary.SafetySaved) {
+                            val key = LocalBackup.hash(name.toByteArray())
+                            val safety = File(context.filesDir, "shop-activations/$key/recovery")
+                                .listFiles().orEmpty().single { it.extension == "zip" }
+                            val changed = File(staged.directory, "changed-safety.zip")
+                            changeHistory(context, safety, changed, "stock_arrivals", "requestedSellingPriceRupees", "61")
+                            shop.validateLocalRestore(changed).use { assertEquals(shop.snapshot(), it.snapshot) }
+                            changed.copyTo(safety, overwrite = true)
+                        }
+                    }
+                }.exceptionOrNull()
+                assertTrue(error is IllegalStateException)
+                assertEquals(context.getString(R.string.recovery_copy_verification_failed), error?.message)
+            }
+        }
+        Shop.open(context, name).use { reopened ->
+            assertEquals(75L, reopened.snapshot().products.single().priceRupees)
+        }
+    }
+
+    @Test fun activationKeepsCompleteHistoryInTheRestoredShopAndTheSafetyCopy() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "activation-complete-history-${UUID.randomUUID()}.db"
+        val selected = Shop.open(context, name).use { shop ->
+            val product = recordHistory(shop)
+            val capture = shop.captureLocalBackup()
+            shop.receiveStock("later-arrival", product, "3", "25", "70")
+            val before = LocalBackup.read(context, shop.captureLocalBackup().file)
+            shop.validateLocalRestore(capture.file).use { staged ->
+                val safety = shop.activateRestore(staged, confirmed = true)
+                val recovered = LocalBackup.read(context, safety.file)
+                for (table in historyTables) assertEquals(before.tables.getValue(table), recovered.tables.getValue(table))
+            }
+            LocalBackup.read(context, capture.file)
+        }
+        Shop.open(context, name).use { reopened ->
+            val restored = LocalBackup.read(context, reopened.captureLocalBackup().file)
+            for (table in historyTables) {
+                assertTrue(selected.tables.getValue(table).records.isNotEmpty())
+                assertEquals(selected.tables.getValue(table), restored.tables.getValue(table))
+            }
+        }
+    }
+
+    private val historyTables = listOf("sales", "sale_lines", "stock_arrivals", "stock_corrections", "barcode_assignments")
+
+    private suspend fun recordHistory(shop: Shop): String {
+        val product = shop.createProduct("Brake pads", shop.snapshot().categories.first().id, "Receipt text", "10", "50")
+        shop.receiveStock("arrival-1", product, "2", "20", "60")
+        shop.correctStock("correction-1", product, CorrectionKind.PhysicalCount, "11", "Counted")
+        val cart = shop.createCart()
+        val version = shop.saveCart(cart, 0, "Customer", mapOf(product to "2"))
+        shop.checkout(cart, version, "200")
+        shop.linkBarcode("8901234567890", BarcodeTarget(BarcodeTargetKind.Product, product))
+        return product
+    }
+
+    private fun changeHistory(context: Context, source: File, target: File, table: String, field: String, value: String) {
+        val history = LocalBackup.read(context, source).tables.getValue(table)
+        val record = history.records.single()
+        assertNotEquals(value, record.getValue(field))
+        val updated = record + (field to value)
+        rewriteCapture(source, target) { entries, _, _ ->
+            entries["tables/$table.csv"] = LocalBackup.csv(listOf(history.columns, history.columns.map(updated::getValue)))
+        }
+    }
+
     @Test fun unfinishedJournalCannotReplaceAnAlreadyRestoredGeneration() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "activation-journal-${UUID.randomUUID()}.db"
@@ -112,6 +291,7 @@ class RestoreActivationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val source = "activation-source-${UUID.randomUUID()}.db"
         lateinit var expected: ShopSnapshot
+        lateinit var expectedSale: Sale
         val capture = Shop.open(context, source).use { shop ->
             val category = shop.snapshot().categories.first().id
             val id = shop.createProduct("पुर्जा", category, "Receipt text", "12", "80",
@@ -120,7 +300,7 @@ class RestoreActivationTest {
             shop.correctStock("count", id, CorrectionKind.PhysicalCount, "14", "Counted")
             val sold = shop.createCart()
             val version = shop.saveCart(sold, 0, "Customer", mapOf(id to "2"))
-            shop.checkout(sold, version, "200")
+            expectedSale = shop.checkout(sold, version, "200")
             val unfinished = shop.createCart()
             shop.saveCart(unfinished, 0, "Waiting", mapOf(id to "3"))
             expected = shop.snapshot()
@@ -146,7 +326,7 @@ class RestoreActivationTest {
                 if (stop in setOf(RestoreBoundary.JournalCommitted, RestoreBoundary.Activated)) {
                     assertEquals(expected, reopened.snapshot())
                     assertEquals(12L, reopened.snapshot().products.single().quantity)
-                    assertEquals(160L, reopened.receipt(expected.sales.single().cartId)!!.totalRupees)
+                    assertEquals(expectedSale, reopened.receipt(expectedSale.cartId))
                     assertEquals(3L, reopened.snapshot().carts.single().lines.single().quantity)
                     assertEquals(expected.products.single(), (reopened.snapshot().resolveScan(qr) as ScanTarget.StockedProduct).product)
                     assertArrayEquals("source photo".toByteArray(), reopened.readPhoto(expected.products.single().photo!!))

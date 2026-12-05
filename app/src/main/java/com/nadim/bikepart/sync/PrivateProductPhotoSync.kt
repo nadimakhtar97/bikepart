@@ -46,7 +46,7 @@ internal class PrivateProductPhotoSync(
         val existing = settings.get(Source.SERVER).awaitResult()
         val folder = if (existing.exists()) folderId(existing, member.uid) else {
             val proposed = drive.newId().also(::requireDriveId)
-            remoteShop.firestore.runTransaction { transaction ->
+            remoteShop.firestore.runShopTransaction { transaction ->
                 check(authorized(member, sessionCurrent))
                 val current = transaction.get(settings)
                 if (current.exists()) folderId(current, member.uid) else {
@@ -162,12 +162,12 @@ internal class PrivateProductPhotoSync(
             photo
         }
         if (!active() || shop.pendingProductPhotos(datasetId, document.id, requireNotNull(change.actorUid))?.change?.pendingId != operationId) return
-        val result = remoteShop.firestore.runTransaction { transaction ->
+        val result = remoteShop.firestore.runShopTransaction { transaction ->
             check(active())
             val previous = transaction.get(receipt)
-            if (previous.exists()) return@runTransaction PublishedVersion(previous.receiptVersion(document.id))
+            if (previous.exists()) return@runShopTransaction PublishedVersion(previous.receiptVersion(document.id))
             val version = transaction.get(document).version()
-            if (version != change.version) return@runTransaction PublishedVersion(version, conflict = true)
+            if (version != change.version) return@runShopTransaction PublishedVersion(version, conflict = true)
             val next = version + 1
             transaction.set(document, PublishedPhotos(document.id, operationId, next, photos).fields())
             transaction.set(receipt, mapOf("productId" to document.id, "version" to next))

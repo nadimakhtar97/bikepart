@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import com.nadim.bikepart.R
-import com.nadim.bikepart.sync.SharedShop
+import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.sync.ShopMember
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
@@ -25,7 +25,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun MemberGrants(uid: String, accountBusy: Boolean, sharedShop: SharedShop) {
+internal fun MemberGrants(uid: String, accountBusy: Boolean, model: ShopViewModel) {
+    val sharedShop = model.sharedShop
     val scope = rememberCoroutineScope()
     var members by remember(uid) { mutableStateOf<List<ShopMember>?>(null) }
     var selected by remember(uid) { mutableStateOf<ShopMember?>(null) }
@@ -105,7 +106,7 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, sharedShop: SharedS
                 ShopPrimaryButton(stringResource(R.string.shop_member_save), enabled = enabled && draft != member) {
                     val updated = draft
                     submit {
-                        sharedShop.updateMembership(uid, member, updated)
+                        model.updateMembership(uid, member, updated)
                         members = members?.map { if (it.uid == updated.uid) updated else it }
                         selected = null
                         saved = true

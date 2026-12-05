@@ -13,17 +13,29 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.semantics.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nadim.bikepart.BarcodeHistoryReader
 import com.nadim.bikepart.ShopError
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.shop.*
 
 enum class ScanPurpose(val label: Int) { Sale(R.string.sale), Receiving(R.string.title_receive_stock), Catalog(R.string.create_product), ProductDetail(R.string.product_detail) }
+
+internal fun ShopMembership.canScan(purpose: ScanPurpose): Boolean = when (purpose) {
+    ScanPurpose.Sale -> allows(ShopPermission.Checkout)
+    ScanPurpose.Receiving -> allows(ShopPermission.ReceiveStock)
+    ScanPurpose.Catalog, ScanPurpose.ProductDetail -> true
+}
 
 @Composable
 internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: Boolean, error: ShopError?,
     camera: ScanCameraContent, manual: () -> Unit, onChange: () -> Unit, add: (String, String) -> Unit,
     receive: (String) -> Unit, open: (String) -> Unit, copy: (CatalogDraft) -> Unit, cart: Cart? = null,
-    link: (String, BarcodeTarget, Long?, () -> Unit) -> Unit) {
-    val canEdit = LocalShopMembership.current.allows(Screen.Edit)
+    barcodeHistory: BarcodeHistoryReader, link: (String, BarcodeTarget, Long?, () -> Unit) -> Unit) {
+    val membership = LocalShopMembership.current
+    val canEdit = membership.allows(Screen.Edit)
+    val generation by barcodeHistory.shopGeneration.collectAsStateWithLifecycle()
     var raw by rememberSaveable { mutableStateOf<String?>(null) }
     var transportError by rememberSaveable { mutableStateOf<String?>(null) }
     // Opening any contextual scan route starts the camera; cancel/pause still requires an explicit resume.
@@ -83,8 +95,10 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
         raw?.takeIf { it.isNotEmpty() && !it.startsWith("bikepart:", ignoreCase = true) }?.let { code ->
             if (canEdit) ShopSecondaryButton(onClick = { linking = true; onChange() }, enabled = !busy,
                 modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget)) { Text(stringResource(R.string.scanner_link_barcode)) }
-            for (assignment in shop.barcodeHistory.filter { it.namespace == "external" && it.code == code }) {
-                Text(stringResource(R.string.barcode_history_revision, assignment.revision, assignment.previousTarget?.let { shop.barcodeTargetLabel(it) } ?: stringResource(R.string.unassigned), shop.barcodeTargetLabel(assignment.target)))
+            if (generation != null && membership?.canScan(purpose) == true) {
+                key(membership, generation, shop.datasetId, purpose, code) {
+                    BarcodeAssignmentHistory(shop, code, purpose, barcodeHistory)
+                }
             }
         }
         when (val target = resolution?.getOrNull()) {

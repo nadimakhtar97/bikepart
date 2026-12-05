@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
@@ -11,12 +12,14 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.ui.ShopApp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-class ScanWorkflowTest {
+@HiltAndroidTest
+class ScanWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     private fun awaitSearch(label: String) = compose.waitUntil(20_000) {
@@ -31,7 +34,7 @@ class ScanWorkflowTest {
     }
     private fun click(text: String) {
         val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
-        if (text !in listOf("Back", "Stock", "Home", "More", "Carts")) node.performScrollTo()
+        if (text !in listOf("Back", "Stock", "Home", "More", "Carts", "Scan stock")) node.performScrollTo()
         node.performClick()
     }
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
@@ -60,7 +63,7 @@ class ScanWorkflowTest {
             shop.createProduct(title, category, "", "4", "80")
         } }
         launch().use {
-            await("Add product"); click("Add product"); click("Scan catalog details")
+            awaitSearch("Scan stock"); click("Scan stock")
             await("Substituted camera transport"); emit(code)
             val before = snapshot()
             await("Unknown barcode. Use manual search or explicitly link it.")
@@ -78,17 +81,62 @@ class ScanWorkflowTest {
             await("Use template details")
             val reassigned = snapshot()
             assertEquals(linked.revision + 1, reassigned.revision)
-            assertEquals(id, reassigned.barcodeHistory.last { it.code == code }.previousTarget!!.id)
+            val assignment = runBlocking {
+                Shop.open(context).use { it.observeBarcodeHistory(code).first().rows.last() }
+            }
+            assertEquals(id, assignment.previousTarget?.id)
             click("Use template details")
             compose.onNodeWithText("Title (required)").assertTextContains(templateTitle)
             assertEquals(reassigned, snapshot())
         }
         val reopened = snapshot()
         launch().use {
-            await("Add product"); click("Add product"); click("Scan catalog details")
+            awaitSearch("Scan stock"); click("Scan stock")
             await("Substituted camera transport"); emit(code); await("Use template details")
-            compose.onAllNodesWithText("Barcode history · revision", substring = true).assertCountEquals(2)
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("Barcode history · revision", substring = true).fetchSemanticsNodes().size == 2
+            }
             assertEquals(reopened, snapshot())
+        }
+    }
+
+    @Test fun scannerPagesExactAssignmentsInRevisionOrder() {
+        val token = System.nanoTime()
+        val code = "00Pad$token"
+        val revisions = runBlocking {
+            Shop.open(context).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val product = BarcodeTarget(BarcodeTargetKind.Product, shop.createProduct("Page pad $token", category, "", "3", "80"))
+                val template = BarcodeTarget(BarcodeTargetKind.Template, shop.saveTemplate(CatalogDraft("Page template $token", category)))
+                shop.linkBarcode("00pad$token", product)
+                shop.linkBarcode("Pad$token", product)
+                shop.linkBarcode(code, product, namespace = "other")
+                var previous: Long? = null
+                List(22) { index ->
+                    shop.linkBarcode(code, if (index % 2 == 0) product else template, expectedAssignmentRevision = previous)
+                    shop.snapshot().barcodeAliases.single { it.namespace == "external" && it.code == code }.revision
+                        .also { previous = it }
+                }
+            }
+        }
+        fun row(revision: Long) = "Barcode history · revision $revision:"
+        launch().use {
+            awaitSearch("Scan stock")
+            click("Scan stock")
+            await("Substituted camera transport"); emit(code)
+            await("Newer assignments")
+            compose.onAllNodesWithText("Barcode history · revision", substring = true).assertCountEquals(20)
+            compose.onNodeWithText(row(revisions.first()), substring = true).assertExists()
+            compose.onNodeWithText(row(revisions[19]), substring = true).assertExists()
+            compose.onNodeWithText(row(revisions[20]), substring = true).assertDoesNotExist()
+            click("Newer assignments")
+            await("Older assignments")
+            compose.onAllNodesWithText("Barcode history · revision", substring = true).assertCountEquals(2)
+            compose.onNodeWithText(row(revisions[20]), substring = true).assertExists()
+            compose.onNodeWithText(row(revisions[21]), substring = true).assertExists()
+            click("Older assignments")
+            await("Newer assignments")
+            compose.onNodeWithText(row(revisions.first()), substring = true).assertExists()
         }
     }
 
@@ -274,7 +322,7 @@ class ScanWorkflowTest {
             assertEquals(5L, received.quantity)
             assertEquals(25L, received.buyingPriceRupees)
             assertEquals(95L, received.priceRupees)
-            assertEquals(25L, after.arrivals.single { it.productId == id }.unitCostRupees)
+            assertEquals(25L, runBlocking { Shop.open(context).use { it.observeArrivalHistory(id).first().rows.single().unitCostRupees } })
             scenario.close()
             ActivityScenario.launch(MainActivity::class.java).use { reopened ->
                 await("Stock")

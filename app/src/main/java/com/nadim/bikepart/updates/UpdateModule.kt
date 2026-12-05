@@ -32,15 +32,19 @@ internal object UpdateModule {
 
     @Provides
     @ViewModelScoped
-    fun updater(@ApplicationContext context: Context, installed: InstalledApp): AppUpdater =
-        GitHubUpdater(
+    fun updater(@ApplicationContext context: Context, installed: InstalledApp): AppUpdater {
+        val http = UpdateHttp()
+        return GitHubUpdater(
             installed,
             downloads = UpdateDownloads(
                 File(context.filesDir, "app-updates"),
                 installed,
                 PackageManagerApkInspector(context),
+                transfer = http::download,
             ),
+            get = http::get,
         )
+    }
 
     @Provides
     fun reminders(@ApplicationContext context: Context): UpdateReminders =

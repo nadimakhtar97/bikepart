@@ -61,6 +61,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.nadim.bikepart.shop.SaleListEntry
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.shop.Appearance
@@ -108,7 +109,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     key(access.uid, membership) {
         if (membership == null) {
             BikepartTheme {
-                GoogleAccountRoute(null, access, model::refreshAccess, model.auth, model.sharedShop, showBack = false)
+                GoogleAccountRoute(null, access, model, showBack = false)
             }
         } else {
             CompositionLocalProvider(LocalShopMembership provides membership) {
@@ -189,6 +190,8 @@ private fun AuthorizedShopApp(
     var route by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
     var selectedId by rememberSaveable { mutableStateOf("") }
     val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
+    val readSession by model.salesReadSession.collectAsStateWithLifecycle()
+    val salesSession = readSession?.takeIf { it.member == membership }
     fun mayOpen(screen: Screen): Boolean = membership.allows(screen) ||
         (screen == Screen.Receipt && model.checkoutReceipt.value?.cartId == selectedId)
 
@@ -219,11 +222,7 @@ private fun AuthorizedShopApp(
     var scanPurpose by rememberSaveable { mutableStateOf(ScanPurpose.Catalog.name) }
     var scanReturn by rememberSaveable { mutableStateOf<Screen>(Screen.Create) }
     var arrivalOperation by rememberSaveable { mutableStateOf("") }
-    fun canScan(purpose: ScanPurpose) = when (purpose) {
-        ScanPurpose.Sale -> membership.allows(ShopPermission.Checkout)
-        ScanPurpose.Receiving -> membership.allows(ShopPermission.ReceiveStock)
-        ScanPurpose.Catalog, ScanPurpose.ProductDetail -> true
-    }
+    fun canScan(purpose: ScanPurpose) = membership.canScan(purpose)
     fun scan(purpose: ScanPurpose, returnRoute: Screen) {
         if (!canScan(purpose)) return
         scanPurpose = purpose.name
@@ -232,12 +231,27 @@ private fun AuthorizedShopApp(
     }
     fun receive(id: String) { selectedId = id; arrivalOperation = java.util.UUID.randomUUID().toString(); navigateTo(Screen.Arrival) }
     var checkoutVersion by rememberSaveable { mutableLongStateOf(0L) }
-    val selectedSale = state?.sales?.find { it.cartId == selectedId }
-        ?: checkoutReceipt?.takeIf { it.cartId == selectedId }
+    var attemptedCheckoutCart by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(route, selectedId, attemptedCheckoutCart, state != null, membership) {
+        if (route == Screen.Checkout && state != null && selectedId.isNotEmpty() && selectedId == attemptedCheckoutCart) {
+            model.watchCheckoutReceipt(selectedId)
+        }
+    }
+    val currentCheckoutReceipt = checkoutReceipt?.takeIf { it.cartId == selectedId }
+    val historicalReceipt = if (
+        salesSession != null && selectedId.isNotBlank() &&
+        route in listOf(Screen.Cart, Screen.Checkout, Screen.Receipt) && currentCheckoutReceipt == null
+    ) key(salesSession, selectedId) {
+        val results = remember(salesSession, selectedId) {
+            salesSession.receipt(selectedId)
+        }
+        results.collectAsStateWithLifecycle(initialValue = null).value
+    } else null
+    val selectedSale = currentCheckoutReceipt ?: historicalReceipt
     LaunchedEffect(route, selectedSale) {
         if (!mayOpen(route) || route == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))) selectTab(Screen.Home)
     }
-    LaunchedEffect(state?.revision, route, selectedId) {
+    LaunchedEffect(route, selectedSale) {
         if (route in listOf(Screen.Cart, Screen.Checkout) && selectedSale != null) { navigateTo(Screen.Receipt) }
     }
     LaunchedEffect(state != null, route) {
@@ -519,8 +533,15 @@ private fun AuthorizedShopApp(
                                     }
                                     when (key) {
                                         is Screen.Home -> {
+                                            val recentSales = if (salesSession != null) key(salesSession) {
+                                                val results = remember(salesSession) {
+                                                    salesSession.recentSales()
+                                                }
+                                                results.collectAsStateWithLifecycle(initialValue = emptyList<SaleListEntry>()).value
+                                            } else emptyList()
                                             HomeRoute(
                                                 shop = shop,
+                                                recentSales = recentSales,
                                                 busy = busy,
                                                 onAdd = ::addProduct,
                                                 onStock = { openStock(it) },
@@ -648,7 +669,7 @@ private fun AuthorizedShopApp(
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()
-                                            GoogleAccountRoute(shop, access, model::refreshAccess, model.auth, model.sharedShop,
+                                            GoogleAccountRoute(shop, access, model,
                                                 photoControls = { uid, email -> PrivatePhotoDriveControls(model, uid, email, shop.datasetId) })
                                         }
                                         is Screen.DeveloperOption -> {
@@ -672,6 +693,7 @@ private fun AuthorizedShopApp(
                                             ScanRoute(
                                                 shop = shop,
                                                 purpose = ScanPurpose.valueOf(scanPurpose),
+                                                barcodeHistory = model.barcodeHistory,
                                                 busy = busy,
                                                 error = error,
                                                 camera = camera,
@@ -860,6 +882,7 @@ private fun AuthorizedShopApp(
                                                 )
                                                 },
                                                 onComplete = { cart, cash ->
+                                                    attemptedCheckoutCart = cart.id
                                                     model.completeCheckout(cart, checkoutVersion, cash) {
                                                         navigateTo(Screen.Receipt)
                                                     }
@@ -871,7 +894,7 @@ private fun AuthorizedShopApp(
                                             )
                                         }
                                         is Screen.Sales -> {
-                                            SalesRoute(shop) {
+                                            SalesRoute(salesSession) {
                                                 selectedId = it
                                                 model.error.value = null
                                                 navigateTo(Screen.Receipt)
@@ -1039,10 +1062,12 @@ private fun AuthorizedShopApp(
                                             ProductDetailRoute(
                                                 shop = shop,
                                                 product = product,
+                                                salesSession = salesSession,
                                                 busy = busy,
                                                 error = error,
                                                 loadPhoto = model::readPhoto,
                                                 sellingPriceStatus = priceStatuses[product?.id],
+                                                stockHistory = model.stockHistory,
                                                 onEdit = { navigateTo(Screen.Edit) },
                                                 onManageFields = { navigateTo(Screen.Fields) },
                                                 onCopy = {

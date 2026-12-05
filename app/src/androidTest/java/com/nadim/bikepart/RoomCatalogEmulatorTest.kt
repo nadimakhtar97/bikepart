@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.activity.compose.setContent
@@ -9,6 +10,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
@@ -35,13 +38,17 @@ import com.nadim.bikepart.sync.StockSync
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.ui.ShopApp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -55,9 +62,106 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
+import javax.inject.Inject
 
-class RoomCatalogEmulatorTest {
+@HiltAndroidTest
+class RoomCatalogEmulatorTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
+    @Inject internal lateinit var outbox: OutboxSyncCoordinator
+    @Inject internal lateinit var scheduler: OutboxSyncScheduler
+
+    @Test fun catalogWorkerAndForegroundShareTheOriginalReceiptAfterATransientFailure() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val arguments = InstrumentationRegistry.getArguments()
+        val authPort = arguments.getString("catalogAuthPort")?.toIntOrNull()
+        val storePort = arguments.getString("catalogFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires loopback Auth and Firestore emulators", authPort != null && storePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val root = "http://$host:$storePort/v1/projects/$project/databases/(default)/documents/shops/$fixture"
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+            .setProjectId(project).setApplicationId("1:123456789:android:123456789").build()
+        val app = FirebaseApp.initializeApp(context, options, "worker-catalog-$fixture")
+        val manager = WorkManager.getInstance(context)
+        val name = "worker-catalog-$fixture.db"
+        try {
+            withTimeout(60_000) {
+                val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(storePort)) }
+                val remote = store.collection("shops").document(fixture)
+                seed("$root/members/$uid", """{"active":{"booleanValue":true},"role":{"stringValue":"admin"},"permissions":{"arrayValue":{}}}""")
+                val member = ShopMembership(uid, ShopRole.Admin, emptySet())
+                shopSession.databaseName = name
+                shopSession.catalogReceiver = RoomCatalogSync(remote, auth)
+                shopSession.outboxAccount.value = member
+                val shop = repository.currentShop()
+                val product = shop.createProduct("Brake pads", shop.snapshot().categories.first().id, "", "2", "40")
+                val catalog = ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
+                publish(root, catalog)
+                shop.applyConfirmedCatalog(catalog, adoptPristineDataset = false)
+                assertTrue(shop.applyConfirmedStock(catalog.datasetId, product, 3, 1, "confirmed-arrival"))
+                val location = shop.writeCatalog(uid) { createLocation("Counter") }
+                val pending = shop.catalogMutations().single()
+
+                store.disableNetwork().awaitResult()
+                assertTrue(outbox.drain(shop))
+                assertEquals(pending, shop.catalogMutations().single())
+                store.enableNetwork().awaitResult()
+
+                val started = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                shopSession.serverMembership = {
+                    started.complete(Unit)
+                    release.await()
+                    val document = remote.collection("members").document(uid).get(Source.SERVER).awaitResult()
+                    member.takeIf { document.getBoolean("active") == true }
+                }
+                manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()
+                val foreground = async { outbox.drain(shop) }
+                try {
+                    started.await()
+                    scheduler.enqueue()
+                    while (manager.getWorkInfosForUniqueWork(OutboxSyncScheduler.IMMEDIATE).get()
+                            .none { it.state == WorkInfo.State.RUNNING }) delay(25)
+                } finally {
+                    release.complete(Unit)
+                }
+                assertFalse(foreground.await())
+                while (manager.getWorkInfosForUniqueWork(OutboxSyncScheduler.IMMEDIATE).get()
+                        .none { it.state == WorkInfo.State.SUCCEEDED }) delay(25)
+
+                val active = remote.collection("roomCatalog").document("active").get(Source.SERVER).awaitResult()
+                val head = remote.collection("roomCatalogEdits").document(requireNotNull(active.getString("generation")))
+                val revision = head.get(Source.SERVER).awaitResult()
+                assertEquals(1L, revision.getLong("revision"))
+                assertEquals(pending.operationId, revision.getString("operationId"))
+                val receipt = head.collection("receipts").document(pending.operationId).get(Source.SERVER).awaitResult()
+                assertEquals(listOf("locations-$location"), receipt.get("recordKeys"))
+                assertTrue(shop.catalogMutations().isEmpty())
+
+                shop.writeCatalog(uid) { createLocation("Back room") }
+                val backgroundChange = shop.catalogMutations().single()
+                scheduler.enqueue()
+                while (shop.catalogMutations().isNotEmpty()) delay(25)
+
+                val backgroundRevision = head.get(Source.SERVER).awaitResult()
+                assertEquals(2L, backgroundRevision.getLong("revision"))
+                assertEquals(backgroundChange.operationId, backgroundRevision.getString("operationId"))
+                assertEquals(3L, shop.snapshot().products.single().quantity)
+            }
+        } finally {
+            manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()
+            shopSession.outboxAccount.value = null
+            shopSession.catalogReceiver = null
+            repository.close()
+            context.deleteDatabase(name)
+            app.delete()
+        }
+    }
+
     @Test fun aLargeCheckoutResumesAfterAStagedHoldAndRecoversItsCommittedReceipt() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -118,7 +222,7 @@ class RoomCatalogEmulatorTest {
                     val failure = runCatching { stopped.checkoutOnline(shop, cartId, 1, cash, uid) { true } }
                     assertTrue(failure.exceptionOrNull() is InterruptedCheckout)
                     assertTrue(shop.snapshot().products.all { it.quantity == 1L })
-                    assertTrue(shop.snapshot().sales.isEmpty())
+                    assertTrue(shop.salesForTest().isEmpty())
                 }
 
                 Shop.open(context, name).use { shop ->
@@ -127,7 +231,7 @@ class RoomCatalogEmulatorTest {
                     })
                     val failure = runCatching { lostReply.checkoutOnline(shop, cartId, 1, cash, uid) { true } }
                     assertTrue(failure.exceptionOrNull() is InterruptedCheckout)
-                    assertTrue(shop.snapshot().sales.isEmpty())
+                    assertTrue(shop.salesForTest().isEmpty())
                 }
 
                 val heldHeads = remote.collection("stockBalances").get(Source.SERVER).awaitResult().documents
@@ -138,8 +242,8 @@ class RoomCatalogEmulatorTest {
                     val reader = StockSync(readerRemote, readerAuth)
                     val receiver = launch { reader.run(other, ShopMembership(readerUid, ShopRole.Staff, emptySet())) }
                     try {
-                        val received = other.snapshots.first { state -> state.products.all { it.quantity == 0L } }
-                        assertTrue(received.sales.isEmpty())
+                        other.snapshots.first { state -> state.products.all { it.quantity == 0L } }
+                        assertTrue(other.salesForTest().isEmpty())
                     } finally {
                         receiver.cancelAndJoin()
                     }
@@ -147,7 +251,7 @@ class RoomCatalogEmulatorTest {
                         val recovered = StockSync(remote, auth).checkoutOnline(shop, cartId, 1, cash, uid) { true }
                         assertEquals(cartId, recovered.id)
                         assertEquals(24, recovered.lines.size)
-                        assertEquals(1, shop.snapshot().sales.size)
+                        assertEquals(1, shop.salesForTest().size)
                         assertTrue(shop.snapshot().products.all { it.quantity == 0L })
                         assertTrue(shop.stockSyncOutbox().isEmpty())
                     }
@@ -265,8 +369,8 @@ class RoomCatalogEmulatorTest {
                         val syncA = StockSync(remoteA, authA, offlineDevice = deviceA)
                         val syncB = StockSync(remoteB, authB, offlineDevice = deviceB)
                         syncA.assignOfflineAllocation(catalog.datasetId, deviceA.designationId, mapOf(productId to 1L))
-                        val workerA = launch { syncA.run(phoneA, memberA) }
-                        val workerB = launch { syncB.run(phoneB, memberB) }
+                        val workerA = launch { syncA.listen(phoneA, memberA) { true } }
+                        val workerB = launch { syncB.listen(phoneB, memberB) { true } }
                         try {
                             phoneA.snapshots.first {
                                 it.offlineStockAllocations[productId]?.let { allocation ->
@@ -297,7 +401,7 @@ class RoomCatalogEmulatorTest {
                             assertTrue(runCatching {
                                 syncB.checkoutOnline(phoneB, otherCart, 1, "120", memberB.uid) { true }
                             }.isFailure)
-                            assertTrue(phoneB.snapshot().sales.isEmpty())
+                            assertTrue(phoneB.salesForTest().isEmpty())
                             assertTrue(phoneB.stockSyncOutbox().isEmpty())
                         } finally {
                             workerA.cancelAndJoin()
@@ -309,7 +413,7 @@ class RoomCatalogEmulatorTest {
                     Shop.open(context, names[0]).use { reopened ->
                         val queued = reopened.stockSyncOutbox().single()
                         assertEquals(1, reopened.queuedOfflineSales().size)
-                        assertEquals(1, reopened.snapshot().sales.size)
+                        assertEquals(1, reopened.salesForTest().size)
                         assertEquals(0L, reopened.snapshot().products.single().quantity)
 
                         val interrupted = StagedStockCheckout(remoteA) { boundary ->
@@ -318,7 +422,9 @@ class RoomCatalogEmulatorTest {
                         val upload = runCatching {
                             interrupted.upload(queued, online = false, offlineDevice = deviceA)
                         }
-                        assertTrue(upload.exceptionOrNull() is InterruptedCheckout)
+                        if (upload.exceptionOrNull() !is InterruptedCheckout) {
+                            throw AssertionError("Expected interruption after receipt commit: $upload", upload.exceptionOrNull())
+                        }
                         val committed = remoteA.collection("sales").document(queued.operationId)
                             .get(Source.SERVER).awaitResult()
                         assertTrue(committed.exists())
@@ -329,14 +435,14 @@ class RoomCatalogEmulatorTest {
                         val workerB = launch { StockSync(remoteB, authB, offlineDevice = deviceB).run(phoneB, memberB) }
                         try {
                             reopened.observeStockSyncOutbox().first { it.isEmpty() }
-                            reopened.snapshots.first { it.sales.singleOrNull()?.id == queued.operationId }
-                            assertEquals(1, reopened.snapshot().sales.count { it.id == queued.operationId })
+                            reopened.snapshots.first { reopened.salesForTest().singleOrNull()?.id == queued.operationId }
+                            assertEquals(1, reopened.salesForTest().count { it.id == queued.operationId })
                             assertTrue(reopened.queuedOfflineSales().isEmpty())
                             assertEquals(0L, reopened.snapshot().products.single().quantity)
                             assertEquals(0L, reopened.snapshot().offlineStockAllocations[productId]?.remaining ?: 0L)
 
                             phoneB.snapshots.first { state ->
-                                state.sales.any { it.id == queued.operationId } &&
+                                phoneB.salesForTest().any { it.id == queued.operationId } &&
                                     state.products.single().quantity == 0L &&
                                     (state.offlineStockAllocations[productId]?.remaining ?: 0L) == 0L
                             }
@@ -351,7 +457,7 @@ class RoomCatalogEmulatorTest {
                             val replay = StagedStockCheckout(remoteA)
                                 .upload(queued, online = false, offlineDevice = deviceA)
                             assertTrue(replay is com.nadim.bikepart.sync.SaleUploadResult.Confirmed)
-                            assertEquals(1, reopened.snapshot().sales.count { it.id == queued.operationId })
+                            assertEquals(1, reopened.salesForTest().count { it.id == queued.operationId })
                             assertEquals(1, remoteA.collection("sales").get(Source.SERVER).awaitResult().size())
                         } finally {
                             workerA.cancelAndJoin()
@@ -614,9 +720,9 @@ class RoomCatalogEmulatorTest {
                         try {
                             phones.forEach { phone ->
                                 val snapshot = phone.snapshots.first { state ->
-                                    state.products.single().quantity == 0L && state.sales.size == 1
+                                    state.products.single().quantity == 0L && phone.salesForTest().size == 1
                                 }
-                                assertEquals(sale.id, snapshot.sales.single().id)
+                                assertEquals(sale.id, phone.salesForTest().single().id)
                                 assertTrue(snapshot.carts.all { it.lines.isEmpty() })
                             }
 
@@ -634,13 +740,13 @@ class RoomCatalogEmulatorTest {
                                 store.enableNetwork().awaitResult()
                             }
                             val reconciled = withTimeoutOrNull(35_000) {
-                                second.snapshots.first { state ->
-                                    state.products.single().quantity == 1L &&
-                                        state.arrivals.size == 1 && state.corrections.size == 1
-                                }
+                                combine(second.snapshots, second.observeArrivalHistory(productId), second.observeCorrectionHistory(productId)) { state, arrivals, corrections ->
+                                    state.takeIf { it.products.single().quantity == 1L &&
+                                        arrivals.rows.size == 1 && corrections.rows.size == 1 }
+                                }.first { it != null }
                             }
                             val pending = first.stockSyncOutbox().map { it.kind to it.conflict }
-                            assertEquals("Pending movements after reconnect: $pending", 1, reconciled?.sales?.size)
+                            assertEquals("Pending movements after reconnect: $pending", 1, reconciled?.let { second.salesForTest().size })
                             first.observeStockSyncOutbox().first { it.isEmpty() }
 
                             val nextCart = first.createCart()
@@ -648,14 +754,15 @@ class RoomCatalogEmulatorTest {
                             first.prepareOnlineCheckout(nextCart, 1, "120", actor)
                             first.receiveStock(UUID.randomUUID().toString(), productId, "2", "60", actorUid = actor)
                             val earlyArrival = withTimeoutOrNull(1_500) {
-                                second.snapshots.first { it.arrivals.size == 2 }
+                                second.observeArrivalHistory(productId).first { it.rows.size == 2 }
                             }
                             assertEquals(null, earlyArrival)
                             val nextSale = clients.first().first.checkoutOnline(first, nextCart, 1, "120", actor) { true }
-                            val after = second.snapshots.first {
-                                it.sales.size == 2 && it.products.single().quantity == 2L && it.arrivals.size == 2
-                            }
-                            assertTrue(after.sales.any { it.id == nextSale.id })
+                            combine(second.snapshots, second.observeArrivalHistory(productId)) { state, arrivals ->
+                                state.products.single().quantity == 2L && arrivals.rows.size == 2 &&
+                                    second.salesForTest().size == 2
+                            }.first { it }
+                            assertEquals(nextSale.id, second.receipt(nextSale.cartId)?.id)
                             first.observeStockSyncOutbox().first { it.isEmpty() }
                         } finally {
                             workers.forEach { it.cancelAndJoin() }
@@ -665,7 +772,7 @@ class RoomCatalogEmulatorTest {
                 names.forEach { name ->
                     Shop.open(context, name).use { phone ->
                         assertEquals(2L, phone.snapshot().products.single().quantity)
-                        assertEquals(2, phone.snapshot().sales.size)
+                        assertEquals(2, phone.salesForTest().size)
                     }
                 }
             }
@@ -741,9 +848,9 @@ class RoomCatalogEmulatorTest {
                         running.cancelAndJoin()
                     }
                 }
-                val testApplication = context.applicationContext as TestShopApplication
+
                 val screenUpdate = update.copy(sequence = 5, products = listOf(update.products.single().copy(quantity = 9)))
-                verifyNativeScreens(testApplication, targetName, receiver, staff, screenUpdate) { publish(root, screenUpdate) }
+                verifyNativeScreens(targetName, receiver, staff, screenUpdate) { publish(root, screenUpdate) }
             }
         } finally {
             app.delete()
@@ -784,7 +891,7 @@ class RoomCatalogEmulatorTest {
                     "secondaryRevision":{"stringValue":"${independent.revision}"}}
                 """.trimIndent())
                 publish(root, initial, generation = generation)
-                val application = context.applicationContext as TestShopApplication
+
                 for ((index, app) in apps.withIndex()) {
                     val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
                     val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
@@ -802,11 +909,11 @@ class RoomCatalogEmulatorTest {
                             job.cancelAndJoin()
                         }
                     }
-                    verifyNativeScreens(application, names[index], receiver, member, initial)
+                    verifyNativeScreens(names[index], receiver, member, initial)
                     if (index == 1) {
-                        application.testShopName = names[index]
-                        application.catalogReceiver = receiver
-                        application.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
+                        shopSession.databaseName = names[index]
+                        shopSession.catalogReceiver = receiver
+                        shopSession.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
                         ActivityScenario.launch(MainActivity::class.java).use {
                             compose.onNodeWithText("More").performClick()
                             compose.onNodeWithText("Catalog sync").performScrollTo().performClick()
@@ -819,10 +926,9 @@ class RoomCatalogEmulatorTest {
                 }
             }
         } finally {
-            val application = context.applicationContext as TestShopApplication
-            application.setTestAccess()
-            application.catalogReceiver = null
-            application.testShopName = "shop.db"
+            shopSession.setTestAccess()
+            shopSession.catalogReceiver = null
+            shopSession.databaseName = "shop.db"
             apps.forEach(FirebaseApp::delete)
             names.forEach(context::deleteDatabase)
         }
@@ -924,7 +1030,7 @@ class RoomCatalogEmulatorTest {
                                     ItemQr.product(received.datasetId, product.id))
                                 targetStore.disableNetwork().awaitResult()
                                 targetJob.cancelAndJoin()
-                                editThroughStock(context.applicationContext as TestShopApplication, names[1], targetAdmin)
+                                editThroughStock(names[1], targetAdmin)
                                 assertEquals(260L, target.snapshot().products.single().priceRupees)
                                 targetStore.enableNetwork().awaitResult()
                                 targetJob = launch { targetSync.run(target, targetAdmin) { true } }
@@ -977,7 +1083,7 @@ class RoomCatalogEmulatorTest {
                                 assertEquals(310L, source.snapshot().products.single().priceRupees)
                                 assertEquals(310L, target.snapshot().products.single().priceRupees)
                                 sourceJob.cancelAndJoin()
-                                reviewThroughMore(context.applicationContext as TestShopApplication, names[0],
+                                reviewThroughMore(names[0],
                                     sourceSync, sourceAdmin)
                                 sourceJob = launch { sourceSync.run(source, sourceAdmin) { true } }
                                 for (phone in listOf(source, target)) {
@@ -1028,7 +1134,7 @@ class RoomCatalogEmulatorTest {
                     }
                 }
                 val (_, admin, receiver) = clients[0]
-                verifyNativeScreens(context.applicationContext as TestShopApplication,
+                verifyNativeScreens(
                     names[0], receiver, admin, publication)
             }
         } finally {
@@ -1037,15 +1143,26 @@ class RoomCatalogEmulatorTest {
         }
     }
 
+    private suspend fun RoomCatalogSync.run(shop: Shop, member: ShopMembership, sessionCurrent: () -> Boolean) {
+        val lock = Mutex()
+        listen(shop, member,
+            withSyncLock = { sync -> lock.withLock { sync() } },
+            onReceived = { current ->
+                lock.withLock { !drain(shop, shop.snapshot().datasetId, member, current) }
+            },
+            sessionCurrent = sessionCurrent,
+        )
+    }
+
     private fun reviewThroughMore(
-        application: TestShopApplication,
         databaseName: String,
         receiver: RoomCatalogSync,
         member: ShopMembership,
     ) {
-        application.testShopName = databaseName
-        application.catalogReceiver = receiver
-        application.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
+        shopSession.databaseName = databaseName
+        shopSession.catalogReceiver = receiver
+        shopSession.outboxAccount.value = member
+        shopSession.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
         fun await(text: String) = compose.waitUntil(15_000) {
             compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -1063,15 +1180,16 @@ class RoomCatalogEmulatorTest {
                 await("No catalog conflicts to review.")
             }
         } finally {
-            application.setTestAccess()
-            application.catalogReceiver = null
-            application.testShopName = "shop.db"
+            shopSession.setTestAccess()
+            shopSession.outboxAccount.value = null
+            shopSession.catalogReceiver = null
+            shopSession.databaseName = "shop.db"
         }
     }
 
-    private fun editThroughStock(application: TestShopApplication, databaseName: String, admin: ShopMembership) {
-        application.testShopName = databaseName
-        application.setTestAccess(ShopAccess(admin.uid, admin, ShopAccess.Status.Offline))
+    private fun editThroughStock(databaseName: String, admin: ShopMembership) {
+        shopSession.databaseName = databaseName
+        shopSession.setTestAccess(ShopAccess(admin.uid, admin, ShopAccess.Status.Offline))
         fun await(text: String) = compose.waitUntil(15_000) {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
@@ -1090,22 +1208,21 @@ class RoomCatalogEmulatorTest {
                 await("Selling price pending sync")
             }
         } finally {
-            application.setTestAccess()
-            application.testShopName = "shop.db"
+            shopSession.setTestAccess()
+            shopSession.databaseName = "shop.db"
         }
     }
 
     private fun verifyNativeScreens(
-        application: TestShopApplication,
         databaseName: String,
         receiver: RoomCatalogSync,
         member: ShopMembership,
         publication: ConfirmedCatalog,
         publish: () -> Unit = {},
     ) {
-        application.testShopName = databaseName
-        application.catalogReceiver = receiver
-        application.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
+        shopSession.databaseName = databaseName
+        shopSession.catalogReceiver = receiver
+        shopSession.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
         var frame: ((String) -> Unit)? = null
         fun await(text: String) = compose.waitUntil(15_000) {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -1145,9 +1262,9 @@ class RoomCatalogEmulatorTest {
                 compose.onNodeWithText(product.price.sku).assertIsDisplayed()
             }
         } finally {
-            application.setTestAccess()
-            application.catalogReceiver = null
-            application.testShopName = "shop.db"
+            shopSession.setTestAccess()
+            shopSession.catalogReceiver = null
+            shopSession.databaseName = "shop.db"
         }
     }
 

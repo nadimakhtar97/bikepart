@@ -61,14 +61,14 @@ internal class StagedStockCheckout(
         val fingerprint = LocalBackup.hash(row.payload.toByteArray(Charsets.UTF_8))
         val reviewRef = reviews.document(saleId)
         val proofRef = proofs.document(saleId)
-        return firestore.runTransaction { transaction ->
+        return firestore.runShopTransaction { transaction ->
             val existing = transaction.get(reviewRef)
             if (existing.exists()) {
                 check(existing.getString("actorUid") == row.actorUid
                     && existing.getString("datasetId") == row.datasetId
                     && existing.getString("fingerprint") == fingerprint
                     && existing.getString("state") == "pending")
-                return@runTransaction true
+                return@runShopTransaction true
             }
             val attemptId = UUID.randomUUID().toString()
             transaction.set(reviewRef, mapOf(
@@ -116,9 +116,9 @@ internal class StagedStockCheckout(
         require(reconciliationId == null || (reconciliationId == saleId && !reviewerUid.isNullOrBlank()))
 
         while (true) {
-            val start = firestore.runTransaction { transaction ->
+            val start = firestore.runShopTransaction { transaction ->
                 val sale = transaction.get(saleRef)
-                if (sale.exists()) return@runTransaction Start.Committed(sale)
+                if (sale.exists()) return@runShopTransaction Start.Committed(sale)
                 val review = if (reconciliationId != null) transaction.get(reviewRef) else null
                 if (review != null) {
                     check(review.getString("state") == "pending"
@@ -135,21 +135,21 @@ internal class StagedStockCheckout(
                         val id = requireNotNull(current.getString("attemptId"))
                         if (current.getString("fingerprint") == fingerprint) {
                             if (reconciliationId != null && current.getString("reconciliationId") != reconciliationId) {
-                                return@runTransaction Start.DeviceUnavailable
+                                return@runShopTransaction Start.DeviceUnavailable
                             }
                             if (reconciliationId == null && designation.isNotEmpty()
                                 && offlineDevice?.designationId != designation
-                            ) return@runTransaction Start.DeviceUnavailable
-                            return@runTransaction Start.Pending(id)
+                            ) return@runShopTransaction Start.DeviceUnavailable
+                            return@runShopTransaction Start.Pending(id)
                         }
                         transaction.update(attemptRef, "state", "canceled")
-                        return@runTransaction Start.Restart
+                        return@runShopTransaction Start.Restart
                     }
                     check(current.getString("state") in setOf("canceled", "expired"))
                 }
                 if (reconciliationId == null && designation.isNotEmpty()
                     && offlineDevice?.designationId != designation
-                ) return@runTransaction Start.DeviceUnavailable
+                ) return@runShopTransaction Start.DeviceUnavailable
                 val attemptId = review?.getString("attemptId") ?: UUID.randomUUID().toString()
                 transaction.set(attemptRef, mapOf(
                     "actorUid" to row.actorUid, "datasetId" to row.datasetId, "saleId" to saleId,
@@ -207,9 +207,9 @@ internal class StagedStockCheckout(
             return SaleUploadResult.Conflict(error.reason)
         }
 
-        val latest = firestore.runTransaction { transaction ->
+        val latest = firestore.runShopTransaction { transaction ->
             val committed = transaction.get(saleRef)
-            if (committed.exists()) return@runTransaction committed
+            if (committed.exists()) return@runShopTransaction committed
             val attempt = transaction.get(attemptRef)
             val review = if (reconciliationId != null) transaction.get(reviews.document(reconciliationId)) else null
             check(attempt.getString("attemptId") == attemptId && attempt.getString("state") == "pending")
@@ -247,16 +247,16 @@ internal class StagedStockCheckout(
         val quantity = checkout.quantity
         val balanceRef = balances.document(productId)
         while (true) {
-            val staged = firestore.runTransaction { transaction ->
+            val staged = firestore.runShopTransaction { transaction ->
                 val attempt = transaction.get(attemptRef)
                 val head = transaction.get(balanceRef)
                 if (attempt.getString("state") == "committed" && attempt.getString("attemptId") == attemptId) {
-                    return@runTransaction true
+                    return@runShopTransaction true
                 }
                 check(attempt.getString("attemptId") == attemptId && attempt.getString("state") == "pending")
-                if (attempt.get(FieldPath.of("lines", productId)) != null) return@runTransaction true
+                if (attempt.get(FieldPath.of("lines", productId)) != null) return@runShopTransaction true
                 if (!head.exists()) throw CheckoutRejected("missing-stock-head")
-                if (head.get("checkoutHold") != null) return@runTransaction false
+                if (head.get("checkoutHold") != null) return@runShopTransaction false
                 if (head.getString("datasetId") != datasetId) throw CheckoutRejected("different-dataset")
                 val onHand = requireNotNull(head.getLong("onHand"))
                 val allocated = requireNotNull(head.getLong("allocatedQuantity"))
@@ -291,7 +291,7 @@ internal class StagedStockCheckout(
     }
 
     private suspend fun cancel(reference: DocumentReference, attemptId: String, productIds: Set<String>) {
-        firestore.runTransaction { transaction ->
+        firestore.runShopTransaction { transaction ->
             val attempt = transaction.get(reference)
             if (attempt.getString("state") == "pending" && attempt.getString("attemptId") == attemptId) {
                 transaction.update(reference, "state", "canceled")
@@ -315,14 +315,14 @@ internal class StagedStockCheckout(
     /** Returns false while the product is held by a pending checkout. */
     suspend fun settleHead(productId: String): Boolean {
         val reference = balances.document(productId)
-        val result = firestore.runTransaction { transaction ->
+        val result = firestore.runShopTransaction { transaction ->
             val head = transaction.get(reference)
-            val hold = head.checkoutHold() ?: return@runTransaction Settlement.Done
+            val hold = head.checkoutHold() ?: return@runShopTransaction Settlement.Done
             val attemptRef = attempts.document(hold.saleId)
             val attempt = transaction.get(attemptRef)
             if (hold.belongsTo(attempt, productId)) {
                 when (attempt.getString("state")) {
-                    "pending" -> return@runTransaction Settlement.Held(hold.saleId, hold.attemptId)
+                    "pending" -> return@runShopTransaction Settlement.Held(hold.saleId, hold.attemptId)
                     "committed" -> {
                         val stock = hold.line.stockResult()
                         transaction.update(reference, mapOf(
@@ -331,7 +331,7 @@ internal class StagedStockCheckout(
                             "allocationDesignationId" to requireNotNull(stock.allocationDesignationId),
                             "checkoutHold" to FieldValue.delete(),
                         ))
-                        return@runTransaction Settlement.Done
+                        return@runShopTransaction Settlement.Done
                     }
                 }
             }
@@ -396,10 +396,10 @@ internal class StagedStockCheckout(
 
     private suspend fun expireIfDue(reference: DocumentReference, attemptId: String): Boolean {
         return try {
-            firestore.runTransaction { transaction ->
+            firestore.runShopTransaction { transaction ->
                 val attempt = transaction.get(reference)
                 if (attempt.getString("state") != "pending" || attempt.getString("attemptId") != attemptId) {
-                    return@runTransaction false
+                    return@runShopTransaction false
                 }
                 transaction.update(reference, "state", "expired")
                 true

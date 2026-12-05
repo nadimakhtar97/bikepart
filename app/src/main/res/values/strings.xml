@@ -15,7 +15,8 @@
     <string name="no_matching_sales">No matching sales</string>
     <string name="sales_filter_hint">Try another receipt, customer or date range.</string>
     <string name="clear_sales_filters">Clear sales filters</string>
-    <plurals name="completed_sales">
+    <string name="load_older_sales">Load older sales</string>
+  <plurals name="completed_sales">
         <item quantity="one">%d completed cash sale</item>
         <item quantity="other">%d completed cash sales</item>
     </plurals>
@@ -313,6 +314,8 @@
     <string name="correction_reason">Reason</string>
     <string name="correction_save">Save correction</string>
     <string name="correction_history">Stock correction history</string>
+    <string name="correction_history_newer">Newer corrections</string>
+    <string name="correction_history_older">Older corrections</string>
     <string name="correction_no_stock_change">No stock change · counted %s pieces</string>
     <string name="correction_removed_pieces">Removed %s pieces</string>
     <string name="correction_added_pieces">Added %s pieces</string>
@@ -325,6 +328,8 @@
     <string name="arrival_received_pieces">Received pieces</string>
     <string name="arrival_save">Save arrival</string>
     <string name="arrival_history">Stock arrival history</string>
+    <string name="arrival_history_newer">Newer arrivals</string>
+    <string name="arrival_history_older">Older arrivals</string>
     <string name="arrival_received_summary">Received %1$s pieces · ₹%2$s per piece</string>
     <string name="arrival_stock_change">%1$s → %2$s pieces</string>
 
@@ -760,6 +765,8 @@
     <string name="product_detail">Product Detail</string>
     <string name="unassigned">Unassigned</string>
     <string name="barcode_history_revision">Barcode history · revision %1$s: %2$s → %3$s</string>
+    <string name="barcode_history_older">Older assignments</string>
+    <string name="barcode_history_newer">Newer assignments</string>
     <string name="bikepart_shop_backups">Bikepart shop backups</string>
     <string name="google_did_not_grant_drive_access">Google did not grant Drive access. Try connecting again.</string>
     <string name="drive_authorization_was_cancelled_or_failed">Drive authorization was cancelled or failed. Reconnect to try again.</string>
@@ -966,6 +973,7 @@
     <string name="required_restore_file_is_missing">Required restore file is missing: %1$s.</string>
     <string name="drive_content_failed_verification_repair_the">Drive content failed verification. Repair the connection; the previous backup is preserved.</string>
     <string name="recovery_copy_verification_failed">Recovery copy verification failed.</string>
+    <string name="restore_wait_for_pending_shop_writes">Shop changes are still syncing. Try restoring again shortly.</string>
     <string name="validated_restore_changed_select_and_validate">Validated restore changed. Select and validate it again.</string>
     <string name="could_not_commit_the_restore_activation">Could not commit the restore activation journal.</string>
     <string name="this_phone_does_not_support_usb">This phone does not support USB host/OTG.</string>
@@ -1231,6 +1239,8 @@
     <string name="catalog_never_synced">Never</string>
     <string name="catalog_review_connect">Connect to the shared catalog to review conflicts.</string>
     <string name="catalog_no_conflicts">No catalog conflicts to review.</string>
+    <string name="catalog_access_revoked">Catalog editing access was removed</string>
+    <string name="catalog_access_denied">The shared catalog denied this edit</string>
     <string name="stock_sync_title">Stock sync</string>
     <string name="stock_sync_no_conflicts">No stock conflicts need review.</string>
     <string name="stock_sync_conflict_item">%1$s: %2$s (remote stock: %3$s)</string>

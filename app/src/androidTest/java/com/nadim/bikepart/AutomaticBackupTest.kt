@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.NetworkType
@@ -13,7 +14,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.util.UUID
 
-class AutomaticBackupTest {
+@HiltAndroidTest
+class AutomaticBackupTest : HiltShopTest() {
     @Test fun realWorkerDefersWithoutWifiAndSalesRemainUsableAcrossReopen() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = WorkManager.getInstance(context)
@@ -43,7 +45,7 @@ class AutomaticBackupTest {
                 while (manager.getWorkInfoById(request.id).get()!!.state == androidx.work.WorkInfo.State.RUNNING) delay(100)
             }
             assertEquals(androidx.work.WorkInfo.State.ENQUEUED, manager.getWorkInfoById(request.id).get()!!.state)
-            Shop.open(context).use { shop ->
+            val sale = Shop.open(context).use { shop ->
                 val product = shop.createProduct("Offline worker bolt ${UUID.randomUUID()}", shop.snapshot().categories.first().id, "", "3", "10")
                 val cart = shop.createCart()
                 shop.addCartProduct(cart, 0, product, "1")
@@ -51,7 +53,7 @@ class AutomaticBackupTest {
                 shop.checkout(cart, saved.editVersion, "20")
             }
             Shop.open(context).use { shop ->
-                assertTrue(shop.snapshot().sales.isNotEmpty())
+                assertEquals(sale, shop.receipt(sale.cartId))
                 assertNotNull(shop.driveBackup.status().failure)
             }
         } finally {

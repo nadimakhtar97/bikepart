@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlin.coroutines.resume
@@ -55,13 +56,11 @@ internal class AutomaticBackup @Inject constructor(private val workManager: Prov
 }
 
 @HiltAndroidApp
-open class ShopApplication : Application(), Configuration.Provider {
+class ShopApplication : Application(), Configuration.Provider {
     @Inject lateinit var workerFactory: HiltWorkerFactory
-    @Inject internal lateinit var shopOpener: ShopOpener
+    @Inject internal lateinit var shopRepository: ShopRepository
     @Inject internal lateinit var automaticBackup: AutomaticBackup
-
-    // The instrumentation runner supplies an isolated foreground shop session.
-    internal open val shopSessionOverride: ShopSession? get() = null
+    @Inject internal lateinit var outboxSync: OutboxSyncScheduler
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -73,17 +72,35 @@ open class ShopApplication : Application(), Configuration.Provider {
             Timber.plant(Timber.DebugTree())
         }
         scope.launch {
+            while (isActive) {
+                try {
+                    outboxSync.observe()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: ShopReplaced) {
+                    // The next iteration observes the replacement generation.
+                } catch (failure: Exception) {
+                    Timber.w("Outbox scheduling failed (%s)", failure.javaClass.simpleName)
+                    delay(30_000)
+                }
+            }
+        }
+        scope.launch {
             // A scheduling/storage failure must never prevent opening the sales UI.
             while (isActive) {
                 try {
-                    shopOpener.open().use { shop ->
-                        shop.snapshots.map { it.revision }.distinctUntilChanged().collect {
-                            try { automaticBackup.reconcile(shop) }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (failure: Exception) {
-                                Timber.w("Could not schedule automatic backup (%s)", failure.javaClass.simpleName)
+                    shopRepository.currentShop()
+                    shopRepository.activeShop.collectLatest { shop ->
+                        if (shop == null) return@collectLatest
+                        try {
+                            shop.snapshots.map { it.revision }.distinctUntilChanged().collect {
+                                try { automaticBackup.reconcile(shop) }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (failure: Exception) {
+                                    Timber.w("Could not schedule automatic backup (%s)", failure.javaClass.simpleName)
+                                }
                             }
-                        }
+                        } catch (_: ShopReplaced) { /* Await the new generation. */ }
                     }
                 } catch (_: ShopReplaced) { /* Reopen the newly activated root immediately. */ }
                 catch (cancelled: CancellationException) { throw cancelled }
@@ -100,53 +117,56 @@ open class ShopApplication : Application(), Configuration.Provider {
 internal class BackupWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted parameters: WorkerParameters,
-    private val shopOpener: ShopOpener,
+    private val shopRepository: ShopRepository,
     private val driveTransport: DriveTransportFactory,
 ) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        var opened: Shop? = null
         try {
-            shopOpener.open().use { shop ->
-                val status = shop.driveBackup.status()
-                val target = status.target ?: return@withContext Result.success()
-                if (status.phoneState == ActivePhoneState.Retired || status.phoneState == ActivePhoneState.Mismatch || status.takeoverPending) return@withContext Result.success()
-                if (!status.pending && status.coveredRevision == shop.snapshot().revision) return@withContext Result.success()
-                // Recheck saved policy even when an older request was eligible on mobile data.
-                val network = applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
-                val capabilities = network.getNetworkCapabilities(network.activeNetwork)
-                if (!status.allowMobileData && (network.isActiveNetworkMetered ||
-                    capabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) != true)) return@withContext Result.retry()
-                Timber.d("Starting automatic Drive backup (attempt %d)", runAttemptCount + 1)
-                val request = AuthorizationRequest.builder().setAccount(Account(target.account, "com.google"))
-                    .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.file"))).build()
-                val authorization = suspendCancellableCoroutine { continuation ->
-                    Identity.getAuthorizationClient(applicationContext).authorize(request)
-                        .addOnSuccessListener { if (continuation.isActive) continuation.resume(it) }
-                        .addOnFailureListener { if (continuation.isActive) continuation.resumeWithException(it) }
-                }
-                if (authorization.hasResolution() || authorization.accessToken == null) {
-                    Timber.w("Automatic Drive backup requires renewed authorization")
-                    shop.driveBackup.recordFailure(applicationContext.getString(R.string.drive_access_needs_repair_use_connect))
-                    return@withContext Result.failure()
-                }
-                // Never open consent UI from background work or persist access tokens.
-                val transport = driveTransport.forAutomaticBackup(requireNotNull(authorization.accessToken)) {
-                    if (!status.allowMobileData) {
-                        val current = network.getNetworkCapabilities(network.activeNetwork)
-                        if (network.isActiveNetworkMetered || current?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) != true)
-                            throw java.io.IOException(applicationContext.getString(R.string.wi_fi_is_unavailable_automatic_backup))
-                    }
-                }
-                shop.driveBackup.publish(transport, target) { revision, time ->
-                    setProgressAsync(workDataOf("revision" to revision, "capturedAt" to time))
-                }
-                Timber.d("Automatic Drive backup published")
-                if (shop.driveBackup.status().coveredRevision != shop.snapshot().revision) Result.retry() else Result.success()
+            val shop = shopRepository.currentShop().also { opened = it }
+            val status = shop.driveBackup.status()
+            val target = status.target ?: return@withContext Result.success()
+            if (status.phoneState == ActivePhoneState.Retired || status.phoneState == ActivePhoneState.Mismatch || status.takeoverPending) return@withContext Result.success()
+            if (!status.pending && status.coveredRevision == shop.snapshot().revision) return@withContext Result.success()
+            // Recheck saved policy even when an older request was eligible on mobile data.
+            val network = applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+            val capabilities = network.getNetworkCapabilities(network.activeNetwork)
+            if (!status.allowMobileData && (network.isActiveNetworkMetered ||
+                capabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) != true)) return@withContext Result.retry()
+            Timber.d("Starting automatic Drive backup (attempt %d)", runAttemptCount + 1)
+            val request = AuthorizationRequest.builder().setAccount(Account(target.account, "com.google"))
+                .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.file"))).build()
+            val authorization = suspendCancellableCoroutine { continuation ->
+                Identity.getAuthorizationClient(applicationContext).authorize(request)
+                    .addOnSuccessListener { if (continuation.isActive) continuation.resume(it) }
+                    .addOnFailureListener { if (continuation.isActive) continuation.resumeWithException(it) }
             }
+            if (authorization.hasResolution() || authorization.accessToken == null) {
+                Timber.w("Automatic Drive backup requires renewed authorization")
+                shop.driveBackup.recordFailure(applicationContext.getString(R.string.drive_access_needs_repair_use_connect))
+                return@withContext Result.failure()
+            }
+            // Never open consent UI from background work or persist access tokens.
+            val transport = driveTransport.forAutomaticBackup(requireNotNull(authorization.accessToken)) {
+                if (!status.allowMobileData) {
+                    val current = network.getNetworkCapabilities(network.activeNetwork)
+                    if (network.isActiveNetworkMetered || current?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) != true)
+                        throw java.io.IOException(applicationContext.getString(R.string.wi_fi_is_unavailable_automatic_backup))
+                }
+            }
+            shop.driveBackup.publish(transport, target) { revision, time ->
+                setProgressAsync(workDataOf("revision" to revision, "capturedAt" to time))
+            }
+            Timber.d("Automatic Drive backup published")
+            if (shop.driveBackup.status().coveredRevision != shop.snapshot().revision) Result.retry() else Result.success()
         } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: ShopReplaced) { Result.retry() }
         catch (error: Exception) {
             Timber.w("Automatic Drive backup failed; retrying (%s)", error.javaClass.simpleName)
-            try { shopOpener.open().use { it.driveBackup.recordFailure(
-                applicationContext.getString(R.string.backup_failed_check_network_phone_and)) } }
+            try {
+                opened?.takeIf(shopRepository::isCurrent)?.driveBackup?.recordFailure(
+                    applicationContext.getString(R.string.backup_failed_check_network_phone_and))
+            }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Preserve the business database even if operational storage is full. */ }
             Result.retry()

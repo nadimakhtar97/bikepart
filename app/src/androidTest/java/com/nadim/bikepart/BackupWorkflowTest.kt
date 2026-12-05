@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -12,7 +13,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-class BackupWorkflowTest {
+@HiltAndroidTest
+class BackupWorkflowTest : HiltShopTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
 

@@ -31,9 +31,9 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.R
+import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.sync.ShopRole
-import com.nadim.bikepart.sync.SharedShop
 import com.nadim.bikepart.sync.ShopAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -45,12 +45,11 @@ import kotlin.coroutines.resumeWithException
 internal fun GoogleAccountRoute(
     shop: ShopSnapshot?,
     access: ShopAccess,
-    refresh: () -> Unit,
-    auth: FirebaseAuth,
-    sharedShop: SharedShop,
+    model: ShopViewModel,
     showBack: Boolean = true,
     photoControls: (@Composable (uid: String, email: String) -> Unit)? = null,
 ) {
+    val auth = model.auth
     val context = LocalContext.current
     val webClientId = stringResource(R.string.default_web_client_id)
     val activity = LocalActivity.current
@@ -107,7 +106,7 @@ internal fun GoogleAccountRoute(
                 SelectionContainer {
                     Text(account.email ?: account.displayName ?: account.uid)
                 }
-                ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, refresh, auth, sharedShop)
+                ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, model)
                 val email = account.email
                 if (email != null && access.uid == account.uid && access.status == ShopAccess.Status.Verified &&
                     access.membership?.role == ShopRole.Admin) {
@@ -150,9 +149,7 @@ private fun ShopMembershipStatus(
     access: ShopAccess,
     shop: ShopSnapshot?,
     accountBusy: Boolean,
-    refresh: () -> Unit,
-    auth: FirebaseAuth,
-    sharedShop: SharedShop,
+    model: ShopViewModel,
 ) {
     val member = access.membership
     val status = when (member?.role) {
@@ -170,16 +167,16 @@ private fun ShopMembershipStatus(
         Text(stringResource(R.string.shop_membership_offline))
     }
     if (access.status != ShopAccess.Status.Checking) {
-        ShopSecondaryButton(enabled = !accountBusy, onClick = refresh) {
+        ShopSecondaryButton(enabled = !accountBusy, onClick = model::refreshAccess) {
             Text(stringResource(R.string.shop_membership_refresh))
         }
     }
     if (member?.role == ShopRole.Admin && shop != null) {
-        MemberGrants(member.uid, accountBusy, sharedShop)
+        MemberGrants(member.uid, accountBusy, model)
     }
     if (member != null) LegacyCatalogControls(
         member.uid, shop, access.status == ShopAccess.Status.Verified && member.role == ShopRole.Admin, accountBusy,
-        auth, sharedShop,
+        model,
     )
 }
 

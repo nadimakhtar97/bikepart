@@ -6,6 +6,7 @@ import android.content.Context
 import android.system.Os
 import android.system.OsConstants
 import android.util.AtomicFile
+import com.nadim.bikepart.sync.FirestoreSubmissions
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -21,6 +22,7 @@ import org.json.JSONObject
 
 enum class RestoreBoundary { SafetySaved, StagedDatabaseOpening, DatabaseStaged, AttachmentsStaged, GenerationStaged, RootPrepared, JournalWritten, JournalCommitted, Activated }
 class ShopReplaced(message: String) : IllegalStateException(message)
+internal class RestoreSubmissionPending(message: String) : IllegalStateException(message)
 
 /** One journal entry selects the database, blobs and operational generation together.
  * Prepared roots and the previous state are retained; startup never guesses from partial files.
@@ -31,21 +33,33 @@ internal class ShopStorage(private val context: Context, val name: String) {
     private val journal get() = AtomicFile(File(base, "active.json"))
     private val gate = gates.getOrPut(base.absolutePath) { Gate() }
     val changes get() = gate.changes
-    val active: String? get() = if (journal.baseFile.exists()) journal.openRead().use { JSONObject(it.bufferedReader().readText()).getString("generation") } else null
-    fun origin(): RestoreOrigin? = if (journal.baseFile.isFile) journal.openRead().use { input ->
-        val value = JSONObject(input.bufferedReader().readText())
+    private fun retrySubmission() = RestoreSubmissionPending(context.getString(R.string.restore_wait_for_pending_shop_writes))
+
+    suspend fun <T> withRemoteSubmissions(generation: String?, checkCurrent: () -> Unit, block: suspend () -> T): T =
+        gate.submissions.withScope({
+            checkActive(generation)
+            checkCurrent()
+        }, block)
+
+    suspend fun <T> pauseRemoteSubmissions(block: suspend () -> T): T =
+        gate.submissions.duringActivation(::retrySubmission, block)
+    // AtomicFile.openRead can discard a staged write. Readers need only the committed rename.
+    private fun committedJournal(): JSONObject? = journal.baseFile.takeIf { it.isFile }?.bufferedReader()?.use {
+        JSONObject(it.readText())
+    }
+
+    val active: String? get() = committedJournal()?.getString("generation")
+    fun origin(): RestoreOrigin? = committedJournal()?.let { value ->
         RestoreOrigin(value.getString("sourceDataset"), value.getString("sourceCapture"), value.getLong("sourceRevision"), value.getLong("sourceCapturedAt"),
             value.optString("sourceManifest").ifEmpty { null }, value.optString("sourceAccount").ifEmpty { null },
             value.optString("sourceFolder").ifEmpty { null }, value.optString("sourceWriter").ifEmpty { null })
-    } else null
+    }
     fun database(generation: String?) = generation?.let { File(base, "$it/shop.db").absolutePath } ?: name
     fun photos(generation: String?) = generation?.let { File(base, "$it/blobs") } ?: File(context.filesDir, "product-photos/$key")
     fun backups(generation: String?) = File(context.filesDir, "local-backups/$key" + (generation?.let { "/$it" } ?: ""))
     fun drive(generation: String?) = File(context.noBackupFilesDir, "drive/$key" + (generation?.let { "/$it" } ?: ""))
-    fun recoveryCopy(): LocalCapture? = if (journal.baseFile.isFile) {
-        journal.openRead().use { JSONObject(it.bufferedReader().readText()) }.optString("recovery").takeIf { it.isNotEmpty() }
-            ?.let { runCatching { LocalBackup.inspect(context, File(it)) }.getOrNull() }
-    } else null
+    fun recoveryCopy(): LocalCapture? = committedJournal()?.optString("recovery")?.takeIf { it.isNotEmpty() }
+        ?.let { runCatching { LocalBackup.inspect(context, File(it)) }.getOrNull() }
     fun checkActive(generation: String?) { if (active != generation) throw ShopReplaced(context.getString(R.string.the_shop_was_restored_reopen_it)) }
 
     suspend fun <T> exclusive(block: suspend () -> T): T {
@@ -58,13 +72,19 @@ internal class ShopStorage(private val context: Context, val name: String) {
         checkActive(generation)
         // Keep this copy outside the selected generation so it survives any later activation.
         val safety = shop.captureLocalBackup(File(base, "recovery"))
-        shop.validateLocalRestore(safety.file).use { check(it.snapshot == shop.snapshot()) { context.getString(R.string.recovery_copy_verification_failed) } }
         boundary(RestoreBoundary.SafetySaved)
+        shop.validateLocalRestore(safety.file).use { restored ->
+            check(restored.history == shop.restoreHistory() && restored.snapshot == shop.snapshot()) {
+                context.getString(R.string.recovery_copy_verification_failed)
+            }
+        }
         // Reconstruct and validate again from our retained archive; a preview is not a mutable DB capability.
         RestoreValidation.prepare(context, File(staged.directory, "capture.zip"), File(drive(generation), "restore")) {
             boundary(RestoreBoundary.StagedDatabaseOpening)
         }.use { validated ->
-            check(validated.snapshot == staged.snapshot) { context.getString(R.string.validated_restore_changed_select_and_validate) }
+            check(validated.history == staged.history && validated.snapshot == staged.snapshot) {
+                context.getString(R.string.validated_restore_changed_select_and_validate)
+            }
             val next = UUID.randomUUID().toString()
             val root = File(base, next).apply { check(mkdirs()) }
             copySynced(File(validated.directory, "shop.db"), File(root, "shop.db"))
@@ -107,7 +127,11 @@ internal class ShopStorage(private val context: Context, val name: String) {
         safety
     }
 
-    private class Gate { val mutex = Mutex(); val changes = MutableStateFlow(0L) }
+    private class Gate {
+        val mutex = Mutex()
+        val changes = MutableStateFlow(0L)
+        val submissions = FirestoreSubmissions()
+    }
     private class Held(val gate: Gate) : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<Held>
     }
