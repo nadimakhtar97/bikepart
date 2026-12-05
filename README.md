@@ -1,0 +1,49 @@
+# bikepart
+
+**An offline-first Android app for motorcycle spare-parts shops.** Track what is in stock, find the right bin or shelf, and complete cash sales on a single shop phone. No internet connection is needed for day-to-day inventory and checkout.
+
+## What it does
+
+- **Catalog and inventory:** Create products with permanent SKUs, photos, fitment, storage locations, and category-specific fields. Reuse templates, track low stock, and record arrivals and corrections.
+- **Scan and label:** Find products with shared QR labels or link existing barcodes. A shared QR identifies a product, not an individual piece; staff enter the quantity. Preview labels before printing.
+- **Carts and sales:** Pause and resume carts, check stock at checkout, calculate cash change, and look up past receipts. Checkout records the sale and deducts stock in one database transaction.
+- **Backup and recovery:** Export local backups or configure Google Drive restore points. Review a backup before restoring it and explicitly activate a replacement shop phone.
+
+Google Drive is for backup and recovery, **not live inventory sync between phones**. The [TSC TE244 USB printing workflow](docs/usb-label-printing.md) is implemented, but physical printer validation is still pending.
+
+## Run locally
+
+Use **JDK 25**, the **Android SDK API 37.1** platform (`platforms;android-37.1`), and **Build Tools 37.0.0**. The app runs on **Android 13 (API 33) or newer**.
+
+```sh
+git clone --branch develop https://github.com/nadimakhtar97/bikepart.git
+cd bikepart
+```
+
+Before building, put the Firebase Android configuration for `com.nadim.bikepart` at `app/google-services.json`. This file is ignored by Git and must be supplied for each checkout. See [SETUP.md](SETUP.md) for SDK paths and Google sign-in setup.
+
+```sh
+./gradlew :app:assembleDebug
+```
+
+On Windows, use `gradlew.bat :app:assembleDebug`. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You can also open the project in Android Studio and run the `app` configuration.
+
+To try the main flow, create a product with opening stock, find it in Stock, add it to a cart, complete a cash sale, and check the receipt in sales history.
+
+## How it’s built
+
+- **Kotlin, Jetpack Compose, and Material 3** for the Android UI.
+- [`Shop`](app/src/main/java/com/nadim/bikepart/shop/Shop.kt) is the entry point for shop operations. [Room](app/src/main/java/com/nadim/bikepart/shop/ShopDatabase.kt) stores catalog, stock, cart, and sale data on the device.
+- **CameraX and bundled ML Kit** scan codes without a model download. Manual lookup remains available if scanning fails.
+- **WorkManager** schedules automatic backups when configured. The app also supports manual backup and restore.
+
+## Tests and design notes
+
+```sh
+./gradlew :app:testDebugUnitTest
+./gradlew :app:connectedDebugAndroidTest
+```
+
+The second command needs a connected device or emulator. Instrumented tests cover stock, checkout, scanning, and backup and restore workflows.
+
+[Shop glossary](GLOSSARY.md) · [Checkout design](docs/cash-checkout.md) · [Offline scanning](docs/contextual-offline-scanning.md) · [Safe restore](docs/safe-restore.md) · [Release process](docs/releases.md)
