@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="category_lifecycle_deleted">Deleted category</string>
+    <string name="category_lifecycle_delete_named">Delete %1$s</string>
+    <string name="category_lifecycle_restore_named">Restore %1$s</string>
+    <string name="category_lifecycle_delete_title">Delete category?</string>
+    <string name="category_lifecycle_delete_action">Delete category</string>
+    <string name="category_lifecycle_restore_action">Restore</string>
+    <string name="category_lifecycle_delete_short">Delete</string>
+    <string name="category_lifecycle_delete_note">Products, fields, receipts and stock are kept. This category will no longer be available for new products or fields.</string>
+    <string name="category_lifecycle_existing_product_note">This category was deleted. Its existing products and field values are kept. Choose an active category to move this product.</string>
+    <string name="category_lifecycle_read_only">Deleted category · Fields and options are read-only. An admin can restore this category from Categories.</string>
+</resources>

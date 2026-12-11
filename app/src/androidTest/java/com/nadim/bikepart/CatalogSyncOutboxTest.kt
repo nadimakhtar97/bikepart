@@ -89,20 +89,7 @@ class CatalogSyncOutboxTest {
                 productId = shop.createProduct("Brake pad", initial.categories.first().id, "", "4", "80")
             }
 
-            val versionOne = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/1.json")
-                .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
-            SQLiteDatabase.openDatabase(path, null, 0).use { db ->
-                db.execSQL("DROP TABLE product_photo_sync")
-                db.execSQL("DROP TABLE catalog_mutations")
-                db.execSQL("DROP TABLE catalog_sync_outbox")
-                db.execSQL("DROP TABLE catalog_confirmed_prices")
-                db.execSQL("DROP TABLE catalog_receive_checkpoint")
-                db.execSQL("DROP TABLE catalog_confirmed_aliases")
-                db.execSQL("DROP TABLE catalog_stock_confirmations")
-                db.execSQL("UPDATE room_master_table SET identity_hash = ? WHERE id = 42",
-                    arrayOf(versionOne.getString("identityHash")))
-                db.version = 1
-            }
+            HistoricalSchemaFixture.reconstruct(context, name, 1)
 
             Shop.open(context, name).use { shop ->
                 val snapshot = shop.snapshot()

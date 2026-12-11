@@ -309,6 +309,9 @@ internal class StockSync(
             awaitClose { listener.remove() }
         }.retryWhen { error, _ -> retry(error) }
             .combine(shop.observeStockSyncOutbox()) { documents, _ -> documents }
+            .combine(shop.snapshots.map { snapshot -> snapshot.products.map { it.id }.toSet() }.distinctUntilChanged()) { documents, _ ->
+                documents
+            }
             .collectLatest { documents ->
             val queuedSales = shop.stockSyncOutbox().filter { it.kind == "sale" && it.conflict == null }
                 .mapTo(mutableSetOf()) { it.operationId }
@@ -340,7 +343,11 @@ internal class StockSync(
                 }
             }
             awaitClose { listener.remove() }
-        }.retryWhen { error, _ -> retry(error) }.collectLatest { documents ->
+        }.retryWhen { error, _ -> retry(error) }
+            .combine(shop.snapshots.map { snapshot -> snapshot.products.map { it.id }.toSet() }.distinctUntilChanged()) { documents, _ ->
+                documents
+            }
+            .collectLatest { documents ->
             for (document in documents) {
                 if (!sessionCurrent()) return@collectLatest
                 val operation = runCatching { readOperation(document) }.getOrNull() ?: continue

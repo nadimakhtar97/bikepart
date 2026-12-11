@@ -1,5 +1,8 @@
 package com.nadim.bikepart.ui
 
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation3.runtime.NavKey
 import com.nadim.bikepart.sync.ShopMembership
@@ -20,8 +23,18 @@ sealed class Screen : NavKey, java.io.Serializable {
     data object More : Screen()
     @Serializable
     data object GoogleAccount : Screen()
+    /**
+     * Serialized navigation compatibility key retained for one compatibility window.
+     *
+     * Saved navigation state from builds that still had the manual Catalog sync screen can
+     * contain this key. It must route to [SyncStatus]; delete it only when that compatibility
+     * window ends.
+     */
+    @Deprecated("Saved navigation compatibility key; restore it to SyncStatus.")
     @Serializable
     data object CatalogSync : Screen()
+    @Serializable
+    data object SyncStatus : Screen()
     @Serializable
     data object AppearanceSettings : Screen()
     @Serializable
@@ -75,6 +88,7 @@ sealed class Screen : NavKey, java.io.Serializable {
     data class CategoryDetail(val categoryId: String) : Screen()
 }
 
+@Suppress("DEPRECATION")
 internal fun ShopMembership?.allows(screen: Screen): Boolean {
     if (screen == Screen.GoogleAccount) return true
     if (this == null) return false
@@ -88,9 +102,28 @@ internal fun ShopMembership?.allows(screen: Screen): Boolean {
         Screen.Create, Screen.Edit, Screen.Fields, Screen.Templates, Screen.TemplateDetail,
         Screen.TemplateForm, Screen.Categories, is Screen.CategoryDetail, Screen.FindingLookups ->
             allows(ShopPermission.EditProducts)
-        Screen.DeveloperOption, Screen.Backups, Screen.Labels, Screen.CatalogSync -> role == ShopRole.Admin
+        Screen.DeveloperOption, Screen.Backups, Screen.Labels, Screen.CatalogSync, Screen.SyncStatus ->
+            role == ShopRole.Admin
         Screen.GoogleAccount -> true
     }
 }
 
 internal val LocalShopMembership = staticCompositionLocalOf<ShopMembership?> { null }
+
+@Suppress("DEPRECATION")
+internal fun Screen.migratedForRestore(): Screen =
+    if (this is Screen.CatalogSync) Screen.SyncStatus else this
+
+internal val screenSaver: Saver<Screen, Any> = Saver(
+    save = { it },
+    restore = { (it as Screen).migratedForRestore() },
+)
+
+internal val screenBackStackSaver: Saver<MutableList<Screen>, Any> = listSaver(
+    save = { stack -> stack.toList() },
+    restore = { screens ->
+        mutableStateListOf<Screen>().apply {
+            addAll(screens.map { (it as Screen).migratedForRestore() })
+        }
+    },
+)

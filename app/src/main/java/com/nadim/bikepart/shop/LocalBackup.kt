@@ -36,12 +36,12 @@ object LocalBackup {
         }
     }
     // Explicit coverage: a future entity must be classified before this codec can capture it.
-    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "catalog_sync_outbox", "catalog_confirmed_prices", "catalog_receive_checkpoint", "catalog_confirmed_aliases", "catalog_mutations", "product_photo_sync", "stock_sync_outbox", "stock_sync_heads", "online_checkout_receipts")
+    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "catalog_sync_outbox", "catalog_confirmed_prices", "catalog_receive_checkpoint", "catalog_confirmed_aliases", "catalog_mutations", "product_photo_sync", "stock_sync_outbox", "stock_sync_heads", "online_checkout_receipts", "live_sync_outbox", "live_sync_inbox", "live_sync_checkpoints", "live_sync_clock", "live_sync_errors", "live_sync_enrollments")
     internal val businessTables = setOf("categories", "products", "balances", "opening_stock", "shop_state",
         "category_attributes", "attribute_options", "attribute_values", "motorcycle_makes", "motorcycle_models",
         "storage_locations", "product_fitments", "product_locations", "product_photos", "product_templates",
         "stock_corrections", "carts", "cart_lines", "cart_sequence", "sales", "sale_lines", "stock_arrivals",
-        "barcode_aliases", "barcode_assignments", "catalog_stock_confirmations")
+        "barcode_aliases", "barcode_assignments", "catalog_stock_confirmations", "live_record_versions")
 
     fun read(context: android.content.Context, file: File): BackupContents = readContents(context, file, includeBlobs = true)
 
@@ -101,7 +101,12 @@ object LocalBackup {
             require((rows.size - 1).toLong() == integer(context, metadata, "rowCount")) { context.getString(R.string.invalid_row_count, name) }
             tables[name] = BackupTable(columns, rows.drop(1).map { row -> require(row.size == columns.size); columns.zip(row).toMap() })
         }
-        val expectedTables = if (schema.getInt("roomVersion") < 4) businessTables - "catalog_stock_confirmations" else businessTables
+        val sourceVersion = schema.getInt("roomVersion")
+        require(sourceVersion in 1..7 || sourceVersion in 17..SHOP_SCHEMA_VERSION)
+        // Format 1 is stable; its table set belongs to the source Room schema, not today's schema.
+        val sourceEntities = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/$sourceVersion.json")
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database").getJSONArray("entities") }
+        val expectedTables = (0 until sourceEntities.length()).map { sourceEntities.getJSONObject(it).getString("tableName") }.toSet() - deviceTables
         require(tables.keys == expectedTables)
         require(verified.keys == tables.keys.map { "tables/$it.csv" }.toSet() + "schema.json" + verified.keys.filter { it.startsWith("blobs/") }) { context.getString(R.string.unexpected_files_outside_the_declared_schema) }
         val state = tables.getValue("shop_state").records.single()
@@ -216,6 +221,7 @@ internal suspend fun captureBackup(context: android.content.Context, database: S
         }
         val roomIdentity = db.query("SELECT identity_hash FROM room_master_table WHERE id=42").use { cursor -> check(cursor.moveToFirst()); cursor.getString(0) }
         val schema = JSONObject().put("roomVersion", db.version).put("roomIdentity", roomIdentity).put("sqliteSchema", ddl).put("tables", metadata)
+            .put("numberingOriginDeviceId", database.dao().liveSyncClock()?.deviceId ?: JSONObject.NULL)
         CapturedShop(state.revision, System.currentTimeMillis(), state.datasetId, schema, data, references)
     }
     return withContext(Dispatchers.IO) {

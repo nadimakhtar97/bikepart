@@ -19,6 +19,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Cart
 import com.nadim.bikepart.shop.ProductField
 import com.nadim.bikepart.shop.ShopSnapshot
@@ -41,6 +42,9 @@ internal fun CashCheckout(
     complete: (String) -> Unit
 ) {
 
+    val unavailableLines = cart.lines.any { line ->
+        shop.products.find { it.id == line.productId }?.availableForSelection != true
+    }
     var cash by rememberSaveable(cart.id) { mutableStateOf("") }
 
     ShopGroup(spacing = ShopSpacing.small) {
@@ -67,6 +71,12 @@ internal fun CashCheckout(
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 
+    if (unavailableLines) Text(
+        stringResource(R.string.product_lifecycle_checkout_blocked),
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
     ShopGroup(stringResource(R.string.cash_payment)) {
         ShopTextField(
             value = cash,
@@ -84,5 +94,5 @@ internal fun CashCheckout(
 
     }
 
-    ShopPrimaryButton(if (busy) stringResource(R.string.saving_sale) else stringResource(R.string.complete_cash_sale), enabled = !busy, onClick = { complete(cash) })
+    ShopPrimaryButton(if (busy) stringResource(R.string.saving_sale) else stringResource(R.string.complete_cash_sale), enabled = !busy && !unavailableLines, onClick = { complete(cash) })
 }

@@ -10,10 +10,12 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.StockSyncOutboxRow
 import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.sync.MovementUploadResult
+import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.SaleUploadResult
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.StockOutboxRemote
+import com.nadim.bikepart.sync.canResumeAfterStockGrant
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.util.UUID
 import javax.inject.Inject
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -34,6 +37,7 @@ import org.junit.Test
 
 @HiltAndroidTest
 class OutboxSyncWorkerTest : HiltShopTest() {
+    private val checkoutDevice = OfflineCheckoutDevice("e".repeat(64))
     @Inject internal lateinit var coordinator: OutboxSyncCoordinator
     @Inject internal lateinit var scheduler: OutboxSyncScheduler
 
@@ -91,10 +95,10 @@ class OutboxSyncWorkerTest : HiltShopTest() {
         shop.receiveStock("actor-delivery", product, "1", "4", actorUid = actor.uid)
         shop.receiveStock("other-delivery", otherProduct, "1", "4", actorUid = other)
         shop.receiveStock("terminal-delivery", terminalProduct, "1", "4", actorUid = actor.uid)
-        shop.installOfflineAllocation("checkout-phone", mapOf(allocatedProduct to 1L))
+        shop.installOfflineAllocation(checkoutDevice.designationId, mapOf(allocatedProduct to 1L))
         val cart = shop.createCart()
         shop.saveCart(cart, 0, "", mapOf(allocatedProduct to "1"))
-        val reviewed = shop.checkoutOffline(cart, 1, "10", "checkout-phone", actor.uid)
+        val reviewed = shop.checkoutOffline(cart, 1, "10", checkoutDevice, actor.uid)
         shop.markStockSyncConflict("actor-delivery", "permission-revoked", -1)
         shop.markStockSyncConflict("other-delivery", "permission-revoked", -1)
         shop.markStockSyncConflict("terminal-delivery", "stock-conflict", -1)
@@ -229,10 +233,10 @@ class OutboxSyncWorkerTest : HiltShopTest() {
         val unrelated = product(shop, "Cable")
         ready(shop)
         val actor = TestShopSession.admin
-        shop.installOfflineAllocation("checkout-phone", mapOf(product to 1L))
+        shop.installOfflineAllocation(checkoutDevice.designationId, mapOf(product to 1L))
         val cart = shop.createCart()
         shop.saveCart(cart, 0, "", mapOf(product to "1"))
-        val sale = shop.checkoutOffline(cart, 1, "10", "checkout-phone", actor.uid)
+        val sale = shop.checkoutOffline(cart, 1, "10", checkoutDevice, actor.uid)
         shop.markStockSyncConflict(sale.id, "permission-revoked", -1)
         shop.receiveStock("revoked-delivery", unrelated, "1", "4", actorUid = actor.uid)
         shopSession.outboxAccount.value = actor
@@ -249,6 +253,78 @@ class OutboxSyncWorkerTest : HiltShopTest() {
         assertFalse(coordinator.drain(shop))
         assertEquals(listOf(sale.id, sale.id), reviews)
         assertEquals("awaiting-admin-review", shop.stockSyncOutbox().first().conflict)
+        assertEquals(sale, shop.receipt(sale.cartId))
+    }
+
+    @Test fun revokedWritePausesWithoutLosingLocalSaleOrPrivateData() = runBlocking {
+        val shop = fixture()
+        val saleProduct = product(shop, "Brake pads")
+        val arrivalProduct = product(shop, "Cable")
+        ready(shop)
+        val actor = TestShopSession.admin
+        shop.installOfflineAllocation(checkoutDevice.designationId, mapOf(saleProduct to 1L))
+        val cart = shop.createCart()
+        shop.saveCart(cart, 0, "", mapOf(saleProduct to "1"))
+        val sale = shop.checkoutOffline(cart, 1, "10", checkoutDevice, actor.uid)
+        shop.receiveStock("revoked-arrival", arrivalProduct, "1", "4", actorUid = actor.uid)
+        val queuedSale = shop.stockSyncOutbox().single { it.operationId == sale.id }
+        assertEquals(sale, shop.receipt(sale.cartId))
+
+        shopSession.outboxAccount.value = actor
+        shopSession.serverMembership = { null }
+        var revoked = true
+        val reviews = mutableListOf<String>()
+        val movementUploads = mutableListOf<String>()
+        shopSession.stockOutboxRemote = movementRemote(
+            review = { row ->
+                reviews += row.operationId
+                true
+            },
+        ) { row ->
+            check(!revoked) { "Revoked stock must not upload" }
+            movementUploads += row.operationId
+            MovementUploadResult.Confirmed(1, 1)
+        }
+
+        assertFalse(coordinator.drain(shop))
+        assertEquals(listOf(sale.id), reviews)
+        assertTrue(movementUploads.isEmpty())
+        assertEquals(sale, shop.receipt(sale.cartId))
+        val reviewed = shop.stockSyncOutbox().single { it.operationId == sale.id }
+        assertEquals("awaiting-admin-review", reviewed.conflict)
+        assertEquals(queuedSale.operationId, reviewed.operationId)
+        assertEquals(queuedSale.productId, reviewed.productId)
+        assertEquals(queuedSale.actorUid, reviewed.actorUid)
+        assertEquals(queuedSale.datasetId, reviewed.datasetId)
+        assertEquals(queuedSale.kind, reviewed.kind)
+        assertEquals(queuedSale.payload, reviewed.payload)
+        assertEquals(queuedSale.revision, reviewed.revision)
+        val payload = JSONObject(reviewed.payload)
+        assertEquals(sale.id, payload.getString("saleId"))
+        assertEquals(sale.cartId, payload.getString("cartId"))
+        assertEquals(sale.lines.size, payload.getJSONArray("lines").length())
+        assertEquals("permission-revoked",
+            shop.stockSyncOutbox().single { it.operationId == "revoked-arrival" }.conflict)
+
+        assertFalse(coordinator.drain(shop))
+        assertFalse(coordinator.drain(shop))
+        assertEquals(listOf(sale.id), reviews)
+        assertTrue(movementUploads.isEmpty())
+        assertEquals(sale, shop.receipt(sale.cartId))
+
+        shopSession.serverMembership = { actor }
+        val resumable = shop.stockSyncOutbox().single { it.operationId == "revoked-arrival" }
+        assertTrue(resumable.canResumeAfterStockGrant(actor))
+        assertFalse(shop.stockSyncOutbox().single { it.operationId == sale.id }
+            .canResumeAfterStockGrant(actor))
+        revoked = false
+        assertFalse(coordinator.drain(shop))
+        assertEquals(listOf("revoked-arrival"), movementUploads)
+        assertEquals(listOf(sale.id), reviews)
+        val retainedSale = shop.stockSyncOutbox().single()
+        assertEquals(sale.id, retainedSale.operationId)
+        assertEquals("awaiting-admin-review", retainedSale.conflict)
+        assertEquals(queuedSale.payload, retainedSale.payload)
         assertEquals(sale, shop.receipt(sale.cartId))
     }
 
@@ -282,7 +358,7 @@ class OutboxSyncWorkerTest : HiltShopTest() {
             "quantity" to 1L, "beforeBalance" to 2L, "resultBalance" to 1L, "resultRevision" to 1L,
         )), attempt.payload)
         assertFalse(coordinator.drain(shop))
-        assertEquals(attempt.operationId, shop.observeCheckoutReceipt(cart, actor.uid, "checkout-phone").first()?.id)
+        assertEquals(attempt.operationId, shop.observeCheckoutReceipt(cart, actor.uid, checkoutDevice.designationId).first()?.id)
         assertEquals(listOf("independent", "on-removed", "on-current"), uploaded)
         assertTrue(shop.stockSyncOutbox().isEmpty())
     }

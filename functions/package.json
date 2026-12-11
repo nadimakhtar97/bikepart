@@ -1,0 +1,17 @@
+{
+  "name": "bikepart-live-sync",
+  "private": true,
+  "type": "module",
+  "main": "src/index.mjs",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test:unit": "node --test test/lww.test.mjs test/validation.test.mjs test/schema.test.mjs test/commit.test.mjs test/lookups.test.mjs",
+    "test:emulator": "node --test --test-concurrency=1 test/console.test.mjs test/replication.test.mjs test/create-product.test.mjs test/lifecycle.test.mjs test/schema-emulator.test.mjs test/lookups-emulator.test.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "14.5.1",
+    "firebase-functions": "7.4.0"
+  }
+}

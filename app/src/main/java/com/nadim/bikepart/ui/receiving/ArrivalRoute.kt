@@ -1,5 +1,6 @@
 package com.nadim.bikepart.ui.receiving
 
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
@@ -25,7 +26,7 @@ internal fun ArrivalRoute(
         topBar = { ShopRouteAppBar(title = stringResource(R.string.title_receive_stock), showBack = true, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
-            if (product != null && !product.archived) key(operationId) {
+            if (product != null && product.availableForSelection) key(operationId) {
                 StockArrivalForm(product, busy, error, onChange = onChange, save = save)
             }
         }

@@ -16,10 +16,10 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "categories", indices = [Index(value = ["normalizedName"], unique = true)])
-internal data class CategoryRow(@PrimaryKey val id: String, val name: String, val normalizedName: String, val position: Int)
+internal data class CategoryRow(@PrimaryKey val id: String, val name: String, val normalizedName: String, val position: Int, @ColumnInfo(defaultValue = "0") val deleted: Boolean = false)
 
 @Entity(tableName = "products", foreignKeys = [ForeignKey(entity = CategoryRow::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("categoryId"), Index(value = ["sku"], unique = true)])
-internal data class ProductRow(@PrimaryKey val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val lowStockThreshold: Long? = null, @ColumnInfo(defaultValue = "0") val archived: Boolean = false, @ColumnInfo(defaultValue = "0") val buyingPriceRupees: Long = 0)
+internal data class ProductRow(@PrimaryKey val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val lowStockThreshold: Long? = null, @ColumnInfo(defaultValue = "0") val archived: Boolean = false, @ColumnInfo(defaultValue = "0") val buyingPriceRupees: Long = 0, @ColumnInfo(defaultValue = "0") val deleted: Boolean = false)
 
 @Entity(tableName = "balances", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)])
 internal data class BalanceRow(@PrimaryKey val productId: String, val quantity: Long)
@@ -65,9 +65,11 @@ internal data class TemplateRow(@PrimaryKey val id: String, val categoryId: Stri
 @Entity(tableName = "stock_corrections", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class CorrectionRow(@PrimaryKey val operationId: String, val productId: String, val kind: String, val quantity: Long, val reason: String, val previousBalance: Long, val resultingBalance: Long, val movement: Long?, val recordedAt: Long, val revision: Long)
 
-@Entity(tableName = "carts", indices = [Index(value = ["number"], unique = true)])
+@Entity(tableName = "carts", indices = [Index(value = ["originDeviceId", "number"], unique = true)])
 internal data class CartRow(@PrimaryKey val id: String, val number: Long, val customer: String, val editVersion: Long,
-    @ColumnInfo(defaultValue = "'{}'") val stockReductions: String = "{}")
+    @ColumnInfo(defaultValue = "'{}'") val stockReductions: String = "{}",
+    @ColumnInfo(defaultValue = "''") val originDeviceId: String = "",
+    @ColumnInfo(defaultValue = "''") val originLabel: String = "")
 
 @Entity(tableName = "cart_lines", primaryKeys = ["cartId", "productId"], foreignKeys = [ForeignKey(entity = CartRow::class, parentColumns = ["id"], childColumns = ["cartId"], onDelete = ForeignKey.CASCADE), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class CartLineRow(val cartId: String, val productId: String, val quantity: Long, val quotedPriceRupees: Long)
@@ -79,7 +81,9 @@ internal data class CartSequenceRow(@PrimaryKey val id: Int = 1, val lastNumber:
 @Entity(tableName = "sales", indices = [Index(value = ["cartId"], unique = true)])
 internal data class SaleRow(@PrimaryKey val id: String, val cartId: String, val cartNumber: Long,
     val customer: String, val recordedAt: Long, val revision: Long, val totalRupees: Long,
-    val cashRupees: Long, val changeRupees: Long)
+    val cashRupees: Long, val changeRupees: Long,
+    @ColumnInfo(defaultValue = "''") val originDeviceId: String = "",
+    @ColumnInfo(defaultValue = "''") val originLabel: String = "")
 
 // Receipt snapshots and their stock movements have no update/delete API.
 @Entity(tableName = "sale_lines", primaryKeys = ["saleId", "productId"], foreignKeys = [ForeignKey(entity = SaleRow::class, parentColumns = ["id"], childColumns = ["saleId"], onDelete = ForeignKey.RESTRICT), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
@@ -110,6 +114,52 @@ private const val SALES_FILTER = """
 
 @Dao
 internal interface ShopDao {
+    @Query("SELECT * FROM live_sync_enrollments WHERE datasetId = :datasetId AND actorUid = :actorUid")
+    suspend fun liveSyncEnrollment(datasetId: String, actorUid: String): LiveSyncEnrollmentRow?
+    @Query("SELECT EXISTS (SELECT 1 FROM live_sync_enrollments WHERE datasetId = :datasetId)")
+    suspend fun hasLiveSyncEnrollment(datasetId: String): Boolean
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLiveSyncEnrollment(row: LiveSyncEnrollmentRow)
+    @Query("SELECT * FROM live_sync_outbox WHERE operationId = :operationId")
+    suspend fun liveSyncOperation(operationId: String): LiveSyncOutboxRow?
+    @Query("UPDATE live_sync_outbox SET epoch = :epoch, state = 'pending' WHERE operationId = :operationId AND actorUid = :actorUid AND datasetId = :datasetId AND payloadDigest = :expectedDigest AND epoch IS NULL AND state = 'awaiting-enrollment'")
+    suspend fun bindLiveSync(operationId: String, actorUid: String, datasetId: String, epoch: String, expectedDigest: String): Int
+    @Query("UPDATE live_sync_outbox SET state = :state, errorCode = :errorCode WHERE operationId = :operationId AND payloadDigest = :payloadDigest")
+    suspend fun markLiveSyncState(operationId: String, payloadDigest: String, state: String, errorCode: String?): Int
+    @Query("SELECT * FROM live_sync_outbox ORDER BY editedAtMillis, counter, operationId")
+    suspend fun liveSyncOutbox(): List<LiveSyncOutboxRow>
+    @Query("SELECT * FROM live_sync_outbox ORDER BY editedAtMillis, counter, operationId")
+    fun observeLiveSyncOutbox(): Flow<List<LiveSyncOutboxRow>>
+    @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun enqueueLiveSync(row: LiveSyncOutboxRow)
+    @Query("DELETE FROM live_sync_outbox WHERE operationId = :operationId AND payloadDigest = :payloadDigest")
+    suspend fun acknowledgeLiveSync(operationId: String, payloadDigest: String): Int
+    @Query("SELECT * FROM live_sync_clock WHERE id = 1") suspend fun liveSyncClock(): LiveSyncClockRow?
+    @Upsert suspend fun putLiveSyncClock(row: LiveSyncClockRow)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun initializeLiveSyncClock(row: LiveSyncClockRow)
+    @Query("SELECT * FROM live_record_versions ORDER BY audience, recordKey")
+    suspend fun liveRecordVersions(): List<LiveRecordVersionRow>
+    @Query("SELECT * FROM live_record_versions WHERE audience = :audience AND recordKey = :recordKey")
+    suspend fun liveRecordVersion(audience: String, recordKey: String): LiveRecordVersionRow?
+    @Upsert suspend fun putLiveRecordVersion(row: LiveRecordVersionRow)
+    @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertLiveSyncInbox(row: LiveSyncInboxRow)
+    @Query("SELECT * FROM live_sync_inbox ORDER BY epoch, audience, revision, chunkId")
+    suspend fun liveSyncInbox(): List<LiveSyncInboxRow>
+    @Query("DELETE FROM live_sync_inbox WHERE epoch = :epoch AND audience = :audience AND revision = :revision")
+    suspend fun deleteLiveSyncInbox(epoch: String, audience: String, revision: Long)
+    @Query("SELECT * FROM live_sync_checkpoints WHERE epoch = :epoch AND audience = :audience")
+    suspend fun liveSyncCheckpoint(epoch: String, audience: String): LiveSyncCheckpointRow?
+    @Upsert suspend fun putLiveSyncCheckpoint(row: LiveSyncCheckpointRow)
+    @Query("SELECT * FROM live_sync_errors ORDER BY observedAtMillis, id")
+    fun observeLiveSyncErrors(): Flow<List<LiveSyncErrorRow>>
+    @Upsert suspend fun putLiveSyncError(row: LiveSyncErrorRow)
+    @Query("UPDATE live_sync_errors SET retryState = 'resolved' WHERE id = :id AND retryState = 'waiting'")
+    suspend fun resolveLiveSyncError(id: String)
+
+    @androidx.room.Transaction
+    suspend fun localOriginDeviceId(): String {
+        initializeLiveSyncClock(LiveSyncClockRow(deviceId = java.util.UUID.randomUUID().toString()))
+        return requireNotNull(liveSyncClock()).deviceId.also { require(it.isNotBlank()) }
+    }
     @Query("SELECT sequence FROM catalog_receive_checkpoint WHERE id = 1") suspend fun appliedCatalogSequence(): Long?
     @Query("SELECT * FROM catalog_receive_checkpoint WHERE id = 1")
     suspend fun catalogCheckpoint(): CatalogReceiveCheckpoint?
@@ -284,7 +334,15 @@ internal interface ShopDao {
         from: Long, before: Long, pattern: String?, prefix: String, suffix: String,
         afterAmount: Long?, limit: Int,
     ): List<SaleAmountCount>
-    @Insert suspend fun insertSale(row: SaleRow)
+    @Insert suspend fun insertSaleRow(row: SaleRow)
+    @androidx.room.Transaction
+    suspend fun insertSale(row: SaleRow) {
+        val cart = cart(row.cartId)
+        insertSaleRow(if (row.originDeviceId.isBlank()) row.copy(
+            originDeviceId = cart?.originDeviceId?.takeIf { it.isNotBlank() } ?: localOriginDeviceId(),
+            originLabel = cart?.originLabel ?: "This phone",
+        ) else row)
+    }
     @Insert suspend fun insertSaleLines(rows: List<SaleLineRow>)
     @Query("SELECT * FROM carts ORDER BY number DESC") suspend fun carts(): List<CartRow>
     @Query("SELECT * FROM carts WHERE id = :id") suspend fun cart(id: String): CartRow?
@@ -295,7 +353,11 @@ internal interface ShopDao {
     @Query("UPDATE cart_lines SET quotedPriceRupees = :price WHERE productId = :productId") suspend fun repriceCartLines(productId: String, price: Long)
     @Query("SELECT * FROM cart_sequence WHERE id = 1") suspend fun cartSequence(): CartSequenceRow?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putCartSequence(row: CartSequenceRow)
-    @Insert suspend fun insertCart(row: CartRow)
+    @Insert suspend fun insertCartRow(row: CartRow)
+    @androidx.room.Transaction
+    suspend fun insertCart(row: CartRow) {
+        insertCartRow(if (row.originDeviceId.isBlank()) row.copy(originDeviceId = localOriginDeviceId(), originLabel = "This phone") else row)
+    }
     @Update suspend fun updateCart(row: CartRow)
     @Query("DELETE FROM carts WHERE id = :id") suspend fun deleteCart(id: String)
     @Query("DELETE FROM cart_lines WHERE cartId = :id") suspend fun deleteCartLines(id: String)
@@ -320,6 +382,7 @@ internal interface ShopDao {
     @Query("DELETE FROM product_photos WHERE productId = :id") suspend fun deleteAllProductPhotos(id: String)
     @Query("SELECT * FROM product_photo_sync WHERE productId = :id") suspend fun photoSyncRow(id: String): ProductPhotoSyncRow?
     @Query("SELECT * FROM product_photo_sync") suspend fun photoSyncRows(): List<ProductPhotoSyncRow>
+    @Query("SELECT * FROM product_photo_sync") fun observePhotoSyncRows(): kotlinx.coroutines.flow.Flow<List<ProductPhotoSyncRow>>
     @Upsert suspend fun putPhotoSyncRow(row: ProductPhotoSyncRow)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putPhoto(row: ProductPhotoRow)
     @Query("DELETE FROM product_photos WHERE productId = :id AND position = (SELECT MIN(position) FROM product_photos WHERE productId = :id)") suspend fun deletePhoto(id: String)
@@ -379,9 +442,9 @@ internal interface ShopDao {
 )])
 internal data class OnlineCheckoutReceiptOwner(@PrimaryKey val saleId: String, val actorUid: String)
 
-internal const val SHOP_SCHEMA_VERSION = 20
+internal const val SHOP_SCHEMA_VERSION = 23
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

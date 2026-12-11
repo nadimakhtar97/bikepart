@@ -6,12 +6,17 @@ data class CartLine(val productId: String, val quantity: Long, val quotedPriceRu
     val totalRupees: Long get() = Math.multiplyExact(quantity, quotedPriceRupees)
 }
 
-data class Cart(val id: String, val number: Long, val customer: String, val editVersion: Long, val lines: List<CartLine>, val stockReductions: Map<String, Long> = emptyMap()) {
+data class Cart(val id: String, val number: Long, val customer: String, val editVersion: Long, val lines: List<CartLine>, val stockReductions: Map<String, Long> = emptyMap(), val originDeviceId: String = "", val originLabel: String = "") {
     val name: String get() = "Cart $number"
     val totalRupees: Long get() = lines.fold(0L) { total, line -> Math.addExact(total, line.totalRupees) }
 }
 
+fun Cart.isForeignOrigin(ownOriginDeviceId: String): Boolean = originDeviceId.isNotBlank() && originDeviceId != ownOriginDeviceId
+
 class StaleCart(message: String) : IllegalArgumentException(message)
+
+/** Checkout authority stays on the installation that created the shared cart. */
+class ForeignCartCheckout(message: String) : IllegalStateException(message)
 
 /** Demand is informational, may exceed Long across carts, and never reduces on-hand stock. */
 fun ShopSnapshot.otherCartDemand(cartId: String, productId: String): String = carts.asSequence()

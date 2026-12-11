@@ -152,13 +152,11 @@ class RestoreValidationTest {
                 shop.linkBarcode("00pad", product)
 
                 val capture = shop.captureLocalBackup()
-                val previousIdentity = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/18.json")
-                    .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database").getString("identityHash") }
-                // The v19 schema adds only an index, so the archive retains v18's table data.
-                rewriteCapture(capture.file, fixture) { _, manifest, schema ->
-                    schema.put("roomVersion", 18).put("roomIdentity", previousIdentity)
-                    manifest.put("roomVersion", 18)
-                }
+                val historicalName = "$name-schema18"
+                try {
+                    HistoricalSchemaFixture.reconstruct(context, name, 18, historicalName)
+                    HistoricalSchemaFixture.capture(context, historicalName, fixture, LocalBackup.read(context, capture.file).blobs)
+                } finally { context.deleteDatabase(historicalName) }
 
                 shop.validateLocalRestore(fixture).use { staged ->
                     assertEquals(shop.snapshot().barcodeAliases, staged.snapshot.barcodeAliases)

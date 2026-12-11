@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.Cart
@@ -49,8 +50,8 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
     var quantity by rememberSaveable { mutableStateOf("1") }
     var limit by rememberSaveable(query) { mutableIntStateOf(30) }
     val search = remember(shop) { CatalogSearch(shop) }
-    val results = remember(search, query) { search.find(ProductFilter(query = query)) }
-    val product = shop.products.find { it.id == selected }
+    val results = remember(search, query) { search.find(ProductFilter(query = query)).filter { it.availableForSelection } }
+    val product = shop.products.find { it.id == selected && it.availableForSelection }
     val selectedView = remember { BringIntoViewRequester() }
     LaunchedEffect(selected) { if (selected != null) selectedView.bringIntoView() }
     if (product != null) Column(Modifier.bringIntoViewRequester(selectedView)) { ShopSection(stringResource(R.string.cart_selected_product)) {

@@ -26,7 +26,7 @@ import com.nadim.bikepart.ui.components.ShopTileGrid
 @Composable
 internal fun HomeScreen(shop: ShopSnapshot, recentSales: List<SaleListEntry>, onAdd: () -> Unit, onStock: (StockHealth?) -> Unit, onNewSale: () -> Unit,
     onCarts: () -> Unit, onReceive: () -> Unit, onSales: () -> Unit, onSale: (String) -> Unit, busy: Boolean) {
-    val activeProducts = shop.products.filterNot { it.archived }
+    val activeProducts = shop.products.filter { it.availableForSelection }
     val lowStock = activeProducts.count { it.stockHealth == StockHealth.LowStock }
     val outOfStock = activeProducts.count { it.stockHealth == StockHealth.OutOfStock }
 //    ShopPageHeader(stringResource(R.string.home_header), "Work offline. Your stock stays on this phone.")
@@ -51,7 +51,7 @@ internal fun HomeScreen(shop: ShopSnapshot, recentSales: List<SaleListEntry>, on
     if (activeProducts.isEmpty()) {
         if (shop.products.isEmpty()) ShopEmptyState(stringResource(R.string.home_empty_title),
             stringResource(R.string.home_empty_desc), R.drawable.ic_stock)
-        else ShopEmptyState(stringResource(R.string.home_no_active_title), stringResource(R.string.home_no_active_desc), R.drawable.ic_stock)
+        else ShopEmptyState(stringResource(R.string.home_no_active_title), stringResource(R.string.product_lifecycle_no_active_desc), R.drawable.ic_stock)
     }
     if (activeProducts.isNotEmpty()) {
         ShopSectionHeader(stringResource(R.string.home_stock_attention),

@@ -94,7 +94,7 @@ class CartWorkflowTest : HiltShopTest() {
             click("Save and return to carts"); click(first.name)
             runBlocking { Shop.open(context).use { it.setSellingPrice(product, "95") } }
             compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().performTextReplacement("5")
-            await("This cart changed. Reload the saved cart before editing again.")
+            await("This cart changed on another phone. Your typed changes are kept. Retry saving them over the saved cart, or reload the saved cart.")
             click("Reload saved cart"); await("Saved cart total: ₹285")
             compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().performTextReplacement("5")
             await("Saved cart total: ₹475")
@@ -109,7 +109,7 @@ class CartWorkflowTest : HiltShopTest() {
                 shop.saveCart(current.id, current.editVersion, "Changed elsewhere $token", current.lines.associate { it.productId to it.quantity.toString() })
             } }
             compose.onNodeWithContentDescription("Customer label (optional)").performScrollTo().performTextReplacement("Stale $token")
-            await("This cart changed. Reload the saved cart before editing again.")
+            await("This cart changed on another phone. Your typed changes are kept. Retry saving them over the saved cart, or reload the saved cart.")
             assertEquals("Changed elsewhere $token", snapshot().carts.single { it.id == first.id }.customer)
             click("Reload saved cart"); await("Saved on this phone")
             compose.onNodeWithContentDescription("Customer label (optional)").assertTextContains("Changed elsewhere $token")

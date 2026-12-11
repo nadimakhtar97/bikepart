@@ -348,6 +348,44 @@ service cloud.firestore {
         return /databases/$(database)/documents/shops/$(shopId)/sales/$(saleId);
       }
 
+      // Only the matching active v2 dataset uses accepted lifecycle authority.
+      // Missing accepted identities fail closed; legacy datasets keep their rules.
+      function liveProductAvailable(datasetId, productId) {
+        let markerPath = /databases/$(database)/documents/shops/$(shopId)/sync/live;
+        return !exists(markerPath)
+          || !matchingLiveDataset(get(markerPath).data, datasetId)
+          || acceptedLiveProduct(get(markerPath).data.epoch, productId);
+      }
+
+      function matchingLiveDataset(marker, datasetId) {
+        return marker.get('state', '') == 'active' && marker.get('schemaVersion', 0) == 2
+          && marker.get('datasetId', '') == datasetId;
+      }
+
+      // Constant-size finalization guard: no per-product lookups. Epoch binds the
+      // revision to its active generation; restoration never rewinds the revision.
+      // Proof-backed completed offline sales use their existing designation path.
+      function checkoutLifecycleCurrent(attempt) {
+        let path = /databases/$(database)/documents/shops/$(shopId)/sync/live;
+        return attempt.designationId != '' || !exists(path)
+          || !matchingLiveDataset(get(path).data, attempt.datasetId)
+          || matchingCheckoutLifecycle(attempt, get(path).data);
+      }
+
+      function matchingCheckoutLifecycle(attempt, marker) {
+        let fence = marker.get('checkoutFence', 0);
+        let captured = attempt.get('lifecycleFence', 0);
+        return fence is int && fence >= 0 && fence <= 9007199254740991
+          && captured is int && captured >= 0 && captured == fence
+          && attempt.get('lifecycleEpoch', '') == marker.epoch;
+      }
+
+      function acceptedLiveProduct(epoch, productId) {
+        let key = 'products-' + productId;
+        let path = /databases/$(database)/documents/shops/$(shopId)/liveGenerations/$(epoch)/publicHeads/$(key);
+        return exists(path) && get(path).data.deleted == false;
+      }
+
       function checkoutDataset() {
         return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId;
       }
@@ -542,13 +580,51 @@ service cloud.firestore {
       // Each pending stage verifies one stock hold. The marker makes every
       // verified deduction effective when the immutable receipt is published.
       match /stockCheckoutAttempts/{saleId} {
+        function uuidValue(value) {
+          return value is string && value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
+        }
+
+        function cartHeadAt(epoch) {
+          let key = 'carts-' + saleId;
+          return /databases/$(database)/documents/shops/$(shopId)/liveGenerations/$(epoch)/cartHeads/$(key);
+        }
+
+        // Online staging is origin-owned only when the accepted cart head exists.
+        // Legacy carts and brand-new local carts without an accepted head fail open.
+        function checkoutOriginAuthorized(next) {
+          let livePath = /databases/$(database)/documents/shops/$(shopId)/sync/live;
+          return next.designationId != ''
+            || !exists(livePath)
+            || !matchingLiveDataset(get(livePath).data, next.datasetId)
+            || acceptedCartOriginForMarker(next, get(livePath).data);
+        }
+
+        function acceptedCartOriginForMarker(next, marker) {
+          let epoch = marker.get('epoch', '');
+          return !(epoch is string) || epoch == ''
+            || !exists(cartHeadAt(epoch))
+            || acceptedCartOrigin(next, get(cartHeadAt(epoch)).data);
+        }
+
+        function acceptedCartOrigin(next, head) {
+          return head.deleted == false
+            && head.fields.get('terminal', false) == false
+            && uuidValue(next.get('originDeviceId', ''))
+            && uuidValue(next.get('deviceId', ''))
+            && next.originDeviceId == next.deviceId
+            && next.originDeviceId == head.fields.originDeviceId;
+        }
+
         function validAttemptStart() {
           let next = request.resource.data;
           return next.keys().hasAll(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
                 'designationId', 'reconciliationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
             && next.keys().hasOnly(['actorUid', 'datasetId', 'saleId', 'attemptId', 'fingerprint',
-                'designationId', 'reconciliationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees'])
+                'designationId', 'reconciliationId', 'requested', 'lines', 'lastProductId', 'state', 'startedAt', 'totalRupees',
+                'lifecycleFence', 'lifecycleEpoch', 'originDeviceId', 'deviceId'])
             && checkoutActor(next) && next.datasetId == checkoutDataset()
+            && checkoutLifecycleCurrent(next)
+            && checkoutOriginAuthorized(next)
             && next.saleId == saleId
             && next.attemptId is string && next.attemptId.matches('^[A-Za-z0-9_-]{1,128}$')
             && next.fingerprint is string && next.fingerprint.matches('^[a-f0-9]{64}$')
@@ -571,7 +647,10 @@ service cloud.firestore {
           let line = next.lines[productId];
           let hold = getAfter(path).data.get('checkoutHold', {});
           return checkoutActor(before) && before.datasetId == checkoutDataset() && !checkoutExpired(before)
-            && activeAttemptDesignation(before)
+            && activeAttemptDesignation(before) && checkoutLifecycleCurrent(before)
+            // Designated, proof-backed offline receipts reconcile completed sales;
+            // a new online hold must use a currently accepted live identity.
+            && (before.designationId != '' || liveProductAvailable(before.datasetId, productId))
             && next.state == 'pending'
             && next.diff(before).affectedKeys().hasOnly(['lines', 'lastProductId', 'totalRupees'])
             && !(productId in before.lines)
@@ -585,7 +664,7 @@ service cloud.firestore {
 
         function commitAttempt(next, before) {
           return checkoutActor(before) && before.datasetId == checkoutDataset() && !checkoutExpired(before)
-            && activeAttemptDesignation(before)
+            && activeAttemptDesignation(before) && checkoutLifecycleCurrent(before)
             && next.state == 'committed' && next.diff(before).affectedKeys().hasOnly(['state'])
             && before.lines.keys().hasAll(before.requested.keys())
             && before.lines.size() == before.requested.size()
@@ -593,9 +672,27 @@ service cloud.firestore {
             && matchesCommittedSale(getAfter(checkoutSalePath(saleId)).data, before, saleId);
         }
 
+        // A revoked actor may already have a pending original attempt when its
+        // proof-backed review arrives. Retire only that exact attempt; the Admin
+        // must start a fresh reconciliation using the review's captured proof.
+        function adminCanCancelForVerifiedReview(before) {
+          let review = get(offlineSaleReviewPath(saleId)).data;
+          return admin(shopId) && before.reconciliationId == ''
+            && before.saleId == saleId && before.datasetId == checkoutDataset()
+            && review.state == 'pending' && review.saleId == saleId
+            && review.actorUid == before.actorUid && review.datasetId == before.datasetId
+            && review.fingerprint == before.fingerprint
+            && review.designationId == before.designationId && review.designationId != ''
+            && review.attemptId != before.attemptId
+            && currentOfflineDesignation(review.datasetId, review.designationId)
+            && validCheckoutProof(get(checkoutProofPath(saleId)).data, review)
+            && !exists(checkoutSalePath(saleId));
+        }
+
         function endAttempt(next, before) {
           return next.diff(before).affectedKeys().hasOnly(['state'])
-            && (next.state == 'canceled' && checkoutActor(before)
+            && (next.state == 'canceled'
+                && (checkoutActor(before) || adminCanCancelForVerifiedReview(before))
               || next.state == 'expired' && activeMember(shopId) && checkoutExpired(before));
         }
 
@@ -762,6 +859,7 @@ service cloud.firestore {
             && receipt.operationId == operationId
             && receipt.kind in ['arrival', 'correction', 'sale']
             && permissionFor(receipt.kind)
+            && (receipt.kind != 'arrival' || liveProductAvailable(receipt.datasetId, receipt.productId))
             && receipt.payloadJson is string
             && receipt.quantity is int && receipt.quantity >= 0
             && receipt.expectedBefore is int && receipt.expectedBefore >= 0
@@ -794,6 +892,7 @@ service cloud.firestore {
           let before = get(path).data;
           let after = getAfter(path).data;
           return checkoutActor(before) && before.state == 'pending' && after.state == 'committed'
+            && checkoutLifecycleCurrent(before)
             && before.attemptId == after.attemptId
             && matchesCommittedSale(request.resource.data, after, saleId);
         }
@@ -849,6 +948,106 @@ service cloud.firestore {
           allow get: if photoOwner();
           allow create: if photoOwner() && validPhotoReceipt();
         }
+      }
+
+      // V2 is inactive unless trusted tooling explicitly provisions sync/live.
+      // Financial stock/receipt paths above retain their existing transactional rules.
+      match /sync/live {
+        allow get: if activeMember(shopId);
+      }
+
+      match /liveGenerations/{epoch} {
+        function liveMarker() {
+          return get(/databases/$(database)/documents/shops/$(shopId)/sync/live).data;
+        }
+        function activeLive() {
+          return liveMarker().state == 'active' && liveMarker().schemaVersion == 2
+            && liveMarker().minimumClientProtocol == 2 && liveMarker().epoch == epoch;
+        }
+        function validPublicLiveChange(change, allowedFields) {
+          // Immutable request admission; exact per-type graph validation is in the backend.
+          return change.audience == 'public'
+            && change.recordKey.matches('^(products|categories|attributes|options|makes|models|locations|templates|aliases)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+            && change.fields.keys().hasOnly(allowedFields);
+        }
+        function publicLiveChanges(changes) {
+          // Share the public field allowlist across the bounded graph.
+          let fields = ['title', 'description', 'sku', 'priceRupees', 'threshold',
+            'archived', 'categoryAttributes', 'openingStock', 'name', 'position',
+            'owner', 'type', 'required', 'unit', 'retired', 'definitionId',
+            'makeId', 'fitments', 'locations', 'catalog', 'namespace', 'code',
+            'targetKind', 'targetId'];
+          return validPublicLiveChange(changes[0], fields)
+            && (changes.size() < 2 || validPublicLiveChange(changes[1], fields))
+            && (changes.size() < 3 || validPublicLiveChange(changes[2], fields))
+            && (changes.size() < 4 || validPublicLiveChange(changes[3], fields))
+            && (changes.size() < 5 || validPublicLiveChange(changes[4], fields))
+            && (changes.size() < 6 || validPublicLiveChange(changes[5], fields))
+            && (changes.size() < 7 || validPublicLiveChange(changes[6], fields))
+            && (changes.size() < 8 || validPublicLiveChange(changes[7], fields))
+            && (changes.size() < 9 || validPublicLiveChange(changes[8], fields))
+            && (changes.size() < 10 || validPublicLiveChange(changes[9], fields))
+            && (changes.size() < 11 || validPublicLiveChange(changes[10], fields))
+            && (changes.size() < 12 || validPublicLiveChange(changes[11], fields))
+            && (changes.size() < 13 || validPublicLiveChange(changes[12], fields))
+            && (changes.size() < 14 || validPublicLiveChange(changes[13], fields))
+            && (changes.size() < 15 || validPublicLiveChange(changes[14], fields))
+            && (changes.size() < 16 || validPublicLiveChange(changes[15], fields));
+        }
+        function validLiveRequest(operationId) {
+          let body = request.resource.data;
+          let member = get(memberPath(shopId, request.auth.uid)).data;
+          return body.keys().hasAll(['schemaVersion', 'datasetId', 'epoch', 'operationId',
+              'actorUid', 'deviceId', 'kind', 'editedAtMillis', 'counter', 'changes'])
+            && body.keys().hasOnly(['schemaVersion', 'datasetId', 'epoch', 'operationId',
+              'actorUid', 'deviceId', 'kind', 'editedAtMillis', 'counter', 'changes'])
+            && body.schemaVersion == 2 && body.datasetId == liveMarker().datasetId
+            && body.epoch == epoch && body.operationId == operationId
+            && operationId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+            && body.actorUid == request.auth.uid
+            && body.deviceId is string && body.deviceId.size() > 0 && body.deviceId.size() <= 128
+            && body.editedAtMillis is string && body.editedAtMillis.matches('^(0|[1-9][0-9]{0,18})$')
+            && body.counter is string && body.counter.matches('^(0|[1-9][0-9]{0,18})$')
+            && body.kind in ['create', 'edit', 'delete', 'restore', 'create-product']
+            && body.changes is list && body.changes.size() > 0 && body.changes.size() <= 16
+            // Full typed/financial admission remains transactional in the backend.
+            // The create rule already requires activeMember. Reuse that
+            // membership rather than recursively repeating its admission work.
+            && (member.role == 'admin' || (member.role in ['owner', 'staff']
+              && member.permissions.hasAny(['editProducts'])
+              && body.kind != 'restore' && publicLiveChanges(body.changes)));
+        }
+        match /requests/{operationId} {
+          allow create: if activeMember(shopId) && activeLive() && validLiveRequest(operationId);
+          allow get: if activeMember(shopId) && (resource == null
+            ? activeLive() && hasPermission(shopId, 'editProducts')
+              && operationId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+            : admin(shopId) || resource.data.actorUid == request.auth.uid);
+          allow list: if admin(shopId);
+        }
+        match /results/{operationId} {
+          function correspondingRequestPath() {
+            return /databases/$(database)/documents/shops/$(shopId)/liveGenerations/$(epoch)/requests/$(operationId);
+          }
+          allow get: if activeMember(shopId) && (resource == null
+            ? exists(correspondingRequestPath())
+              && (admin(shopId) || get(correspondingRequestPath()).data.actorUid == request.auth.uid)
+            : admin(shopId) || resource.data.actorUid == request.auth.uid);
+          allow list: if admin(shopId);
+        }
+        // Raw console input is untrusted; only accepted public heads/commits are member-readable.
+        match /publicRecords/{key} { allow read: if admin(shopId); }
+        match /publicHeads/{key} { allow read: if activeMember(shopId); }
+        match /publicCommits/{revision} { allow read: if activeMember(shopId); }
+        match /privateRecords/{key} { allow read: if admin(shopId); }
+        match /privateHeads/{key} { allow read: if admin(shopId); }
+        match /privateCommits/{revision} { allow read: if admin(shopId); }
+        match /head/{audience} {
+          allow read: if audience == 'public' && activeMember(shopId) || audience == 'private' && admin(shopId);
+        }
+        match /consoleErrors/{eventId} { allow read: if admin(shopId); }
+        // Cart streams remain denied until terminal checkout/origin authority is integrated.
+        // Internal inbox, uniqueness and mirror-token ledgers have no client grants.
       }
 
       match /privateProducts/{productId} {

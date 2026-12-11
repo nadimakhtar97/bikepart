@@ -9,6 +9,10 @@ import com.nadim.bikepart.shop.DriveTransportFactory
 import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
+import com.nadim.bikepart.sync.LiveMarker
+import com.nadim.bikepart.sync.LiveMarkerReader
+import com.nadim.bikepart.sync.LiveProductOutboxDrain
+import com.nadim.bikepart.sync.LiveShopSync
 import com.nadim.bikepart.sync.PrivateProductPhotoSync
 import com.nadim.bikepart.sync.RoomCatalogSync
 import com.nadim.bikepart.sync.SharedShop
@@ -49,8 +53,15 @@ internal interface ShopSession {
     fun roomCatalogSync(): RoomCatalogSync?
     fun stockSync(): StockSync?
     fun stockOutboxRemote(): StockOutboxRemote? = stockSync()
+    fun liveProductOutboxRemote(): LiveProductOutboxDrain? = null
+    fun liveShopSync(): LiveShopSync? = null
+    suspend fun liveMarker(datasetId: String): LiveMarker? = null
+    suspend fun hasLiveProductEnrollment(shop: Shop, actorUid: String): Boolean =
+        shop.liveProductEnrollment(actorUid) != null
     val outboxActorChanges: Flow<String?> get() = emptyFlow()
     fun outboxActor(): OutboxActor? = null
+    /** Authenticated actor for this session; authorization callbacks must still match this identity. */
+    fun actorUid(): String? = null
     suspend fun verifyOutboxMembership(uid: String): ShopMembership? = error("Outbox sync is unavailable")
     fun privateProductPhotoSync(): PrivateProductPhotoSync?
     fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription
@@ -71,6 +82,19 @@ internal class DefaultShopSession @Inject constructor(
 
     override fun stockSync(): StockSync = stockSync
 
+    override fun liveProductOutboxRemote(): LiveProductOutboxDrain = LiveProductOutboxDrain(sharedShop.shop(), auth,
+        privatePhotoBlobs = { shop, session, records, current ->
+            privateProductPhotoSync().cacheInboundHeads(shop, session.member, records, current)
+        })
+
+    override fun liveShopSync(): LiveShopSync = LiveShopSync(sharedShop.shop(), auth,
+        privatePhotoBlobs = { shop, session, records, current ->
+            privateProductPhotoSync().cacheInboundHeads(shop, session.member, records, current)
+        })
+
+    override suspend fun liveMarker(datasetId: String): LiveMarker? =
+        LiveMarkerReader(sharedShop.shop(), auth).read(datasetId)
+
     override val outboxActorChanges: Flow<String?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { source -> trySend(source.currentUser?.uid) }
         auth.addAuthStateListener(listener)
@@ -81,6 +105,8 @@ internal class DefaultShopSession @Inject constructor(
         val user = auth.currentUser ?: return null
         return OutboxActor(user.uid) { auth.currentUser === user }
     }
+
+    override fun actorUid(): String? = auth.currentUser?.uid
 
     override suspend fun verifyOutboxMembership(uid: String): ShopMembership? {
         val document = sharedShop.membershipDocument(uid).get(Source.SERVER).awaitResult()
@@ -101,7 +127,7 @@ internal class DefaultShopSession @Inject constructor(
                     driveTransport.forProductPhotos(token) { check(active()) }
                 }
             }
-        })
+        }, liveMarker = { datasetId -> liveMarker(datasetId) })
 
     override fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription =
         ShopAccessObserver(context, auth, sharedShop, update)

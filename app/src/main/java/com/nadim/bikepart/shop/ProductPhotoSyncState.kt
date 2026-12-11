@@ -36,7 +36,7 @@ internal suspend fun ShopDao.queueProductPhotos(id: String, actorUid: String) {
     val current = photoSyncRow(id) ?: ProductPhotoSyncRow(id)
     putPhotoSyncRow(current.copy(
         version = current.conflictVersion ?: current.version,
-        pendingId = UUID.randomUUID().toString(), actorUid = actorUid, conflictVersion = null, uploads = "{}",
+        pendingId = UUID.randomUUID().toString(), actorUid = actorUid, conflictVersion = null,
     ))
 }
 
