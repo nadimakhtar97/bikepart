@@ -9,7 +9,6 @@ import com.nadim.bikepart.shop.BalanceRow
 import com.nadim.bikepart.shop.BarcodeAliasRow
 import com.nadim.bikepart.shop.CatalogReceiveCheckpoint
 import com.nadim.bikepart.shop.CategoryRow
-import com.nadim.bikepart.shop.ConfirmedSellingPrice
 import com.nadim.bikepart.shop.FitmentRow
 import com.nadim.bikepart.shop.LiveSyncCheckpointRow
 import com.nadim.bikepart.shop.LocationRow
@@ -82,7 +81,6 @@ internal suspend fun seedCatalog(
                     product.priceRupees, product.lowStockThreshold, product.archived, product.buyingPriceRupees,
                     existing?.deleted ?: false)
                 if (existing == null) dao.insertProduct(row) else dao.updateProduct(row)
-                dao.putConfirmedSellingPrice(ConfirmedSellingPrice(product.id, product.sku, product.priceRupees, 0, ""))
 
                 val balance = BalanceRow(product.id, product.quantity)
                 if (existingBalances[product.id] == null) dao.insertBalance(balance) else dao.updateBalance(balance)

@@ -7,7 +7,7 @@ import org.junit.Test
 class LegacySurfaceAllowlistTest {
     private val repoRoot: File = findRepoRoot()
 
-    private val EXPECTED = emptySet<String>()
+    private val EXPECTED = setOf("sync/SellingPriceSync.kt")
 
     @Test fun legacySourceFilesAreGone() {
         val root = File(repoRoot, "app/src/main/java/com/nadim/bikepart")

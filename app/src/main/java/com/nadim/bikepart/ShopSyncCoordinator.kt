@@ -3,20 +3,17 @@ package com.nadim.bikepart
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.DriveTransportFactory
-import com.nadim.bikepart.shop.SellingPriceSyncStatus
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.shop.StockSyncOutboxRow
 import com.nadim.bikepart.sync.OfflineSaleReview
 import com.nadim.bikepart.sync.PrivatePhotoAccountMismatch
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
-import com.nadim.bikepart.sync.SellingPriceSync
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.StockSyncAdminState
 import javax.inject.Inject
-import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -54,7 +51,6 @@ internal data class LiveSyncOverview(
 internal class ShopSyncCoordinator @Inject constructor(
     private val repository: ShopRepository,
     private val session: ShopSession,
-    private val sellingPriceSync: Provider<SellingPriceSync>,
     private val driveTransports: DriveTransportFactory,
     private val auth: FirebaseAuth,
     private val outbox: OutboxSyncCoordinator,
@@ -64,8 +60,6 @@ internal class ShopSyncCoordinator @Inject constructor(
     private val photoReceiver by lazy { session.privateProductPhotoSync() }
     private val liveReceiver by lazy { session.liveShopSync() }
 
-    private val _sellingPriceStatuses = MutableStateFlow<Map<String, SellingPriceSyncStatus>>(emptyMap())
-    val sellingPriceStatuses = _sellingPriceStatuses.asStateFlow()
     private val _stockSync = MutableStateFlow(StockSyncOverview())
     val stockSync = _stockSync.asStateFlow()
     private val _photoSyncStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
@@ -77,7 +71,6 @@ internal class ShopSyncCoordinator @Inject constructor(
 
     fun reset() {
         photoConnectJob?.cancel()
-        _sellingPriceStatuses.value = emptyMap()
         _stockSync.value = StockSyncOverview()
         _photoSyncStatus.value = ProductPhotoSyncStatus.Connect
         _liveSync.value = LiveSyncOverview()
@@ -93,15 +86,6 @@ internal class ShopSyncCoordinator @Inject constructor(
             val verified = account.status == ShopAccess.Status.Verified
             coroutineScope {
                 if (member != null) {
-                    launch {
-                        observeSync("Selling price") {
-                            repository.withRemoteSubmissions(shop, ::active) {
-                                shop.observeCatalogReady().distinctUntilChanged().collectLatest { ready ->
-                                    if (!ready && active()) sellingPriceSync.get().run(shop, member, ::active)
-                                }
-                            }
-                        }
-                    }
                     if (member.role == ShopRole.Admin) {
                         if (verified) launch { observePhotos(shop, member, ::active) }
                     }

@@ -15,7 +15,6 @@ import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -161,11 +160,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val fitments = dao.fitments().groupBy { it.productId }
         val locations = dao.productLocations().groupBy { it.productId }
         val cartLines = dao.cartLines().groupBy { it.cartId }
-        val confirmedPrices = dao.confirmedSellingPrices().associateBy { it.productId }
-        val pendingPrices = dao.allPendingSellingPrices().associateBy { it.productId }
         ShopSnapshot(dao.categories().map { Category(it.id, it.name, it.deleted) }, dao.products().map {
             val productPhotos = photoRows[it.id].orEmpty().map { row -> PhotoReference(row.sha256, row.sizeBytes) }
-            Product(it.id, it.sku, it.title, it.categoryId, it.description, it.priceRupees, requireNotNull(balances[it.id]).quantity, values[it.id].orEmpty().filter { it.historyId.isEmpty() }.associate { value -> value.definitionId to decodeValue(value) }, values[it.id].orEmpty().filter { it.historyId.isNotEmpty() }.map { value -> HistoricalAttribute(value.historyId, value.definitionId, decodeValue(value)) }, fitments[it.id].orEmpty().map { row -> row.modelId }.toSet(), locations[it.id].orEmpty().map { row -> row.locationId }.toSet(), productPhotos.firstOrNull(), it.lowStockThreshold, it.archived, productPhotos.drop(1), it.buyingPriceRupees, pendingPrices[it.id]?.operationId ?: confirmedPrices[it.id]?.operationId.orEmpty(), it.deleted)
+            Product(it.id, it.sku, it.title, it.categoryId, it.description, it.priceRupees, requireNotNull(balances[it.id]).quantity, values[it.id].orEmpty().filter { it.historyId.isEmpty() }.associate { value -> value.definitionId to decodeValue(value) }, values[it.id].orEmpty().filter { it.historyId.isNotEmpty() }.map { value -> HistoricalAttribute(value.historyId, value.definitionId, decodeValue(value)) }, fitments[it.id].orEmpty().map { row -> row.modelId }.toSet(), locations[it.id].orEmpty().map { row -> row.locationId }.toSet(), productPhotos.firstOrNull(), it.lowStockThreshold, it.archived, productPhotos.drop(1), it.buyingPriceRupees, "", it.deleted)
         }, state.revision, Appearance.valueOf(state.appearance),
             dao.attributes().map { CategoryAttribute(it.id, it.categoryId, it.name, AttributeType.valueOf(it.type), it.required, it.unit, it.productId, it.retired) },
             dao.options().map { AttributeOption(it.id, it.definitionId, it.name, it.retired) }, state.datasetId,
@@ -555,49 +552,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
     internal suspend fun pendingCatalogSync() = activeTransaction { dao.pendingCatalogSync() }
-
-    internal fun observeSellingPriceEdits(actorUid: String) =
-        dao.pendingSellingPrices(actorUid).map { entries -> entries.map(CatalogSyncRow::sellingPriceEdit) }
-
-    internal fun sellingPriceStatuses(actorUid: String, admin: Boolean) =
-        combine(dao.sellingPriceStatuses(actorUid, admin), dao.observeCatalogMutations()) { legacy, _ ->
-            val statuses = mutableMapOf<String, SellingPriceSyncStatus>()
-            fun mark(id: String, pending: Boolean) {
-                if (pending) statuses[id] = SellingPriceSyncStatus.Pending
-                else statuses.putIfAbsent(id, SellingPriceSyncStatus.Conflict)
-            }
-            legacy.forEach { mark(it.productId, it.priceSyncState == "pending") }
-            statuses.toMap()
-        }
-
-    internal suspend fun applyConfirmedSellingPrice(price: ConfirmedSellingPrice, resolution: SellingPriceResolution? = null,
-        sessionCurrent: () -> Boolean = { true },
-    ) = activeTransaction {
-        if (!sessionCurrent()) return@activeTransaction
-        val product = dao.product(price.productId) ?: return@activeTransaction
-        if (product.sku != price.sku) return@activeTransaction
-        val known = dao.confirmedSellingPrice(price.productId)
-        val newVersion = known == null || known.version < price.version
-        if (resolution == null && !newVersion) return@activeTransaction
-        val latest = if (newVersion) {
-            dao.putConfirmedSellingPrice(price)
-            price
-        } else requireNotNull(known)
-        val resolved = resolution != null && dao.resolveSellingPrice(price.productId, resolution.operationId,
-            if (resolution.conflict) "conflict" else "confirmed") != 0
-        if (!newVersion && !resolved) return@activeTransaction
-        val pending = dao.latestPendingSellingPrice(price.productId)
-        val visiblePrice = when {
-            pending == null -> latest.priceRupees
-            resolved -> pending.sellingPriceEdit().priceRupees
-            else -> product.priceRupees
-        }
-        if (visiblePrice != product.priceRupees) {
-            repriceUnfinishedCarts(product, visiblePrice)
-            dao.updateProduct(product.copy(priceRupees = visiblePrice))
-        }
-        advanceRevision()
-    }
 
     suspend fun readPhoto(reference: PhotoReference): ByteArray? = photos.read(reference)
 

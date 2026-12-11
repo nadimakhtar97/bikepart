@@ -5,23 +5,6 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal data class SellingPriceBase(val rupees: Long, val operationId: String)
-internal data class SellingPriceEdit(
-    val operationId: String,
-    val productId: String,
-    val sku: String,
-    val basePriceRupees: Long,
-    val baseOperationId: String,
-    val priceRupees: Long,
-)
-
-internal data class SellingPriceResolution(val operationId: String, val conflict: Boolean)
-internal enum class SellingPriceSyncStatus { Pending, Conflict }
-
-internal fun CatalogSyncRow.sellingPriceEdit(): SellingPriceEdit {
-    val after = JSONObject(afterJson)
-    return SellingPriceEdit(operationId, productId, after.getString("sku"),
-        requireNotNull(priceBaseRupees), requireNotNull(priceBaseOperationId), after.getLong("priceRupees"))
-}
 
 internal suspend fun ShopDao.sellingPriceBase(product: ProductRow): SellingPriceBase {
     val pending = latestPendingSellingPrice(product.id)

@@ -244,7 +244,6 @@ class ShopViewModel @Inject internal constructor(
     private var driveJob: Job? = null
     private var captureJob: Job? = null
     private var exportJob: Job? = null
-    internal val sellingPriceStatuses = syncCoordinator.sellingPriceStatuses
     internal val photoSyncStatus = syncCoordinator.photoSyncStatus
     internal val stockSync = syncCoordinator.stockSync
     internal val liveSync = syncCoordinator.liveSync
