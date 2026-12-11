@@ -1,4 +1,4 @@
-# Live-sync backend: inactive public catalog slice
+# Live-sync backend: bounded v2 implementation
 
 This is a bounded implementation of A5/A6 and part of C. It is deployed to
 `bikepart-e0528` (tag `live-sync-backend-2026-12-11`, five v2 functions in
