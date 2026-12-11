@@ -212,7 +212,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
                 val startupIds = immediateWork(manager).map { it.id }.toSet()
                 val current = reopened.snapshot().products.single { it.id == productId }
                 reopened.editProduct(productId, current.title, current.categoryId, current.description,
-                    photo = upload(png(Color.BLUE)), actorUid = uid, photoActorUid = uid)
+                    photo = upload(png(Color.BLUE)), photoActorUid = uid)
                 val second = requireNotNull(reopened.photoSyncRows(datasetId)[productId])
                 val secondPending = requireNotNull(second.pendingId)
                 assertEquals(1L, second.version)
@@ -409,7 +409,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 val current = shop.snapshot().products.single { it.id == productId }
                 shop.editProduct(productId, current.title, current.categoryId, current.description,
-                    photo = upload(png(Color.BLUE)), actorUid = uid, photoActorUid = uid)
+                    photo = upload(png(Color.BLUE)), photoActorUid = uid)
                 val second = requireNotNull(shop.photoSyncRows(datasetId)[productId])
                 val secondPending = requireNotNull(second.pendingId)
                 assertEquals(1L, second.version)

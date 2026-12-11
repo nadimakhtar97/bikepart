@@ -167,8 +167,6 @@ internal interface ShopDao {
     @Query("SELECT EXISTS (SELECT 1 FROM live_sync_checkpoints WHERE appliedRevision > 0)")
     fun observeCatalogReady(): kotlinx.coroutines.flow.Flow<Boolean>
     @Upsert suspend fun putCatalogCheckpoint(row: CatalogReceiveCheckpoint)
-    @Upsert suspend fun putConfirmedCatalogAlias(alias: ConfirmedCatalogAlias)
-    @Query("SELECT * FROM catalog_confirmed_aliases") suspend fun confirmedCatalogAliases(): List<ConfirmedCatalogAlias>
     @Insert suspend fun insertCatalogStockConfirmation(row: CatalogStockConfirmation)
     @Query("SELECT * FROM catalog_stock_confirmations ORDER BY revision") suspend fun catalogStockConfirmations(): List<CatalogStockConfirmation>
     @Query("DELETE FROM attribute_options") suspend fun deletePristineOptions()
@@ -185,38 +183,6 @@ internal interface ShopDao {
     suspend fun catalogValues(id: String): List<AttributeValueRow>
     @Query("SELECT SUM(quantity) FROM opening_stock WHERE productId = :id")
     suspend fun catalogOpeningStock(id: String): Long?
-    @Upsert suspend fun putCatalogSyncRow(row: CatalogSyncRow)
-    @Insert suspend fun insertCatalogMutation(mutation: CatalogMutation)
-
-    @Query("SELECT * FROM catalog_mutations ORDER BY revision, operationId")
-    fun observeCatalogMutations(): kotlinx.coroutines.flow.Flow<List<CatalogMutation>>
-
-    @Query("SELECT * FROM catalog_mutations ORDER BY revision, operationId")
-    suspend fun catalogMutations(): List<CatalogMutation>
-
-    @Query("DELETE FROM catalog_mutations WHERE operationId IN (:operations)")
-    suspend fun deleteCatalogMutations(operations: List<String>)
-
-    @Query("UPDATE catalog_mutations SET conflict = :conflict WHERE operationId = :operationId")
-    suspend fun markCatalogMutationConflict(operationId: String, conflict: String)
-
-    @Query("UPDATE catalog_mutations SET conflict = NULL WHERE actorUid = :actorUid AND conflict = :reason")
-    suspend fun retryCatalogMutations(actorUid: String, reason: String)
-
-    @Query("DELETE FROM catalog_sync_outbox WHERE beforeJson IS NOT NULL AND productId IN (:products)")
-    suspend fun retireSeededLegacyProductEdits(products: List<String>)
-
-    @Query("DELETE FROM catalog_sync_outbox WHERE revision > :previousRevision")
-    suspend fun deleteLegacyCatalogChangesAfter(previousRevision: Long)
-
-    @Query("SELECT * FROM catalog_sync_outbox ORDER BY revision, operationId")
-    suspend fun pendingCatalogSync(): List<CatalogSyncRow>
-
-    @Query("SELECT * FROM catalog_sync_outbox WHERE productId = :productId AND priceSyncState = 'pending' ORDER BY revision DESC LIMIT 1")
-    suspend fun latestPendingSellingPrice(productId: String): CatalogSyncRow?
-    @Query("SELECT * FROM catalog_confirmed_prices WHERE productId = :productId")
-    suspend fun confirmedSellingPrice(productId: String): ConfirmedSellingPrice?
-
     @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
     @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
     @Query("DELETE FROM offline_allocations WHERE productId = :productId") suspend fun deleteOfflineAllocation(productId: String)
@@ -432,9 +398,9 @@ internal interface ShopDao {
 )])
 internal data class OnlineCheckoutReceiptOwner(@PrimaryKey val saleId: String, val actorUid: String)
 
-internal const val SHOP_SCHEMA_VERSION = 23
+internal const val SHOP_SCHEMA_VERSION = 24
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogSyncRow::class, ConfirmedSellingPrice::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ConfirmedCatalogAlias::class, CatalogMutation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

@@ -16,6 +16,7 @@ import org.junit.Test
 /** Real installed schema 22, including its identity and indices; never a version relabel. */
 class LiveCategoryMigrationTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val LEGACY_CATALOG_TABLES = setOf("catalog_sync_outbox", "catalog_confirmed_prices", "catalog_confirmed_aliases", "catalog_mutations")
 
     @Test fun schema22UpgradeAddsCategoryTombstoneWithoutChangingExistingRows() {
         val name = "category-migration-${UUID.randomUUID()}.db"
@@ -38,7 +39,6 @@ class LiveCategoryMigrationTest {
                 db.execSQL("INSERT INTO sale_lines VALUES('sale','product','BP-PRODUCT','Nut','Hardware','','',1,5,5,4,-1)")
                 db.execSQL("INSERT INTO stock_corrections VALUES('correction','product','PhysicalCount',3,'Synthetic count',4,3,-1,103,3)")
                 db.execSQL("INSERT INTO stock_arrivals(operationId,productId,quantity,unitCostRupees,previousBalance,resultingBalance,recordedAt,revision) VALUES('arrival','product',1,2,3,4,104,4)")
-                db.execSQL("INSERT INTO catalog_sync_outbox(operationId,productId,revision,beforeJson,afterJson) VALUES('legacy-catalog','product',4,NULL,'{}')")
                 db.execSQL("INSERT INTO stock_sync_outbox(operationId,productId,actorUid,datasetId,kind,payload,revision) VALUES('legacy-stock','product','actor','dataset','arrival','{}',5)")
                 db.execSQL("INSERT INTO stock_sync_heads VALUES('product','dataset',6)")
                 db.execSQL("INSERT INTO offline_allocations VALUES('product','designation',1)")
@@ -69,7 +69,7 @@ class LiveCategoryMigrationTest {
             val upgraded = Shop.openDatabase(context, name)
             try {
                 val db = upgraded.openHelper.writableDatabase
-                for ((table, fields) in columns) {
+                for ((table, fields) in columns.filterKeys { it !in LEGACY_CATALOG_TABLES }) {
                     val after = db.query(select(table, fields)).use { rows(it) }
                     assertEquals("Migration changed installed rows in $table", counts(before.getValue(table)), counts(after))
                 }
@@ -89,11 +89,11 @@ class LiveCategoryMigrationTest {
                 assertEquals("INTEGER", deleted[2])
                 assertEquals("1", deleted[3])
                 assertEquals("0", deleted[4])
-                assertEquals(23, db.version)
+                assertEquals(24, db.version)
                 val tables = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata','room_master_table')").use { cursor ->
                     buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
                 }
-                assertEquals("Only the category column is additive; no replacement tables", columns.keys, tables)
+                assertEquals("Only the category column is additive; the four legacy catalog tables are dropped", columns.keys - LEGACY_CATALOG_TABLES, tables)
                 db.query("SELECT deleted FROM categories WHERE id='category'").use { cursor ->
                     assertTrue(cursor.moveToFirst()); assertEquals(0, cursor.getInt(0))
                 }
@@ -106,7 +106,7 @@ class LiveCategoryMigrationTest {
                 db.query("SELECT deleted FROM categories WHERE id='category'").use { cursor ->
                     assertTrue(cursor.moveToFirst()); assertEquals(1, cursor.getInt(0))
                 }
-                for ((table, fields) in columns) {
+                for ((table, fields) in columns.filterKeys { it !in LEGACY_CATALOG_TABLES }) {
                     val after = db.query(select(table, fields)).use { rows(it) }
                     assertEquals("Category tombstone must retain existing rows in $table", counts(before.getValue(table)), counts(after))
                 }
@@ -140,7 +140,7 @@ class LiveCategoryMigrationTest {
                 ZipFile(capture.file).use { zip ->
                     for (entry in listOf("manifest.json", "schema.json")) {
                         val metadata = JSONObject(zip.getInputStream(zip.getEntry(entry)).bufferedReader().use { it.readText() })
-                        assertEquals("Current captures must not be labelled as an older schema", 23, metadata.getInt("roomVersion"))
+                        assertEquals("Current captures must not be labelled as an older schema", 24, metadata.getInt("roomVersion"))
                     }
                 }
                 val contents = LocalBackup.read(context, capture.file)
@@ -214,7 +214,7 @@ class LiveCategoryMigrationTest {
                     assertEquals(product, restored.history.saleLines.single().productId)
                     val staged = Shop.openDatabase(context, File(restored.directory, "shop.db").absolutePath)
                     try {
-                        assertEquals(23, staged.openHelper.writableDatabase.version)
+                        assertEquals(24, staged.openHelper.writableDatabase.version)
                         assertFalse(staged.dao().categories().single { it.id == category }.deleted)
                         assertEquals(category, staged.dao().products().single().categoryId)
                         staged.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }

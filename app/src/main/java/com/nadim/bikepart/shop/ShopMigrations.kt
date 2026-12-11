@@ -67,3 +67,11 @@ internal val CATALOG_MUTATION_MIGRATION = object : Migration(4, 5) {
         """.trimIndent())
     }
 }
+
+internal val SHOP_SCHEMA_23_24 = object : Migration(23, 24) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        listOf("catalog_sync_outbox", "catalog_confirmed_prices",
+               "catalog_confirmed_aliases", "catalog_mutations")
+            .forEach { db.execSQL("DROP TABLE IF EXISTS `$it`") }
+    }
+}

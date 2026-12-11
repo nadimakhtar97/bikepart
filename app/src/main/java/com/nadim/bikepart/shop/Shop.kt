@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 data class Category(val id: String, val name: String, val deleted: Boolean = false)
-data class Product(val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val quantity: Long, val attributes: Map<String, AttributeValue> = emptyMap(), val historicalAttributes: List<HistoricalAttribute> = emptyList(), val modelIds: Set<String> = emptySet(), val locationIds: Set<String> = emptySet(), val photo: PhotoReference? = null, val lowStockThreshold: Long? = null, val archived: Boolean = false, val additionalPhotos: List<PhotoReference> = emptyList(), val buyingPriceRupees: Long = 0, internal val sellingPriceOperationId: String = "", val deleted: Boolean = false)
+data class Product(val id: String, val sku: String, val title: String, val categoryId: String, val description: String, val priceRupees: Long, val quantity: Long, val attributes: Map<String, AttributeValue> = emptyMap(), val historicalAttributes: List<HistoricalAttribute> = emptyList(), val modelIds: Set<String> = emptySet(), val locationIds: Set<String> = emptySet(), val photo: PhotoReference? = null, val lowStockThreshold: Long? = null, val archived: Boolean = false, val additionalPhotos: List<PhotoReference> = emptyList(), val buyingPriceRupees: Long = 0, val deleted: Boolean = false)
 data class HistoricalAttribute(val id: String, val definitionId: String, val value: AttributeValue)
 
 data class OpeningStock(val quantity: Long, val recordedAt: Long, val buyingPriceRupees: Long = 0)
@@ -162,7 +162,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val cartLines = dao.cartLines().groupBy { it.cartId }
         ShopSnapshot(dao.categories().map { Category(it.id, it.name, it.deleted) }, dao.products().map {
             val productPhotos = photoRows[it.id].orEmpty().map { row -> PhotoReference(row.sha256, row.sizeBytes) }
-            Product(it.id, it.sku, it.title, it.categoryId, it.description, it.priceRupees, requireNotNull(balances[it.id]).quantity, values[it.id].orEmpty().filter { it.historyId.isEmpty() }.associate { value -> value.definitionId to decodeValue(value) }, values[it.id].orEmpty().filter { it.historyId.isNotEmpty() }.map { value -> HistoricalAttribute(value.historyId, value.definitionId, decodeValue(value)) }, fitments[it.id].orEmpty().map { row -> row.modelId }.toSet(), locations[it.id].orEmpty().map { row -> row.locationId }.toSet(), productPhotos.firstOrNull(), it.lowStockThreshold, it.archived, productPhotos.drop(1), it.buyingPriceRupees, "", it.deleted)
+            Product(it.id, it.sku, it.title, it.categoryId, it.description, it.priceRupees, requireNotNull(balances[it.id]).quantity, values[it.id].orEmpty().filter { it.historyId.isEmpty() }.associate { value -> value.definitionId to decodeValue(value) }, values[it.id].orEmpty().filter { it.historyId.isNotEmpty() }.map { value -> HistoricalAttribute(value.historyId, value.definitionId, decodeValue(value)) }, fitments[it.id].orEmpty().map { row -> row.modelId }.toSet(), locations[it.id].orEmpty().map { row -> row.locationId }.toSet(), productPhotos.firstOrNull(), it.lowStockThreshold, it.archived, productPhotos.drop(1), it.buyingPriceRupees, it.deleted)
         }, state.revision, Appearance.valueOf(state.appearance),
             dao.attributes().map { CategoryAttribute(it.id, it.categoryId, it.name, AttributeType.valueOf(it.type), it.required, it.unit, it.productId, it.retired) },
             dao.options().map { AttributeOption(it.id, it.definitionId, it.name, it.retired) }, state.datasetId,
@@ -495,24 +495,18 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.insertBalance(BalanceRow(id, quantity))
             if (quantity > 0) dao.insertOpening(OpeningRow(id, quantity, System.currentTimeMillis(), buyingPrice))
             advanceRevision()
-            dao.queueCatalogProduct(id, null)
             id
         }
     }
 
-    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, actorUid: String? = null, baseSellingPriceRupees: Long? = null, baseSellingPriceOperationId: String? = null, photoActorUid: String? = null) {
+    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, photoActorUid: String? = null) {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         activeTransaction {
             validateProduct(title, categoryId, id)
             val product = requireActiveProduct(id)
-            val before = dao.catalogProductState(id)
             val buyingPrice = buyingPriceRupees?.let { parseWhole(context, it, ProductField.PurchaseCost) } ?: product.buyingPriceRupees
             val proposedPrice = sellingPriceRupees?.let { parseWhole(context, it, ProductField.SellingPrice) }
-            val priceBase = if (actorUid != null && proposedPrice != null) {
-                if (baseSellingPriceRupees == null) dao.sellingPriceBase(product)
-                else SellingPriceBase(baseSellingPriceRupees, requireNotNull(baseSellingPriceOperationId))
-            } else null
-            val sellingPrice = proposedPrice?.takeUnless { it == priceBase?.rupees } ?: product.priceRupees
+            val sellingPrice = proposedPrice ?: product.priceRupees
             val previous = dao.values().filter { it.productId == id }
             val existing = previous.filter { it.historyId.isEmpty() }.associate { it.definitionId to decodeValue(it) }
             val definitions = dao.attributes()
@@ -547,11 +541,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.updateProduct(product.copy(title = title.trim(), categoryId = categoryId, description = description.trim(),
                 priceRupees = sellingPrice, buyingPriceRupees = buyingPrice))
             advanceRevision()
-            val changedPriceBase = priceBase?.takeIf { it.rupees != proposedPrice }
-            dao.queueCatalogProduct(id, before, actorUid.takeIf { changedPriceBase != null }, changedPriceBase)
         }
     }
-    internal suspend fun pendingCatalogSync() = activeTransaction { dao.pendingCatalogSync() }
 
     suspend fun readPhoto(reference: PhotoReference): ByteArray? = photos.read(reference)
 
@@ -632,20 +623,16 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         require(dao.cartLines().none { it.productId == id }) {
             context.getString(R.string.cannot_archive_while_an_unfinished_cart)
         }
-        val before = dao.catalogProductState(id)
         dao.updateProduct(product.copy(archived = true))
         advanceRevision()
-        dao.queueCatalogProduct(id, before)
     }
 
     suspend fun setLowStockThreshold(id: String, pieces: String) = activeTransaction {
         val threshold = pieces.takeIf { it.isNotBlank() }?.let { parseWhole(context, it, ProductField.LowStockThreshold) }
         val product = requireActiveProduct(id)
         if (product.lowStockThreshold != threshold) {
-            val before = dao.catalogProductState(id)
             dao.updateProduct(product.copy(lowStockThreshold = threshold))
             advanceRevision()
-            dao.queueCatalogProduct(id, before)
         }
     }
 
@@ -705,8 +692,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 dao.putPhoto(ProductPhotoRow(id, reference.sha256, reference.sizeBytes, position))
             }
             if (photoActorUid != null && references.isNotEmpty()) dao.queueProductPhotos(id, photoActorUid)
-            // Replace the creation payload with the final product-owned values in the same transaction.
-            dao.queueCatalogProduct(id, null)
             id
         }
     }
@@ -1795,16 +1780,13 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return cart
     }
 
-    suspend fun setSellingPrice(id: String, rupees: String, actorUid: String? = null) = activeTransaction {
+    suspend fun setSellingPrice(id: String, rupees: String) = activeTransaction {
         val price = parseWhole(context, rupees, ProductField.SellingPrice)
         val product = requireActiveProduct(id)
         if (product.priceRupees != price) {
-            val before = dao.catalogProductState(id)
-            val priceBase = actorUid?.let { dao.sellingPriceBase(product) }
             repriceUnfinishedCarts(product, price)
             dao.updateProduct(product.copy(priceRupees = price))
             advanceRevision()
-            dao.queueCatalogProduct(id, before, actorUid, priceBase)
         }
     }
 
@@ -1894,7 +1876,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
                 .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
                     CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION,
-                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20, LIVE_SYNC_MIGRATION_20_21, LIVE_SYNC_MIGRATION_21_22, LIVE_SYNC_MIGRATION_22_23)
+                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20, LIVE_SYNC_MIGRATION_20_21, LIVE_SYNC_MIGRATION_21_22, LIVE_SYNC_MIGRATION_22_23, SHOP_SCHEMA_23_24)
                 .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =

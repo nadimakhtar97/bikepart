@@ -214,7 +214,7 @@ For a console create/update/delete:
 
 Add reconciliation of missed notifications: compare accepted heads/results with request/inbox state. Triggers are notifications, not a guarantee of exactly-once or ordered processing. Never rely on a phone being online to retain a console deletion.
 
-## 5. Complete table coverage (36 current entity tables)
+## 5. Complete table coverage (32 current entity tables)
 
 Replicate coherent business aggregates; “every table” does not mean publishing internal SQL rows as an unrestricted Firestore mirror. Every table below must have a testable policy. Add an assertion comparing Room's registered/schema tables against this policy so future tables cannot silently remain unsynced.
 
@@ -246,12 +246,8 @@ Replicate coherent business aggregates; “every table” does not mean publishi
 | `barcode_assignments` | Immutable assignment history generated from accepted target changes; no duplicate history on retries |
 | `offline_allocations` | Local projection of server designation/allocation, filtered to this installation; never upload this SQL table as LWW |
 | `offline_sale_queue` | Device-local durable queue; only approved offline-sale protocol uploads its business event |
-| `catalog_sync_outbox` | Legacy device queue, explicitly migrated/settled once; no independent v2 writer |
-| `catalog_confirmed_prices` | Local legacy projection, retire from active v2 pricing path after cutover |
 | `catalog_receive_checkpoint` | Local legacy cursor; retained for migration/rollback, not shared |
-| `catalog_confirmed_aliases` | Local projection; migrate accepted alias versions, not raw replication |
 | `catalog_stock_confirmations` | Portable reconciliation baseline; produce locally from accepted stock commits, never blindly import another phone's local revision |
-| `catalog_mutations` | Legacy intent queue; convert once to v2 operation results/outbox without losing ID/actor or double-submitting |
 | `product_photo_sync` | Device-local upload/resume state; preserve uploads; synchronize accepted manifest only |
 | `stock_sync_outbox` | Device-local transactional outbox; keep stable IDs and current stock engine |
 | `stock_sync_heads` | Device-local version cursor for accepted stock; not a business record |
