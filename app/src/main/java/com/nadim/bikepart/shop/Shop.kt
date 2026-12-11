@@ -181,21 +181,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.liveSyncClock()?.deviceId.orEmpty())
     }
 
+    /** Public catalog writes are v2-only: one live intent per operation, no legacy mutation row. */
     internal suspend fun <T> writeCatalog(actorUid: String, action: suspend Shop.() -> T): T = activeTransaction {
-        val hasLegacyCheckpoint = dao.catalogCheckpoint() != null
         val before = snapshot()
         val result = action()
         val after = snapshot()
-        val operationId = UUID.randomUUID().toString()
-        dao.queueLiveProductEdit(before, after, actorUid, operationId)
-        // Preserve the deployed protocol until the complete v2 activation gate is implemented.
-        if (!hasLegacyCheckpoint) return@activeTransaction result
-        val changes = catalogRecordEdits(before, after)
-        if (changes.isNotEmpty()) {
-            dao.insertCatalogMutation(CatalogMutation(operationId, after.revision,
-                actorUid, changes.encodeCatalogEdits()))
-        }
-        dao.deleteLegacyCatalogChangesAfter(before.revision)
+        dao.queueLiveProductEdit(before, after, actorUid, UUID.randomUUID().toString())
         result
     }
 
