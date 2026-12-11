@@ -1,17 +1,16 @@
 ---
 name: implement
-description: "Implement a piece of work based on a spec or set of tickets."
+description: "Implement one approved BikePart ticket in an isolated worktree."
 disable-model-invocation: true
 ---
 
-Implement the work described by the user in the spec or tickets.
+Read the root AGENTS.md and docs/agents/coding-handoff.md. Resolve the ticket,
+confirm its acceptance criteria and blockers, and check the worktree and base
+against the handoff. If the ticket or scope is ambiguous, ask before editing.
 
-If the user passes a ticket reference, fetch it from the issue tracker and state its title before starting. If the reference is ambiguous, ask.
+Read nearby implementation and tests. Add targeted regression coverage where
+practical, implement the smallest change, and run the relevant BikePart checks
+from AGENTS.md. Review the diff and report exact commands, results, and gaps.
 
-Call the Skill tool with "tdd" where possible, at pre-agreed seams.
-
-Run typechecking regularly, single test files regularly, and the full test suite once at the end.
-
-Once done, call the Skill tool with "code-review" to review the work.
-
-Commit your work to the current branch.
+Don't commit, push, open a PR, or alter issue state just because this skill was
+invoked. Follow the user’s authorization and the repository’s branch rules.
