@@ -51,10 +51,13 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version-file: functions/.node-version
           package-manager-cache: false
 
-      - name: Install locked dependencies and run unit tests
-        run: |
-          npm --prefix functions ci
-          npm --prefix functions run test:unit
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Run backend unit and Unicode parity tests
+        run: bash tools/ci/test-functions.sh

@@ -47,7 +47,7 @@ tasks that it supports. For local Auth and Firestore testing, follow the
 | App code, dependencies, or resources            | Run `./gradlew :app:assembleDebug :app:lintDebug` in addition to relevant tests.                                                                                            |
 | Compose, navigation, Room, restore, or checkout | Run the relevant tests via `./gradlew :app:connectedDebugAndroidTest`. For UI changes, also exercise the affected flow, light/dark themes, and accessibility as applicable. |
 | Firestore rules or sync                         | Follow the [emulator guide](tools/firestore/README.md) with its isolated test project and any required instrumentation arguments. A skipped emulator test is not a pass.    |
-| Firebase Functions                              | Use Node 22. Run `npm --prefix functions ci` then `npm --prefix functions run test:unit`. Also run the [isolated backend emulator checks](functions/README.md) for rules, replication, or trigger behavior; never deploy as verification. |
+| Firebase Functions                              | Use the [pinned Node patch](functions/.node-version) and run `bash tools/ci/test-functions.sh` for unit and Unicode parity tests. Also run the [isolated backend emulator checks](functions/README.md) for rules, replication, or trigger behavior; never deploy as verification. |
 | Printing or other hardware behavior             | Use the intended hardware with sample data. State exactly what was tested; an emulator does not verify USB printing.                                                        |
 
 If setup, an emulator, credentials, or hardware are missing, report the exact blocker
