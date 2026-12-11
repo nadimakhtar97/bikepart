@@ -17,7 +17,7 @@ export function shape(value, required, optional = []) {
 }
 export function recordType(key) {
   if (typeof key !== 'string') fail('invalid-key')
-  const match = /^(products|categories|attributes|options|makes|models|locations|templates|aliases|productCosts|carts)-(.+)$/.exec(key)
+  const match = /^(products|categories|attributes|options|makes|models|locations|templates|aliases|productCosts|productPhotos|carts)-(.+)$/.exec(key)
   if (!match || !uuid(match[2])) fail('invalid-key')
   return match[1]
 }
@@ -47,7 +47,7 @@ export function categoryNameKey(value) {
 }
 export function validateFields(key, audience, fields) {
   const type = recordType(key)
-  if (audience !== (type === 'productCosts' ? 'private' : type === 'carts' ? 'cart' : 'public')) fail('wrong-audience')
+  if (audience !== (type === 'productCosts' || type === 'productPhotos' ? 'private' : type === 'carts' ? 'cart' : 'public')) fail('wrong-audience')
   if (type === 'carts') {
     shape(fields, CART_FIELDS)
     if (fields.cartId !== key.slice('carts-'.length)) fail('invalid-cart-identity')
@@ -67,6 +67,32 @@ export function validateFields(key, audience, fields) {
     text(fields.originLabel)
     decimal(fields.editVersion)
     if (typeof fields.terminal !== 'boolean') fail('invalid-boolean')
+    return
+  }
+  if (type === 'productPhotos') {
+    const allowed = ['productId','operationId','version','photos']
+    shape(fields, [], allowed)
+    // A delete carries no fields; every other presentation is the complete manifest.
+    if (Object.keys(fields).length === 0) return
+    shape(fields, allowed)
+    text(fields.productId)
+    if (fields.productId !== key.slice('productPhotos-'.length)) fail('invalid-product-id')
+    if (!uuid(fields.operationId)) fail('invalid-operation-id')
+    const version = decimal(fields.version)
+    if (version > 9007199254740991n) fail('invalid-version')
+    if (!Array.isArray(fields.photos) || fields.photos.length > 20) fail('invalid-photos')
+    const fileIds = new Set(), hashes = new Set()
+    for (const photo of fields.photos) {
+      shape(photo, ['fileId','sha256','sizeBytes'])
+      if (typeof photo.fileId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(photo.fileId)) fail('invalid-photo-file-id')
+      if (typeof photo.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(photo.sha256)) fail('invalid-photo-sha256')
+      if (typeof photo.sizeBytes !== 'string') fail('invalid-photo-size')
+      const size = decimal(photo.sizeBytes)
+      if (size < 1n || size > 20971520n) fail('invalid-photo-size')
+      if (fileIds.has(photo.fileId)) fail('duplicate-photo-file-id')
+      if (hashes.has(photo.sha256)) fail('duplicate-photo-sha256')
+      fileIds.add(photo.fileId); hashes.add(photo.sha256)
+    }
     return
   }
   const allowed = type === 'products' ? ['title','description','sku','priceRupees','threshold','archived','categoryAttributes','fitments','locations'] : type === 'categories' ? ['name','position'] : type === 'attributes' ? ['owner','name','type','required','unit','retired'] : type === 'options' ? ['definitionId','name','retired'] : type === 'models' ? ['makeId','name','retired'] : ['makes','locations'].includes(type) ? ['name','retired'] : type === 'templates' ? ['catalog','retired'] : type === 'aliases' ? ['namespace','code','targetKind','targetId'] : ['buyingPrice']
@@ -153,6 +179,7 @@ export function dependencies(change, fields = change.fields) {
   for(const id of fields.fitments??[])refs.push(`models-${id}`)
   for(const id of fields.locations??[])refs.push(`locations-${id}`)
   if (recordType(change.recordKey) === 'productCosts') refs.push(`products-${change.recordKey.slice('productCosts-'.length)}`)
+  if (recordType(change.recordKey) === 'productPhotos') refs.push(`products-${change.recordKey.slice('productPhotos-'.length)}`)
   return [...new Set(refs)].sort()
 }
 export function validateRequest(r, now = Date.now()) {
@@ -214,7 +241,7 @@ export function canWrite(member, audience) {
 }
 export function validateHead(key, audience, fields) {
   validateFields(key, audience, fields)
-  const required = recordType(key) === 'carts' ? CART_FIELDS : recordType(key) === 'products' ? ['title','description','sku','priceRupees','threshold','archived','categoryAttributes'] : recordType(key) === 'categories' ? ['name'] : recordType(key) === 'attributes' ? ['owner','name','type','required','unit','retired'] : recordType(key) === 'options' ? ['definitionId','name','retired'] : recordType(key) === 'models' ? ['makeId','name','retired'] : recordType(key) === 'templates' ? ['catalog','retired'] : recordType(key) === 'aliases' ? ['namespace','code','targetKind','targetId'] : ['makes','locations'].includes(recordType(key)) ? ['name','retired'] : ['buyingPrice']
+  const required = recordType(key) === 'carts' ? CART_FIELDS : recordType(key) === 'products' ? ['title','description','sku','priceRupees','threshold','archived','categoryAttributes'] : recordType(key) === 'categories' ? ['name'] : recordType(key) === 'attributes' ? ['owner','name','type','required','unit','retired'] : recordType(key) === 'options' ? ['definitionId','name','retired'] : recordType(key) === 'models' ? ['makeId','name','retired'] : recordType(key) === 'templates' ? ['catalog','retired'] : recordType(key) === 'aliases' ? ['namespace','code','targetKind','targetId'] : recordType(key) === 'productPhotos' ? ['productId','operationId','version','photos'] : ['makes','locations'].includes(recordType(key)) ? ['name','retired'] : ['buyingPrice']
   if (required.some(k => !Object.hasOwn(fields,k))) fail('incomplete-record')
   if(recordType(key)==='products' && fields.sku!==`BP-${key.slice('products-'.length).toUpperCase()}`) fail('immutable-sku')
 }

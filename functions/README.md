@@ -45,6 +45,11 @@ that does not authorize production activation.
   reconciliation remain separate. See [the approved lifecycle contract](../docs/sync/product-lifecycle.md).
 - A separate Admin-only `productCosts-{productUuid}` record accepts `buyingPrice`
   as a decimal string. No stock quantity or receipt field is accepted here.
+- A separate Admin-only `productPhotos-{productUuid}` record accepts a complete
+  photo manifest: `productId`, `operationId`, a decimal-string `version` and up to
+  20 `{fileId, sha256, sizeBytes}` references (size 1..20971520, unique file id
+  and hash). It never accepts image bytes; a delete keeps the prior fields and
+  stamps `$deleted`. Its dependency is `products-{productUuid}`.
 - Explicit `kind: create-product` accepts exactly one public product with its
   complete supported fields plus command-only `openingStock: {quantity,
   recordedAtMillis}` (canonical nonnegative signed64 decimal strings), and
@@ -101,9 +106,16 @@ that does not authorize production activation.
   extension of the transactional stock initializer. Full migration/cutover,
   v2 stock-readiness routing, receiving/allocation/checkout integration and
   unsupported editable families remain gated; no sale receipt engine is replaced.
-- Cart aggregates, origin/checkout/terminal integration, immutable-history commands,
-  template/barcode policies, private photo
-  manifests/blob verification and complete table coverage are not implemented.
+- Cart aggregates, origin/checkout/terminal integration, the private
+  `productPhotos-{productUuid}` manifest/blob verification and a complete Room
+  table-coverage matrix are implemented. The marker-ACTIVE checkout publishes one
+  immutable `sales/{cartId}` receipt marker with exactly one terminal cart delete
+  intent, replay/duplicate suppression, stale-draft no-resurrection, foreign-origin
+  rejection and process-death receipt preservation (emulator-verified); the 43
+  schema-23 Room tables are each classified replicated/legacy-immutable/local-only
+  by a JVM gate. Still gated: immutable-history commands (the legacy Room receipt
+  engine remains authoritative), template/barcode lifecycle policies, the remaining
+  typed families, and v2 stock-readiness/receiving/allocation/checkout cutover.
 - Lookup-name normalization requires ICU 76.1 / Unicode 16.0 at runtime and fails
   closed with `unsupported-normalization-runtime` on a different runtime. It uses
   pinned NFKC, Unicode whitespace collapse and the full default-fold mapping

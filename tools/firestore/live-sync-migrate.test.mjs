@@ -876,8 +876,9 @@ test('legacyPendingIntentConvertedOnce', async () => {
   const photoFields = photoDocument.fields.mapValue.fields
   assert.equal(photoFields.productId.stringValue, productOne)
   assert.equal(photoFields.operationId.stringValue, legacyPhotoOp)
-  assert.equal(photoFields.version.integerValue, '4')
+  assert.equal(photoFields.version.stringValue, '4')
   assert.equal(photoFields.photos.arrayValue.values[0].mapValue.fields.fileId.stringValue, 'file-secret-j4')
+  assert.equal(photoFields.photos.arrayValue.values[0].mapValue.fields.sizeBytes.stringValue, '1234')
 
   const applyPlan = legacyIntentPlan({ exports: [exported], remote, includePrivate: true })
   const appliedSeed = applySeedOperations(seed, applyPlan.operations)
@@ -928,6 +929,85 @@ test('legacyPendingIntentConvertedOnce', async () => {
   assert.deepEqual(unknownDb.writes, zeroWrites)
 })
 
+test('legacyPendingIntentResumesBeforeActivationWithoutConvertingTwice', async () => {
+  const legacyGeneration = uuid(71)
+  const legacyCatalogOp = uuid(72)
+  const trustedTime = 7_777
+  const rowOf = (id, extra = {}) => map({
+    id: text(id),
+    sku: text(`BP-${id.toUpperCase()}`),
+    price: int(100),
+    priceVersion: int(0),
+    priceOperationId: text(''),
+    details: text(JSON.stringify({ title: 'synthetic part' })),
+    locations: list([]),
+    threshold: { nullValue: null },
+    archived: bool(false),
+    ...extra,
+  })
+
+  const seed = baseSeed(datasetA, legacyGeneration)
+  delete seed['sync/live']
+  delete seed[`liveGenerations/${legacyGeneration}/publicHeads/products-${productOne}`]
+  Object.assign(seed, {
+    [`roomCatalogEdits/${legacyGeneration}`]: { revision: int(2) },
+    [`roomCatalogEdits/${legacyGeneration}/records/products-${productOne}`]: {
+      revision: int(2),
+      row: rowOf(productOne, { recordedAtMillis: int(trustedTime) }),
+    },
+    [`roomCatalogEdits/${legacyGeneration}/records/products-${uuid(2)}`]: {
+      revision: int(2),
+      row: rowOf(uuid(2)),
+    },
+    [`roomCatalogEdits/${legacyGeneration}/receipts/${legacyCatalogOp}`]: {
+      actorUid: text('actor-resume'),
+      datasetId: text(datasetA),
+      revision: int(2),
+      recordKeys: list([text(`products-${productOne}`)]),
+    },
+  })
+  const exported = roomExport(datasetA, '9', [product(productOne)])
+  const migrationEpoch = migrationOperationId(datasetA, 'epoch', datasetA)
+  assert.notEqual(legacyGeneration, migrationEpoch)
+  const trustedPath = `liveGenerations/${migrationEpoch}/publicHeads/products-${productOne}`
+  const unversionedPath = `liveGenerations/${migrationEpoch}/publicHeads/products-${uuid(2)}`
+  const zeroWrites = { put: 0, commit: 0, set: 0, delete: 0 }
+
+  const db = fakeDb(seed)
+  const remote = await readRemote(db)
+  assert.equal(remote.epoch, legacyGeneration)
+  const plan = legacyIntentPlan({ exports: [exported], remote })
+  assert.deepEqual(plan.blocking, [])
+  assert.equal(plan.epoch, migrationEpoch)
+  assert.ok(plan.operations.some((operation) => operation.path === trustedPath))
+  assert.ok(plan.operations.some((operation) => operation.path === unversionedPath))
+  assert.deepEqual(db.writes, zeroWrites)
+
+  const trusted = plan.operations.find((operation) => operation.path === trustedPath)
+  assert.equal(trusted.operationId, legacyCatalogOp)
+  assert.equal(trusted.fields.recordedAtMillis.integerValue, String(trustedTime))
+  const unversioned = plan.operations.find((operation) => operation.path === unversionedPath)
+  assert.equal(unversioned.fields.legacyUnversioned.booleanValue, true)
+  assert.deepEqual(unversioned.fields.stamps.mapValue.fields, {})
+  assert.ok(plan.notes.some((entry) => (
+    entry.code === 'legacy-unversioned-intent' && entry.detail === unversionedPath
+  )))
+
+  const appliedSeed = applySeedOperations(seed, plan.operations)
+  const appliedDb = fakeDb(appliedSeed)
+  const appliedRemote = await readRemote(appliedDb)
+  const resumed = legacyIntentPlan({ exports: [exported], remote: appliedRemote })
+  assert.deepEqual(resumed.operations, [], 'resume must not convert the same held intent twice')
+  assert.deepEqual(resumed.alreadyConverted, [trustedPath, unversionedPath].sort())
+  assert.equal(resumed.convertedDigest, plan.convertedDigest)
+  assert.deepEqual(appliedDb.writes, zeroWrites)
+
+  const activation = activationPlan({ exports: [exported], remote: appliedRemote })
+  const gate = activation.gates.find((entry) => entry.name === 'legacy-intents-settled')
+  assert.ok(gate, 'the activation plan always reports the legacy-intent gate')
+  assert.equal(gate.ok, true)
+  assert.equal(gate.detail, 'settled')
+})
 test('activationIsOneAtomicMarkerAfterCompleteSeed', async () => {
   const productTwo = uuid(2)
   const zeroWrites = { put: 0, commit: 0, set: 0, delete: 0 }

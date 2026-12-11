@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { db, fixture, until } from './helpers.mjs'
 import { processRequest } from '../src/process-request.mjs'
+import { memoryStore } from './memory-store.mjs'
 test('incomplete accepted stamps reject without announcing a complete manifest',async()=> {
   const f=await fixture(), seed=f.req(`categories-${randomUUID()}`,{name:'Synthetic complete category'})
   assert.equal((await processRequest(db,f.shopId,seed)).status,'applied')
@@ -260,4 +261,94 @@ test('attempted stale SKU changes are rejected even when their LWW stamp loses',
   const f=await fixture(), r=f.req();await processRequest(db,f.shopId,r)
   const edit=f.req(r.changes[0].recordKey,{sku:'FORGED'},{kind:'edit',editedAtMillis:String(BigInt(r.editedAtMillis)-1n)})
   assert.equal((await processRequest(db,f.shopId,edit)).code,'immutable-sku')
+})
+
+function photoFields(productId, version = '4') {
+  return {
+    productId,
+    operationId: randomUUID(),
+    version,
+    photos: [{fileId:'file-1',sha256:'a'.repeat(64),sizeBytes:'1234'}],
+  }
+}
+
+test('private productPhotos commits land only in private heads, records, and commits',async()=> {
+  const store=memoryStore(), shopId=`unit-${randomUUID()}`, epoch=randomUUID(), datasetId=randomUUID()
+  const base=`shops/${shopId}/liveGenerations/${epoch}`, categoryId=randomUUID(), productId=randomUUID()
+  store.rows.set(`shops/${shopId}/sync/live`,{schemaVersion:2,minimumClientProtocol:2,datasetId,epoch,state:'active'})
+  store.rows.set(`shops/${shopId}/members/admin`,{active:true,role:'admin',permissions:[]})
+  store.rows.set(`shops/${shopId}/members/staff`,{active:true,role:'staff',permissions:['editProducts']})
+  store.rows.set(`${base}/publicHeads/categories-${categoryId}`,{recordKey:`categories-${categoryId}`,fields:{name:'Synthetic category'},
+    stamps:{name:{editedAtMillis:'1000',counter:'0',actorId:'admin',operationId:randomUUID()}},deleted:false,dependencies:[]})
+  const request=(key,fields,extras={})=>({schemaVersion:2,datasetId,epoch,operationId:randomUUID(),actorUid:'admin',deviceId:'phone',
+    kind:'create',editedAtMillis:String(Date.now()-10000),counter:'0',changes:[{audience:'public',recordKey:key,fields,dependencies:[]}],...extras})
+  const product=request(`products-${productId}`,{title:'Pads',sku:`BP-${productId.toUpperCase()}`,description:'Synthetic part',
+    priceRupees:'25',threshold:null,archived:false,categoryAttributes:{categoryId,attributes:{}}})
+  assert.equal((await processRequest(store,shopId,product)).status,'applied')
+  const publicCommits=()=>[...store.rows.keys()].filter(path=>path.startsWith(`${base}/publicCommits/`)).length
+  const previousCommits=publicCommits()
+  const photo=photoFields(productId)
+  const photos=request(`productPhotos-${productId}`,photo)
+  photos.changes[0].audience='private'; photos.changes[0].dependencies=[`products-${productId}`]
+  const key=`productPhotos-${productId}`
+  const result=await processRequest(store,shopId,photos)
+  assert.equal(result.status,'applied')
+  assert.deepEqual(result.revisions,{private:1})
+  const head=store.rows.get(`${base}/privateHeads/${key}`)
+  assert.equal(head.fields.version,'4')
+  assert.equal(head.fields.photos[0].sizeBytes,'1234')
+  assert.equal(head.deleted,false)
+  assert.equal(store.rows.has(`${base}/privateRecords/${key}`),true)
+  assert.equal([...store.rows.keys()].filter(path=>path.startsWith(`${base}/privateCommits/`)).length,1)
+  assert.equal(store.rows.has(`${base}/publicHeads/${key}`),false)
+  assert.equal(store.rows.has(`${base}/publicRecords/${key}`),false)
+  assert.equal(publicCommits(),previousCommits)
+  const commits=[...store.rows.entries()].filter(([path])=>path.startsWith(`${base}/publicCommits/`))
+  assert.ok(commits.every(([,document])=>!JSON.stringify(document).includes('productPhotos-')))
+
+  const denied=request(`productPhotos-${productId}`,photoFields(productId,'5'),{actorUid:'staff'})
+  denied.changes[0].audience='private'; denied.changes[0].dependencies=[`products-${productId}`]
+  const rejected=await processRequest(store,shopId,denied)
+  assert.equal(rejected.status,'rejected')
+  assert.equal(rejected.code,'permission-denied')
+  assert.equal(store.rows.get(`${base}/privateHeads/${key}`).fields.version,'4')
+
+  const deletion=request(`productPhotos-${productId}`,{},{kind:'delete',editedAtMillis:String(BigInt(photos.editedAtMillis)+10n)})
+  deletion.changes[0].audience='private'; deletion.changes[0].dependencies=[`products-${productId}`]
+  assert.equal((await processRequest(store,shopId,deletion)).status,'applied')
+  const tombstone=store.rows.get(`${base}/privateHeads/${key}`)
+  assert.equal(tombstone.deleted,true)
+  assert.ok(tombstone.stamps.$deleted)
+  assert.equal(tombstone.fields.version,'4')
+  assert.equal([...store.rows.keys()].filter(path=>path.startsWith(`${base}/privateCommits/`)).length,2)
+  assert.equal(store.rows.has(`${base}/publicHeads/${key}`),false)
+  assert.equal(publicCommits(),previousCommits)
+})
+
+test('duplicate private productPhotos request does not add a head or commit',async()=> {
+  const store=memoryStore(), shopId=`unit-${randomUUID()}`, epoch=randomUUID(), datasetId=randomUUID()
+  const base=`shops/${shopId}/liveGenerations/${epoch}`, categoryId=randomUUID(), productId=randomUUID()
+  store.rows.set(`shops/${shopId}/sync/live`,{schemaVersion:2,minimumClientProtocol:2,datasetId,epoch,state:'active'})
+  store.rows.set(`shops/${shopId}/members/admin`,{active:true,role:'admin',permissions:[]})
+  store.rows.set(`${base}/publicHeads/categories-${categoryId}`,{recordKey:`categories-${categoryId}`,fields:{name:'Synthetic category'},
+    stamps:{name:{editedAtMillis:'1000',counter:'0',actorId:'admin',operationId:randomUUID()}},deleted:false,dependencies:[]})
+  const request=(key,fields,extras={})=>({schemaVersion:2,datasetId,epoch,operationId:randomUUID(),actorUid:'admin',deviceId:'phone',
+    kind:'create',editedAtMillis:String(Date.now()-10000),counter:'0',changes:[{audience:'public',recordKey:key,fields,dependencies:[]}],...extras})
+  const product=request(`products-${productId}`,{title:'Pads',sku:`BP-${productId.toUpperCase()}`,description:'Synthetic part',
+    priceRupees:'25',threshold:null,archived:false,categoryAttributes:{categoryId,attributes:{}}})
+  assert.equal((await processRequest(store,shopId,product)).status,'applied')
+  const photos=request(`productPhotos-${productId}`,photoFields(productId))
+  photos.changes[0].audience='private'; photos.changes[0].dependencies=[`products-${productId}`]
+  const key=`productPhotos-${productId}`
+  const first=await processRequest(store,shopId,photos)
+  assert.equal(first.status,'applied')
+  const headBefore=structuredClone(store.rows.get(`${base}/privateHeads/${key}`))
+  const second=await processRequest(store,shopId,photos)
+  assert.deepEqual(second,first)
+  assert.deepEqual(store.rows.get(`${base}/results/${photos.operationId}`),first)
+  assert.deepEqual(store.rows.get(`${base}/privateHeads/${key}`),headBefore)
+  assert.equal([...store.rows.keys()].filter(path=>path.startsWith(`${base}/privateHeads/`)).length,1)
+  assert.equal([...store.rows.keys()].filter(path=>path.startsWith(`${base}/privateCommits/`)).length,1)
+  assert.equal(store.rows.get(`${base}/privateHeads/${key}`).fields.version,'4')
+  assert.equal(store.rows.has(`${base}/publicHeads/${key}`),false)
 })

@@ -245,18 +245,33 @@ export async function readRemote(db) {
   let requests = []
   let results = []
 
+  const headsByEpoch = {}
+  const readPublicHeads = async (targetEpoch) => (await list(`liveGenerations/${targetEpoch}/publicHeads`)).map((document) => {
+    const recordKey = scalar(document, 'recordKey') ?? documentId(db, `liveGenerations/${targetEpoch}/publicHeads`, document)
+    const productId = recordKey.startsWith('products-')
+      ? (mapScalar(mapFields(document, 'fields'), 'id') ?? productIdFromKey(recordKey))
+      : undefined
+    return { recordKey, productId, deleted: Boolean(scalar(document, 'deleted')), fields: document.fields }
+  })
+  const readPrivateHeads = async (targetEpoch) => (await list(`liveGenerations/${targetEpoch}/privateHeads`)).map((document) => {
+    const key = documentId(db, `liveGenerations/${targetEpoch}/privateHeads`, document)
+    return { key, productId: privateProductId(key), fields: document.fields }
+  })
+
   if (epoch) {
-    publicHeads = (await list(`liveGenerations/${epoch}/publicHeads`)).map((document) => {
-      const recordKey = scalar(document, 'recordKey') ?? documentId(db, `liveGenerations/${epoch}/publicHeads`, document)
-      const productId = recordKey.startsWith('products-')
-        ? (mapScalar(mapFields(document, 'fields'), 'id') ?? productIdFromKey(recordKey))
-        : undefined
-      return { recordKey, productId, deleted: Boolean(scalar(document, 'deleted')), fields: document.fields }
-    })
-    privateHeads = (await list(`liveGenerations/${epoch}/privateHeads`)).map((document) => {
-      const key = documentId(db, `liveGenerations/${epoch}/privateHeads`, document)
-      return { key, productId: privateProductId(key), fields: document.fields }
-    })
+    publicHeads = await readPublicHeads(epoch)
+    privateHeads = await readPrivateHeads(epoch)
+    headsByEpoch[epoch] = { publicHeads, privateHeads }
+    const migrationDatasetId = live?.datasetId ?? active?.datasetId
+    const migrationEpoch = migrationDatasetId
+      ? migrationOperationId(migrationDatasetId, 'epoch', migrationDatasetId)
+      : null
+    if (migrationEpoch && !headsByEpoch[migrationEpoch]) {
+      headsByEpoch[migrationEpoch] = {
+        publicHeads: await readPublicHeads(migrationEpoch),
+        privateHeads: await readPrivateHeads(migrationEpoch),
+      }
+    }
     privateRecords = (await list(`liveGenerations/${epoch}/privateRecords`)).map((document) => {
       const key = documentId(db, `liveGenerations/${epoch}/privateRecords`, document)
       return { key, productId: privateProductId(key) }
@@ -408,6 +423,7 @@ export async function readRemote(db) {
     generations,
     epochs,
     epoch,
+    headsByEpoch,
     publicHeads,
     privateHeads,
     privateRecords,
@@ -1715,8 +1731,12 @@ export function legacyIntentPlan({ exports, remote, includePrivate = false }) {
         recordFields: {
           productId: rest.text(productId),
           operationId: rest.text(operationId),
-          version: rest.int(version),
-          photos: encodeRest(photos),
+          version: rest.text(String(version)),
+          photos: rest.list(photos.map((photo) => rest.map({
+            fileId: rest.text(String(photo.fileId)),
+            sha256: rest.text(String(photo.sha256)),
+            sizeBytes: rest.text(String(photo.sizeBytes)),
+          }))),
         },
         recordedAtMillis,
         dependencies: [`products-${productId}`],
@@ -1739,8 +1759,12 @@ export function legacyIntentPlan({ exports, remote, includePrivate = false }) {
     }
   }
 
-  const publicByKey = new Map((remote.publicHeads ?? []).map((head) => [head.recordKey, head.fields]))
-  const privateByKey = new Map((remote.privateHeads ?? []).map((head) => [head.key, head.fields]))
+  const epochHeads = remote.headsByEpoch?.[epoch]
+    ?? (remote.epoch === epoch
+      ? { publicHeads: remote.publicHeads, privateHeads: remote.privateHeads }
+      : { publicHeads: [], privateHeads: [] })
+  const publicByKey = new Map((epochHeads.publicHeads ?? []).map((head) => [head.recordKey, head.fields]))
+  const privateByKey = new Map((epochHeads.privateHeads ?? []).map((head) => [head.key, head.fields]))
   const groups = new Map()
   for (const candidate of candidates) {
     const group = groups.get(candidate.path) ?? []
