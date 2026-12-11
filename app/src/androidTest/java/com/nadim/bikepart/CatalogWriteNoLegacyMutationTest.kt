@@ -39,7 +39,8 @@ class CatalogWriteNoLegacyMutationTest {
                     val id = createProduct("Bolt", category, "", "12", "80")
                     setSellingPrice(id, "85")
                 }
-                assertEquals("legacy mutation rows", 0, shop.catalogMutations().size)
+                val legacyRows = Shop.openDatabase(context, name).let { db -> try { db.dao().catalogMutations().size } finally { db.close() } }
+                assertEquals("legacy mutation rows", 0, legacyRows)
                 assertTrue("live intent queued", shop.observeHeldLiveProductIntents().first() > 0)
             }
         } finally {

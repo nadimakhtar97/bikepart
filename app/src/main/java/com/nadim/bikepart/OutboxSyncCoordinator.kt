@@ -3,13 +3,10 @@ package com.nadim.bikepart
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
-import com.nadim.bikepart.sync.CATALOG_PERMISSION_REVOKED
 import com.nadim.bikepart.sync.ShopMembership
-import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.StockOutboxDrain
 import com.nadim.bikepart.sync.LiveSyncSession
-import com.nadim.bikepart.sync.hasRemoteCatalogConflict
 import com.nadim.bikepart.sync.isStockDrainCandidate
 import com.nadim.bikepart.sync.isRetryableOutboxError
 import javax.inject.Inject
@@ -59,26 +56,16 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val liveRemote = session.liveProductOutboxRemote()
                 val needsEnrollment = !enrolled && marker != null && liveRemote != null
                 val live = if (enrolled) enrollment?.let { liveRemote } else null
-                val catalog = shop.catalogMutations().filter {
-                    !enrolled && !legacyWritersBlocked &&
-                    it.actorUid == actor.uid &&
-                        (it.conflict == null || it.conflict == CATALOG_PERMISSION_REVOKED || it.hasRemoteCatalogConflict())
-                }
                 val photos = session.privateProductPhotoSync()
                 val photoPending = photos != null && shop.photoSyncRows(datasetId).values.any {
                     it.pendingId != null && it.actorUid == actor.uid && it.conflictVersion == null
                 }
-                if ((stock == null && catalog.isEmpty() && live == null && !photoPending && !needsEnrollment) || !current()) {
+                if ((stock == null && live == null && !photoPending && !needsEnrollment) || !current()) {
                     return@withRemoteSubmissions false
                 }
                 suspend fun verify(): ShopMembership? = session.verifyOutboxMembership(actor.uid).also {
                     check(it == null || it.uid == actor.uid)
                 }
-                suspend fun markCatalogRevoked() {
-                    shop.markCatalogMutationConflicts(shop.catalogMutations().filter { it.actorUid == actor.uid && it.conflict == null }
-                        .associate { it.operationId to CATALOG_PERMISSION_REVOKED }, ::current)
-                }
-
                 val membership = verify()
                 if (!current()) return@withRemoteSubmissions false
                 val enrollmentRetry = if (needsEnrollment && membership != null) retryable(::current) {
@@ -88,21 +75,6 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val liveRetry = enrolledNow != null && membership != null && retryable(::current) {
                     liveRemote?.run(shop, LiveSyncSession(datasetId, enrolledNow.epoch, membership), ::current) == true
                 }
-                val catalogRetry = if (catalog.isEmpty()) false else retryable(::current) {
-                    if (membership?.allows(ShopPermission.EditProducts) != true) {
-                        markCatalogRevoked()
-                        false
-                    } else {
-                        shop.retryCatalogMutations(actor.uid, CATALOG_PERMISSION_REVOKED, ::current)
-                        try {
-                            session.roomCatalogSync()?.drain(shop, datasetId, membership, ::current, ::verify) == true
-                        } catch (error: FirebaseFirestoreException) {
-                            if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
-                            if (current() && verify()?.allows(ShopPermission.EditProducts) != true) markCatalogRevoked()
-                            false
-                        }
-                    }
-                }
                 val stockRetry = stock != null && current() && retryable(::current) {
                     StockOutboxDrain(stock, ::verify).run(shop, actor.uid, datasetId, membership,
                         shop.observeCatalogReady().first(), ::current)
@@ -111,7 +83,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val photoRetry = if (photoPending && photoAdmin != null) retryable(::current) {
                     photos?.drainPending(shop, photoAdmin, ::current) == true
                 } else false
-                enrollmentRetry || liveRetry || catalogRetry || stockRetry || photoRetry
+                enrollmentRetry || liveRetry || stockRetry || photoRetry
             }
         } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()

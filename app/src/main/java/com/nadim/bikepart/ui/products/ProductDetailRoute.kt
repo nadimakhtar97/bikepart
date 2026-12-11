@@ -14,7 +14,6 @@ import com.nadim.bikepart.StockHistoryReader
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
-import com.nadim.bikepart.shop.SellingPriceSyncStatus
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
@@ -35,7 +34,6 @@ internal fun ProductDetailRoute(
     busy: Boolean,
     error: ShopError?,
     loadPhoto: PhotoLoader,
-    sellingPriceStatus: SellingPriceSyncStatus?,
     stockHistory: StockHistoryReader,
     onEdit: () -> Unit,
     onManageFields: () -> Unit,
@@ -61,7 +59,6 @@ internal fun ProductDetailRoute(
                 ProductDetails(
                     shop = shop,
                     product = product,
-                    sellingPriceStatus = sellingPriceStatus,
                     onEdit = onEdit,
                     onManage = onManageFields,
                     loadPhoto = loadPhoto,

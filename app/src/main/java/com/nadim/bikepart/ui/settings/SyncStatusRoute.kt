@@ -8,7 +8,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import com.nadim.bikepart.CatalogSyncOverview
 import com.nadim.bikepart.LiveSyncOverview
 import com.nadim.bikepart.R
 import com.nadim.bikepart.StockSyncOverview
@@ -19,13 +18,10 @@ import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
 import com.nadim.bikepart.ui.theme.ShopSpacing
-import java.text.DateFormat
-import java.util.Date
 
 @Composable
 internal fun SyncStatusRoute(
     shop: ShopSnapshot,
-    sync: CatalogSyncOverview,
     stockSync: StockSyncOverview,
     photoStatus: ProductPhotoSyncStatus,
     busy: Boolean,
@@ -41,17 +37,10 @@ internal fun SyncStatusRoute(
         topBar = { ShopRouteAppBar(stringResource(R.string.sync_status), showBack = true, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
-            val lastSync = sync.lastSuccessfulSync?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
             ShopGroup(spacing = ShopSpacing.small) {
                 Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     Text(stringResource(R.string.sync_status_automatic_help),
                         style = MaterialTheme.typography.bodySmall)
-                    Text(pluralStringResource(R.plurals.catalog_pending_changes, sync.pending, sync.pending))
-                    Text(stringResource(R.string.catalog_last_sync,
-                        lastSync ?: stringResource(R.string.catalog_never_synced)))
-                    if (sync.localOnlyProducts > 0) Text(pluralStringResource(
-                        R.plurals.catalog_local_products, sync.localOnlyProducts, sync.localOnlyProducts,
-                    ))
                     Text(pluralStringResource(R.plurals.stock_sync_pending, stockSync.pending, stockSync.pending))
                     Text(pluralStringResource(R.plurals.stock_sync_offline_sales_pending,
                         stockSync.pendingOfflineSales, stockSync.pendingOfflineSales))

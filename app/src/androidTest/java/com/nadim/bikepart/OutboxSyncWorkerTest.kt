@@ -8,7 +8,6 @@ import androidx.work.WorkManager
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.StockSyncOutboxRow
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.sync.MovementUploadResult
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.SaleUploadResult
@@ -60,82 +59,6 @@ class OutboxSyncWorkerTest : HiltShopTest() {
         assertEquals(listOf("delivery"), uploaded)
         assertTrue(shop.stockSyncOutbox().isEmpty())
         assertEquals(3L, shop.snapshot().products.single().quantity)
-    }
-
-    @Test fun catalogMembershipFailureRetriesAndOnlyConfirmedRevocationRecordsConflict() = runBlocking {
-        val shop = fixture()
-        ready(shop)
-        val actor = TestShopSession.admin
-        shop.writeCatalog(actor.uid) { createLocation("Counter") }
-        shop.writeCatalog("another-admin") { createLocation("Back room") }
-        val queued = shop.catalogMutations()
-        shopSession.outboxAccount.value = actor
-        shopSession.serverMembership = {
-            throw FirebaseFirestoreException("Offline", FirebaseFirestoreException.Code.UNAVAILABLE)
-        }
-
-        assertTrue(coordinator.drain(shop))
-        assertEquals(queued, shop.catalogMutations())
-
-        shopSession.serverMembership = { null }
-        assertFalse(coordinator.drain(shop))
-        assertEquals(listOf("permission-revoked", null), shop.catalogMutations().map { it.conflict })
-        assertEquals(queued.map { it.operationId }, shop.catalogMutations().map { it.operationId })
-    }
-
-    @Test fun restoredGrantsResumeOnlyTheOriginalActorsRevokedWrites() = runBlocking {
-        val shop = fixture()
-        val actor = TestShopSession.admin
-        val other = "another-admin"
-        val product = product(shop, "Brake pads")
-        val otherProduct = product(shop, "Cable")
-        val terminalProduct = product(shop, "Lever")
-        val allocatedProduct = product(shop, "Chain")
-        ready(shop)
-        shop.receiveStock("actor-delivery", product, "1", "4", actorUid = actor.uid)
-        shop.receiveStock("other-delivery", otherProduct, "1", "4", actorUid = other)
-        shop.receiveStock("terminal-delivery", terminalProduct, "1", "4", actorUid = actor.uid)
-        shop.installOfflineAllocation(checkoutDevice.designationId, mapOf(allocatedProduct to 1L))
-        val cart = shop.createCart()
-        shop.saveCart(cart, 0, "", mapOf(allocatedProduct to "1"))
-        val reviewed = shop.checkoutOffline(cart, 1, "10", checkoutDevice, actor.uid)
-        shop.markStockSyncConflict("actor-delivery", "permission-revoked", -1)
-        shop.markStockSyncConflict("other-delivery", "permission-revoked", -1)
-        shop.markStockSyncConflict("terminal-delivery", "stock-conflict", -1)
-        shop.markStockSyncConflict(reviewed.id, "awaiting-admin-review", -1)
-        shop.writeCatalog(actor.uid) { createLocation("Counter") }
-        shop.writeCatalog(other) { createLocation("Back room") }
-        shop.writeCatalog(actor.uid) { createLocation("Display case") }
-        val (ownEdit, otherEdit, terminalEdit) = shop.catalogMutations()
-        shop.markCatalogMutationConflicts(mapOf(
-            ownEdit.operationId to "permission-revoked",
-            otherEdit.operationId to "permission-revoked",
-            terminalEdit.operationId to "permission-denied",
-        )) { true }
-
-        val uploaded = mutableListOf<String>()
-        shopSession.outboxAccount.value = actor
-        shopSession.stockOutboxRemote = movementRemote { row ->
-            uploaded += row.operationId
-            MovementUploadResult.Confirmed(3, 1)
-        }
-        shopSession.serverMembership = { null }
-        assertFalse(coordinator.drain(shop))
-        assertTrue(uploaded.isEmpty())
-
-        shopSession.serverMembership = { actor }
-        assertFalse(coordinator.drain(shop))
-        assertEquals(listOf("actor-delivery"), uploaded)
-        assertEquals(mapOf(
-            "other-delivery" to "permission-revoked",
-            "terminal-delivery" to "stock-conflict",
-            reviewed.id to "awaiting-admin-review",
-        ), shop.stockSyncOutbox().associate { it.operationId to it.conflict })
-        assertEquals(mapOf(
-            ownEdit.operationId to null,
-            otherEdit.operationId to "permission-revoked",
-            terminalEdit.operationId to "permission-denied",
-        ), shop.catalogMutations().associate { it.operationId to it.conflict })
     }
 
     @Test fun workerSchedulesCommittedStockAndSettlesItWithoutAViewModel() = runBlocking {
@@ -372,7 +295,7 @@ class OutboxSyncWorkerTest : HiltShopTest() {
         shop.createProduct(title, shop.snapshot().categories.first().id, "", "2", "10")
 
     private suspend fun ready(shop: Shop) {
-        shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+        seedLiveBaseline(ApplicationProvider.getApplicationContext(), shopSession.databaseName, shop.snapshot().datasetId)
     }
 
     private fun movementRemote(

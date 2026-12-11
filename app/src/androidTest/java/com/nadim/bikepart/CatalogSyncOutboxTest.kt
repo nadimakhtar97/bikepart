@@ -4,7 +4,6 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.Shop
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.ConfirmedSellingPrice
 import com.nadim.bikepart.shop.SellingPriceResolution
 import kotlinx.coroutines.runBlocking
@@ -43,33 +42,6 @@ class CatalogSyncOutboxTest {
                 assertEquals(110L, shop.snapshot().products.single().priceRupees)
                 assertTrue(shop.observeSellingPriceEdits("admin").first().isEmpty())
                 assertEquals(90L, JSONObject(shop.pendingCatalogSync().last().afterJson).getLong("priceRupees"))
-            }
-        } finally {
-            context.deleteDatabase(name)
-        }
-    }
-
-    @Test fun catalogDependenciesAndProductsRollBackWhenTheSyncQueueCannotCommit() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val name = "catalog-rollback-${UUID.randomUUID()}.db"
-        try {
-            Shop.open(context, name).use { shop ->
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), false)
-                val before = shop.snapshot()
-                SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
-                    db.execSQL("""CREATE TRIGGER reject_catalog_mutation BEFORE INSERT ON catalog_mutations
-                        BEGIN SELECT RAISE(ABORT, 'fail catalog mutation'); END""")
-                }
-                try {
-                    shop.writeCatalog("admin") {
-                        val location = createLocation("Bin 10")
-                        createProduct("Spoke", before.categories.first().id, "", "5", "30",
-                            locationIds = setOf(location))
-                    }
-                    fail("The product and its storage location committed without a catalog mutation")
-                } catch (_: android.database.SQLException) {
-                    assertEquals(before, shop.snapshot())
-                }
             }
         } finally {
             context.deleteDatabase(name)

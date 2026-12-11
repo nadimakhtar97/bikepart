@@ -12,7 +12,6 @@ import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.DriveEntry
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.PhotoChange
@@ -86,7 +85,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 shopSession.databaseName = name
                 val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+                seedLiveBaseline(application, name, shop.snapshot().datasetId)
                 val datasetId = shop.snapshot().datasetId
                 val epoch = datasetId
                 val categoryId = shop.snapshot().categories.first().id
@@ -164,7 +163,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 shopSession.databaseName = name
                 val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+                seedLiveBaseline(application, name, shop.snapshot().datasetId)
                 val datasetId = shop.snapshot().datasetId
                 val categoryId = shop.snapshot().categories.first().id
                 val productId = shop.createProduct("Live worker fixture", categoryId, "", "1", "10",
@@ -278,7 +277,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 shopSession.databaseName = name
                 val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+                seedLiveBaseline(application, name, shop.snapshot().datasetId)
                 val datasetId = shop.snapshot().datasetId
                 val folderId = "photo-folder-$fixture"
                 seedFields("$projectRoot/${remote.path}/photoSync/$datasetId",
@@ -384,7 +383,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 shopSession.databaseName = name
                 val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+                seedLiveBaseline(application, name, shop.snapshot().datasetId)
                 val datasetId = shop.snapshot().datasetId
                 val folderId = "photo-folder-$fixture"
                 seedFields("$projectRoot/${remote.path}/photoSync/$datasetId",
@@ -491,7 +490,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 shopSession.databaseName = name
                 val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+                seedLiveBaseline(application, name, shop.snapshot().datasetId)
                 val datasetId = shop.snapshot().datasetId
                 val folderId = "photo-folder-$fixture"
                 seedFields("$projectRoot/${remote.path}/photoSync/$datasetId",

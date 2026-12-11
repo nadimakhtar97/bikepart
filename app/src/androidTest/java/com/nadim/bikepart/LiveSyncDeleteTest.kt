@@ -76,15 +76,6 @@ class LiveSyncDeleteTest {
         assertEquals(2L, shop.snapshot().products.single().quantity)
     } }
 
-    @Test fun legacyCatalogRefreshCannotImplicitlyRestoreADeletedIdentity() = runBlocking { withShop { shop, _ ->
-        val id = shop.createProduct("Synthetic legacy pad", shop.snapshot().categories.first().id, "", "0", "80")
-        val old = shop.snapshot()
-        shop.applyConfirmedCatalog(com.nadim.bikepart.shop.ConfirmedCatalog.fromSnapshot(old, 1), false)
-        shop.deleteProduct(id, admin)
-        shop.applyConfirmedCatalog(com.nadim.bikepart.shop.ConfirmedCatalog.fromSnapshot(old, 2), false)
-        assertTrue("A retired protocol has no authority to clear the explicit lifecycle flag", shop.snapshot().products.single().deleted)
-    } }
-
     @Test fun deletedProductIsNotAvailableForSelection() = runBlocking { withShop { shop, _ ->
         val id = shop.createProduct("Synthetic deleted pad", shop.snapshot().categories.first().id, "", "3", "80")
         shop.deleteProduct(id, admin)

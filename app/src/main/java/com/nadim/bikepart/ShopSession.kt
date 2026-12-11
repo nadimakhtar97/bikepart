@@ -14,7 +14,6 @@ import com.nadim.bikepart.sync.LiveMarkerReader
 import com.nadim.bikepart.sync.LiveProductOutboxDrain
 import com.nadim.bikepart.sync.LiveShopSync
 import com.nadim.bikepart.sync.PrivateProductPhotoSync
-import com.nadim.bikepart.sync.RoomCatalogSync
 import com.nadim.bikepart.sync.SharedShop
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessObserver
@@ -50,7 +49,6 @@ internal fun interface OnlineCheckout {
 internal interface ShopSession {
     val databaseName: String get() = "shop.db"
     fun onlineCheckout(): OnlineCheckout? = stockSync()?.let { OnlineCheckout(it::checkoutOnline) }
-    fun roomCatalogSync(): RoomCatalogSync?
     fun stockSync(): StockSync?
     fun stockOutboxRemote(): StockOutboxRemote? = stockSync()
     fun liveProductOutboxRemote(): LiveProductOutboxDrain? = null
@@ -74,10 +72,6 @@ internal class DefaultShopSession @Inject constructor(
     private val offlineDevice: Provider<OfflineCheckoutDevice>,
     private val driveTransport: DriveTransportFactory,
 ) : ShopSession {
-    private val catalogSync by lazy { RoomCatalogSync(sharedShop.shop(), auth, adoptPristineDataset = true) }
-
-    override fun roomCatalogSync(): RoomCatalogSync = catalogSync
-
     private val stockSync by lazy { StockSync(sharedShop.shop(), auth, offlineDevice = offlineDevice.get()) }
 
     override fun stockSync(): StockSync = stockSync

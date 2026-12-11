@@ -10,7 +10,6 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.Cart
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.Shop
@@ -65,12 +64,13 @@ class LiveSyncHistoryTest {
                         val category = first.snapshot().categories.first().id
                         val target = first.createProduct("History target", category, "", "10", "100")
                         val sentinel = first.createProduct("Snapshot barrier", category, "", "10", "100")
-                        val catalog = ConfirmedCatalog.fromSnapshot(first.snapshot(), 1)
-                        first.applyConfirmedCatalog(catalog, adoptPristineDataset = false)
-                        second.applyConfirmedCatalog(catalog.copy(products = catalog.products.filter { it.id == sentinel }), adoptPristineDataset = true)
-                        seed("$root/roomCatalog/active", mapOf("datasetId" to catalog.datasetId, "generation" to fixture))
+                        val snapshot = first.snapshot()
+                        seedLiveBaseline(context, names[0], snapshot.datasetId)
+                        seedCatalog(context, names[1], snapshot, productIds = setOf(sentinel))
+                        seedLiveBaseline(context, names[1], snapshot.datasetId)
+                        seed("$root/roomCatalog/active", mapOf("datasetId" to snapshot.datasetId, "generation" to fixture))
                         for (id in listOf(target, sentinel)) seed("$root/stockBalances/$id", mapOf(
-                            "datasetId" to catalog.datasetId, "onHand" to 10L, "revision" to 0L,
+                            "datasetId" to snapshot.datasetId, "onHand" to 10L, "revision" to 0L,
                             "operationId" to "", "allocationDesignationId" to "", "allocatedQuantity" to 0L))
                         val actor = members[0].uid
                         val arrival = "a-${UUID.randomUUID()}"
@@ -92,7 +92,7 @@ class LiveSyncHistoryTest {
                             // both earlier target movements were attempted with no target in Room.
                             second.observeArrivalHistory(sentinel).first { it.rows.size == 1 }
                             assertTrue(second.snapshot().products.none { it.id == target })
-                            second.applyConfirmedCatalog(catalog.copy(sequence = 2), adoptPristineDataset = false)
+                            seedCatalog(context, names[1], first.snapshot(), adoptDataset = false, productIds = setOf(target, sentinel))
                             val caughtUp = withTimeoutOrNull(5_000) {
                                 second.observeArrivalHistory(target).first { it.rows.size == 1 }
                             }
@@ -155,18 +155,18 @@ class LiveSyncHistoryTest {
                     val category = shop.snapshot().categories.first().id
                     val product = shop.createProduct("Marker receipt target", category, "", "10", "100")
                     val foreignProduct = shop.createProduct("Marker foreign target", category, "", "5", "100")
-                    val catalog = ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
-                    shop.applyConfirmedCatalog(catalog, adoptPristineDataset = false)
-                    seed("$root/roomCatalog/active", mapOf("datasetId" to catalog.datasetId, "generation" to fixture))
+                    val snapshot = shop.snapshot()
+                    seedLiveBaseline(context, name, snapshot.datasetId)
+                    seed("$root/roomCatalog/active", mapOf("datasetId" to snapshot.datasetId, "generation" to fixture))
                     for ((id, quantity) in listOf(product to 10L, foreignProduct to 5L)) seed("$root/stockBalances/$id", mapOf(
-                        "datasetId" to catalog.datasetId, "onHand" to quantity, "revision" to 0L,
+                        "datasetId" to snapshot.datasetId, "onHand" to quantity, "revision" to 0L,
                         "operationId" to "", "allocationDesignationId" to "", "allocatedQuantity" to 0L))
                     // The v2 fence is active for every checkout below. A mismatched attempt
                     // fence is rejected by firestore.rules, so this test cannot silently pass
                     // through the legacy no-marker path.
                     seed("$root/sync/live", mapOf(
                         "schemaVersion" to 2L, "minimumClientProtocol" to 2L,
-                        "datasetId" to catalog.datasetId, "epoch" to epoch,
+                        "datasetId" to snapshot.datasetId, "epoch" to epoch,
                         "state" to "active", "checkoutFence" to fence,
                     ))
                     // Production rules fail closed on an accepted product identity while
@@ -243,7 +243,7 @@ class LiveSyncHistoryTest {
                     // Simulate an observing phone that has the sale receipt but no local tombstone.
                     // The sale-derived guard, not the tombstone, must reject the stale draft.
                     deleteLiveCartTombstone(name, cart)
-                    val session = LiveSyncSession(catalog.datasetId, epoch, membership)
+                    val session = LiveSyncSession(snapshot.datasetId, epoch, membership)
                     shop.stageLiveCommit(cartCommit(session, 1L, beforeCheckout, uid), session) { true }
                     assertTrue("A stale draft must not resurrect a committed sale",
                         shop.snapshot().carts.none { it.id == cart })

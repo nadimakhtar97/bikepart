@@ -8,8 +8,6 @@ import com.nadim.bikepart.printing.LabelPrinter
 import com.nadim.bikepart.printing.UsbLabelPrinter
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.shop.*
-import com.nadim.bikepart.sync.CatalogConflictReview
-import com.nadim.bikepart.sync.CatalogDecision
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.SharedShop
@@ -248,7 +246,6 @@ class ShopViewModel @Inject internal constructor(
     private var exportJob: Job? = null
     internal val sellingPriceStatuses = syncCoordinator.sellingPriceStatuses
     internal val photoSyncStatus = syncCoordinator.photoSyncStatus
-    internal val catalogSync = syncCoordinator.catalogSync
     internal val stockSync = syncCoordinator.stockSync
     internal val liveSync = syncCoordinator.liveSync
     private val stockReceiver get() = syncCoordinator.stockReceiver
@@ -468,12 +465,6 @@ class ShopViewModel @Inject internal constructor(
         write(ShopPermission.Checkout, { Unit }, { openCart(id) })
     }
     private val accessObserver = shopSession.observeShopAccess(::updateAccess)
-
-    internal fun resolveCatalogConflict(review: CatalogConflictReview, decision: CatalogDecision) = write(action = {
-        require(syncCoordinator.resolveCatalogConflict(review, decision)) {
-            context.getString(R.string.catalog_review_changed)
-        }
-    })
 
     internal fun photoAuthorizationGeneration(): String {
         val current = readyShop.value

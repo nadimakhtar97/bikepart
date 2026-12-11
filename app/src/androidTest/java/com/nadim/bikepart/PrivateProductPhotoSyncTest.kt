@@ -23,7 +23,6 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.CatalogDraft
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.DriveEntry
 import com.nadim.bikepart.shop.DriveTransportFactory
 import com.nadim.bikepart.shop.LocalBackup
@@ -124,15 +123,15 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     { _, _ -> drive.receiver }, 200)
                 val first = png(Color.RED)
                 val replacement = png(Color.BLUE)
-                val catalog = Shop.open(application, sourceName).use { shop ->
+                val snapshot = Shop.open(application, sourceName).use { shop ->
                     val category = shop.snapshot().categories.first().id
                     shop.createProduct("Photo fixture brake pad", category, "", "2", "80", photo = upload(first), photoActorUid = uid)
-                    ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
+                    shop.snapshot()
                 }
-                val productId = catalog.products.single().id
-                val document = remote.collection("photoSync").document(catalog.datasetId).collection("products").document(productId)
-                Shop.open(application, targetName).use { target -> assertTrue(target.applyConfirmedCatalog(catalog, true) { true }) }
-                sender.connect(catalog.datasetId, admin, drive) { true }
+                val productId = snapshot.products.single().id
+                val document = remote.collection("photoSync").document(snapshot.datasetId).collection("products").document(productId)
+                seedCatalog(application, targetName, snapshot)
+                sender.connect(snapshot.datasetId, admin, drive) { true }
                 Shop.open(application, sourceName).use { source ->
                     val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
                     val sending = launch { sender.run(source, admin, { true }) { status.value = it } }
@@ -300,24 +299,24 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                 val other = ShopMembership(uidB, ShopRole.Admin, emptySet())
 
                 val ownerDrive = FolderDrive(FolderBookkeeping())
-                val catalog = Shop.open(application, ownerName).use { shop ->
+                val snapshot = Shop.open(application, ownerName).use { shop ->
                     val category = shop.snapshot().categories.first().id
                     shop.createProduct("Photo fixture brake pad", category, "", "2", "80",
                         photo = upload(png(Color.RED)), photoActorUid = uidA)
-                    val confirmed = ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
+                    val current = shop.snapshot()
                     PrivateProductPhotoSync(ownerRemote, ownerAuth, { _, _ -> ownerDrive }, 200)
-                        .connect(confirmed.datasetId, owner, ownerDrive) { true }
-                    confirmed
+                        .connect(current.datasetId, owner, ownerDrive) { true }
+                    current
                 }
-                val settings = ownerRemote.collection("photoSync").document(catalog.datasetId).get(Source.SERVER).awaitResult()
+                val settings = ownerRemote.collection("photoSync").document(snapshot.datasetId).get(Source.SERVER).awaitResult()
                 assertTrue("Owner must create the private settings document", settings.exists())
                 assertEquals(uidA, settings.getString("ownerUid"))
                 val folderId = requireNotNull(settings.getString("folderId"))
 
                 val otherDrive = ForbiddenDrive()
                 Shop.open(application, otherName).use { shopB ->
-                    assertTrue(shopB.applyConfirmedCatalog(catalog, true) { true })
-                    assertEquals("The second phone must share the dataset identity", catalog.datasetId, shopB.snapshot().datasetId)
+                    seedCatalog(application, otherName, snapshot)
+                    assertEquals("The second phone must share the dataset identity", snapshot.datasetId, shopB.snapshot().datasetId)
                     val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
                     running = launch {
                         runCatching {
@@ -332,13 +331,13 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                         running = null
                     }
 
-                    val unchanged = ownerRemote.collection("photoSync").document(catalog.datasetId).get(Source.SERVER).awaitResult()
+                    val unchanged = ownerRemote.collection("photoSync").document(snapshot.datasetId).get(Source.SERVER).awaitResult()
                     assertTrue("The private settings document must be preserved", unchanged.exists())
                     assertEquals(uidA, unchanged.getString("ownerUid"))
                     assertEquals(folderId, unchanged.getString("folderId"))
                     assertEquals(setOf("ownerUid", "folderId"), unchanged.data?.keys)
                     assertEquals("No Drive folder or file operation may be attempted", emptyList<String>(), otherDrive.calls.toList())
-                    assertTrue("No foreign photo manifest may be applied", shopB.photoSyncRows(catalog.datasetId).isEmpty())
+                    assertTrue("No foreign photo manifest may be applied", shopB.photoSyncRows(snapshot.datasetId).isEmpty())
                 }
             }
         } finally {
@@ -386,17 +385,17 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                 val first = png(Color.RED)
                 val second = png(Color.BLUE)
                 val localEdit = png(Color.GREEN)
-                val catalog = Shop.open(application, sourceName).use { shop ->
+                val snapshot = Shop.open(application, sourceName).use { shop ->
                     val category = shop.snapshot().categories.first().id
                     shop.createFromCatalog(CatalogDraft("Photo fixture ordered list", category, ""), "2", "80",
                         photo = upload(first), additionalPhotos = listOf(upload(second)), photoActorUid = uid)
-                    ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
+                    shop.snapshot()
                 }
-                val productId = catalog.products.single().id
-                Shop.open(application, targetName).use { target -> assertTrue(target.applyConfirmedCatalog(catalog, true) { true }) }
-                val document = remote.collection("photoSync").document(catalog.datasetId)
+                val productId = snapshot.products.single().id
+                seedCatalog(application, targetName, snapshot)
+                val document = remote.collection("photoSync").document(snapshot.datasetId)
                     .collection("products").document(productId)
-                sender.connect(catalog.datasetId, admin, drive) { true }
+                sender.connect(snapshot.datasetId, admin, drive) { true }
                 val source = Shop.open(application, sourceName)
                 val target = Shop.open(application, targetName)
                 var sending: kotlinx.coroutines.Job? = null
@@ -423,13 +422,13 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     assertEquals(1, drive.receivedBytes(firstWire[1].fileId))
                     assertEquals(2, drive.receivedByteTotal)
 
-                    awaitRow(source, catalog.datasetId, productId) { it.version == 1L && it.pendingId == null }
-                    val settled = source.photoSyncRows(catalog.datasetId).getValue(productId)
+                    awaitRow(source, snapshot.datasetId, productId) { it.version == 1L && it.pendingId == null }
+                    val settled = source.photoSyncRows(snapshot.datasetId).getValue(productId)
                     assertTrue("A successful publish must retain upload checkpoints", settled.uploads != "{}")
                     val sourceProduct = source.snapshot().products.single { it.id == productId }
                     source.editProduct(productId, sourceProduct.title, sourceProduct.categoryId, "",
                         photo = upload(first), photoActorUid = uid)
-                    awaitRow(target, catalog.datasetId, productId) { it.version == 2L && it.pendingId == null }
+                    awaitRow(target, snapshot.datasetId, productId) { it.version == 2L && it.pendingId == null }
                     assertEquals("A duplicate save must reuse the stored file identities",
                         firstWire.map { it.fileId }, wirePhotos(document.get(Source.SERVER).awaitResult()).map { it.fileId })
                     assertEquals("A duplicate save must not re-upload identical A bytes", 1,
@@ -479,7 +478,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     val localReference = requireNotNull(target.snapshot().products.single { it.id == productId }.photo)
                     assertEquals(listOf(localReference, secondReference), photosOf(target, productId))
                     assertTrue("Local edit must remain pending",
-                        target.photoSyncRows(catalog.datasetId).getValue(productId).pendingId != null)
+                        target.photoSyncRows(snapshot.datasetId).getValue(productId).pendingId != null)
                     writePhotoManifest(emulatorDocumentUrl(host, requireNotNull(firestorePort), project, document), UUID.randomUUID().toString(),
                         3L, winningWire.reversed())
                     val guarded = PrivateProductPhotoSync(targetStore.collection("shops").document(fixture), targetAuth,
@@ -573,17 +572,17 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                 val sender = PrivateProductPhotoSync(remote, sourceAuth, { _, _ -> drive }, 200)
                 val receiver = PrivateProductPhotoSync(targetStore.collection("shops").document(fixture), targetAuth,
                     { _, _ -> drive.receiver }, 200)
-                val catalog = Shop.open(application, sourceName).use { shop ->
+                val snapshot = Shop.open(application, sourceName).use { shop ->
                     val category = shop.snapshot().categories.first().id
                     shop.createProduct("Blob guard sync fixture", category, "", "1", "10",
                         photo = upload(photoA), photoActorUid = uid)
-                    ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
+                    shop.snapshot()
                 }
-                val productId = catalog.products.single().id
-                val document = remote.collection("photoSync").document(catalog.datasetId)
+                val productId = snapshot.products.single().id
+                val document = remote.collection("photoSync").document(snapshot.datasetId)
                     .collection("products").document(productId)
-                Shop.open(application, targetName).use { target -> assertTrue(target.applyConfirmedCatalog(catalog, true) { true }) }
-                sender.connect(catalog.datasetId, admin, drive) { true }
+                seedCatalog(application, targetName, snapshot)
+                sender.connect(snapshot.datasetId, admin, drive) { true }
                 val source = Shop.open(application, sourceName)
                 val target = Shop.open(application, targetName)
                 var sending: kotlinx.coroutines.Job? = null
@@ -592,7 +591,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     val emissions = CopyOnWriteArrayList<ProductPhotoSyncStatus>()
                     sending = launch { sender.run(source, admin, { true }) }
                     receiving = launch { receiver.run(target, admin, { true }) { emissions += it } }
-                    awaitRow(target, catalog.datasetId, productId) { it.version == 1L && it.pendingId == null }
+                    awaitRow(target, snapshot.datasetId, productId) { it.version == 1L && it.pendingId == null }
                     val referenceA = photosOf(target, productId).single()
                     assertArrayEquals(photoA, target.readPhoto(referenceA))
 
@@ -608,21 +607,20 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     assertEquals("A missing blob must keep the previous photo", listOf(referenceA), photosOf(target, productId))
                     assertArrayEquals(photoA, target.readPhoto(referenceA))
                     assertEquals("A missing blob must not advance the photo manifest version",
-                        1L, target.photoSyncRows(catalog.datasetId).getValue(productId).version)
+                        1L, target.photoSyncRows(snapshot.datasetId).getValue(productId).version)
 
                     val newTitle = "Blob guard title $fixture"
                     val newDescription = "Text-only update $fixture"
                     val textSource = source.snapshot().products.single { it.id == productId }
                     source.editProduct(productId, newTitle, textSource.categoryId, newDescription)
-                    val textCatalog = ConfirmedCatalog.fromSnapshot(source.snapshot(), 2)
-                    assertTrue(target.applyConfirmedCatalog(textCatalog, true) { true })
+                    seedCatalog(application, targetName, source.snapshot())
                     val targetText = target.snapshot().products.single { it.id == productId }
                     assertEquals(newTitle, targetText.title)
                     assertEquals(newDescription, targetText.description)
                     assertEquals("Text sync must keep the previous photo", listOf(referenceA), photosOf(target, productId))
                     assertArrayEquals(photoA, target.readPhoto(referenceA))
                     assertEquals("Text sync must not advance the photo manifest version",
-                        1L, target.photoSyncRows(catalog.datasetId).getValue(productId).version)
+                        1L, target.photoSyncRows(snapshot.datasetId).getValue(productId).version)
 
                     val retriesBeforeCorrupt = emissions.count { it == ProductPhotoSyncStatus.Retry }
                     drive.download = Download.Corrupt
@@ -632,13 +630,13 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     assertEquals("A corrupt blob must keep the previous photo", listOf(referenceA), photosOf(target, productId))
                     assertArrayEquals(photoA, target.readPhoto(referenceA))
                     assertEquals("A corrupt blob must not advance the photo manifest version",
-                        1L, target.photoSyncRows(catalog.datasetId).getValue(productId).version)
+                        1L, target.photoSyncRows(snapshot.datasetId).getValue(productId).version)
 
                     drive.download = Download.Normal
                     awaitProduct(target, productId) { it == listOf(referenceB) }
                     assertEquals("The verified blob must apply in order", listOf(referenceB), photosOf(target, productId))
                     assertArrayEquals(photoB, target.readPhoto(referenceB))
-                    awaitRow(target, catalog.datasetId, productId) { it.version == 2L && it.pendingId == null }
+                    awaitRow(target, snapshot.datasetId, productId) { it.version == 2L && it.pendingId == null }
                 } finally {
                     receiving?.cancelAndJoin()
                     sending?.cancelAndJoin()

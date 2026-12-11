@@ -6,7 +6,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.StockSyncOutboxRow
 import com.nadim.bikepart.sync.MovementUploadResult
 import com.nadim.bikepart.sync.StockOutboxRemote
@@ -32,10 +31,7 @@ class OutboxPeriodicRecoveryTest : HiltShopTest() {
         val shop = repository.currentShop()
         val category = shop.snapshot().categories.first()
         val product = shop.createProduct("Brake pads", category.id, "", "2", "10")
-        shop.applyConfirmedCatalog(
-            ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1),
-            adoptPristineDataset = false,
-        )
+        seedLiveBaseline(ApplicationProvider.getApplicationContext(), shopSession.databaseName, shop.snapshot().datasetId)
 
         val actor = TestShopSession.admin
         val uploaded = CompletableDeferred<String>()

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Explicitly enrolled scalar edits only. No dataset adoption, independent worker, or financial writes. */
@@ -186,4 +187,15 @@ internal class LiveProductOutboxDrain(private val remoteShop: DocumentReference,
         }
         return current() && cursor >= target
     }
+}
+
+internal fun JSONObject.toCatalogMap(): Map<String, Any?> =
+    keys().asSequence().associateWith { key -> get(key).catalogValue() }
+
+private fun Any?.catalogValue(): Any? = when {
+    this == null || this == JSONObject.NULL -> null
+    this is JSONObject -> toCatalogMap()
+    this is JSONArray -> List(length()) { index -> get(index).catalogValue() }
+    this is Int -> toLong()
+    else -> this
 }

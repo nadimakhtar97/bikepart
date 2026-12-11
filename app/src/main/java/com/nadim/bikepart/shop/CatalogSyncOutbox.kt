@@ -1,48 +1,8 @@
 package com.nadim.bikepart.shop
 
-import androidx.room.Entity
-import androidx.room.PrimaryKey
-import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
-
-@Entity(tableName = "catalog_sync_outbox")
-internal data class CatalogSyncRow(
-    @PrimaryKey val operationId: String,
-    val productId: String,
-    val revision: Long,
-    val beforeJson: String?,
-    val afterJson: String,
-    val priceActorUid: String? = null,
-    val priceBaseRupees: Long? = null,
-    val priceBaseOperationId: String? = null,
-    val priceSyncState: String? = null,
-)
-
-internal val CATALOG_SYNC_MIGRATION = object : Migration(1, 2) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("""
-            CREATE TABLE catalog_sync_outbox (
-                operationId TEXT NOT NULL PRIMARY KEY,
-                productId TEXT NOT NULL,
-                revision INTEGER NOT NULL,
-                beforeJson TEXT,
-                afterJson TEXT NOT NULL
-            )
-        """.trimIndent())
-    }
-}
-
-@Entity(tableName = "catalog_confirmed_prices")
-internal data class ConfirmedSellingPrice(
-    @PrimaryKey val productId: String,
-    val sku: String,
-    val priceRupees: Long,
-    val version: Long,
-    val operationId: String,
-)
 
 internal data class SellingPriceBase(val rupees: Long, val operationId: String)
 internal data class SellingPriceEdit(
@@ -56,24 +16,6 @@ internal data class SellingPriceEdit(
 
 internal data class SellingPriceResolution(val operationId: String, val conflict: Boolean)
 internal enum class SellingPriceSyncStatus { Pending, Conflict }
-
-internal val SELLING_PRICE_SYNC_MIGRATION = object : Migration(2, 3) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE catalog_sync_outbox ADD COLUMN priceActorUid TEXT")
-        db.execSQL("ALTER TABLE catalog_sync_outbox ADD COLUMN priceBaseRupees INTEGER")
-        db.execSQL("ALTER TABLE catalog_sync_outbox ADD COLUMN priceBaseOperationId TEXT")
-        db.execSQL("ALTER TABLE catalog_sync_outbox ADD COLUMN priceSyncState TEXT")
-        db.execSQL("""
-            CREATE TABLE catalog_confirmed_prices (
-                productId TEXT NOT NULL PRIMARY KEY,
-                sku TEXT NOT NULL,
-                priceRupees INTEGER NOT NULL,
-                version INTEGER NOT NULL,
-                operationId TEXT NOT NULL
-            )
-        """.trimIndent())
-    }
-}
 
 internal fun CatalogSyncRow.sellingPriceEdit(): SellingPriceEdit {
     val after = JSONObject(afterJson)

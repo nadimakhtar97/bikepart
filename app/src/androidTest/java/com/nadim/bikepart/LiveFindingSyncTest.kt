@@ -74,7 +74,7 @@ class LiveFindingSyncTest {
                 val category = source.snapshot().categories.first().id
                 val productId = source.createProduct("Synthetic finding part", category, "Synthetic details", "0", "80")
                 val snapshot = source.snapshot(); val product = snapshot.products.single()
-                receiver.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(snapshot, 1), true)
+                seedCatalog(context, receiverName, snapshot)
                 val session = LiveSyncSession(snapshot.datasetId, id(), ShopMembership(uid, ShopRole.Staff, setOf(ShopPermission.EditProducts)))
                 val remote = store.collection("shops").document(tag)
                 val root = "http://127.0.0.1:$storePort/v1/projects/demo-bikepart-permissions/databases/(default)/documents/shops/$tag"
