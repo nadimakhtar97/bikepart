@@ -8,6 +8,9 @@ client compatibility, schema migration and parity checks are gates in the
 until an explicitly authorized cutover. The absence or presence of new source
 files alone does not authorize an activation marker.
 
+A plain-language walkthrough of the mechanism, the setup path and the vocabulary is
+in [the automatic live sync explainer](live-sync-explainer.md).
+
 Room is the only source read by UI/domain observers. The Firestore SDK cache is
 transport state, not a second UI database. Save business changes and immutable
 outgoing intent together, even before first catalog publication; enqueue network

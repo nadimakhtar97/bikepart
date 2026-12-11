@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.CartDraft
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Cart
 import com.nadim.bikepart.shop.ProductField
 import com.nadim.bikepart.shop.ShopSnapshot
@@ -64,13 +66,49 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(when { busy -> "Saving cart…"; error != null -> "Changes not saved"; draft.dirty -> "Unsaved changes…"; else -> "Saved on this phone" },
+            Text(when {
+                draft.stale -> stringResource(R.string.cart_draft_stale_status)
+                busy -> "Saving cart…"
+                error != null -> "Changes not saved"
+                draft.dirty -> "Unsaved changes."
+                else -> "Saved on this phone"
+            },
                 modifier = Modifier
                     .weight(1f)
                     .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ShopStatusChip(when { error != null -> "Not saved"; busy -> "Saving"; draft.dirty -> "Unsaved"; else -> "Saved" },
-                when { error != null -> ShopStatusTone.Danger; draft.dirty || busy -> ShopStatusTone.Warning; else -> ShopStatusTone.Success })
+            ShopStatusChip(when {
+                draft.stale -> stringResource(R.string.cart_draft_stale_status)
+                error != null -> "Not saved"
+                busy -> "Saving"
+                draft.dirty -> "Unsaved"
+                else -> "Saved"
+            }, when {
+                draft.stale -> ShopStatusTone.Warning
+                error != null -> ShopStatusTone.Danger
+                draft.dirty || busy -> ShopStatusTone.Warning
+                else -> ShopStatusTone.Success
+            })
+        }
+    }
+    if (draft.stale) ShopGroup {
+        Column(
+            Modifier.testTag("cart-draft-stale").semantics { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(ShopSpacing.small),
+        ) {
+            Text(
+                stringResource(R.string.cart_draft_stale_remote_changed),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                TextButton(onClick = retry, enabled = !busy, modifier = Modifier.testTag("cart-draft-retry")) {
+                    Text(stringResource(R.string.cart_retry_saving))
+                }
+                TextButton(onClick = reload, enabled = !busy, modifier = Modifier.testTag("cart-draft-reload")) {
+                    Text(stringResource(R.string.cart_reload_saved))
+                }
+            }
         }
     }
     if (error != null) ShopGroup {
@@ -107,7 +145,14 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(stringResource(R.string.quoted_unit_price, indianNumber(line.quotedPriceRupees)), style = MaterialTheme.typography.bodyMedium)
+                            if (product.deleted) Text(
+                                stringResource(R.string.product_lifecycle_cart_deleted),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
                             ShopTextField(
+                                enabled = product.availableForSelection,
                                 value = draft.quantities[product.id].orEmpty(),
                                 onValueChange = { edit(null, product.id, it) },
                                 label = stringResource(R.string.cart_pieces_label),
@@ -118,8 +163,9 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
                                 modifier = Modifier.bringIntoViewRequester(quantityView),
                             )
                             Text(stringResource(R.string.saved_line_total, indianNumber(line.totalRupees)), style = MaterialTheme.typography.bodyMedium)
+                            val removeLabel = stringResource(R.string.product_lifecycle_remove, product.title)
                             TextButton(onClick = { remove(product.id) }, enabled = !busy && !draft.dirty,
-                                modifier = Modifier.semantics { contentDescription = "Remove ${product.title}" }) { Text(stringResource(R.string.cart_remove_line)) }
+                                modifier = Modifier.semantics { contentDescription = removeLabel }) { Text(stringResource(R.string.cart_remove_line)) }
                         }
                     }
                 }

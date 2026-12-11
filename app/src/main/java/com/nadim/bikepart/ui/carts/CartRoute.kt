@@ -7,6 +7,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -17,8 +18,10 @@ import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.CartDraft
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
+import com.nadim.bikepart.shop.isForeignOrigin
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.ErrorSnackbar
 import com.nadim.bikepart.ui.components.ShopMenuAction
@@ -43,13 +46,24 @@ internal fun CartRoute(
     dismissStockNotice: () -> Unit,
     discard: () -> Unit,
 ) {
-    val cart = draft?.let { shop.carts.find { cart -> cart.id == it.cart.id } ?: it.cart }
+    val cart = draft?.cart
+    val originLocked = cart?.isForeignOrigin(shop.localOriginDeviceId) == true
+    val unavailableLines = cart?.lines?.any { line ->
+        shop.products.find { it.id == line.productId }?.availableForSelection != true
+    } == true
     var confirmDiscard by rememberSaveable(cart?.id) { mutableStateOf(false) }
+    val cartTitle = cart?.let {
+        if (it.isForeignOrigin(shop.localOriginDeviceId)) {
+            stringResource(R.string.cart_number_with_origin, it.number, stringResource(R.string.cart_origin_other_phone))
+        } else {
+            stringResource(R.string.cart_3, it.number)
+        }
+    }
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = {
             ShopRouteAppBar(
-                title = cart?.let { stringResource(R.string.cart_3, it.number) } ?: stringResource(R.string.title_unfinished_bill),
+                title = cartTitle ?: stringResource(R.string.title_unfinished_bill),
                 showBack = true,
                 enabled = !busy,
                 actions = if (draft != null) {
@@ -72,7 +86,15 @@ internal fun CartRoute(
             val density = LocalDensity.current
             val needsEditingSpace = density.fontScale >= 1.5f && WindowInsets.ime.getBottom(density) > 0
             if (cart != null && !needsEditingSpace) {
-                CartCheckoutBar(cart.totalRupees, enabled = !busy && cart.lines.isNotEmpty(), checkout = checkout)
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (originLocked) Text(
+                        stringResource(R.string.cart_origin_checkout_only),
+                        modifier = Modifier.testTag("cart-origin-checkout-blocked").semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    CartCheckoutBar(cart.totalRupees,
+                        enabled = !busy && !originLocked && cart.lines.isNotEmpty() && !unavailableLines,
+                        checkout = checkout)
+                }
             }
         },
     ) { padding ->
@@ -80,7 +102,13 @@ internal fun CartRoute(
             if (draft == null || cart == null) {
                 ErrorSnackbar(stringResource(R.string.cart_unavailable), blocking = true)
             } else {
-                CartEditor(shop, cart, draft, busy, error, edit, addProduct, dismissStockNotice, retry, reload)
+                if (unavailableLines) Text(
+                    stringResource(R.string.product_lifecycle_checkout_blocked),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                CartEditor(shop, cart, draft, busy, error, edit, addProduct, dismissStockNotice, retry, reload,
+                    remove = { id -> edit(null, id, "0"); retry() })
             }
         }
     }
@@ -88,7 +116,7 @@ internal fun CartRoute(
     if (confirmDiscard && cart != null) {
         AlertDialog(
             onDismissRequest = { if (!busy) confirmDiscard = false },
-            title = { Text(stringResource(R.string.discard, stringResource(R.string.cart_3, cart.number))) },
+            title = { Text(stringResource(R.string.discard, cartTitle ?: stringResource(R.string.cart_3, cart.number))) },
             text = { Text(stringResource(R.string.cart_discard_stock_note)) },
             confirmButton = {
                 TextButton(

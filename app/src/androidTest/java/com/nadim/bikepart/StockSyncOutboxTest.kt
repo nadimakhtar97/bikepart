@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -13,6 +14,8 @@ import org.junit.Test
 import java.util.UUID
 
 class StockSyncOutboxTest {
+    private val checkoutDevice = OfflineCheckoutDevice("a".repeat(64))
+    private val phoneBDevice = OfflineCheckoutDevice("b".repeat(64))
     @Test fun schemaSixUpgradePreservesStockAndOfflineAllocation() = runBlocking {
         verifyStockUpgrade(6)
     }
@@ -101,17 +104,21 @@ class StockSyncOutboxTest {
                 val retry = shop.prepareOnlineCheckout(cart.id, repriced.editVersion, "90", "owner")
                 assertEquals(attempt.operationId, retry.operationId)
                 assertEquals(90L, JSONObject(retry.payload).getLong("totalRupees"))
-                shop.installOfflineAllocation("checkout-phone", mapOf(product.id to 1L))
-                val offline = runCatching { shop.checkoutOffline(cart.id, repriced.editVersion, "90", "checkout-phone", "owner") }
+                shop.installOfflineAllocation(checkoutDevice.designationId, mapOf(product.id to 1L))
+                val offline = runCatching { shop.checkoutOffline(cart.id, repriced.editVersion, "90", checkoutDevice, "owner") }
                 assertFalse(offline.isSuccess)
                 assertEquals(retry, shop.stockSyncOutbox().single())
-                shop.installOfflineAllocation("checkout-phone", emptyMap())
+                shop.installOfflineAllocation(checkoutDevice.designationId, emptyMap())
 
                 val lines = mapOf(product.id to mapOf(
                     "beforeBalance" to 1L, "resultBalance" to 0L, "resultRevision" to 1L,
                 ))
+                assertFalse(shop.applyConfirmedSale(before.datasetId, retry.payload, lines,
+                    settleStock = true, confirmedActorUid = "different-cashier"))
+                assertEquals(retry, shop.stockSyncOutbox().single())
                 repeat(2) {
-                    assertEquals(true, shop.applyConfirmedSale(before.datasetId, retry.payload, lines, settleStock = true))
+                    assertEquals(true, shop.applyConfirmedSale(before.datasetId, retry.payload, lines,
+                        settleStock = true, confirmedActorUid = "owner"))
                 }
                 val confirmed = shop.snapshot()
                 assertEquals(0L, confirmed.products.single().quantity)
@@ -192,13 +199,13 @@ class StockSyncOutboxTest {
             val category = shop.snapshot().categories.first().id
             val product = shop.createProduct("Offline allocation overlay", category, "", "5", "80")
             val datasetId = shop.snapshot().datasetId
-            shop.installOfflineAllocation("phone-b", mapOf(product to 2L))
+            shop.installOfflineAllocation(phoneBDevice.designationId, mapOf(product to 2L))
             val cart = shop.createCart()
             shop.saveCart(cart, 0, "", mapOf(product to "1"))
-            shop.checkoutOffline(cart, 1, "80", "phone-b", "owner")
+            shop.checkoutOffline(cart, 1, "80", phoneBDevice, "owner")
 
             assertEquals(true, shop.applyConfirmedStock(datasetId, product, 5, 0, "initial-head",
-                "phone-b", 2))
+                phoneBDevice.designationId, 2))
             assertEquals(4L, shop.snapshot().products.single { it.id == product }.quantity)
             assertEquals(1L, shop.snapshot().offlineStockAllocations.getValue(product).remaining)
         }

@@ -103,14 +103,7 @@ class ProductPhotosTest {
                     photo = PhotoChange.Import { "abc".byteInputStream() })
                 shop.snapshot()
             }
-            val hash = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/5.json").bufferedReader().use {
-                org.json.JSONObject(it.readText()).getJSONObject("database").getString("identityHash")
-            }
-            android.database.sqlite.SQLiteDatabase.openDatabase(path, null, 0).use { db ->
-                db.execSQL("DROP TABLE product_photo_sync")
-                db.execSQL("UPDATE room_master_table SET identity_hash = ? WHERE id = 42", arrayOf(hash))
-                db.version = 5
-            }
+            HistoricalSchemaFixture.reconstruct(context, name, 5)
             Shop.open(context, name).use { shop ->
                 assertEquals(before, shop.snapshot())
                 val product = before.products.single()

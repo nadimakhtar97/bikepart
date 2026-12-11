@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="product_lifecycle_deleted">Deleted product</string>
+    <string name="product_lifecycle_availability">Product availability</string>
+    <string name="product_lifecycle_delete">Delete product</string>
+    <string name="product_lifecycle_delete_confirm">Delete product?</string>
+    <string name="product_lifecycle_delete_desc">Remove this product from active stock, receiving and new sales. Stock balances, existing cart lines, receipts and history are kept. Carts containing this product cannot check out until it is removed or replaced. Only an administrator can restore it.</string>
+    <string name="product_lifecycle_deleted_desc">This product is deleted and read-only. Stock balances, receipts and history are kept. An administrator can explicitly restore it for use again.</string>
+    <string name="product_lifecycle_restore">Restore product</string>
+    <string name="product_lifecycle_read_only">This product is no longer available for editing. Open its details to view retained information.</string>
+    <string name="product_lifecycle_cart_deleted">This product was deleted. Remove it from this cart or replace it before checkout.</string>
+    <string name="product_lifecycle_checkout_blocked">Checkout is unavailable because this cart contains a deleted or archived product. Return to the cart and remove or replace unavailable lines.</string>
+    <string name="product_lifecycle_hidden_count">Archived and deleted products (%1$d)</string>
+    <string name="product_lifecycle_no_active_desc">No products are available for selection. View archived and deleted products from More to read their retained details.</string>
+    <string name="product_lifecycle_empty_desc">Archived and deleted products appear here. Their details and history remain readable.</string>
+    <string name="product_lifecycle_archive_supporting">View archived and deleted products, retained history and administrator restoration</string>
+    <string name="product_lifecycle_search">Search archived and deleted products</string>
+    <string name="product_lifecycle_remove">Remove %1$s</string>
+</resources>

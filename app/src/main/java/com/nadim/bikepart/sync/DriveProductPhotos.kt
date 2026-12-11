@@ -38,6 +38,9 @@ internal class DriveProductPhotos(private val shop: Shop, private val drive: Pri
         drive.verifyPrivatePhotoFile(photo.fileId, folderId)
         if (shop.readPhoto(photo.reference) != null) return
         val bytes = drive.downloadPhoto(photo.fileId) ?: throw IOException("The Drive product photo is missing.")
+        if (bytes.size.toLong() != photo.reference.sizeBytes || LocalBackup.hash(bytes) != photo.reference.sha256) {
+            throw IOException("The Drive product photo failed verification.")
+        }
         shop.cacheSyncedPhoto(photo.reference, bytes)
     }
 }

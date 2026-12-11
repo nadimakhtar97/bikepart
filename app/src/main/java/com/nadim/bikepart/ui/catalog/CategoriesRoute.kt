@@ -16,6 +16,8 @@ internal fun CategoriesRoute(
     onOpen: (String) -> Unit,
     onRename: (String, String) -> Unit,
     onCreate: (String) -> Unit,
+    onDelete: (String) -> Unit = {},
+    onRestore: (String) -> Unit = {},
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -27,7 +29,9 @@ internal fun CategoriesRoute(
                 busy = busy,
                 onOpen = onOpen,
                 onRename = onRename,
-                onCreate = onCreate
+                onCreate = onCreate,
+                onDelete = onDelete,
+                onRestore = onRestore,
             )
         }
     }

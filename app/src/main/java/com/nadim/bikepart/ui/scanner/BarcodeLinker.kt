@@ -10,6 +10,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.BarcodeTarget
 import com.nadim.bikepart.shop.BarcodeTargetKind
@@ -44,7 +45,7 @@ internal fun BarcodeLinker(shop: ShopSnapshot, code: String, busy: Boolean,
             query, { query = it; selectedId = null; onChange() },
             stringResource(R.string.barcode_find_target), enabled = !busy
         )
-        val products = shop.products.filter { !it.archived && (it.title.contains(query, true) || it.sku.contains(query, true)) }
+        val products = shop.products.filter { it.availableForSelection && (it.title.contains(query, true) || it.sku.contains(query, true)) }
         val templates = shop.templates.filter { !it.retired && it.catalog.title.contains(query, true) }
         val targets = products.map { BarcodeTarget(BarcodeTargetKind.Product, it.id) to stringResource(R.string.product, it.title) } +
             templates.map { BarcodeTarget(BarcodeTargetKind.Template, it.id) to stringResource(R.string.template, it.catalog.title) }
@@ -91,7 +92,9 @@ internal fun BarcodeLinker(shop: ShopSnapshot, code: String, busy: Boolean,
         }
         if (targets.size > limit) ShopSecondaryButton(onClick = { limit += 30 }, enabled = !busy) { Text(stringResource(R.string.barcode_show_more)) }
         if (targets.isEmpty()) Text(stringResource(R.string.barcode_no_targets))
-        selected?.let { target ->
+        selected?.takeIf { target ->
+            target.kind != BarcodeTargetKind.Product || products.any { it.id == target.id }
+        }?.let { target ->
             Text(stringResource(R.string.selected_target, shop.barcodeTargetLabel(target)))
             if (conflict) Text(stringResource(R.string.conflict_this_barcode_already_belongs_to, shop.barcodeTargetLabel(requireNotNull(owner).target), shop.barcodeTargetLabel(target)))
             ShopPrimaryButton(if (conflict) stringResource(R.string.barcode_confirm_reassignment) else stringResource(R.string.barcode_save_link), enabled = !busy) {

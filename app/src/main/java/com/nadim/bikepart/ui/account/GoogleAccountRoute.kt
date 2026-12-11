@@ -12,8 +12,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -35,7 +37,7 @@ import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.ShopAccess
-import com.nadim.bikepart.ui.catalogsync.LegacyCatalogControls
+import com.nadim.bikepart.sync.ProductPhotoSyncStatus
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
@@ -53,7 +55,6 @@ internal fun GoogleAccountRoute(
     access: ShopAccess,
     model: ShopViewModel,
     showBack: Boolean = true,
-    photoControls: (@Composable (uid: String, email: String) -> Unit)? = null,
 ) {
     val auth = model.auth
     val context = LocalContext.current
@@ -116,7 +117,20 @@ internal fun GoogleAccountRoute(
                 val email = account.email
                 if (email != null && access.uid == account.uid && access.status == ShopAccess.Status.Verified &&
                     access.membership?.role == ShopRole.Admin) {
-                    photoControls?.invoke(account.uid, email)
+                    val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
+                    if (photoStatus == ProductPhotoSyncStatus.AccountMismatch) {
+                        Text(
+                            stringResource(R.string.private_photo_account_mismatch),
+                            modifier = Modifier.testTag("photo-account-mismatch").semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    shop?.let { readyShop ->
+                        val datasetId = readyShop.datasetId
+                        VerifiedAdminPhotoAuthorization(access, account.uid, email, datasetId,
+                            model.photoAuthorizationGeneration(), photoStatus,
+                            { model.photoAuthorizationRequest(account.uid, datasetId) },
+                            model::connectPrivateProductPhotos)
+                    }
                 }
                 ShopSecondaryButton(
                     enabled = !busy,
@@ -180,10 +194,6 @@ private fun ShopMembershipStatus(
     if (member?.role == ShopRole.Admin && shop != null) {
         MemberGrants(member.uid, accountBusy, model)
     }
-    if (member != null) LegacyCatalogControls(
-        member.uid, shop, access.status == ShopAccess.Status.Verified && member.role == ShopRole.Admin, accountBusy,
-        model,
-    )
 }
 
 private suspend fun FirebaseAuth.signInWithGoogleToken(token: String) = suspendCancellableCoroutine<Unit> { continuation ->

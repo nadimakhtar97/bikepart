@@ -1,6 +1,8 @@
 package com.nadim.bikepart
 
 import com.nadim.bikepart.sync.PrivateProductPhotoSync
+import com.nadim.bikepart.sync.LiveMarker
+import com.nadim.bikepart.sync.LiveProductOutboxDrain
 import com.nadim.bikepart.sync.RoomCatalogSync
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessSubscription
@@ -59,6 +61,15 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     override fun stockSync() = null
 
     var stockOutboxRemote: StockOutboxRemote? = null
+    var liveProductRemote: LiveProductOutboxDrain? = null
+    override fun liveProductOutboxRemote() = liveProductRemote
+    var liveMarkerOverride: LiveMarker? = null
+    var liveMarkerReader: (suspend (String) -> LiveMarker?)? = null
+    var liveEnrollmentOverride: Boolean? = null
+    override suspend fun liveMarker(datasetId: String) =
+        liveMarkerReader?.invoke(datasetId) ?: liveMarkerOverride
+    override suspend fun hasLiveProductEnrollment(shop: com.nadim.bikepart.shop.Shop, actorUid: String) =
+        liveEnrollmentOverride ?: shop.liveProductEnrollment(actorUid) != null
     val outboxAccount = MutableStateFlow<ShopMembership?>(null)
     var serverMembership: suspend (String) -> ShopMembership? = { uid ->
         outboxAccount.value?.takeIf { it.uid == uid }
@@ -70,6 +81,7 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
         val actor = outboxAccount.value ?: return null
         return OutboxActor(actor.uid) { outboxAccount.value === actor }
     }
+    override fun actorUid() = current.uid
     override suspend fun verifyOutboxMembership(uid: String) = serverMembership(uid)
     override fun onlineCheckout() = checkout
     override fun privateProductPhotoSync() = photoReceiver

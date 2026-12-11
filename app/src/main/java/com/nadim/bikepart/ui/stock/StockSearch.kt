@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.AttributeType
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.CatalogSearch
 import com.nadim.bikepart.shop.DecimalFilter
 import com.nadim.bikepart.shop.LookupNames
@@ -258,7 +259,7 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
             }
         }
     }
-    val found = results?.takeIf { it.snapshot === shop && it.filter == filter }?.products
+    val found = results?.takeIf { it.snapshot === shop && it.filter == filter }?.products?.filter { it.availableForSelection }
     if (found == null) Text(stringResource(R.string.search_searching), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     else {
         Text(stringResource(R.string.matching_products, found.size), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -311,7 +312,8 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (product.archived) ShopStatusChip(stringResource(R.string.shared_archived))
+                    if (product.deleted) ShopStatusChip(stringResource(R.string.product_lifecycle_deleted))
+                    else if (product.archived) ShopStatusChip(stringResource(R.string.shared_archived))
                     else if (product.stockHealth != StockHealth.InStock) {
                         ShopStatusChip(
                             stringResource(product.stockHealth.label), when (product.stockHealth) {

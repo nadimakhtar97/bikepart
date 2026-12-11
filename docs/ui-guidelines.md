@@ -457,6 +457,14 @@ Source: [Settings](https://developer.android.com/design/ui/mobile/guides/pattern
 - Write brief, direct, neutral labels with important words first. Supporting
   text should clarify state or consequences without repeating the heading.
   Existing System/Light/Dark shop choices remain the approved appearance control.
+- **Sync status:** The Sync status screen and the More entry are informational
+  only. Queued work syncs automatically, so normal product and sale work never
+  requires opening them. Do not add start, publish, or connect actions there.
+- User-facing conflict reasons must be localized and must never expose raw
+  dataset, product, operation, or account ids or raw conflict codes. Retain
+  receipt references and phone codes, which are legitimate user-facing values.
+- Every Sync status action keeps a 48dp touch target. Verify Light and Dark
+  themes at 100% and 200% system font scale.
 
 ### Help and feedback
 

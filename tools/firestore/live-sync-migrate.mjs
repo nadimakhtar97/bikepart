@@ -1145,6 +1145,44 @@ function canonicalJson(value) {
   return JSON.stringify(canonicalValue(value))
 }
 
+function normalizeRestReadValue(value) {
+  if (Array.isArray(value)) return value.map(normalizeRestReadValue)
+  if (!value || typeof value !== 'object') return value
+  const normalized = {}
+  for (const [key, child] of Object.entries(value)) {
+    normalized[key] = normalizeRestReadValue(child)
+  }
+  const mapValue = normalized.mapValue
+  if (mapValue && typeof mapValue === 'object' && !Array.isArray(mapValue)) {
+    const fields = mapValue.fields
+    if (fields && typeof fields === 'object' && !Array.isArray(fields) && Object.keys(fields).length === 0) {
+      delete mapValue.fields
+    }
+  }
+  const arrayValue = normalized.arrayValue
+  if (arrayValue && typeof arrayValue === 'object' && !Array.isArray(arrayValue)) {
+    if (Array.isArray(arrayValue.values) && arrayValue.values.length === 0) {
+      delete arrayValue.values
+    }
+  }
+  return normalized
+}
+
+function normalizedRestJson(value) {
+  return canonicalJson(normalizeRestReadValue(value))
+}
+
+function comparableHeadJson(value) {
+  const normalized = normalizeRestReadValue(value)
+  if (!normalized || typeof normalized !== 'object' || Array.isArray(normalized)) return canonicalJson(normalized)
+  const business = {}
+  for (const [key, child] of Object.entries(normalized)) {
+    if (key.startsWith('legacy')) continue
+    business[key] = child
+  }
+  return canonicalJson(business)
+}
+
 function digestJson(value) {
   return sha256Text(canonicalJson(value))
 }
@@ -1465,7 +1503,13 @@ export function seedPlan({ exports, remote, includePrivate = false }) {
       pending.push(operation)
       continue
     }
-    if (canonicalJson(existingFields) === canonicalJson(operation.documentFields)) {
+    const existingJson = operation.kind === 'head'
+      ? comparableHeadJson(existingFields)
+      : normalizedRestJson(existingFields)
+    const intendedJson = operation.kind === 'head'
+      ? comparableHeadJson(operation.documentFields)
+      : normalizedRestJson(operation.documentFields)
+    if (existingJson === intendedJson) {
       alreadySeeded.push(operation.path)
     } else {
       blocking.add(`seed-conflict:${operation.path}`)
@@ -1786,7 +1830,7 @@ export function legacyIntentPlan({ exports, remote, includePrivate = false }) {
       ? privateByKey.get(candidate.recordKey)
       : publicByKey.get(candidate.recordKey)
     if (existing) {
-      if (canonicalJson(existing) === canonicalJson(candidate.documentFields)) {
+      if (comparableHeadJson(existing) === comparableHeadJson(candidate.documentFields)) {
         alreadyConverted.push(path)
         conversions.push(candidate)
       } else {

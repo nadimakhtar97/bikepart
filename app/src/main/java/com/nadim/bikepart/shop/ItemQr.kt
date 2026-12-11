@@ -39,7 +39,7 @@ fun ShopSnapshot.resolveScan(payload: String, namespace: String = "external"): S
         if (!retained) throw ScanFailure(R.string.this_qr_belongs_to_another_shop)
     }
     return when (identity.kind) {
-        "product" -> ScanTarget.StockedProduct(products.singleOrNull { it.id == identity.id && !it.archived }
+        "product" -> ScanTarget.StockedProduct(products.singleOrNull { it.id == identity.id && it.availableForSelection }
             ?: throw ScanFailure(R.string.product_is_unknown_or_archived_use))
         else -> ScanTarget.Template(templates.singleOrNull { it.id == identity.id && !it.retired }
             ?: throw ScanFailure(R.string.template_is_unknown_or_retired_use))

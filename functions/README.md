@@ -1,12 +1,15 @@
 # Live-sync backend: inactive public catalog slice
 
-This is a bounded, **not rollout-ready** implementation of A5/A6 and part of C.
-No tooling here provisions an active shop or deploys functions/rules. Keep v2
-inactive in the application and real projects. Synthetic emulator fixtures alone
-provision active markers. Do not enable the marker in a real shop: legacy writer
-cutover, complete Android table-family integration and the remaining policies below
-are not complete. The bounded create-once opening-stock path is implemented;
-that does not authorize production activation.
+This is a bounded implementation of A5/A6 and part of C. It is deployed to
+`bikepart-e0528` (tag `live-sync-backend-2026-12-11`, five v2 functions in
+`asia-south2`) and the activation marker is **active** on `bikepart-shop` since
+2026-12-11 (dataset `9e827612…`, epoch `1def7bbb…`, activation `7731e74c…`,
+`legacyWriters: blocked`, phone enrolled). That activation was in place and
+non-destructive; the identity, digests, preflight evidence and rollback are in
+`docs/sync/deployment-record-2026-12-11.md`. The gated scope listed below is
+still real: enabling the marker for any other shop needs the same parity,
+preflight and rollback evidence, and synthetic emulator fixtures must keep
+provisioning their own markers.
 
 ## Implemented contract
 

@@ -26,11 +26,8 @@ class LocalBackupTest {
                 val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
                 pending = shop.prepareOnlineCheckout(cart, version, "10", "cashier")
             }
+            HistoricalSchemaFixture.reconstruct(context, name, 19)
             val path = context.getDatabasePath(name)
-            android.database.sqlite.SQLiteDatabase.openDatabase(path.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db ->
-                db.execSQL("DROP TABLE online_checkout_receipts")
-                db.version = 19
-            }
             Shop.open(context, name).use { shop ->
                 assertEquals(sale, shop.receipt(sale.cartId))
                 assertEquals(pending, shop.stockSyncOutbox().single())

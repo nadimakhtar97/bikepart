@@ -9,7 +9,8 @@ internal suspend fun ShopDao.applyCatalogRecords(
     catalog: ConfirmedCatalog,
     pendingRecords: Map<String, List<CatalogRecordEdit>>,
 ): Map<String, Long> {
-    val categoryIds = categories().map { it.id }.toSet()
+    val existingCategories = categories().associateBy { it.id }
+    val categoryIds = existingCategories.keys
     val makeIds = makes().map { it.id }.toSet()
     val modelIds = models().map { it.id }.toSet()
     val locationIds = locations().map { it.id }.toSet()
@@ -24,7 +25,8 @@ internal suspend fun ShopDao.applyCatalogRecords(
 
     catalog.categories.forEachIndexed { position, category ->
         if ("categories-${category.id}" in pendingRecords) return@forEachIndexed
-        val row = CategoryRow(category.id, category.name, LookupNames.key(category.name), position)
+        val row = CategoryRow(category.id, category.name, LookupNames.key(category.name), position,
+            deleted = existingCategories[category.id]?.deleted ?: false)
         if (category.id in categoryIds) updateCategory(row) else insertCategory(row)
     }
     for (make in catalog.makes) {
@@ -66,7 +68,7 @@ internal suspend fun ShopDao.applyCatalogRecords(
             visiblePrice,
             if ("lowStockThreshold" in changed) requireNotNull(existing).lowStockThreshold else product.lowStockThreshold,
             if ("archived" in changed) requireNotNull(existing).archived else product.archived,
-            existing?.buyingPriceRupees ?: 0L)
+            existing?.buyingPriceRupees ?: 0L, deleted = existing?.deleted ?: false)
         if (row.archived && product.quantity != 0L) throw CatalogReceiveConflict("Archived product has confirmed stock")
         if (existing == null) insertProduct(row) else {
             updateProduct(row)

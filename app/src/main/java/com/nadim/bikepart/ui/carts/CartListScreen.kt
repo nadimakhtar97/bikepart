@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
+import com.nadim.bikepart.shop.isForeignOrigin
 import com.nadim.bikepart.ui.components.ShopEmptyState
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
@@ -103,16 +104,23 @@ internal fun CartList(
         shop.carts.forEachIndexed { index, cart ->
 
             val selected = cart.id in selectedIds
+            val foreign = cart.isForeignOrigin(shop.localOriginDeviceId)
+            val title = if (foreign) {
+                stringResource(R.string.cart_number_with_origin, cart.number, stringResource(R.string.cart_origin_other_phone))
+            } else {
+                stringResource(R.string.cart_3, cart.number)
+            }
 
             val toggle = {
                 selectedIds = if (selected) selectedIds - cart.id else selectedIds + cart.id
             }
 
             ShopListRow(
-                title = cart.name,
+                title = title,
                 supporting = listOfNotNull(
                     cart.customer.ifBlank { null },
                     pluralStringResource(R.plurals.cart_line_count, cart.lines.size, cart.lines.size),
+                    stringResource(R.string.cart_origin_other_phone).takeIf { foreign },
                 ).joinToString(" · "),
 
                 meta = "₹${indianNumber(cart.totalRupees)}",
@@ -125,7 +133,7 @@ internal fun CartList(
                             checked = selected,
                             onCheckedChange = { toggle() },
                             enabled = !busy,
-                            modifier = Modifier.semantics { contentDescription = "Select ${cart.name}" },
+                            modifier = Modifier.semantics { contentDescription = "Select $title" },
                         )
                     }
                 } else null,

@@ -58,12 +58,13 @@ internal object RestoreValidation {
             val contents = LocalBackup.readForRestore(context, copy)
             val schema = ZipFile(copy).use { zip -> JSONObject(zip.getInputStream(zip.getEntry("schema.json")).bufferedReader(Charsets.UTF_8).readText()) }
             val version = schema.getInt("roomVersion")
-            require(version in 1..7 || version in 18..SHOP_SCHEMA_VERSION) {
+            require(version in 1..7 || version in 17..SHOP_SCHEMA_VERSION) {
                 context.getString(R.string.unsupported_shop_schema_version_update_the, version.toString())
             }
             val trusted = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/$version.json").bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
             require(schema.getString("roomIdentity") == trusted.getString("identityHash")) { context.getString(R.string.shop_schema_identity_does_not_match, version.toString()) }
             val entities = trusted.getJSONArray("entities")
+            // Device-local authority (including enrollment) is never accepted from an archive.
             val expectedNames = (0 until entities.length()).map { entities.getJSONObject(it).getString("tableName") }.toSet() - LocalBackup.deviceTables
             require(contents.tables.keys == expectedNames) { context.getString(R.string.missing_or_unexpected_shop_tables) }
             val path = File(directory, "shop.db")
@@ -131,7 +132,7 @@ internal object RestoreValidation {
             try {
                 database.openHelper.writableDatabase.query("PRAGMA integrity_check").use { require(it.moveToFirst() && it.getString(0) == "ok") { context.getString(R.string.staged_database_integrity_check_failed) } }
                 val history = readHistory(database.dao())
-                validate(context, database, history)
+                validate(context, database, history, if (version < 21) database.dao().liveSyncClock()?.deviceId else schema.optString("numberingOriginDeviceId").takeUnless { it.isBlank() || it == "null" })
                 val snapshot = Shop.staged(context, database, directory).snapshot()
                 require(snapshot.datasetId == contents.datasetId && snapshot.revision == contents.revision) { context.getString(R.string.staged_migration_changed_the_capture_identity) }
                 ValidatedRestore(directory, snapshot, history)
@@ -149,7 +150,7 @@ internal object RestoreValidation {
         }
     }
 
-    private suspend fun validate(context: Context, database: ShopDatabase, history: RestoreHistory) {
+    private suspend fun validate(context: Context, database: ShopDatabase, history: RestoreHistory, numberingOrigin: String?) {
         val dao = database.dao()
         val state = requireNotNull(dao.state()) { context.getString(R.string.missing_shop_settings) }
         val tables = LocalBackup.businessTables.associateWith { name ->
@@ -166,12 +167,17 @@ internal object RestoreValidation {
             listOf("id", "productId", "categoryId", "definitionId", "makeId", "modelId", "locationId", "saleId", "cartId").filter { it in row }.forEach { key ->
                 row[key]?.let { if (name !in setOf("shop_state", "cart_sequence")) uuid(context, it) }
             }
-            listOf("archived", "retired", "required").filter { it in row }.forEach { require(row[it] in setOf("0", "1")) { "$name: invalid boolean." } }
+            listOf("archived", "retired", "required", "deleted", "tombstone").filter { it in row }.forEach { require(row[it] in setOf("0", "1")) { "$name: invalid boolean." } }
             // Schema 1 category keys deliberately survive migration under their original normalizer.
             row["normalizedName"]?.let { require(it.isNotBlank() && (name == "categories" || it == LookupNames.key(requireNotNull(row["name"])))) { "$name: invalid normalized name." } }
             row["revision"]?.toLong()?.let { require(it in 1..state.revision || name == "shop_state" && it == 0L) { "$name: invalid revision." } }
             row["operationId"]?.let { require(it.isNotBlank()) { "$name: empty operation identity." } }
         } }
+        dao.liveRecordVersions().forEach { evidence ->
+            require(evidence.audience in setOf("public", "private", "carts") && evidence.recordKey.isNotBlank() && evidence.acceptedRevision >= 0)
+            JSONObject(evidence.payloadJson)
+            JSONObject(evidence.groupStampsJson)
+        }
         val products = dao.products().associateBy { it.id }
         require(tables.getValue("categories").all { requireNotNull(it["position"]).toLong() in 0..Int.MAX_VALUE.toLong() }) { context.getString(R.string.category_position_exceeds_the_supported_whole) }
         require(dao.categories().all { it.name.isNotBlank() && it.position >= 0 }) { context.getString(R.string.invalid_category_name_or_position) }
@@ -232,8 +238,13 @@ internal object RestoreValidation {
         val sequence = dao.cartSequence()
         require(tables.getValue("cart_sequence").size == (if (sequence == null) 0 else 1) &&
             (sequence == null || sequence.id == 1 && sequence.lastNumber in 0..state.revision)) { context.getString(R.string.invalid_cart_sequence) }
-        val numbers = carts.map { it.number } + sales.map { it.cartNumber }
-        require(numbers.distinct().size == numbers.size && numbers.all { it > 0 && it <= (sequence?.lastNumber ?: 0) }) { context.getString(R.string.invalid_or_reused_cart_number) }
+        val numbered = carts.map { Triple(it.originDeviceId, it.number, it.id) } +
+            sales.map { Triple(it.originDeviceId, it.cartNumber, it.cartId) }
+        require(numbered.all { it.first.isNotBlank() && it.second > 0 })
+        require(numbered.filter { it.first == numberingOrigin }.all { it.second <= (sequence?.lastNumber ?: 0) }) {
+            context.getString(R.string.invalid_or_reused_cart_number)
+        }
+        require(numbered.map { it.first to it.second }.distinct().size == numbered.size) { context.getString(R.string.invalid_or_reused_cart_number) }
         require(carts.none { cart -> sales.any { it.cartId == cart.id } } && carts.all { it.editVersion in 0..state.revision }) { context.getString(R.string.completed_cart_remains_unfinished_or_has) }
         val cartLines = dao.cartLines()
         carts.forEach { cart ->

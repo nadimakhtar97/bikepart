@@ -36,18 +36,15 @@ import com.nadim.bikepart.shop.SaleLine
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.StockSyncOutboxRow
 import com.nadim.bikepart.sync.OfflineSaleReview
-import com.nadim.bikepart.sync.SharedProduct
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.carts.CartEditor
 import com.nadim.bikepart.ui.carts.CartProductPicker
-import com.nadim.bikepart.ui.catalogsync.CatalogSyncRoute
-import com.nadim.bikepart.ui.catalogsync.SharedCatalogProduct
-import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.products.ProductDetails
 import com.nadim.bikepart.ui.receiving.StockArrivalForm
 import com.nadim.bikepart.ui.sales.SaleReceipt
 import com.nadim.bikepart.ui.scanner.BarcodeLinker
 import com.nadim.bikepart.ui.scanner.barcodeTargetLabel
+import com.nadim.bikepart.ui.settings.OfflineCheckoutControls
 import com.nadim.bikepart.ui.stock.StockProductRow
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import org.junit.Assert.assertTrue
@@ -130,29 +127,12 @@ class ProductMetadataVisibilityTest(
         }
     }
 
-    private fun showCatalog(
-        sync: CatalogSyncOverview = CatalogSyncOverview(reviews = emptyList()),
-        stock: StockSyncOverview = StockSyncOverview(),
-    ) {
-        show(scrollable = false) {
-            CatalogSyncRoute(
-                shop, sync, stock, false, "test-phone-code",
-                { _, _, _, _, _ -> }, {}, { _, _, _ -> }, { _, _, _ -> }, { _, _ -> })
+    private fun showCatalog(stock: StockSyncOverview = StockSyncOverview()) {
+        show(scrollable = true) {
+            OfflineCheckoutControls(
+                shop, stock, false, "test-phone-code",
+                { _, _, _, _, _ -> }, {}, { _, _, _ -> }, { _, _, _ -> })
         }
-    }
-
-    @Test
-    fun sharedCatalogShowsPriceStockAndLocationWithoutSku() {
-        show {
-            SharedCatalogProduct(
-                SharedProduct(product.title, product.sku, 250, 5, listOf("Shelf A")),
-                ShopListPosition.Single
-            )
-        }
-        compose.onNodeWithText(product.title).assertExists()
-        compose.onNodeWithText("Shelf A").assertExists()
-        assertNoProductIdentifiers()
-        compose.onNodeWithText("₹250 · 5 on hand").assertExists()
     }
 
     @Test
@@ -191,18 +171,6 @@ class ProductMetadataVisibilityTest(
         compose.onAllNodesWithText("missing-product-id", substring = true, useUnmergedTree = true)
             .assertCountEquals(0)
         compose.onNodeWithText("Product unavailable", substring = true).assertExists()
-    }
-
-    @Test
-    fun cutoverProductsShowCategoryWithoutSku() {
-        showCatalog(
-            sync = CatalogSyncOverview(
-                reviews = emptyList(),
-                cutoverProductIds = setOf(product.id)
-            )
-        )
-        compose.onNodeWithText(product.title).performScrollTo().assertIsDisplayed()
-        assertNoProductIdentifiers()
     }
 
     @Test

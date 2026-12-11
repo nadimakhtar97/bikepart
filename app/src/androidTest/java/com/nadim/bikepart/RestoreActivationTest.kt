@@ -1,11 +1,20 @@
 package com.nadim.bikepart
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.sync.DrivePhoto
+import com.nadim.bikepart.sync.LiveSyncSession
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import com.google.android.gms.tasks.TaskCompletionSource
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.submitTrackedFirestoreWrite
@@ -17,6 +26,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONArray
+import org.json.JSONObject
 
 class RestoreActivationTest {
     @Test fun restoreDefersUntilTheSubmittedWriteSettlesEvenAfterItsCallerIsCancelled() = runBlocking {
@@ -388,5 +399,140 @@ class RestoreActivationTest {
             assertArrayEquals("original photo".toByteArray(), reopened.readPhoto(reopened.snapshot().products.single().photo!!))
             assertNull(reopened.driveBackup.status().coveredRevision)
         }
+    }
+
+    @Test fun driveBackupRestorePreservesV2PrivatePhotoHeadAndSyncState() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "activation-private-photo-${UUID.randomUUID()}.db"
+        val drive = MemoryDrive()
+        val target = DriveTarget("owner@example.com", "photo-folder-${UUID.randomUUID()}", "Shop backups")
+        lateinit var datasetId: String
+        lateinit var productId: String
+        lateinit var reference: PhotoReference
+        lateinit var admin: ShopMembership
+        lateinit var session: LiveSyncSession
+        lateinit var headJson: String
+        lateinit var photoBytes: ByteArray
+        try {
+            Shop.open(context, name).use { shop ->
+                photoBytes = png(Color.MAGENTA)
+                val category = shop.snapshot().categories.first().id
+                admin = ShopMembership("synthetic-admin", ShopRole.Admin, emptySet())
+                productId = shop.createProduct("Private photo restore", category, "", "1", "10",
+                    photo = PhotoChange.Import { photoBytes.inputStream() }, photoActorUid = admin.uid)
+                datasetId = shop.snapshot().datasetId
+                reference = requireNotNull(shop.snapshot().products.single { it.id == productId }.photo)
+                session = LiveSyncSession(datasetId, UUID.randomUUID().toString(), admin)
+                val pending = requireNotNull(shop.photoSyncRows(datasetId)[productId])
+                val operationId = requireNotNull(pending.pendingId)
+                shop.settleProductPhotos(productId, operationId, 1, false) { true }
+                assertEquals(1L, shop.photoSyncRows(datasetId).getValue(productId).version)
+
+                headJson = photoCommitJson(session, productId, 1, 2, reference, "file-private-photo", admin.uid)
+                shop.stageLiveCommit(headJson, session) { true }
+                assertEquals(2L, shop.photoSyncRows(datasetId).getValue(productId).version)
+                assertArrayEquals(photoBytes, shop.readPhoto(reference))
+
+                shop.driveBackup.connect(target)
+                shop.driveBackup.publish(drive)
+                val point = shop.driveBackup.restorePoints(drive).single()
+                assertTrue("Drive restore point must carry the private photo blob", point.photos >= 1)
+                shop.driveBackup.validateRestore(drive, point).use { shop.activateRestore(it, true) }
+            }
+            Shop.open(context, name).use { restored ->
+                assertEquals(datasetId, restored.snapshot().datasetId)
+                assertEquals(reference, restored.snapshot().products.single { it.id == productId }.photo)
+                assertArrayEquals(photoBytes, restored.readPhoto(reference))
+
+                val capture = restored.captureLocalBackup()
+                val captured = LocalBackup.read(context, capture.file)
+                assertArrayEquals("The Drive cycle must preserve the private head blob",
+                    photoBytes, captured.blobs.getValue(reference.sha256))
+
+                val evidence = liveRecordRaw(name, productId)
+                assertEquals(1L, evidence.first)
+                assertEquals("2", JSONObject(evidence.second).getString("version"))
+                assertTrue("Device intent and enrollment tables are intentionally not restored",
+                    restored.photoSyncRows(datasetId).isEmpty())
+
+                restored.stageLiveCommit(headJson, session) { true }
+                assertEquals(2L, restored.photoSyncRows(datasetId).getValue(productId).version)
+                assertArrayEquals(photoBytes, restored.readPhoto(reference))
+
+                val older = photoCommitJson(session, productId, 2, 1, reference, "file-private-photo", admin.uid,
+                    stampMillis = 50)
+                restored.stageLiveCommit(older, session) { true }
+                assertEquals(reference, restored.snapshot().products.single { it.id == productId }.photo)
+                assertArrayEquals(photoBytes, restored.readPhoto(reference))
+                assertEquals("2", JSONObject(liveRecordRaw(name, productId).second).getString("version"))
+
+                val photos = listOf(DrivePhoto("file-private-photo-3", reference))
+                val freshOperation = UUID.randomUUID().toString()
+                assertTrue(restored.publishProductPhotosHead(datasetId, productId, freshOperation, 3, photos, admin) { true })
+                assertEquals(listOf(freshOperation), outboxOperationIds(name, productId))
+                assertTrue(restored.publishProductPhotosHead(datasetId, productId, freshOperation, 3, photos, admin) { true })
+                assertEquals(listOf(freshOperation), outboxOperationIds(name, productId))
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun png(color: Int) = ByteArrayOutputStream().use { bytes ->
+        Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+            .compress(Bitmap.CompressFormat.PNG, 100, bytes)
+        bytes.toByteArray()
+    }
+
+    private fun referenceOf(bytes: ByteArray): PhotoReference = PhotoReference(
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) },
+        bytes.size.toLong(),
+    )
+
+    private fun photoCommitJson(session: LiveSyncSession, productId: String, revision: Long, version: Long,
+        reference: PhotoReference, fileId: String, actorUid: String, stampMillis: Long = 100L * revision,
+    ): String {
+        val operationId = UUID.randomUUID().toString()
+        val recordKey = "productPhotos-$productId"
+        val stamp = JSONObject().put("editedAtMillis", stampMillis.toString()).put("counter", "0")
+            .put("actorId", actorUid).put("operationId", operationId)
+        val photos = JSONArray().put(JSONObject().put("fileId", fileId).put("sha256", reference.sha256)
+            .put("sizeBytes", reference.sizeBytes.toString()))
+        val fields = JSONObject().put("productId", productId).put("operationId", operationId)
+            .put("version", version.toString()).put("photos", photos)
+        val stamps = JSONObject().apply {
+            for (field in listOf("productId", "operationId", "version", "photos")) put(field, JSONObject(stamp.toString()))
+        }
+        val dependencies = JSONArray().put("products-$productId")
+        val change = JSONObject().put("recordKey", recordKey).put("fields", fields).put("stamps", stamps)
+            .put("deleted", false).put("dependencies", dependencies)
+        val unsigned = JSONObject().put("schemaVersion", 2).put("datasetId", session.datasetId)
+            .put("epoch", session.epoch).put("revision", revision).put("operationId", operationId)
+            .put("audience", "private").put("complete", true)
+            .put("chunks", JSONArray().put(JSONObject().put("id", "0").put("changes", JSONArray().put(change))))
+            .put("dependencies", JSONArray().put("products-$productId"))
+        val digest = LocalBackup.hash(canonicalLiveJson(unsigned).toByteArray(Charsets.UTF_8))
+        return canonicalLiveJson(JSONObject(unsigned.toString()).put("digest", digest))
+    }
+
+    private fun liveRecordRaw(name: String, productId: String): Pair<Long, String> =
+        activeDatabase(name).use { db -> db.rawQuery(
+            "SELECT acceptedRevision, payloadJson FROM live_record_versions WHERE audience = 'private' AND recordKey = ?",
+            arrayOf("productPhotos-$productId"),
+        ).use { rows ->
+            assertTrue(rows.moveToFirst())
+            rows.getLong(0) to rows.getString(1)
+        } }
+
+    private fun outboxOperationIds(name: String, productId: String): List<String> =
+        activeDatabase(name).use { db -> db.rawQuery(
+            "SELECT operationId FROM live_sync_outbox WHERE payloadJson LIKE ? ORDER BY operationId",
+            arrayOf("%productPhotos-$productId%"),
+        ).use { rows -> buildList { while (rows.moveToNext()) add(rows.getString(0)) } } }
+
+    private fun activeDatabase(name: String): SQLiteDatabase {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = ShopStorage(context, name)
+        return SQLiteDatabase.openDatabase(storage.database(storage.active), null, SQLiteDatabase.OPEN_READONLY)
     }
 }

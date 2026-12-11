@@ -1,5 +1,6 @@
 package com.nadim.bikepart.ui.products
 
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
@@ -46,6 +47,8 @@ internal fun ProductDetailRoute(
     onLabels: () -> Unit,
     onChange: () -> Unit,
     onThresholdSave: (String) -> Unit,
+    onDelete: () -> Unit = {},
+    onRestore: () -> Unit = {},
 ) {
     val membership = LocalShopMembership.current
     val generation by stockHistory.shopGeneration.collectAsStateWithLifecycle()
@@ -67,6 +70,8 @@ internal fun ProductDetailRoute(
                     onTemplate = onMakeTemplate,
                     onCorrection = onCorrection,
                     onArchive = onArchive,
+                    onDelete = onDelete,
+                    onRestore = onRestore,
                     onReceive = onReceive,
                     onLabels = onLabels,
                     correctionHistory = {
@@ -83,7 +88,7 @@ internal fun ProductDetailRoute(
                         }
                     },
                 )
-                if (!product.archived && LocalShopMembership.current.allows(Screen.Edit)) {
+                if (product.availableForSelection && LocalShopMembership.current.allows(Screen.Edit)) {
                     ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
                 }
                 if (salesSession != null) key(salesSession, product.id) { SaleStockHistory(salesSession, product.id) }

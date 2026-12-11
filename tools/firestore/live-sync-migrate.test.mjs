@@ -117,6 +117,42 @@ function fakeDb(seed) {
   }
 }
 
+function stripEmptyReadContainers(value) {
+  if (Array.isArray(value)) return value.map(stripEmptyReadContainers)
+  if (!value || typeof value !== 'object') return value
+  const result = {}
+  for (const [key, child] of Object.entries(value)) {
+    result[key] = stripEmptyReadContainers(child)
+  }
+  if (result.mapValue && typeof result.mapValue === 'object' && !Array.isArray(result.mapValue)) {
+    const fields = result.mapValue.fields
+    if (fields && typeof fields === 'object' && !Array.isArray(fields) && Object.keys(fields).length === 0) {
+      delete result.mapValue.fields
+    }
+  }
+  if (result.arrayValue && typeof result.arrayValue === 'object' && !Array.isArray(result.arrayValue)) {
+    if (Array.isArray(result.arrayValue.values) && result.arrayValue.values.length === 0) {
+      delete result.arrayValue.values
+    }
+  }
+  return result
+}
+
+function normalizingDb(db) {
+  const normalizeDocument = (document) => (document
+    ? { ...document, fields: stripEmptyReadContainers(document.fields) }
+    : document)
+  return {
+    ...db,
+    async get(path) {
+      return normalizeDocument(await db.get(path))
+    },
+    async list(path) {
+      return (await db.list(path)).map(normalizeDocument)
+    },
+  }
+}
+
 const datasetA = uuid(10)
 const datasetB = uuid(11)
 const datasetC = uuid(12)
@@ -1213,4 +1249,102 @@ test('activationIsOneAtomicMarkerAfterCompleteSeed', async () => {
   }
   assert.deepEqual(db.writes, zeroWrites)
   assert.deepEqual(activatedDb.writes, zeroWrites)
+})
+
+test('seedPlanConvergesWhenFirestoreOmitsEmptyContainers', async () => {
+  const zeroWrites = { put: 0, commit: 0, set: 0, delete: 0 }
+  const exported = migratableExport()
+  const seed = baseSeed()
+  delete seed[`liveGenerations/${epoch}/publicHeads/products-${productOne}`]
+  seed['sales/sale-one'] = {
+    datasetId: text(datasetA),
+    operationId: text(saleOp),
+    saleId: text('sale-one'),
+    outcome: text('confirmed'),
+    primaryProductId: text(productOne),
+    stockLines: map({ [productOne]: map({ quantity: int(6) }) }),
+  }
+
+  const previewDb = normalizingDb(fakeDb(seed))
+  const previewRemote = await readRemote(previewDb)
+  const preview = seedPlan({ exports: [exported], remote: previewRemote, includePrivate: true })
+  assert.ok(preview.operations.length > 0)
+
+  const appliedSeed = applySeedOperations(seed, preview.operations)
+  const db = normalizingDb(fakeDb(appliedSeed))
+  const remote = await readRemote(db)
+  const applied = seedPlan({ exports: [exported], remote, includePrivate: true })
+
+  assert.deepEqual(applied.operations, [], 'the seed converges after the REST read normalization')
+  assert.deepEqual(applied.blocking, [])
+  assert.equal(applied.seedDigest, preview.seedDigest)
+  assert.deepEqual(previewDb.writes, zeroWrites)
+  assert.deepEqual(db.writes, zeroWrites)
+})
+
+test('seedAndLegacyPlansShareLegacyAnnotatedHead', async () => {
+  const legacyCatalogOp = uuid(80)
+  const zeroWrites = { put: 0, commit: 0, set: 0, delete: 0 }
+  const rowOf = (id) => map({
+    id: text(id),
+    sku: text(`BP-${id.toUpperCase()}`),
+    price: int(100),
+    priceVersion: int(0),
+    priceOperationId: text(''),
+    details: text(JSON.stringify({ title: 'synthetic part' })),
+    locations: list([]),
+    threshold: { nullValue: null },
+    archived: bool(false),
+  })
+
+  const seed = baseSeed()
+  delete seed[`liveGenerations/${epoch}/publicHeads/products-${productOne}`]
+  Object.assign(seed, {
+    [`roomCatalogEdits/${epoch}`]: { revision: int(1) },
+    [`roomCatalogEdits/${epoch}/records/products-${productOne}`]: {
+      revision: int(1),
+      row: rowOf(productOne),
+    },
+    [`roomCatalogEdits/${epoch}/receipts/${legacyCatalogOp}`]: {
+      datasetId: text(datasetA),
+      revision: int(1),
+      recordKeys: list([text(`products-${productOne}`)]),
+    },
+  })
+  const exported = roomExport(datasetA, '9', [product(productOne)])
+  const catalogPath = `liveGenerations/${epoch}/publicHeads/products-${productOne}`
+
+  const legacyDb = normalizingDb(fakeDb(seed))
+  const legacyRemote = await readRemote(legacyDb)
+  const legacy = legacyIntentPlan({ exports: [exported], remote: legacyRemote })
+  assert.deepEqual(legacy.blocking, [])
+  assert.ok(legacy.operations.some((operation) => operation.path === catalogPath))
+
+  const legacyAppliedSeed = applySeedOperations(seed, legacy.operations)
+  const afterLegacyDb = normalizingDb(fakeDb(legacyAppliedSeed))
+  const afterLegacyRemote = await readRemote(afterLegacyDb)
+  const seedAfterLegacy = seedPlan({ exports: [exported], remote: afterLegacyRemote })
+  assert.ok(!seedAfterLegacy.operations.some((operation) => operation.path === catalogPath),
+    'the legacy-annotated head is not re-planned by seedPlan')
+  assert.ok(seedAfterLegacy.alreadySeeded.includes(catalogPath))
+  assert.deepEqual(seedAfterLegacy.blocking, [])
+
+  const seedDb = normalizingDb(fakeDb(seed))
+  const seedRemote = await readRemote(seedDb)
+  const seedFirst = seedPlan({ exports: [exported], remote: seedRemote })
+  assert.deepEqual(seedFirst.blocking, [])
+  assert.ok(seedFirst.operations.some((operation) => operation.path === catalogPath))
+
+  const seedAppliedSeed = applySeedOperations(seed, seedFirst.operations)
+  const afterSeedDb = normalizingDb(fakeDb(seedAppliedSeed))
+  const afterSeedRemote = await readRemote(afterSeedDb)
+  const legacyAfterSeed = legacyIntentPlan({ exports: [exported], remote: afterSeedRemote })
+  assert.ok(!legacyAfterSeed.operations.some((operation) => operation.path === catalogPath),
+    'the plain seed head is not re-planned by legacyIntentPlan')
+  assert.ok(legacyAfterSeed.alreadyConverted.includes(catalogPath))
+  assert.deepEqual(legacyAfterSeed.blocking, [])
+
+  for (const candidate of [legacyDb, afterLegacyDb, seedDb, afterSeedDb]) {
+    assert.deepEqual(candidate.writes, zeroWrites)
+  }
 })

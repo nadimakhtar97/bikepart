@@ -66,13 +66,17 @@ internal fun CategoryFieldManagement(
         supporting = if (fields.isEmpty()) stringResource(R.string.no_shared_fields_yet) else pluralStringResource(R.plurals.shared_category_field_count, fields.size, fields.size),
     )
 
-    var creating by rememberSaveable(categoryId) { mutableStateOf(false) }
-    ShopSecondaryButton(
+    if (category.deleted) {
+        Text(stringResource(R.string.category_lifecycle_read_only), style = MaterialTheme.typography.bodyMedium)
+    }
+
+    var creating by rememberSaveable(categoryId, category.deleted) { mutableStateOf(false) }
+    if (!category.deleted) ShopSecondaryButton(
         onClick = { creating = !creating },
         enabled = !busy,
         modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
     ) { Text(if (creating) stringResource(R.string.cancel) else stringResource(R.string.catalog_add_category_field)) }
-    if (creating) {
+    if (creating && !category.deleted) {
         ShopSection(stringResource(R.string.new_category_field)) {
             FieldCreator(
                 categoryId,
@@ -88,7 +92,8 @@ internal fun CategoryFieldManagement(
     if (fields.isEmpty() && !creating) {
         ShopEmptyState(
             stringResource(R.string.no_category_fields),
-            stringResource(R.string.add_a_field_to_describe_products, category.name),
+            if (category.deleted) stringResource(R.string.category_lifecycle_read_only)
+            else stringResource(R.string.add_a_field_to_describe_products, category.name),
             R.drawable.ic_category
         )
     }
@@ -108,7 +113,7 @@ internal fun CategoryFieldManagement(
                             stringResource(R.string.retired_retained_for_existing_product_details),
                             style = MaterialTheme.typography.bodyMedium
                         )
-                    } else {
+                    } else if (!category.deleted) {
                         var replacing by rememberSaveable(field.id) { mutableStateOf(false) }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
@@ -156,9 +161,9 @@ internal fun CategoryFieldManagement(
                                     position = ShopListPosition(index, options.size),
                                     supporting = if (option.retired) stringResource(R.string.retired_kept_for_existing_product_values) else null,
                                     icon = R.drawable.ic_category,
-                                    enabled = !busy && !option.retired && !field.retired,
-                                    actionLabel = if (option.retired) option.name else stringResource(R.string.retire_option_2, option.name),
-                                    onClick = if (option.retired || field.retired) null else ({
+                                    enabled = !busy && !category.deleted && !option.retired && !field.retired,
+                                    actionLabel = if (category.deleted || option.retired || field.retired) option.name else stringResource(R.string.retire_option_2, option.name),
+                                    onClick = if (category.deleted || option.retired || field.retired) null else ({
                                         actions.retireOption(
                                             option.id
                                         )
@@ -169,7 +174,7 @@ internal fun CategoryFieldManagement(
                             stringResource(R.string.no_options_yet),
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        if (!field.retired) {
+                        if (!category.deleted && !field.retired) {
                             var optionName by rememberSaveable(field.id) { mutableStateOf("") }
                             val optionError =
                                 error?.takeIf { it.definitionId == field.id && it.field == ProductField.DefinitionName }
