@@ -16,6 +16,7 @@ import com.nadim.bikepart.sync.LOCAL_ONLY_DUPLICATE
 import com.nadim.bikepart.sync.CATALOG_PERMISSION_DENIED
 import com.nadim.bikepart.sync.CATALOG_PERMISSION_REVOKED
 import com.nadim.bikepart.sync.OfflineSaleReview
+import com.nadim.bikepart.sync.PrivatePhotoAccountMismatch
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
 import com.nadim.bikepart.sync.SellingPriceSync
 import com.nadim.bikepart.sync.ShopAccess
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -59,6 +61,13 @@ internal data class StockSyncOverview(
     val offlineSaleReviews: List<OfflineSaleReview> = emptyList(),
 )
 
+internal data class LiveSyncOverview(
+    val active: Boolean = false,
+    val enrolled: Boolean = false,
+    val heldIntents: Int = 0,
+    val legacyWritersBlocked: Boolean = false,
+)
+
 /** Runs the live sync paths for the foreground shop and applies their outcomes to the active generation. */
 internal class ShopSyncCoordinator @Inject constructor(
     private val repository: ShopRepository,
@@ -72,6 +81,7 @@ internal class ShopSyncCoordinator @Inject constructor(
     private val catalogReceiver by lazy { session.roomCatalogSync() }
     val stockReceiver by lazy { session.stockSync() }
     private val photoReceiver by lazy { session.privateProductPhotoSync() }
+    private val liveReceiver by lazy { session.liveShopSync() }
 
     private val _sellingPriceStatuses = MutableStateFlow<Map<String, SellingPriceSyncStatus>>(emptyMap())
     val sellingPriceStatuses = _sellingPriceStatuses.asStateFlow()
@@ -81,6 +91,8 @@ internal class ShopSyncCoordinator @Inject constructor(
     val stockSync = _stockSync.asStateFlow()
     private val _photoSyncStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
     val photoSyncStatus = _photoSyncStatus.asStateFlow()
+    private val _liveSync = MutableStateFlow(LiveSyncOverview())
+    val liveSync = _liveSync.asStateFlow()
     private val photoConnection = MutableStateFlow(0L)
     private var photoConnectJob: Job? = null
 
@@ -90,6 +102,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         _catalogSync.value = CatalogSyncOverview()
         _stockSync.value = StockSyncOverview()
         _photoSyncStatus.value = ProductPhotoSyncStatus.Connect
+        _liveSync.value = LiveSyncOverview()
     }
 
     suspend fun observe(readyShop: StateFlow<Shop?>, access: StateFlow<ShopAccess>, accessRevision: () -> Long) {
@@ -146,17 +159,50 @@ internal class ShopSyncCoordinator @Inject constructor(
                         }
                     }
                 }
+                if (verified && member != null) launch {
+                    val receiver = liveReceiver ?: return@launch
+                    observeSync("Live records") {
+                        repository.withRemoteSubmissions(shop, ::active) {
+                            receiver.listen(shop, shop.snapshot().datasetId, member, ::active)
+                        }
+                    }
+                }
                 if (account.uid != null) launch {
                     observeSync("Outbox") {
                         combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
                             shop.observeCatalogReady().distinctUntilChanged(),
-                            shop.observeCatalogMutations().distinctUntilChanged()) { _, _, _ -> Unit }
+                            shop.observeCatalogMutations().distinctUntilChanged(),
+                            shop.observeLiveProductOutbox()) { _, _, _, _ -> Unit }
                             .conflate().collect {
                                 if (active()) outbox.drain(shop) { active() && session.outboxActor()?.uid == account.uid }
                             }
                     }
                 }
+                if (account.uid != null) launch { observeLiveOverview(shop, account.uid, ::active) }
             }
+        }
+    }
+
+    private suspend fun observeLiveOverview(shop: Shop, actorUid: String, active: () -> Boolean) {
+        val held = shop.observeHeldLiveProductIntents()
+        held.combine(shop.snapshots.map { it.datasetId }.distinctUntilChanged()) { count, datasetId ->
+            count to datasetId
+        }.collectLatest { (count, datasetId) ->
+            if (!active()) return@collectLatest
+            val marker = try {
+                session.liveMarker(datasetId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            val enrolled = session.hasLiveProductEnrollment(shop, actorUid)
+            _liveSync.value = LiveSyncOverview(
+                active = marker != null,
+                enrolled = enrolled,
+                heldIntents = count,
+                legacyWritersBlocked = marker?.legacyWritersBlocked == true,
+            )
         }
     }
 
@@ -255,7 +301,7 @@ internal class ShopSyncCoordinator @Inject constructor(
     ) {
         val receiver = photoReceiver ?: return
         if (photoConnectJob?.isActive == true) return
-        fun active() = repository.isCurrent(shop) && auth.currentUser?.uid == member.uid && sessionCurrent()
+        fun active() = repository.isCurrent(shop) && session.actorUid() == member.uid && sessionCurrent()
         photoConnectJob = scope.launch {
             try {
                 if (!active()) return@launch
@@ -267,6 +313,14 @@ internal class ShopSyncCoordinator @Inject constructor(
                 if (active()) photoConnection.value++
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: PrivatePhotoAccountMismatch) {
+                if (active()) _photoSyncStatus.value = ProductPhotoSyncStatus.AccountMismatch
+            } catch (failure: FirebaseFirestoreException) {
+                if (active()) _photoSyncStatus.value = if (failure.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    ProductPhotoSyncStatus.AccountMismatch
+                } else {
+                    ProductPhotoSyncStatus.Retry
+                }
             } catch (_: Exception) {
                 if (active()) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry
             }

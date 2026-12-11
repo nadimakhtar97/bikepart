@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.Cart
@@ -28,7 +29,6 @@ import com.nadim.bikepart.shop.ProductFilter
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.shop.otherCartDemand
-import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
@@ -40,6 +40,7 @@ import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopTextField
 import com.nadim.bikepart.ui.stock.StockHealthIndicator
 import com.nadim.bikepart.ui.stock.StockProductRow
+import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
 internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, error: ShopError?, loadPhoto: PhotoLoader,
@@ -49,14 +50,15 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
     var quantity by rememberSaveable { mutableStateOf("1") }
     var limit by rememberSaveable(query) { mutableIntStateOf(30) }
     val search = remember(shop) { CatalogSearch(shop) }
-    val results = remember(search, query) { search.find(ProductFilter(query = query)) }
-    val product = shop.products.find { it.id == selected }
+    val results = remember(search, query) { search.find(ProductFilter(query = query)).filter { it.availableForSelection } }
+    val product = shop.products.find { it.id == selected && it.availableForSelection }
     val selectedView = remember { BringIntoViewRequester() }
     LaunchedEffect(selected) { if (selected != null) selectedView.bringIntoView() }
     if (product != null) Column(Modifier.bringIntoViewRequester(selectedView)) { ShopSection(stringResource(R.string.cart_selected_product)) {
         Text(product.title, style = MaterialTheme.typography.titleLarge, maxLines = 3,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        Text(product.sku + " · " + shop.categories.single { it.id == product.categoryId }.name,
+        Text(
+            shop.categories.single { it.id == product.categoryId }.name,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         StockHealthIndicator(product)
         Text(stringResource(R.string.on_hand_pieces, indianNumber(product.quantity)))

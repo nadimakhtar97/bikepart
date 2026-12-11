@@ -59,12 +59,13 @@ class FindingLabelWorkflowTest : HiltShopTest() {
         openProduct()
         compose.onNodeWithText("Location: $location").performScrollTo().assertIsDisplayed()
         capture("finding-label-active")
-        click("Back", scroll = false)
+        compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         click("More", scroll = false)
         click("Manage fitment and locations")
         compose.onNodeWithContentDescription("Find make, model or location").performTextInput(suffix)
         for (name in listOf(make, "$make · $model", location)) {
-            click("Retire: $name")
+            compose.waitUntil(15_000) { compose.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(name) and hasClickAction()).performScrollTo().assertIsEnabled().performClick()
             await("$name (retired)")
             compose.onNodeWithText("$name (retired)").performScrollTo().assertIsDisplayed()
         }

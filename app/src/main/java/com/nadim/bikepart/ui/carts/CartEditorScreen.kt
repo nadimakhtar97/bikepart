@@ -5,12 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -33,22 +32,22 @@ import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.CartDraft
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Cart
 import com.nadim.bikepart.shop.ProductField
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.shop.otherCartDemand
-import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.ShopGroup
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPanel
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopStatusChip
 import com.nadim.bikepart.ui.components.ShopStatusTone
 import com.nadim.bikepart.ui.components.ShopTextField
+import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
 internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: Boolean, error: ShopError?,
@@ -67,13 +66,49 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(when { busy -> "Saving cart…"; error != null -> "Changes not saved"; draft.dirty -> "Unsaved changes…"; else -> "Saved on this phone" },
+            Text(when {
+                draft.stale -> stringResource(R.string.cart_draft_stale_status)
+                busy -> "Saving cart…"
+                error != null -> "Changes not saved"
+                draft.dirty -> "Unsaved changes."
+                else -> "Saved on this phone"
+            },
                 modifier = Modifier
                     .weight(1f)
                     .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ShopStatusChip(when { error != null -> "Not saved"; busy -> "Saving"; draft.dirty -> "Unsaved"; else -> "Saved" },
-                when { error != null -> ShopStatusTone.Danger; draft.dirty || busy -> ShopStatusTone.Warning; else -> ShopStatusTone.Success })
+            ShopStatusChip(when {
+                draft.stale -> stringResource(R.string.cart_draft_stale_status)
+                error != null -> "Not saved"
+                busy -> "Saving"
+                draft.dirty -> "Unsaved"
+                else -> "Saved"
+            }, when {
+                draft.stale -> ShopStatusTone.Warning
+                error != null -> ShopStatusTone.Danger
+                draft.dirty || busy -> ShopStatusTone.Warning
+                else -> ShopStatusTone.Success
+            })
+        }
+    }
+    if (draft.stale) ShopGroup {
+        Column(
+            Modifier.testTag("cart-draft-stale").semantics { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(ShopSpacing.small),
+        ) {
+            Text(
+                stringResource(R.string.cart_draft_stale_remote_changed),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                TextButton(onClick = retry, enabled = !busy, modifier = Modifier.testTag("cart-draft-retry")) {
+                    Text(stringResource(R.string.cart_retry_saving))
+                }
+                TextButton(onClick = reload, enabled = !busy, modifier = Modifier.testTag("cart-draft-reload")) {
+                    Text(stringResource(R.string.cart_reload_saved))
+                }
+            }
         }
     }
     if (error != null) ShopGroup {
@@ -101,8 +136,6 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
                                 Column(Modifier.weight(1f)) {
                                     Text(product.title, style = MaterialTheme.typography.titleMedium,
                                         maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    Text(product.sku, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -112,7 +145,14 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(stringResource(R.string.quoted_unit_price, indianNumber(line.quotedPriceRupees)), style = MaterialTheme.typography.bodyMedium)
+                            if (product.deleted) Text(
+                                stringResource(R.string.product_lifecycle_cart_deleted),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
                             ShopTextField(
+                                enabled = product.availableForSelection,
                                 value = draft.quantities[product.id].orEmpty(),
                                 onValueChange = { edit(null, product.id, it) },
                                 label = stringResource(R.string.cart_pieces_label),
@@ -123,33 +163,28 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
                                 modifier = Modifier.bringIntoViewRequester(quantityView),
                             )
                             Text(stringResource(R.string.saved_line_total, indianNumber(line.totalRupees)), style = MaterialTheme.typography.bodyMedium)
+                            val removeLabel = stringResource(R.string.product_lifecycle_remove, product.title)
                             TextButton(onClick = { remove(product.id) }, enabled = !busy && !draft.dirty,
-                                modifier = Modifier.semantics { contentDescription = "Remove ${product.title}" }) { Text(stringResource(R.string.cart_remove_line)) }
+                                modifier = Modifier.semantics { contentDescription = removeLabel }) { Text(stringResource(R.string.cart_remove_line)) }
                         }
                     }
                 }
             }
         }
     }
+
     ShopGroup {
         Text(stringResource(R.string.saved_cart_total, indianNumber(cart.totalRupees)), style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics { liveRegion = LiveRegionMode.Polite })
     }
+
     ShopListGroup {
         ShopListRow(stringResource(R.string.cart_add_products), supporting = "Search or scan another product", icon = R.drawable.ic_add,
             enabled = !busy && !draft.dirty, onClick = add)
     }
-    ShopPrimaryButton(stringResource(R.string.cart_checkout), enabled = !busy && cart.lines.isNotEmpty(), onClick = checkout)
-    TextButton(onClick = pause, enabled = !busy, modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.cart_save_return)) }
-    TextButton(onClick = { confirmDiscard = true }, enabled = !busy && !draft.dirty,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = ShopSpacing.touchTarget),
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.cart_discard)) }
+
     if (confirmDiscard) AlertDialog(onDismissRequest = { if (!busy) confirmDiscard = false },
         title = { Text(stringResource(R.string.discard, cart.name)) }, text = { Text(stringResource(R.string.cart_discard_stock_note)) },
         confirmButton = { TextButton(onClick = { confirmDiscard = false; discard() }, enabled = !busy) { Text(stringResource(R.string.cart_discard_confirm)) } },

@@ -27,3 +27,5 @@ node_modules/
 .env.*
 /app/google-services.json
 /app/src/*/google-services.json
+# Local Firebase emulator debug output
+firestore-debug.log

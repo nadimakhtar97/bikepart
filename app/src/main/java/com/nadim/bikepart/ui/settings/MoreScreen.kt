@@ -18,7 +18,7 @@ internal fun MoreScreen(
     busy: Boolean,
     onOpenAppearance: () -> Unit,
     onGoogleAccount: () -> Unit,
-    onCatalogSync: () -> Unit,
+    onSyncStatus: () -> Unit,
     onDeveloperOption: () -> Unit,
     onCategories: () -> Unit,
     onFindingLookups: () -> Unit,
@@ -29,7 +29,7 @@ internal fun MoreScreen(
     updates: @Composable () -> Unit,
 ) {
     val access = LocalShopMembership.current
-    val showSync = access.allows(Screen.CatalogSync)
+    val showSync = access.allows(Screen.SyncStatus)
     val accountRowCount = if (showSync) 3 else 2
     ShopListGroup {
         ShopListRow(
@@ -50,11 +50,12 @@ internal fun MoreScreen(
             showChevron = true,
         )
         if (showSync) ShopListRow(
-            title = stringResource(R.string.catalog_sync),
+            title = stringResource(R.string.sync_status),
+            supporting = stringResource(R.string.more_sync_status_supporting),
             position = ShopListPosition(2, accountRowCount),
             icon = R.drawable.ic_cloud,
             enabled = !busy,
-            onClick = onCatalogSync,
+            onClick = onSyncStatus,
             showChevron = true,
         )
     }
@@ -71,7 +72,7 @@ internal fun MoreScreen(
         if (showTemplates) ShopListRow(stringResource(R.string.more_product_templates), supporting = stringResource(R.string.more_product_templates_supporting), icon = R.drawable.ic_template,
             enabled = !busy, onClick = onTemplates, showChevron = true,
             position = ShopListPosition(templateIndex, shopRowCount))
-        ShopListRow(stringResource(R.string.more_archived_products), supporting = stringResource(R.string.more_archived_products_supporting), icon = R.drawable.ic_archive,
+        ShopListRow(stringResource(R.string.more_archived_products), supporting = stringResource(R.string.product_lifecycle_archive_supporting), icon = R.drawable.ic_archive,
             enabled = !busy, onClick = onArchived, showChevron = true, position = ShopListPosition(archivedIndex, shopRowCount))
     }
     if (access.allows(Screen.Backups)) {

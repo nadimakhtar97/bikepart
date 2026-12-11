@@ -144,6 +144,7 @@ internal class ShopRepository @Inject constructor(
     ): Sale {
         shop.checkActive()
         check(isCurrent(shop) && actorCurrent()) { "Checkout session changed" }
+        shop.assertCartCheckoutOrigin(cartId)
         val online = connectivity.isValidated()
         val checkout = session.onlineCheckout()
         return when {
@@ -153,7 +154,7 @@ internal class ShopRepository @Inject constructor(
                     isCurrent(shop) && actorCurrent()
                 }
             }
-            else -> shop.checkoutOffline(cartId, expectedVersion, cash, offlineDevice.get().designationId, actorUid)
+            else -> shop.checkoutOffline(cartId, expectedVersion, cash, offlineDevice.get(), actorUid)
         }
     }
 

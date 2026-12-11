@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.nadim.bikepart.R
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.CatalogSearch
 import com.nadim.bikepart.shop.ProductFilter
 import com.nadim.bikepart.shop.ShopSnapshot
@@ -33,7 +34,7 @@ internal fun ScanManualPicker(shop: ShopSnapshot, catalog: Boolean, busy: Boolea
     var query by rememberSaveable { mutableStateOf("") }
     var limit by rememberSaveable(query) { mutableIntStateOf(30) }
     val search = remember(shop) { CatalogSearch(shop) }
-    val results = remember(search, query) { search.find(ProductFilter(query = query)) }
+    val results = remember(search, query) { search.find(ProductFilter(query = query)).filter { it.availableForSelection } }
     val canEdit = catalog && LocalShopMembership.current.allows(Screen.Create)
     val templates = if (canEdit) shop.templates.filter { !it.retired && it.catalog.title.contains(query, ignoreCase = true) } else emptyList()
     ShopSearchField(query, { query = it }, stringResource(R.string.manual_search_products), enabled = !busy,

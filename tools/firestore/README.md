@@ -167,6 +167,122 @@ with a local Firestore emulator. Run the cutover scenario in
 `RoomCatalogEmulatorTest` and the file-backed checks in `RoomCatalogSyncTest`
 with the local Auth and Firestore ports configured as described above.
 
+## Read-only v2 migration inventory
+
+`live-sync-migrate.mjs` inventories a shop for automatic live-sync migration
+without writing. It reads Room "Export catalog for cutover" JSON files and
+Admin-reads the current live, catalog, stock, sale, checkout, photo-manifest and
+cart documents. It reports dataset, generation, identity, allocation, origin and
+pending-state mismatches. It does not clear legacy collections, bind a dataset or
+write any document.
+
+The report includes a `binding` verdict. It is `blocked` for independent nonempty
+datasets, multiple Room datasets, or identity reconciliation; `activation-required`
+when nonempty Room data has no remote marker; and otherwise `bindable`.
+`selectedDatasetId` is always `null` because a dry run never selects or binds a
+dataset.
+
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:PORT \
+  node tools/firestore/live-sync-migrate.mjs --dry-run PROJECT SHOP \
+  selected-phone.json other-phone.json
+```
+
+Use a `demo-` project with the local emulator, or set
+`BIKEPART_CUTOVER_TOKEN` to an authorized Google Cloud OAuth token for a read-only
+live inventory. `--dry-run` is the inventory mode and `--seed-plan` is the
+separate read-only seed-planning mode; `--legacy-intents` and `--activation`
+are the other read-only modes and anything else is rejected. The command prints a
+deterministic JSON report with `mode: "dry-run"` and `writes: 0`, followed by
+mismatch and informational notes. It never prints tokens, private costs, photos,
+customer text or raw Firestore payloads.
+
+Exit status: `0` when there are no mismatches and binding is not blocked, `1` when
+mismatches exist or binding is blocked, `2` for usage or export-input errors. The
+reader exposes only `get` and `list`; every Firestore request is a GET. Run the
+standalone tests with
+`node --test tools/firestore/live-sync-migrate.test.mjs` (no emulator or network).
+
+
+## Read-only v2 seed plan
+
+`--seed-plan` turns the same Room export input into a deterministic, read-only
+seed plan. It plans original-id public and private heads (private costs are
+redacted unless `includePrivate` is requested by the authorized apply path),
+one baseline `stockBalances/{productId}` value per product, and immutable
+`stockOperations/{operationId}` history receipts. Existing sales, stock
+receipts, legacy catalog queues, results, edit generations and private photo
+manifests are reported as preserved and are never reissued or rewritten.
+Stock history is imported as confirmed history, never as a repeated deduction.
+
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:PORT \
+  node tools/firestore/live-sync-migrate.mjs --seed-plan PROJECT SHOP \
+  selected-phone.json other-phone.json
+```
+
+The plan contains `seedDigest` over the complete intended seed, `pendingDigest`
+over still-missing operations, `alreadySeeded` paths and sorted `blocking`
+codes. Re-running after applying the returned operations yields an empty
+operation list with the same digest and operation IDs. The command performs GET
+reads only, writes no Firestore documents, and exits `1` when `blocking` is
+nonempty, `0` otherwise.
+
+## Read-only v2 legacy-intent plan
+
+`--legacy-intents` converts legacy `roomCatalogEdits` catalog intents and
+`photoSync` photo manifests into deterministic v2 head operations without
+writing. It converts each pending intent exactly once, keeps the original
+record keys, reuses the publishing legacy receipt operation ID when present,
+and retains the receipt actor. Edit times are reused only when the intent
+already carries a non-negative integer `recordedAtMillis` or `editedAtMillis`.
+Only the current active legacy generation's catalog records are converted;
+historical generations are reported as `legacy-intent-stale-generation`, and a
+missing active generation blocks catalog conversion for explicit reconciliation.
+An intent without a trustworthy recorded time is emitted as `legacyUnversioned`
+recovery with empty stamps; the tool never uses migration-time "now" and never
+claims an LWW order for an unknown historical timestamp.
+
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:PORT \
+  node tools/firestore/live-sync-migrate.mjs --legacy-intents PROJECT SHOP \
+  selected-phone.json other-phone.json
+```
+
+Before planning a write, the tool compares each intended document with the
+existing v2 head at the same path. An identical head is reported in
+`alreadyConverted`; a differing existing head is never overwritten and is
+reported as a `legacy-intent-conflict:<path>` blocking code for explicit
+reconciliation. Legacy intents that disagree with the committed Room export, or
+two intents that map to the same path with different content, are held the same
+way. Private photo-manifest heads are redacted by default, so photo file IDs are
+omitted unless `includePrivate` is requested. The command performs GET reads
+only, reports `writes: 0`, and exits `1` when `blocking` is nonempty, `0`
+otherwise.
+
+## Read-only v2 activation plan
+
+`--activation` prepares the one atomic `sync/live` marker after a complete seed.
+It computes stage counts and digests, then checks inventory, dataset binding,
+complete seed operations, settled legacy intents, sale/stock history parity,
+cart origins and operator preflight evidence. It emits exactly one
+`sync/live` activation operation with `state: active` and
+`minimumClientProtocol: 2` only when every gate passes; otherwise it returns
+zero operations. The tool is GET-only and never writes Firestore documents.
+
+Supply preflight evidence in `BIKEPART_ACTIVATION_PREFLIGHT` as inline JSON or a
+path to a JSON file. If it names an already-active matching marker the plan
+reports `alreadyActivated` with no write; a different active marker or a
+blocked marker fails closed. The command prints the deterministic JSON plan and
+exits `1` when `blocking` is nonempty, `0` otherwise.
+
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:PORT \
+  BIKEPART_ACTIVATION_PREFLIGHT=activation-preflight.json \
+  node tools/firestore/live-sync-migrate.mjs --activation PROJECT SHOP \
+  selected-phone.json other-phone.json
+```
+
 ## Shared stock operations
 
 Arrivals, corrections and completed offline sales enter the device-local Room

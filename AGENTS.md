@@ -32,14 +32,18 @@ and ADB entry points for the rest. Run `adb devices` before device checks. Prefe
 authorized physical test device with sample data, or use an emulator. Never install
 over a live shop device or test against live shop data without explicit approval.
 
-| Change | Relevant checks |
-| --- | --- |
-| Documentation only | Check relative links and commands against the target branch; inspect the diff and run `git diff --check` before committing. No APK build needed. |
-| Kotlin logic | Run `./gradlew :app:testDebugUnitTest`; focus with `--tests '*ThemeContrastTest'` (or the relevant test class). Add a regression test for a bug fix where practical. |
-| App code, dependencies, or resources | Run `./gradlew :app:assembleDebug :app:lintDebug` in addition to relevant tests. |
+Use the Firebase CLI (`firebase`) from the repository root for Firebase development
+tasks that it supports. For local Auth and Firestore testing, follow the
+[emulator guide](tools/firestore/README.md) and use its isolated test project.
+
+| Change                                          | Relevant checks                                                                                                                                                             |
+|-------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Documentation only                              | Check relative links and commands against the target branch; inspect the diff and run `git diff --check` before committing. No APK build needed.                            |
+| Kotlin logic                                    | Run `./gradlew :app:testDebugUnitTest`; focus with `--tests '*ThemeContrastTest'` (or the relevant test class). Add a regression test for a bug fix where practical.        |
+| App code, dependencies, or resources            | Run `./gradlew :app:assembleDebug :app:lintDebug` in addition to relevant tests.                                                                                            |
 | Compose, navigation, Room, restore, or checkout | Run the relevant tests via `./gradlew :app:connectedDebugAndroidTest`. For UI changes, also exercise the affected flow, light/dark themes, and accessibility as applicable. |
-| Firestore rules or sync | Follow the [emulator guide](tools/firestore/README.md) with its isolated test project and any required instrumentation arguments. A skipped emulator test is not a pass. |
-| Printing or other hardware behavior | Use the intended hardware with sample data. State exactly what was tested; an emulator does not verify USB printing. |
+| Firestore rules or sync                         | Follow the [emulator guide](tools/firestore/README.md) with its isolated test project and any required instrumentation arguments. A skipped emulator test is not a pass.    |
+| Printing or other hardware behavior             | Use the intended hardware with sample data. State exactly what was tested; an emulator does not verify USB printing.                                                        |
 
 If setup, an emulator, credentials, or hardware are missing, report the exact blocker
 and the checks that did run. Do not invent results, weaken tests, or change production

@@ -1,5 +1,17 @@
 # Sync shop records through Room
 
+> **Partial policy supersession:** [ADR 0009](0009-automatic-live-sync.md)
+> replaces the same-field/possible-duplicate Admin-choice policy below with
+> recorded-edit-time field/group LWW and stable-ID validation, replaces phone-local
+> draft-cart visibility with shared drafts plus origin-only checkout, and replaces
+> the destructive pre-release catalog reset with non-destructive v2 preparation
+> and explicit cutover. Equal product titles are not identity collisions and must
+> not trigger automatic merging. Historical cutover instructions below are not
+> the v2 procedure; use the [rollout guide](../sync/live-rollout.md). Room-first
+> reads/writes, stable identities and permission isolation remain binding. This
+> annotation changes design policy only: legacy behavior remains in use until
+> separately authorized activation; it does not claim v2 is implemented or live.
+
 Each shop has one catalog. Firestore holds confirmed shared records and every BikePart screen reads Room. Apply related remote records together in Room so Stock, scanning, search and product details agree. Retire the separate Shared catalog view when the regular screens use those records.
 
 Save each permitted local edit and its queued operation in one Room transaction. Assign permanent identities locally and reuse the same operation identity on retry. Either Admin can create and edit products. Merge edits to different fields and route competing edits to the same field or possible duplicate products to Admin review.

@@ -41,6 +41,7 @@ internal class StagedStockCheckout(
     private val proofs = shop.collection("stockCheckoutProofs")
     private val reviews = shop.collection("offlineSaleReviews")
     private val sales = shop.collection("sales")
+    private val live = shop.collection("sync").document("live")
 
     fun observePendingAttempts() = callbackFlow<Map<String, String>> {
         val registration = attempts.whereEqualTo("state", "pending").addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
@@ -95,6 +96,8 @@ internal class StagedStockCheckout(
         reviewerUid: String? = null): SaleUploadResult {
         val payload = JSONObject(row.payload)
         val designation = payload.optString("designationId")
+        val originDeviceId = payload.optString("originDeviceId")
+        val deviceId = payload.optString("deviceId")
         val lines = payload.getJSONArray("lines")
         val requested = buildMap {
             for (index in 0 until lines.length()) {
@@ -119,6 +122,8 @@ internal class StagedStockCheckout(
             val start = firestore.runShopTransaction { transaction ->
                 val sale = transaction.get(saleRef)
                 if (sale.exists()) return@runShopTransaction Start.Committed(sale)
+                val fence = if (online && designation.isEmpty())
+                    readLiveCheckoutFence(transaction.get(live).data, row.datasetId) else null
                 val review = if (reconciliationId != null) transaction.get(reviewRef) else null
                 if (review != null) {
                     check(review.getString("state") == "pending"
@@ -133,9 +138,18 @@ internal class StagedStockCheckout(
                         current.getString("datasetId") == row.datasetId)
                     if (current.getString("state") == "pending") {
                         val id = requireNotNull(current.getString("attemptId"))
+                        if (online && designation.isEmpty() && !current.matchesFence(fence)) {
+                            transaction.update(attemptRef, "state", "canceled")
+                            return@runShopTransaction Start.Invalidated((current.get("requested") as Map<*, *>).keys.map { it as String }.toSet())
+                        }
                         if (current.getString("fingerprint") == fingerprint) {
                             if (reconciliationId != null && current.getString("reconciliationId") != reconciliationId) {
-                                return@runShopTransaction Start.DeviceUnavailable
+                                // A verified review has its own installation proof and
+                                // attempt identity. Retire the original pending attempt;
+                                // never adopt its stale proof or mutate it into a review.
+                                // Rules independently validate the matching Admin review.
+                                transaction.update(attemptRef, "state", "canceled")
+                                return@runShopTransaction Start.Restart
                             }
                             if (reconciliationId == null && designation.isNotEmpty()
                                 && offlineDevice?.designationId != designation
@@ -154,11 +168,12 @@ internal class StagedStockCheckout(
                 transaction.set(attemptRef, mapOf(
                     "actorUid" to row.actorUid, "datasetId" to row.datasetId, "saleId" to saleId,
                     "attemptId" to attemptId, "fingerprint" to fingerprint, "designationId" to designation,
+                    "originDeviceId" to originDeviceId, "deviceId" to deviceId,
                     "reconciliationId" to reconciliationId.orEmpty(),
                     "requested" to requested.mapValues { it.value.quantity }, "lines" to emptyMap<String, Any>(),
                     "lastProductId" to "", "totalRupees" to 0L,
                     "state" to "pending", "startedAt" to FieldValue.serverTimestamp(),
-                ))
+                ) + (fence?.let { mapOf("lifecycleEpoch" to it.epoch, "lifecycleFence" to it.revision) } ?: emptyMap()))
                 if (designation.isNotEmpty() && reconciliationId == null) {
                     transaction.set(proofRef, mapOf(
                         "actorUid" to row.actorUid,
@@ -176,11 +191,27 @@ internal class StagedStockCheckout(
                 }
                 Start.Restart -> continue
                 Start.DeviceUnavailable -> return SaleUploadResult.Conflict("offline-device-unavailable")
+                is Start.Invalidated -> {
+                    cleanUp(start.products)
+                    return SaleUploadResult.Conflict("product-lifecycle-changed")
+                }
                 is Start.Pending -> {
                     try {
                         return finish(row, start.id, requested, designation, attemptRef, saleRef, online,
                             reconciliationId, reviewerUid)
+                    } catch (error: CheckoutRejected) {
+                        cancel(attemptRef, start.id, requested.keys)
+                        val committed = saleRef.get(Source.SERVER).awaitResult()
+                        return if (committed.exists()) readConfirmed(committed, row, online)
+                            else SaleUploadResult.Conflict(error.reason)
                     } catch (error: FirebaseFirestoreException) {
+                        if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED && online && designation.isEmpty() &&
+                            pendingFenceChanged(attemptRef, row.datasetId)) {
+                            cancel(attemptRef, start.id, requested.keys)
+                            val committed = saleRef.get(Source.SERVER).awaitResult()
+                            return if (committed.exists()) readConfirmed(committed, row, online)
+                                else SaleUploadResult.Conflict("product-lifecycle-changed")
+                        }
                         if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED ||
                             !expireIfDue(attemptRef, start.id)
                         ) throw error
@@ -202,9 +233,6 @@ internal class StagedStockCheckout(
             cancel(attemptRef, attemptId, requested.keys)
             if (!online) throw error
             return SaleUploadResult.Conflict("stock-held")
-        } catch (error: CheckoutRejected) {
-            cancel(attemptRef, attemptId, requested.keys)
-            return SaleUploadResult.Conflict(error.reason)
         }
 
         val latest = firestore.runShopTransaction { transaction ->
@@ -213,6 +241,10 @@ internal class StagedStockCheckout(
             val attempt = transaction.get(attemptRef)
             val review = if (reconciliationId != null) transaction.get(reviews.document(reconciliationId)) else null
             check(attempt.getString("attemptId") == attemptId && attempt.getString("state") == "pending")
+            if (online && designation.isEmpty() &&
+                !attempt.matchesFence(readLiveCheckoutFence(transaction.get(live).data, row.datasetId))) {
+                throw CheckoutRejected("product-lifecycle-changed")
+            }
             if (review != null) check(review.getString("state") == "pending"
                 && review.getString("fingerprint") == attempt.getString("fingerprint"))
             val lines = requireNotNull(attempt.get("lines"))
@@ -254,6 +286,9 @@ internal class StagedStockCheckout(
                     return@runShopTransaction true
                 }
                 check(attempt.getString("attemptId") == attemptId && attempt.getString("state") == "pending")
+                if (designation.isEmpty() && !attempt.matchesFence(readLiveCheckoutFence(transaction.get(live).data, datasetId))) {
+                    throw CheckoutRejected("product-lifecycle-changed")
+                }
                 if (attempt.get(FieldPath.of("lines", productId)) != null) return@runShopTransaction true
                 if (!head.exists()) throw CheckoutRejected("missing-stock-head")
                 if (head.get("checkoutHold") != null) return@runShopTransaction false
@@ -289,6 +324,16 @@ internal class StagedStockCheckout(
             if (!settleHead(productId)) throw CheckoutStockHeld()
         }
     }
+
+    private fun DocumentSnapshot.matchesFence(fence: LiveCheckoutFence?): Boolean =
+        if (fence == null) !contains("lifecycleEpoch") && !contains("lifecycleFence") else fence.matches(data)
+
+    private suspend fun pendingFenceChanged(reference: DocumentReference, datasetId: String): Boolean =
+        firestore.runShopTransaction { transaction ->
+            val attempt = transaction.get(reference)
+            val marker = transaction.get(live)
+            attempt.getString("state") == "pending" && !attempt.matchesFence(readLiveCheckoutFence(marker.data, datasetId))
+        }.awaitResult()
 
     private suspend fun cancel(reference: DocumentReference, attemptId: String, productIds: Set<String>) {
         firestore.runShopTransaction { transaction ->
@@ -422,6 +467,7 @@ internal class StagedStockCheckout(
     private sealed interface Start {
         data class Committed(val document: DocumentSnapshot) : Start
         data class Pending(val id: String) : Start
+        data class Invalidated(val products: Set<String>) : Start
         data object Restart : Start
         data object DeviceUnavailable : Start
     }

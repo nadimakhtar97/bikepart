@@ -39,7 +39,19 @@ import kotlinx.coroutines.flow.stateIn
 import timber.log.Timber
 
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
-    val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false)
+    val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false,
+    val stale: Boolean = false, val touchedCustomer: Boolean = false, val touchedProducts: Set<String> = emptySet())
+
+private class CartWriteConflict(val cartId: String, cause: StaleCart) : Exception(cause.message, cause)
+
+/** Authorization state captured when photo consent starts; delivery must match this snapshot. */
+internal data class PhotoAuthorizationRequest(
+    val uid: String,
+    val datasetId: String,
+    val account: ShopAccess,
+    val shop: Shop,
+    val revision: Long,
+)
 
 class ShopError(val message: String, val field: ProductField? = null, val similar: Boolean = false, val definitionId: String? = null)
 enum class DriveAction { Connect, Publish, ListRestorePoints, ValidateRestore, ReviewPhone, ActivatePhone, CheckPhone, InspectStorage, CleanupStorage }
@@ -238,6 +250,7 @@ class ShopViewModel @Inject internal constructor(
     internal val photoSyncStatus = syncCoordinator.photoSyncStatus
     internal val catalogSync = syncCoordinator.catalogSync
     internal val stockSync = syncCoordinator.stockSync
+    internal val liveSync = syncCoordinator.liveSync
     private val stockReceiver get() = syncCoordinator.stockReceiver
     internal val offlineDeviceDesignationId: String
         get() = offlineDevice.get().designationId
@@ -356,8 +369,11 @@ class ShopViewModel @Inject internal constructor(
     fun editCart(customer: String? = null, productId: String? = null, quantity: String? = null) {
         if (!can(ShopPermission.Checkout)) return
         val draft = cartDraft.value ?: return
+        val productEdit = productId != null && quantity != null
         cartDraft.value = draft.copy(customer = customer ?: draft.customer,
-            quantities = if (productId != null && quantity != null) draft.quantities + (productId to quantity) else draft.quantities, dirty = true)
+            quantities = if (productEdit) draft.quantities + (productId to quantity) else draft.quantities,
+            dirty = true, touchedCustomer = draft.touchedCustomer || customer != null,
+            touchedProducts = if (productEdit) draft.touchedProducts + productId else draft.touchedProducts)
         error.value = null
         cartAutosave?.cancel()
         cartAutosave = viewModelScope.launch { delay(450); flushCart() }
@@ -371,17 +387,38 @@ class ShopViewModel @Inject internal constructor(
         if (busy.value) return
         val draft = cartDraft.value
         if (draft == null || !draft.dirty) { finishCartSave(); return }
+        val committed = state.value?.carts?.find { it.id == draft.cart.id }
+        if (committed == null || committed.editVersion != draft.cart.editVersion || draft.stale) {
+            if (!draft.stale) cartDraft.value = draft.copy(stale = true)
+            afterCartSave = null
+            return
+        }
         var committedVersion = draft.cart.editVersion
-        write(ShopPermission.Checkout, { committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities) }, {
-            val committed = state.value?.carts?.find { it.id == draft.cart.id } ?: throw StaleCart(context.getString(R.string.this_cart_changed_reload_the_saved))
-            // Never rebase a buffered draft over another writer's intervening edit.
-            if (committed.editVersion != committedVersion) throw StaleCart(context.getString(R.string.this_cart_changed_reload_the_saved))
-            val latest = cartDraft.value ?: draft
-            val pending = latest.customer != draft.customer || latest.quantities != draft.quantities
-            val quantities = latest.quantities.filter { (id, value) ->
-                committed.lines.any { it.productId == id } || value != draft.quantities[id]
+        write(ShopPermission.Checkout, {
+            try {
+                committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities)
+            } catch (stale: StaleCart) {
+                throw CartWriteConflict(draft.cart.id, stale)
             }
-            cartDraft.value = latest.copy(cart = committed, quantities = quantities, dirty = pending)
+        }, {
+            val committedNow = state.value?.carts?.find { it.id == draft.cart.id }
+            val latest = cartDraft.value ?: draft
+            // Never rebase a buffered draft over another writer's intervening edit.
+            if (committedNow == null || committedNow.editVersion != committedVersion) {
+                cartDraft.value = latest.copy(stale = true)
+                afterCartSave = null
+                return@write
+            }
+            val pendingCustomer = latest.customer != draft.customer
+            val pendingProducts = (latest.quantities.keys + draft.quantities.keys)
+                .filterTo(mutableSetOf()) { latest.quantities[it] != draft.quantities[it] }
+            val pending = pendingCustomer || pendingProducts.isNotEmpty()
+            val quantities = latest.quantities.filter { (id, value) ->
+                committedNow.lines.any { it.productId == id } || id in pendingProducts
+            }
+            cartDraft.value = latest.copy(cart = committedNow, quantities = quantities, dirty = pending, stale = false,
+                touchedCustomer = latest.touchedCustomer && pendingCustomer,
+                touchedProducts = latest.touchedProducts intersect pendingProducts)
             if (pending) {
                 cartAutosave?.cancel()
                 cartAutosave = viewModelScope.launch { yield(); flushCart() }
@@ -389,11 +426,34 @@ class ShopViewModel @Inject internal constructor(
         }, failed = { afterCartSave = null })
     }
 
+    fun retryCart() {
+        if (!can(ShopPermission.Checkout)) return
+        val draft = cartDraft.value ?: return
+        val latest = state.value?.carts?.find { it.id == draft.cart.id }
+        if (latest == null) {
+            error.value = ShopError(context.getString(R.string.cart_unavailable))
+            return
+        }
+        val customer = if (draft.touchedCustomer) draft.customer else latest.customer
+        val quantities = latest.lines.associate { it.productId to it.quantity.toString() }.toMutableMap()
+        draft.touchedProducts.forEach { id ->
+            val value = draft.quantities[id]
+            if (value == null) quantities.remove(id) else quantities[id] = value
+        }
+        cartDraft.value = draft.copy(cart = latest, customer = customer, quantities = quantities,
+            stale = false, dirty = true)
+        flushCart()
+    }
+
     private fun refreshOpenCart(snapshot: ShopSnapshot) {
         val draft = cartDraft.value ?: return
-        if (draft.dirty) return
-        val saved = snapshot.carts.find { it.id == draft.cart.id } ?: return
-        if (saved != draft.cart) cartDraft.value = CartDraft(saved)
+        val saved = snapshot.carts.find { it.id == draft.cart.id }
+        if (!draft.dirty) {
+            if (saved != null && (saved != draft.cart || draft.stale)) cartDraft.value = CartDraft(saved)
+            return
+        }
+        val stale = saved == null || saved.editVersion != draft.cart.editVersion
+        if (draft.stale != stale) cartDraft.value = draft.copy(stale = stale)
     }
 
     private fun finishCartSave() {
@@ -415,16 +475,31 @@ class ShopViewModel @Inject internal constructor(
         }
     })
 
-    internal fun connectPrivateProductPhotos(uid: String, datasetId: String, token: String) {
+    internal fun photoAuthorizationGeneration(): String {
+        val current = readyShop.value
+        return "$accessRevision:${current?.let(System::identityHashCode) ?: 0}"
+    }
+
+    internal fun photoAuthorizationRequest(uid: String, datasetId: String): PhotoAuthorizationRequest? {
+        val account = access.value
+        val member = account.membership ?: return null
+        val current = readyShop.value ?: return null
+        if (member.uid != uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified ||
+            state.value?.datasetId != datasetId || !shopRepository.isCurrent(current)) return null
+        return PhotoAuthorizationRequest(uid, datasetId, account, current, accessRevision)
+    }
+
+    internal fun connectPrivateProductPhotos(request: PhotoAuthorizationRequest, token: String) {
         val account = access.value
         val member = account.membership ?: return
         val current = readyShop.value ?: return
         val revision = accessRevision
-        if (member.uid != uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified ||
-            state.value?.datasetId != datasetId) return
-        syncCoordinator.connectPhotos(viewModelScope, current, member, datasetId, token) {
+        if (member.uid != request.uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified ||
+            state.value?.datasetId != request.datasetId || request.revision != revision ||
+            request.account != account || request.shop !== current) return
+        syncCoordinator.connectPhotos(viewModelScope, current, member, request.datasetId, token) {
             readyShop.value === current && access.value == account && accessRevision == revision &&
-                state.value?.datasetId == datasetId
+                state.value?.datasetId == request.datasetId
         }
     }
 
@@ -526,6 +601,8 @@ class ShopViewModel @Inject internal constructor(
         val actor = _access.value.membership
         val commit: suspend Shop.() -> Unit = if (permission == ShopPermission.EditProducts && actor != null) {
             { writeCatalog(actor.uid, action) }
+        } else if (permission == ShopPermission.Checkout && actor != null) {
+            { withCartActor(actor.uid) { action() } }
         } else action
         writeAuthorized(can(permission), commit, done, failed)
     }
@@ -535,8 +612,30 @@ class ShopViewModel @Inject internal constructor(
         writeAuthorized(true, { writeCatalog(actor.uid) { action(actor) } }, done, {})
     }
 
+    // Lifecycle methods own their catalog transaction and durable intent.
+    internal fun deleteProduct(id: String) {
+        val member = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
+        writeAuthorized(true, { deleteProduct(id, member) }, {}, {})
+    }
+
+    internal fun restoreProduct(id: String) {
+        val member = _access.value.membership?.takeIf { it.role == ShopRole.Admin } ?: return
+        writeAuthorized(true, { restoreProduct(id, member) }, {}, {})
+    }
+
     internal fun changeAppearance(appearance: Appearance) =
         writeAuthorized(_access.value.membership != null, { setAppearance(appearance) }, {}, {})
+
+    internal fun deleteCategory(id: String) {
+        val member = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
+        writeAuthorized(true, { deleteCategory(id, member) }, {}, {})
+    }
+
+    internal fun restoreCategory(id: String) {
+        val member = _access.value.membership?.takeIf { it.role == ShopRole.Admin } ?: return
+        writeAuthorized(true, { restoreCategory(id, member) }, {}, {})
+    }
+
 
     internal fun completeCheckout(cart: Cart, version: Long, cash: String, done: () -> Unit) {
         if (state.value?.carts?.none { it.id == cart.id } != false) return
@@ -619,6 +718,10 @@ class ShopViewModel @Inject internal constructor(
             catch (_: ShopReplaced) { /* The stale write belongs to the previous generation. */ }
             catch (e: SimilarProduct) { error.value = ShopError(requireNotNull(e.message), similar = true) }
             catch (e: ShopValidation) { error.value = ShopError(requireNotNull(e.message), field = e.field, definitionId = e.definitionId) }
+            catch (e: CartWriteConflict) {
+                val draft = cartDraft.value
+                if (draft?.cart?.id == e.cartId && draft.dirty) cartDraft.value = draft.copy(stale = true)
+            }
             catch (e: IllegalArgumentException) { error.value = ShopError(e.message ?: context.getString(R.string.check_the_entered_values)) }
             catch (e: Exception) {
                 Timber.e(e, "Shop write failed")

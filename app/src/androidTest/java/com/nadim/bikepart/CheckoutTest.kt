@@ -3,6 +3,7 @@ package com.nadim.bikepart
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
 import org.junit.Assert.*
@@ -13,14 +14,15 @@ class CheckoutTest {
     @Test fun offlineAllocationProtectsUnitsFromTheOtherPhoneAndTagsTheQueuedSale() = runBlocking {
         withShop { shop, _, _ ->
             val product = shop.createProduct("Offline brake pad", shop.snapshot().categories.first().id, "", "3", "80")
-            shop.installOfflineAllocation("phone-b", mapOf(product to 2L))
+            val device = OfflineCheckoutDevice("b".repeat(64))
+            shop.installOfflineAllocation(device.designationId, mapOf(product to 2L))
             val cart = shop.createCart()
             shop.saveCart(cart, 0, "", mapOf(product to "2"))
 
             rejects { shop.checkoutNew(cart, 1, "160", "phone-a-user") }
-            val sale = shop.checkoutOffline(cart, 1, "160", "phone-b", "phone-b-user")
+            val sale = shop.checkoutOffline(cart, 1, "160", device, "phone-b-user")
             val queued = shop.stockSyncOutbox().single { it.operationId == sale.id }
-            assertEquals("phone-b", org.json.JSONObject(queued.payload).getString("designationId"))
+            assertEquals(device.designationId, org.json.JSONObject(queued.payload).getString("designationId"))
             assertEquals(1L, shop.snapshot().products.single { it.id == product }.quantity)
             assertEquals(0L, shop.snapshot().offlineStockAllocations.getValue(product).remaining)
         }
@@ -29,19 +31,21 @@ class CheckoutTest {
     @Test fun offlineCheckoutConsumesItsAllocationAndQueuesTheSaleOnce() = runBlocking {
         withShop { shop, context, name ->
             val product = shop.createProduct("Bolt", shop.snapshot().categories.first().id, "", "3", "80")
-            shop.installOfflineAllocation("phone", mapOf(product to 1L))
+            val device = OfflineCheckoutDevice("a".repeat(64))
+            val other = OfflineCheckoutDevice("c".repeat(64))
+            shop.installOfflineAllocation(device.designationId, mapOf(product to 1L))
             val cart = shop.createCart()
             shop.saveCart(cart, 0, "", mapOf(product to "1"))
-            rejects { shop.checkoutOffline(cart, 1, "80", "other-phone", "owner") }
-            val sale = shop.checkoutOffline(cart, 1, "80", "phone", "owner")
-            assertEquals(sale, shop.checkoutOffline(cart, 1, "80", "phone", "owner"))
-            rejects { shop.checkoutOffline(cart, 1, "80", "phone", "another-account") }
-            rejects { shop.checkoutOffline(cart, 1, "80", "another-phone", "owner") }
+            rejects { shop.checkoutOffline(cart, 1, "80", other, "owner") }
+            val sale = shop.checkoutOffline(cart, 1, "80", device, "owner")
+            assertEquals(sale, shop.checkoutOffline(cart, 1, "80", device, "owner"))
+            rejects { shop.checkoutOffline(cart, 1, "80", device, "another-account") }
+            rejects { shop.checkoutOffline(cart, 1, "80", other, "owner") }
             Shop.open(context, name).use { reopened ->
                 assertEquals(sale.id, reopened.queuedOfflineSales().single().saleId)
                 val second = reopened.createCart()
                 reopened.saveCart(second, 0, "", mapOf(product to "1"))
-                rejects { reopened.checkoutOffline(second, 1, "80", "phone", "owner") }
+                rejects { reopened.checkoutOffline(second, 1, "80", device, "owner") }
                 assertEquals(2L, reopened.snapshot().products.single { it.id == product }.quantity)
                 assertEquals(sale.id, reopened.queuedOfflineSales().single().saleId)
                 reopened.acknowledgeOfflineSale(sale.id)

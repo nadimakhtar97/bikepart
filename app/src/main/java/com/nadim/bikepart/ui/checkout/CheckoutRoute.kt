@@ -1,8 +1,8 @@
 package com.nadim.bikepart.ui.checkout
 
+import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.Cart
@@ -25,7 +25,6 @@ internal fun CheckoutRoute(
     busy: Boolean,
     error: ShopError?,
     onChange: () -> Unit,
-    onEdit: (Cart) -> Unit,
     onComplete: (Cart, String) -> Unit,
     onOpenSales: () -> Unit,
 ) {
@@ -38,7 +37,6 @@ internal fun CheckoutRoute(
                 sale != null -> SaleReceipt(sale, LocalShopMembership.current.allows(Screen.Sales), onOpenSales)
                 cart != null -> CashCheckout(
                     shop, cart, busy, error, onChange,
-                    edit = { onEdit(cart) },
                     complete = { cash -> onComplete(cart, cash) },
                 )
 

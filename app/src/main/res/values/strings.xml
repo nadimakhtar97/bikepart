@@ -242,9 +242,9 @@
     <string name="form_save_product">Save product</string>
 
     <!-- Carts -->
-    <string name="cart_list_header">Unfinished carts</string>
-    <string name="cart_list_subtitle">Carts do not reserve stock. Product price changes update matching lines in every unfinished cart.</string>
-    <string name="cart_no_carts_title">No unfinished carts</string>
+  <string name="cart_list_header">Carts</string>
+  <string name="cart_list_subtitle">Carts do not reserve stock. Product price changes update matching lines in every cart.</string>
+  <string name="cart_no_carts_title">No carts</string>
     <string name="cart_select_carts">Select</string>
     <string name="cart_select_all">Select all</string>
     <string name="cart_deselect_all">Deselect all</string>
@@ -269,6 +269,8 @@
     <string name="cart_status_saved">Saved</string>
     <string name="cart_retry_saving">Retry saving cart</string>
     <string name="cart_reload_saved">Reload saved cart</string>
+    <string name="cart_draft_stale_remote_changed">This cart changed on another phone. Your typed changes are kept. Retry saving them over the saved cart, or reload the saved cart.</string>
+    <string name="cart_draft_stale_status">Changed on another phone</string>
     <string name="cart_no_products">No products in this cart. Add a product to begin.</string>
     <string name="cart_on_hand_pieces">On hand: %s pieces</string>
     <string name="cart_other_carts_pieces">Other carts: %s pieces</string>
@@ -733,6 +735,8 @@
     <string name="manage_custom">Manage custom %1$s</string>
     <string name="retired_suffix">" (retired)"</string>
     <string name="category_unavailable">Category unavailable</string>
+  <string name="product_unavailable">Product unavailable</string>
+  <string name="template_unavailable">Template unavailable</string>
     <string name="return_to_categories_and_choose_an">Return to Categories and choose an active category.</string>
     <string name="shared_fields_and_choice_options_for">Shared fields and choice options for this category.</string>
     <string name="no_shared_fields_yet">No shared fields yet</string>
@@ -788,6 +792,9 @@
     <string name="fitment_unknown">Fitment: Unknown</string>
     <string name="fitment_assigned">Fitment: Assigned</string>
     <string name="cart_3">Cart %1$s</string>
+    <string name="cart_origin_other_phone">Other phone</string>
+    <string name="cart_origin_checkout_only">This cart was created on another phone. Only that phone can take payment for it. You can still edit and save it.</string>
+    <string name="cart_number_with_origin">Cart %1$d · %2$s</string>
     <string name="lines_2">%1$s lines</string>
     <string name="open_receipt_cart">Open receipt · Cart %1$s</string>
     <string name="product_label_qr">Product label QR: %1$s</string>
@@ -1160,6 +1167,8 @@
     <string name="google_account_signing_out">Signing out…</string>
     <string name="google_account_signed_in">Signed in</string>
     <string name="google_account_sign_in_failed">Couldn’t sign in. Check your connection and try again.</string>
+    <string name="private_photo_access_needed">Photo access needed to back up product photos.</string>
+    <string name="private_photo_access_retry">Allow photo access</string>
     <string name="google_account_no_credential">No Google account was available. Add one in Android settings or try again.</string>
     <string name="google_account_clear_failed">Signed out of BikePart. Android couldn’t reset the account picker.</string>
     <string name="shop_membership_checking">Checking shop access…</string>
@@ -1180,7 +1189,7 @@
     <string name="shared_catalog_stale">Showing the last confirmed shared stock while reconnecting.</string>
     <string name="shared_catalog_empty">The shared catalog has no products yet.</string>
     <string name="shared_catalog_end">No more shared products.</string>
-    <string name="shared_catalog_product">SKU %1$s · ₹%2$s · %3$s on hand</string>
+  <string name="shared_catalog_product">₹%1$s · %2$s on hand</string>
     <string name="shared_catalog_next">Next products</string>
     <string name="shared_catalog_first">Back to first page</string>
     <string name="catalog_publish_open">Publish local catalog</string>
@@ -1222,7 +1231,20 @@
     <string name="private_photo_retry">Photo sync needs attention. Check Drive access and try connecting again.</string>
     <string name="private_photo_conflict">A photo was also changed on the other phone. Save the photo you want to keep in the product editor.</string>
     <string name="private_photo_drive_error">The product photo folder and its files must be private to this Google account.</string>
+    <string name="private_photo_account_mismatch">Product photos are private to a different Google account. Sign in with the Google account that set up photo sync. Sharing the folder publicly is not supported.</string>
     <string name="catalog_sync">Catalog sync</string>
+    <string name="sync_status">Sync status</string>
+    <string name="sync_status_automatic_help">Sync runs automatically for every save. You never need this screen to keep working.</string>
+    <string name="live_sync_active">Live sync is active.</string>
+    <string name="live_sync_inactive">Live sync is not active yet.</string>
+    <string name="live_sync_enrolled">This phone is enrolled for live product edits.</string>
+    <string name="live_sync_not_enrolled">This phone is not enrolled for live product edits.</string>
+    <plurals name="live_sync_held_intents">
+        <item quantity="one">%d edit waiting to enroll</item>
+        <item quantity="other">%d edits waiting to enroll</item>
+    </plurals>
+    <string name="live_sync_legacy_writers_blocked">Legacy catalog and photo writers are blocked.</string>
+    <string name="more_sync_status_supporting">Automatic; open only to check progress</string>
     <plurals name="catalog_pending_changes">
         <item quantity="one">%d pending change on this phone</item>
         <item quantity="other">%d pending changes on this phone</item>
@@ -1244,6 +1266,21 @@
     <string name="stock_sync_title">Stock sync</string>
     <string name="stock_sync_no_conflicts">No stock conflicts need review.</string>
     <string name="stock_sync_conflict_item">%1$s: %2$s (remote stock: %3$s)</string>
+    <string name="stock_sync_conflict_insufficient_stock">Not enough stock on the other phone</string>
+    <string name="stock_sync_conflict_stock_count_changed">Stock count changed on the other phone</string>
+    <string name="stock_sync_conflict_stock_below_offline_allocation">Stock is reserved for offline checkout</string>
+    <string name="stock_sync_conflict_quantity_overflow">Quantity is too large</string>
+    <string name="stock_sync_conflict_operation_reused">This stock change was already recorded</string>
+    <string name="stock_sync_conflict_missing_head">Stock record is missing on the other phone</string>
+    <string name="stock_sync_conflict_invalid_head">Stock record could not be read on the other phone</string>
+    <string name="stock_sync_conflict_different_dataset">This change belongs to a different shop</string>
+    <string name="stock_sync_conflict_unknown_operation">This stock change is not supported</string>
+    <string name="stock_sync_conflict_permission_revoked">Stock upload access was removed</string>
+    <string name="stock_sync_conflict_invalid_receipt">The saved receipt could not be checked</string>
+    <string name="stock_sync_conflict_offline_device_unavailable">The offline checkout phone was changed</string>
+    <string name="stock_sync_conflict_product_lifecycle_changed">A product in this sale was archived or changed</string>
+    <string name="stock_sync_conflict_stock_held">Stock is held by another checkout</string>
+    <string name="stock_sync_conflict_remote_changed">Stock changed on another phone</string>
     <string name="stock_sync_conflict_help">Local changes and sale receipts stay on this phone while you review the remote stock and decide how to reconcile it.</string>
     <string name="stock_sync_retry_after_access">Retry after access is restored</string>
     <string name="stock_sync_balance_unknown">unknown</string>
@@ -1271,7 +1308,7 @@
     <string name="offline_stock_review_before_retire">Review all pending offline sale receipts before retiring this phone.</string>
     <string name="stock_sync_offline_review_title">Offline sales for Admin review</string>
     <string name="stock_sync_offline_review_receipt">Receipt: %s</string>
-    <string name="stock_sync_offline_review_actor">Recorded on phone by account: %s</string>
+    <string name="stock_sync_offline_review_origin">Recorded on a phone while it was offline.</string>
     <string name="stock_sync_offline_review_line">%1$s · %2$s pieces</string>
     <string name="stock_sync_offline_review_total">Sale total: ₹%s</string>
     <string name="stock_sync_offline_review_confirm">Confirm and record sale</string>

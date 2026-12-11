@@ -1,0 +1,216 @@
+package com.nadim.bikepart
+
+import android.content.Context
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import com.nadim.bikepart.shop.LocalBackup
+import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.canonicalLiveJson
+import com.nadim.bikepart.sync.LiveMarker
+import com.nadim.bikepart.sync.LiveSyncSession
+import dagger.hilt.android.testing.HiltAndroidTest
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+/** Inbound Room -> actual ViewModel/navigation/screens. No Firestore or refresh callback in this fixture. */
+@HiltAndroidTest
+class LiveSyncReactiveScreensTest : HiltShopTest() {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val context get() = ApplicationProvider.getApplicationContext<Context>()
+
+    private fun await(text: String) {
+        try {
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (error: ComposeTimeoutException) {
+            throw AssertionError("Waiting for $text\n${compose.onRoot().printToString()}", error)
+        }
+    }
+
+    private fun click(text: String) {
+        await(text)
+        compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
+            .performScrollTo().performClick()
+    }
+
+    private fun tab(text: String) {
+        compose.onNode(hasText(text) and SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.Role,
+            androidx.compose.ui.semantics.Role.Tab,
+        )).performClick()
+    }
+
+    /** Same complete, digest-validated entry point used by LiveShopSync, not a SQL/UI state replacement. */
+    private fun applyProduct(shop: Shop, session: LiveSyncSession, revision: Long, title: String,
+        description: String, price: Long = 80) = runBlocking {
+        val product = shop.snapshot().products.single()
+        val fields = JSONObject().put("sku", product.sku).put("title", title).put("description", description)
+            .put("priceRupees", price.toString()).put("threshold", JSONObject.NULL).put("archived", false)
+            .put("categoryAttributes", JSONObject().put("categoryId", product.categoryId)
+                .put("attributes", JSONObject()).put("historicalAttributes", JSONArray()))
+        val operation = UUID.randomUUID().toString()
+        val stamps = JSONObject()
+        fields.keys().forEach { key -> stamps.put(key, JSONObject().put("editedAtMillis", revision.toString())
+            .put("counter", "0").put("actorId", "synthetic-console").put("operationId", operation)) }
+        val dependencies = JSONArray(listOf("categories-${product.categoryId}"))
+        val change = JSONObject().put("recordKey", "products-${product.id}").put("fields", fields)
+            .put("stamps", stamps).put("deleted", false).put("dependencies", dependencies)
+        val payload = JSONObject().put("schemaVersion", 2).put("datasetId", session.datasetId)
+            .put("epoch", session.epoch).put("revision", revision).put("operationId", operation)
+            .put("audience", "public").put("complete", true).put("dependencies", dependencies)
+            .put("chunks", JSONArray(listOf(JSONObject().put("id", "0").put("changes", JSONArray(listOf(change))))))
+        payload.put("digest", LocalBackup.hash(canonicalLiveJson(payload).toByteArray(Charsets.UTF_8)))
+        assertTrue(shop.stageLiveCommit(payload.toString(), session) { repository.isCurrent(shop) })
+        assertEquals(title, shop.snapshot().products.single().title)
+    }
+
+    @Test fun stockSearchDetailsPickerAndReceiptObserveRoomChanges() {
+        val name = "live-reactive-${UUID.randomUUID()}.db"
+        shopSession.databaseName = name
+        val shop = runBlocking { repository.currentShop() }
+        val id = runBlocking {
+            shop.createProduct("Synthetic pad initial", shop.snapshot().categories.first().id,
+                "Original description", "3", "80")
+        }
+        val session = LiveSyncSession(runBlocking { shop.snapshot().datasetId }, UUID.randomUUID().toString(), TestShopSession.admin)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("New sale")
+                tab("Stock")
+                await("Synthetic pad initial")
+                applyProduct(shop, session, 1, "Synthetic pad stock update", "Original description")
+                await("Synthetic pad stock update")
+                compose.onNodeWithText("Synthetic pad initial").assertDoesNotExist()
+
+                // Keep the query and route unchanged while its matching set changes twice.
+                val search = compose.onNodeWithContentDescription("Search products")
+                search.performTextReplacement("needle-reactive")
+                search.performImeAction()
+                await("No matching")
+                applyProduct(shop, session, 2, "Synthetic pad searchable", "needle-reactive")
+                await("Synthetic pad searchable")
+                search.assertTextContains("needle-reactive")
+                applyProduct(shop, session, 3, "Synthetic pad searchable", "No longer matches")
+                await("No matching")
+                compose.onNodeWithText("Synthetic pad searchable").assertDoesNotExist()
+                search.performTextReplacement("")
+                search.performImeAction()
+                click("Synthetic pad searchable")
+                await("No longer matches")
+
+                // Product identity is unchanged; open detail must not remember the old Product.
+                applyProduct(shop, session, 4, "Synthetic pad detail update", "Description changed while open", 90)
+                await("Synthetic pad detail update")
+                await("Description changed while open")
+                assertTrue(runBlocking {
+                    shop.applyConfirmedStock(session.datasetId, id, 7, 1, UUID.randomUUID().toString())
+                })
+                await("7 pieces")
+                compose.onNodeWithText("7 pieces").performScrollTo().assertIsDisplayed()
+
+                compose.onNodeWithContentDescription("Back").performClick()
+                tab("Home")
+                click("New sale")
+                click("Add products")
+                val pickerSearch = compose.onNodeWithContentDescription("Search products for cart")
+                pickerSearch.performTextReplacement("Synthetic pad")
+                pickerSearch.performImeAction()
+                click("Synthetic pad detail update")
+                await("On hand: 7 pieces")
+                applyProduct(shop, session, 5, "Synthetic pad picker update", "Picker changed while selected", 100)
+                await("Synthetic pad picker update")
+                pickerSearch.assertTextContains("Synthetic pad")
+                compose.onNodeWithText("Synthetic pad detail update").assertDoesNotExist()
+                assertTrue(runBlocking {
+                    shop.applyConfirmedStock(session.datasetId, id, 6, 2, UUID.randomUUID().toString())
+                })
+                await("On hand: 6 pieces")
+                click("Add to cart")
+                await("Saved on this phone")
+                val cart = runBlocking { shop.snapshot().carts.single() }
+                val attempt = runBlocking { shop.prepareOnlineCheckout(cart.id, cart.editVersion, "100", TestShopSession.admin.uid) }
+                compose.onNodeWithText("Synthetic pad picker update").assertExists()
+
+                // An already-open cart's historical-receipt subscription recovers the new receipt.
+                val lines = mapOf(id to mapOf<String, Any>("beforeBalance" to 6L,
+                    "resultBalance" to 5L, "resultRevision" to 3L))
+                assertTrue(runBlocking {
+                    shop.applyConfirmedSale(session.datasetId, attempt.payload, lines,
+                        settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = TestShopSession.admin.uid)
+                })
+                await("Sale saved on this phone")
+                await("Receipt: ${cart.id}")
+                val receipt = runBlocking { shop.receipt(cart.id) }
+                assertNotNull(receipt)
+                assertEquals(100L, receipt!!.totalRupees)
+                applyProduct(shop, session, 6, "Synthetic later catalog title", "Later catalog description", 120)
+                compose.waitForIdle()
+                compose.onNodeWithText("Synthetic pad picker update").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Synthetic later catalog title").assertDoesNotExist()
+                assertEquals(receipt, runBlocking { shop.receipt(cart.id) })
+                assertEquals(id, receipt.lines.single().productId)
+                assertEquals(5L, runBlocking { shop.snapshot().products.single().quantity })
+                android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(name).path,
+                    null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
+                    db.rawQuery("SELECT COUNT(*) FROM live_sync_outbox", null).use { cursor ->
+                        assertTrue(cursor.moveToFirst())
+                        assertEquals("Remote apply must not echo editable intents", 0L, cursor.getLong(0))
+                    }
+                }
+            }
+        } finally {
+            runBlocking { repository.close() }
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun syncStatusShowsInactiveStateFromShippedActivity() {
+        val name = "live-status-inactive-${UUID.randomUUID()}.db"
+        shopSession.databaseName = name
+        shopSession.liveMarkerOverride = null
+        shopSession.liveEnrollmentOverride = null
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("More")
+                compose.onNodeWithText("More").performClick()
+                await("Sync status")
+                compose.onNodeWithText("Sync status").performScrollTo().performClick()
+                await("Live sync is not active yet.")
+                compose.onNodeWithText("This phone is not enrolled for live product edits.").assertExists()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun syncStatusShowsLiveEnrollmentFromShippedActivity() {
+        val name = "live-status-${UUID.randomUUID()}.db"
+        shopSession.databaseName = name
+        shopSession.liveMarkerOverride = LiveMarker(UUID.randomUUID().toString(), 0L, legacyWritersBlocked = true)
+        shopSession.liveEnrollmentOverride = true
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("More")
+                compose.onNodeWithText("More").performClick()
+                await("Sync status")
+                compose.onNodeWithText("Sync status").performScrollTo().performClick()
+                await("Live sync is active.")
+                compose.onNodeWithText("This phone is enrolled for live product edits.").assertExists()
+                compose.onNodeWithText("Legacy catalog and photo writers are blocked.").assertExists()
+                compose.onNodeWithText("0 pending changes on this phone").assertExists()
+            }
+        } finally {
+            shopSession.liveMarkerOverride = null
+            shopSession.liveEnrollmentOverride = null
+            context.deleteDatabase(name)
+        }
+    }
+}

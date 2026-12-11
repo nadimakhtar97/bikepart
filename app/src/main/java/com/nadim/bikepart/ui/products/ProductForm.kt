@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.CatalogDraft
@@ -73,6 +74,10 @@ internal fun ProductForm(
     templateMode: Boolean = false,
     save: (ProductFormInput) -> Unit
 ) {
+    if (product != null && !product.availableForSelection) {
+        Text(stringResource(R.string.product_lifecycle_read_only))
+        return
+    }
     val canReadBuyingPrices = LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin
     val fitmentRequired = stringResource(R.string.choose_at_least_one_motorcycle_model)
     var photoUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -131,11 +136,17 @@ internal fun ProductForm(
             onChange()
         }
         Text(stringResource(R.string.form_category_required), style = MaterialTheme.typography.labelLarge)
+        val activeCategoryOptions = shop.categories.filter { !it.deleted }.map { it.id to it.name }
+        val retainedCategory = shop.categories.firstOrNull { it.id == category && it.deleted }
+        if (product != null && retainedCategory != null) {
+            Text(retainedCategory.name, style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.category_lifecycle_existing_product_note), style = MaterialTheme.typography.bodyMedium)
+        }
         if (product == null && !templateMode) {
             SearchLookupDropdown(
                 label = stringResource(R.string.form_search_category),
                 emptyMessage = stringResource(R.string.form_no_matching_category),
-                options = shop.categories.map { it.id to it.name },
+                options = activeCategoryOptions,
                 selected = setOf(category),
                 busy = busy,
                 onSelect = selectCategory,
@@ -146,7 +157,7 @@ internal fun ProductForm(
             LookupSelector(
                 label = stringResource(R.string.form_search_category),
                 addLabel = "",
-                options = shop.categories.map { it.id to it.name },
+                options = activeCategoryOptions,
                 selected = setOf(category),
                 busy = busy,
                 onSelect = selectCategory,
@@ -203,7 +214,7 @@ internal fun ProductForm(
             error?.takeIf { it.field == ProductField.PurchaseCost }, number = true,
         )
     }
-    if (product != null && !product.archived && !templateMode) ShopSection(stringResource(R.string.form_prices)) {
+    if (product != null && product.availableForSelection && !templateMode) ShopSection(stringResource(R.string.form_prices)) {
         if (canReadBuyingPrices) buyingPriceField()
         ProductTextField(
             price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,

@@ -1,7 +1,7 @@
 package com.nadim.bikepart.ui.products
 
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -12,11 +12,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.nadim.bikepart.shop.availableForSelection
+import com.nadim.bikepart.sync.ShopRole
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
@@ -28,12 +38,11 @@ import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Product
-import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.SellingPriceSyncStatus
+import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.appliesTo
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.shop.missingRequired
-import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
@@ -48,18 +57,37 @@ import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.stock.StockHealthIndicator
+import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
 internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> Unit, onManage: () -> Unit, loadPhoto: PhotoLoader,
     busy: Boolean, onCopy: () -> Unit, onTemplate: () -> Unit, onCorrection: (CorrectionKind) -> Unit, onArchive: () -> Unit,
     onReceive: () -> Unit, onLabels: () -> Unit, sellingPriceStatus: SellingPriceSyncStatus?,
     correctionHistory: @Composable () -> Unit,
+    onDelete: () -> Unit = {},
+    onRestore: () -> Unit = {},
 ) {
+    var confirmDelete by rememberSaveable(product.id) { mutableStateOf(false) }
     val access = LocalShopMembership.current
     val canEdit = access.allows(Screen.Edit)
     val canReceive = access.allows(Screen.Arrival)
     val canLabel = access.allows(Screen.Labels)
     val canReadBuyingPrices = access?.role == com.nadim.bikepart.sync.ShopRole.Admin
+    if (confirmDelete && product.availableForSelection && canEdit) AlertDialog(
+        onDismissRequest = { if (!busy) confirmDelete = false },
+        title = { Text(stringResource(R.string.product_lifecycle_delete_confirm)) },
+        text = { Text(stringResource(R.string.product_lifecycle_delete_desc), modifier = Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = {
+            TextButton(onClick = { confirmDelete = false; onDelete() }, enabled = !busy,
+                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
+                Text(stringResource(R.string.product_lifecycle_delete))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { confirmDelete = false }, enabled = !busy,
+                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.cancel)) }
+        },
+    )
     val colors = MaterialTheme.colorScheme
     // At large system text the photo would squeeze the title into a narrow column.
     val stackHeader = LocalDensity.current.fontScale >= 1.5f
@@ -83,7 +111,9 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
         Spacer(Modifier.height(2.dp))
-        if (product.archived) Text(stringResource(R.string.product_archived_label), style = MaterialTheme.typography.labelLarge,
+        if (product.deleted) Text(stringResource(R.string.product_lifecycle_deleted), style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        else if (product.archived) Text(stringResource(R.string.product_archived_label), style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         else StockHealthIndicator(product)
     }
@@ -110,9 +140,9 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             }
         }
     }
-    if (!product.archived && canEdit) ShopPrimaryButton(stringResource(R.string.product_edit_details), enabled = !busy, onClick = onEdit)
+    if (product.availableForSelection && canEdit) ShopPrimaryButton(stringResource(R.string.product_edit_details), enabled = !busy, onClick = onEdit)
     if (shop.missingRequired(product.id).isNotEmpty()) Text(stringResource(R.string.product_catalog_incomplete), style = MaterialTheme.typography.bodyMedium)
-    if (!product.archived && access.allows(Screen.Correction)) {
+    if (product.availableForSelection && access.allows(Screen.Correction)) {
         ShopSectionHeader(stringResource(R.string.product_correct_stock))
         ShopListGroup {
             CorrectionKind.entries.forEachIndexed { index, kind ->
@@ -151,7 +181,6 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
-        Text(stringResource(R.string.sku, product.sku), style = MaterialTheme.typography.bodyMedium)
         val opening = shop.openings[product.id]
         Text(stringResource(R.string.opening_stock_pieces, indianNumber(opening?.quantity ?: 0L)), style = MaterialTheme.typography.bodyMedium)
         if (opening != null && canReadBuyingPrices) {
@@ -173,11 +202,18 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             }
         }
     }
+    if (product.deleted) ShopSection(stringResource(R.string.product_lifecycle_availability)) {
+        Text(stringResource(R.string.product_lifecycle_deleted_desc), style = MaterialTheme.typography.bodyMedium)
+        if (access?.role == ShopRole.Admin) ShopSecondaryButton(
+            onClick = onRestore, enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
+        ) { Text(stringResource(R.string.product_lifecycle_restore)) }
+    }
     correctionHistory()
     FindingSummary(shop, product)
-    if (product.archived && canLabel) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
+    if ((product.archived || product.deleted) && canLabel) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
         icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels)
-    if (!product.archived && (canEdit || canReceive || canLabel)) {
+    if (product.availableForSelection && (canEdit || canReceive || canLabel)) {
         ShopSectionHeader(stringResource(R.string.product_actions))
         val labelIndex = if (canReceive) 1 else 0
         val editIndex = labelIndex + if (canLabel) 1 else 0
@@ -195,6 +231,13 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
                 stringResource(R.string.product_manage_fields),
                 supporting = stringResource(R.string.product_manage_fields_supporting),
                 icon = R.drawable.ic_settings, enabled = !busy, onClick = onManage, position = ShopListPosition(editIndex + 2, count))
+        }
+        if (canEdit) ShopSection(stringResource(R.string.product_lifecycle_availability)) {
+            Text(stringResource(R.string.product_lifecycle_delete_desc), style = MaterialTheme.typography.bodyMedium)
+            ShopSecondaryButton(
+                onClick = { confirmDelete = true }, enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
+            ) { Text(stringResource(R.string.product_lifecycle_delete)) }
         }
         if (canEdit) ShopSection(stringResource(R.string.product_archive_section)) {
             Text(stringResource(R.string.product_archive_desc), style = MaterialTheme.typography.bodyMedium)

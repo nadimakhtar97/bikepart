@@ -385,9 +385,14 @@ visible in each group.
   the [buffered draft pattern](quoted-carts.md#persistence-and-save-behavior)
   to preserve typing and the keyboard session; structural actions and leaving the
   cart wait for all pending drafts to commit.
-- Product rows show title, category, combined quantity/price, stock status and
-  permanent SKU. Detail screens distinguish current stock/price from descriptive
-  information. Empty states use truthful shop copy and bundled shop icons.
+- Product rows show title, category, combined quantity/price and meaningful stock
+  status. Do not render permanent SKU or internal product IDs in ordinary browse,
+  detail, cart, receiving, scanner-result or receipt-line views. Keep identifiers
+  in data and search; show them only where the task requires identity verification,
+  such as label preview/printing and duplicate catalog review. Preserve useful
+  fitment and storage-location information. Detail screens distinguish current
+  stock/price from descriptive information. Empty states use truthful shop copy
+  and bundled shop icons.
   Trailing totals keep at most 45% of a row so long titles stay readable; a
   total that cannot fit that share, or any total at 150%+ system font scale,
   moves under the title instead, and detail headers stack the photo above the
@@ -452,6 +457,14 @@ Source: [Settings](https://developer.android.com/design/ui/mobile/guides/pattern
 - Write brief, direct, neutral labels with important words first. Supporting
   text should clarify state or consequences without repeating the heading.
   Existing System/Light/Dark shop choices remain the approved appearance control.
+- **Sync status:** The Sync status screen and the More entry are informational
+  only. Queued work syncs automatically, so normal product and sale work never
+  requires opening them. Do not add start, publish, or connect actions there.
+- User-facing conflict reasons must be localized and must never expose raw
+  dataset, product, operation, or account ids or raw conflict codes. Retain
+  receipt references and phone codes, which are legitimate user-facing values.
+- Every Sync status action keeps a 48dp touch target. Verify Light and Dark
+  themes at 100% and 200% system font scale.
 
 ### Help and feedback
 
@@ -692,7 +705,8 @@ model.
   to the keyboard while editing. An inline Pieces field supports direct entry
   alongside increment and decrement controls. See the [cart stock decision](adr/0005-cap-unfinished-carts-at-on-hand-stock.md)
   for the approved zero-quantity removal and stock-limit behavior. Each line has
-  expandable details for SKU, stock, other carts and quoted unit price. Cart actions in the app bar provide
+  stock, other-cart demand and quoted unit price information without displaying
+  SKU or internal product IDs. Cart actions in the app bar provide
   Save and return to carts and Discard cart.
 - Sales history groups receipts newest-first by device-local calendar day, with
   Today / Yesterday / date headings, count and exact whole-rupee daily total.

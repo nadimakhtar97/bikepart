@@ -1,5 +1,17 @@
 # Allocate stock to one phone for offline checkout
 
+> **Partial policy supersession:** [ADR 0009](0009-automatic-live-sync.md)
+> replaces the phone-local draft-cart visibility, Spark-only infrastructure,
+> legacy catalog activation prerequisite and ordinary editable-field Admin
+> conflict choice below for the planned v2 protocol. Shared drafts retain
+> origin-installation checkout authority; v2 readiness replaces legacy publication
+> readiness, not stock validation. This is not a production activation claim.
+> Until authorized cutover, legacy behavior remains applicable. Transactional
+> stock, staged checkout, allocation/proof, immutable receipt, revoked-sale review
+> and reconciliation safeguards are not superseded. References to Admin review
+> remain valid for financial, permission and integrity recovery, not ordinary LWW
+> field overlaps. See the [rollout gates](../sync/live-rollout.md).
+
 BikePart needs two phones to edit the same shop and one of them to complete cash sales during an outage. Hold an explicit quantity of each stocked product for the designated offline checkout phone so the other phone cannot sell those same pieces online.
 
 ## Stock and phone replacement

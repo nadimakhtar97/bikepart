@@ -1,10 +1,5 @@
 package com.nadim.bikepart.ui
 
-import com.nadim.bikepart.sync.ShopPermission
-import com.nadim.bikepart.sync.ShopMembership
-import com.nadim.bikepart.sync.ShopRole
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.key
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -34,9 +29,11 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -44,7 +41,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -61,31 +57,23 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.nadim.bikepart.shop.SaleListEntry
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
+import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.CatalogDraft
 import com.nadim.bikepart.shop.CorrectionKind
-import com.nadim.bikepart.shop.ProductField
+import com.nadim.bikepart.shop.SaleListEntry
 import com.nadim.bikepart.shop.StockHealth
 import com.nadim.bikepart.shop.copyCatalog
 import com.nadim.bikepart.shop.decodeCatalog
 import com.nadim.bikepart.shop.encode
 import com.nadim.bikepart.shop.prefillTemplate
-import com.nadim.bikepart.ui.theme.BikepartTheme
-import com.nadim.bikepart.ui.theme.ShopSpacing
-import com.nadim.bikepart.ui.theme.shopIconVector
-import com.nadim.bikepart.updates.AppInstaller
-import com.nadim.bikepart.updates.AppUpdater
-import com.nadim.bikepart.updates.DownloadState
-import com.nadim.bikepart.updates.InstallResult
-import com.nadim.bikepart.updates.UpdateReminders
-import com.nadim.bikepart.updates.UpdateState
-import com.nadim.bikepart.updates.UpdateViewModel
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.account.GoogleAccountRoute
 import com.nadim.bikepart.ui.backups.BackupsRoute
-import com.nadim.bikepart.ui.backups.PrivatePhotoDriveControls
 import com.nadim.bikepart.ui.carts.CartProductsRoute
 import com.nadim.bikepart.ui.carts.CartRoute
 import com.nadim.bikepart.ui.carts.CartsRoute
@@ -96,7 +84,6 @@ import com.nadim.bikepart.ui.catalog.CategoryDetailRoute
 import com.nadim.bikepart.ui.catalog.CategoryFieldActions
 import com.nadim.bikepart.ui.catalog.FindingLookupsRoute
 import com.nadim.bikepart.ui.catalog.ProductLookups
-import com.nadim.bikepart.ui.catalogsync.CatalogSyncRoute
 import com.nadim.bikepart.ui.checkout.CheckoutRoute
 import com.nadim.bikepart.ui.components.ErrorSnackbar
 import com.nadim.bikepart.ui.components.ErrorSnackbarHost
@@ -106,7 +93,6 @@ import com.nadim.bikepart.ui.components.ShopSearchField
 import com.nadim.bikepart.ui.corrections.CorrectionRoute
 import com.nadim.bikepart.ui.home.HomeRoute
 import com.nadim.bikepart.ui.labels.LabelsRoute
-import com.nadim.bikepart.ui.products.ArchivedProducts
 import com.nadim.bikepart.ui.products.ArchivedProductsRoute
 import com.nadim.bikepart.ui.products.CatalogActions
 import com.nadim.bikepart.ui.products.CreateProductRoute
@@ -126,12 +112,23 @@ import com.nadim.bikepart.ui.scanner.canScan
 import com.nadim.bikepart.ui.settings.AppearanceRoute
 import com.nadim.bikepart.ui.settings.DeveloperOptionRoute
 import com.nadim.bikepart.ui.settings.MoreRoute
+import com.nadim.bikepart.ui.settings.SyncStatusRoute
 import com.nadim.bikepart.ui.settings.UpdateControls
 import com.nadim.bikepart.ui.settings.UpdateReminderDialog
 import com.nadim.bikepart.ui.stock.StockRoute
 import com.nadim.bikepart.ui.templates.TemplateDetailRoute
 import com.nadim.bikepart.ui.templates.TemplateFormRoute
 import com.nadim.bikepart.ui.templates.TemplateListRoute
+import com.nadim.bikepart.ui.theme.BikepartTheme
+import com.nadim.bikepart.ui.theme.ShopSpacing
+import com.nadim.bikepart.ui.theme.shopIconVector
+import com.nadim.bikepart.updates.AppInstaller
+import com.nadim.bikepart.updates.AppUpdater
+import com.nadim.bikepart.updates.DownloadState
+import com.nadim.bikepart.updates.InstallResult
+import com.nadim.bikepart.updates.UpdateReminders
+import com.nadim.bikepart.updates.UpdateState
+import com.nadim.bikepart.updates.UpdateViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -169,6 +166,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("DEPRECATION")
 @Composable
 private fun AuthorizedShopApp(
     model: ShopViewModel,
@@ -195,6 +193,8 @@ private fun AuthorizedShopApp(
     val context = androidx.compose.ui.platform.LocalContext.current
     val photoUnavailable = stringResource(R.string.photo_unavailable_choose_it_again_or)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+
     DisposableEffect(lifecycle, updateService, reminderService) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
@@ -226,17 +226,14 @@ private fun AuthorizedShopApp(
     val backupSaved by model.backupSaved.collectAsStateWithLifecycle()
     val exportedCaptureId by model.exportedCaptureId.collectAsStateWithLifecycle()
     val recoveryExport = exportedCaptureId != null && exportedCaptureId == recoveryCapture?.id
-    val backStack = rememberSaveable(
-        saver = listSaver(
-            save = { stack -> stack.toList() },
-            restore = { screens -> mutableStateListOf<Screen>().apply { addAll(screens) } },
-        ),
-    ) { mutableStateListOf<Screen>(Screen.Home) }
+    val backStack = rememberSaveable(saver = screenBackStackSaver) {
+        mutableStateListOf<Screen>(Screen.Home)
+    }
     var stockQuery by rememberSaveable { mutableStateOf("") }
     var stockHealth by rememberSaveable { mutableStateOf<String?>(null) }
     var stockSession by rememberSaveable { mutableIntStateOf(0) }
-    var destination by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
-    var route by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
+    var destination by rememberSaveable(stateSaver = screenSaver) { mutableStateOf<Screen>(Screen.Home) }
+    var route by rememberSaveable(stateSaver = screenSaver) { mutableStateOf<Screen>(Screen.Home) }
     var selectedId by rememberSaveable { mutableStateOf("") }
     val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
@@ -342,7 +339,7 @@ private fun AuthorizedShopApp(
         val target = when (route) {
             Screen.Checkout, Screen.CartProducts -> Screen.Cart
             Screen.Receipt -> Screen.Sales
-            Screen.Detail -> if (product?.archived == true) Screen.ArchivedProducts else destination
+            Screen.Detail -> if (product?.let { it.archived || it.deleted } == true) Screen.ArchivedProducts else destination
             Screen.Edit, Screen.Fields, Screen.Correction, Screen.Labels -> Screen.Detail
             Screen.Arrival -> Screen.ReceiveProducts
             Screen.TemplateDetail, Screen.TemplateForm -> Screen.Templates
@@ -661,7 +658,7 @@ private fun AuthorizedShopApp(
                                                     busy = busy,
                                                     onOpenAppearance = { navigateTo(Screen.AppearanceSettings) },
                                                     onGoogleAccount = { navigateTo(Screen.GoogleAccount) },
-                                                    onCatalogSync = { navigateTo(Screen.CatalogSync) },
+                                                    onSyncStatus = { navigateTo(Screen.SyncStatus) },
                                                     onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
                                                     onCategories = { navigateTo(Screen.Categories) },
                                                     onFindingLookups = { navigateTo(Screen.FindingLookups) },
@@ -708,18 +705,21 @@ private fun AuthorizedShopApp(
                                                 onAppearance = model::changeAppearance,
                                             )
                                         }
-                                        is Screen.CatalogSync -> {
+                                        // The legacy key only reaches here defensively after state restore.
+                                        is Screen.CatalogSync, is Screen.SyncStatus -> {
                                             val sync by model.catalogSync.collectAsStateWithLifecycle()
                                             val stockSync by model.stockSync.collectAsStateWithLifecycle()
-                                            CatalogSyncRoute(shop, sync, stockSync, busy, model.offlineDeviceDesignationId,
+                                            val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
+                                            val liveSync by model.liveSync.collectAsStateWithLifecycle()
+                                            SyncStatusRoute(shop, sync, stockSync, photoStatus, busy,
+                                                model.offlineDeviceDesignationId,
                                                 model::assignOfflineCheckout, model::retryStockChange,
                                                 model::reconcileOfflineSale, model::retireOfflineCheckout,
-                                                model::resolveCatalogConflict)
+                                                liveSync)
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()
-                                            GoogleAccountRoute(shop, access, model,
-                                                photoControls = { uid, email -> PrivatePhotoDriveControls(model, uid, email, shop.datasetId) })
+                                            GoogleAccountRoute(shop, access, model)
                                         }
                                         is Screen.DeveloperOption -> {
                                             DeveloperOptionRoute(busy = busy) { onAdded ->
@@ -877,12 +877,14 @@ private fun AuthorizedShopApp(
                                                 edit = model::editCart,
                                                 pause = ::back,
                                                 addProduct = { navigateTo(Screen.CartProducts) },
-                                                retry = { model.flushCart() },
+                                                retry = { model.retryCart() },
                                                 reload = model::reloadCart,
                                                 checkout = {
                                                     model.flushCart {
                                                         val saved = requireNotNull(model.cartDraft.value).cart
-                                                        if (saved.lines.isNotEmpty()) {
+                                                        if (saved.lines.isNotEmpty() && saved.lines.all { line ->
+                                                                model.state.value?.products?.find { it.id == line.productId }?.availableForSelection == true
+                                                            }) {
                                                             checkoutVersion = saved.editVersion
                                                             model.error.value = null
                                                             navigateTo(Screen.Checkout)
@@ -925,11 +927,6 @@ private fun AuthorizedShopApp(
                                                 busy = busy,
                                                 error = error,
                                                 onChange = { model.error.value = null },
-                                                onEdit = { cart ->
-                                                    model.openCart(cart.id); navigateTo(
-                                                    Screen.Cart
-                                                )
-                                                },
                                                 onComplete = { cart, cash ->
                                                     attemptedCheckoutCart = cart.id
                                                     model.completeCheckout(cart, checkoutVersion, cash) {
@@ -1144,6 +1141,8 @@ private fun AuthorizedShopApp(
                                                         java.util.UUID.randomUUID().toString()
                                                     navigateTo(Screen.Correction)
                                                 },
+                                                onDelete = { product?.let { model.deleteProduct(it.id) } },
+                                                onRestore = { product?.let { model.restoreProduct(it.id) } },
                                                 onArchive = {
                                                     product?.let {
                                                         model.write(ShopPermission.EditProducts, {
@@ -1230,6 +1229,8 @@ private fun AuthorizedShopApp(
                                             CategoriesRoute(
                                                 shop = shop,
                                                 busy = busy,
+                                                onDelete = model::deleteCategory,
+                                                onRestore = model::restoreCategory,
                                                 onOpen = { id ->
                                                     selectedCategoryId = id
                                                     navigateTo(Screen.CategoryDetail(id))
@@ -1329,6 +1330,7 @@ private fun AuthorizedShopApp(
         }
     }
 }
+
 
 /** Configuration changes recreate the activity but must not stop an active transfer. */
 private tailrec fun Context.findActivity(): Activity? = when (this) {

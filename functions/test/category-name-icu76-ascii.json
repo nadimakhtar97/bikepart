@@ -1,0 +1,405 @@
+{
+  "reference": "ICU4J 76.1 / Unicode 16; LookupNames v1; all 100 supported code points in whitespace-padded A<char>B",
+  "cases": [
+    [
+      " \tA\tB\r \n",
+      "a b"
+    ],
+    [
+      " \tA\nB\r \n",
+      "a b"
+    ],
+    [
+      " \tA\u000bB\r \n",
+      "a b"
+    ],
+    [
+      " \tA\fB\r \n",
+      "a b"
+    ],
+    [
+      " \tA\rB\r \n",
+      "a b"
+    ],
+    [
+      " \tA B\r \n",
+      "a b"
+    ],
+    [
+      " \tA!B\r \n",
+      "a!b"
+    ],
+    [
+      " \tA\"B\r \n",
+      "a\"b"
+    ],
+    [
+      " \tA#B\r \n",
+      "a#b"
+    ],
+    [
+      " \tA$B\r \n",
+      "a$b"
+    ],
+    [
+      " \tA%B\r \n",
+      "a%b"
+    ],
+    [
+      " \tA&B\r \n",
+      "a&b"
+    ],
+    [
+      " \tA'B\r \n",
+      "a'b"
+    ],
+    [
+      " \tA(B\r \n",
+      "a(b"
+    ],
+    [
+      " \tA)B\r \n",
+      "a)b"
+    ],
+    [
+      " \tA*B\r \n",
+      "a*b"
+    ],
+    [
+      " \tA+B\r \n",
+      "a+b"
+    ],
+    [
+      " \tA,B\r \n",
+      "a,b"
+    ],
+    [
+      " \tA-B\r \n",
+      "a-b"
+    ],
+    [
+      " \tA.B\r \n",
+      "a.b"
+    ],
+    [
+      " \tA/B\r \n",
+      "a/b"
+    ],
+    [
+      " \tA0B\r \n",
+      "a0b"
+    ],
+    [
+      " \tA1B\r \n",
+      "a1b"
+    ],
+    [
+      " \tA2B\r \n",
+      "a2b"
+    ],
+    [
+      " \tA3B\r \n",
+      "a3b"
+    ],
+    [
+      " \tA4B\r \n",
+      "a4b"
+    ],
+    [
+      " \tA5B\r \n",
+      "a5b"
+    ],
+    [
+      " \tA6B\r \n",
+      "a6b"
+    ],
+    [
+      " \tA7B\r \n",
+      "a7b"
+    ],
+    [
+      " \tA8B\r \n",
+      "a8b"
+    ],
+    [
+      " \tA9B\r \n",
+      "a9b"
+    ],
+    [
+      " \tA:B\r \n",
+      "a:b"
+    ],
+    [
+      " \tA;B\r \n",
+      "a;b"
+    ],
+    [
+      " \tA<B\r \n",
+      "a<b"
+    ],
+    [
+      " \tA=B\r \n",
+      "a=b"
+    ],
+    [
+      " \tA>B\r \n",
+      "a>b"
+    ],
+    [
+      " \tA?B\r \n",
+      "a?b"
+    ],
+    [
+      " \tA@B\r \n",
+      "a@b"
+    ],
+    [
+      " \tAAB\r \n",
+      "aab"
+    ],
+    [
+      " \tABB\r \n",
+      "abb"
+    ],
+    [
+      " \tACB\r \n",
+      "acb"
+    ],
+    [
+      " \tADB\r \n",
+      "adb"
+    ],
+    [
+      " \tAEB\r \n",
+      "aeb"
+    ],
+    [
+      " \tAFB\r \n",
+      "afb"
+    ],
+    [
+      " \tAGB\r \n",
+      "agb"
+    ],
+    [
+      " \tAHB\r \n",
+      "ahb"
+    ],
+    [
+      " \tAIB\r \n",
+      "aib"
+    ],
+    [
+      " \tAJB\r \n",
+      "ajb"
+    ],
+    [
+      " \tAKB\r \n",
+      "akb"
+    ],
+    [
+      " \tALB\r \n",
+      "alb"
+    ],
+    [
+      " \tAMB\r \n",
+      "amb"
+    ],
+    [
+      " \tANB\r \n",
+      "anb"
+    ],
+    [
+      " \tAOB\r \n",
+      "aob"
+    ],
+    [
+      " \tAPB\r \n",
+      "apb"
+    ],
+    [
+      " \tAQB\r \n",
+      "aqb"
+    ],
+    [
+      " \tARB\r \n",
+      "arb"
+    ],
+    [
+      " \tASB\r \n",
+      "asb"
+    ],
+    [
+      " \tATB\r \n",
+      "atb"
+    ],
+    [
+      " \tAUB\r \n",
+      "aub"
+    ],
+    [
+      " \tAVB\r \n",
+      "avb"
+    ],
+    [
+      " \tAWB\r \n",
+      "awb"
+    ],
+    [
+      " \tAXB\r \n",
+      "axb"
+    ],
+    [
+      " \tAYB\r \n",
+      "ayb"
+    ],
+    [
+      " \tAZB\r \n",
+      "azb"
+    ],
+    [
+      " \tA[B\r \n",
+      "a[b"
+    ],
+    [
+      " \tA\\B\r \n",
+      "a\\b"
+    ],
+    [
+      " \tA]B\r \n",
+      "a]b"
+    ],
+    [
+      " \tA^B\r \n",
+      "a^b"
+    ],
+    [
+      " \tA_B\r \n",
+      "a_b"
+    ],
+    [
+      " \tA`B\r \n",
+      "a`b"
+    ],
+    [
+      " \tAaB\r \n",
+      "aab"
+    ],
+    [
+      " \tAbB\r \n",
+      "abb"
+    ],
+    [
+      " \tAcB\r \n",
+      "acb"
+    ],
+    [
+      " \tAdB\r \n",
+      "adb"
+    ],
+    [
+      " \tAeB\r \n",
+      "aeb"
+    ],
+    [
+      " \tAfB\r \n",
+      "afb"
+    ],
+    [
+      " \tAgB\r \n",
+      "agb"
+    ],
+    [
+      " \tAhB\r \n",
+      "ahb"
+    ],
+    [
+      " \tAiB\r \n",
+      "aib"
+    ],
+    [
+      " \tAjB\r \n",
+      "ajb"
+    ],
+    [
+      " \tAkB\r \n",
+      "akb"
+    ],
+    [
+      " \tAlB\r \n",
+      "alb"
+    ],
+    [
+      " \tAmB\r \n",
+      "amb"
+    ],
+    [
+      " \tAnB\r \n",
+      "anb"
+    ],
+    [
+      " \tAoB\r \n",
+      "aob"
+    ],
+    [
+      " \tApB\r \n",
+      "apb"
+    ],
+    [
+      " \tAqB\r \n",
+      "aqb"
+    ],
+    [
+      " \tArB\r \n",
+      "arb"
+    ],
+    [
+      " \tAsB\r \n",
+      "asb"
+    ],
+    [
+      " \tAtB\r \n",
+      "atb"
+    ],
+    [
+      " \tAuB\r \n",
+      "aub"
+    ],
+    [
+      " \tAvB\r \n",
+      "avb"
+    ],
+    [
+      " \tAwB\r \n",
+      "awb"
+    ],
+    [
+      " \tAxB\r \n",
+      "axb"
+    ],
+    [
+      " \tAyB\r \n",
+      "ayb"
+    ],
+    [
+      " \tAzB\r \n",
+      "azb"
+    ],
+    [
+      " \tA{B\r \n",
+      "a{b"
+    ],
+    [
+      " \tA|B\r \n",
+      "a|b"
+    ],
+    [
+      " \tA}B\r \n",
+      "a}b"
+    ],
+    [
+      " \tA~B\r \n",
+      "a~b"
+    ]
+  ]
+}

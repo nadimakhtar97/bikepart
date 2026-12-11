@@ -309,10 +309,15 @@ function stockHead(datasetId, onHand) {
 
 async function beginCheckout(actorUid, datasetId, requested, {
   designationId = '', secret, saleId = randomUUID(), expected = 200,
+  originDeviceId, deviceId, lifecycleFence, lifecycleEpoch,
 } = {}) {
   const fingerprint = createHash('sha256').update(JSON.stringify({ saleId })).digest('hex')
   const attempt = { actorUid, datasetId, saleId, attemptId: randomUUID(),
-    fingerprint, designationId, reconciliationId: '', requested, lines: {}, totalRupees: 0, lastProductId: '', state: 'pending' }
+    fingerprint, designationId, reconciliationId: '', requested, lines: {}, totalRupees: 0, lastProductId: '', state: 'pending',
+    ...(originDeviceId === undefined ? {} : { originDeviceId }),
+    ...(deviceId === undefined ? {} : { deviceId }),
+    ...(lifecycleFence === undefined ? {} : { lifecycleFence }),
+    ...(lifecycleEpoch === undefined ? {} : { lifecycleEpoch }) }
   const writes = [[attemptPath(attempt), attempt, { start: true }]]
   if (secret !== undefined) {
     writes.push([offlineProofPath(saleId), { actorUid, attemptId: attempt.attemptId, secret }])
@@ -632,3 +637,39 @@ async function commitPhotoEdit(uid, root, operationId, version, photos, expected
   })
   assert.equal(response.status, expected, await response.text())
 }
+
+test('remotePhoneCannotCheckoutOriginOwnedCart', async () => {
+  const datasetId = randomUUID()
+  const epoch = randomUUID()
+  const saleId = randomUUID()
+  const deviceMismatchSaleId = randomUUID()
+  const originMismatchSaleId = randomUUID()
+  const productId = randomUUID()
+  const cartOrigin = '00000000-0000-4000-8000-00000000000a'
+  const phoneB = randomUUID()
+  await write(null, 'roomCatalog/active', { datasetId, generation: 'g6-origin' })
+  await write(null, 'sync/live', {
+    schemaVersion: 2, minimumClientProtocol: 2, datasetId, epoch, state: 'active',
+  })
+  for (const attemptSaleId of [saleId, deviceMismatchSaleId, originMismatchSaleId]) {
+    await write(null, `liveGenerations/${epoch}/cartHeads/carts-${attemptSaleId}`, {
+      recordKey: `carts-${attemptSaleId}`,
+      fields: { cartId: attemptSaleId, number: '1', customer: '', lines: [], originDeviceId: cartOrigin,
+        originLabel: 'Phone A', editVersion: '1', terminal: false },
+      stamps: {}, deleted: false, dependencies: [],
+    })
+  }
+  const requested = { [productId]: 1 }
+  const matching = await beginCheckout('owner', datasetId, requested, {
+    saleId, originDeviceId: cartOrigin, deviceId: cartOrigin, lifecycleFence: 0, lifecycleEpoch: epoch,
+  })
+  assert.equal(matching.saleId, saleId)
+  await beginCheckout('owner', datasetId, requested, {
+    saleId: deviceMismatchSaleId, originDeviceId: cartOrigin, deviceId: phoneB,
+    lifecycleFence: 0, lifecycleEpoch: epoch, expected: 403,
+  })
+  await beginCheckout('owner', datasetId, requested, {
+    saleId: originMismatchSaleId, originDeviceId: phoneB, deviceId: phoneB,
+    lifecycleFence: 0, lifecycleEpoch: epoch, expected: 403,
+  })
+})

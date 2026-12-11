@@ -1,16 +1,30 @@
 package com.nadim.bikepart
 
-import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
-import androidx.compose.ui.test.*
+import android.provider.Settings
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
-import android.provider.Settings
-import com.nadim.bikepart.shop.*
+import com.nadim.bikepart.shop.Appearance
+import com.nadim.bikepart.shop.CorrectionKind
+import com.nadim.bikepart.shop.Shop
+import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.*
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -65,7 +79,8 @@ class ArchivalWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
                 capture("archive-price-${mode.name}-$scale")
                 compose.onNodeWithText("Retained archived description").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithText("SKU:", substring = true).performScrollTo().assertIsDisplayed()
+                compose.onAllNodesWithText("SKU:", substring = true, useUnmergedTree = true)
+                    .assertCountEquals(0)
                 compose.onNodeWithText("Edit details").assertDoesNotExist()
                 click("Preview product labels"); await("Label copies")
                 click("Back"); await("Archived product")

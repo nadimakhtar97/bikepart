@@ -1,24 +1,50 @@
 package com.nadim.bikepart.ui.scanner
 
-import com.nadim.bikepart.R
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nadim.bikepart.BarcodeHistoryReader
+import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
+import com.nadim.bikepart.shop.BarcodeTarget
+import com.nadim.bikepart.shop.Cart
+import com.nadim.bikepart.shop.CatalogDraft
+import com.nadim.bikepart.shop.ProductField
+import com.nadim.bikepart.shop.ScanTarget
+import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.shop.copyCatalog
+import com.nadim.bikepart.shop.indianNumber
+import com.nadim.bikepart.shop.prefillTemplate
+import com.nadim.bikepart.shop.resolveScan
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
-import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
@@ -113,7 +139,6 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
             is ScanTarget.StockedProduct -> ShopSection(stringResource(R.string.scanner_scanned_product)) {
                 Text(target.product.title, style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                Text(target.product.sku)
                 Text(stringResource(R.string.on_hand_pieces, indianNumber(target.product.quantity)))
                 when (purpose) {
                     ScanPurpose.Sale -> {

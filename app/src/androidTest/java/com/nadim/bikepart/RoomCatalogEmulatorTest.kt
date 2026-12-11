@@ -1,13 +1,21 @@
 package com.nadim.bikepart
 
-import dagger.hilt.android.testing.HiltAndroidTest
 import android.database.sqlite.SQLiteDatabase
 import android.util.Base64
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.test.*
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkInfo
@@ -26,6 +34,8 @@ import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.ItemQr
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.sync.CatalogDecision
+import com.nadim.bikepart.sync.LiveMarkerReader
+import com.nadim.bikepart.sync.LiveProductOutboxDrain
 import com.nadim.bikepart.sync.RoomCatalogSync
 import com.nadim.bikepart.sync.RoomCatalogWire
 import com.nadim.bikepart.sync.ShopAccess
@@ -38,6 +48,7 @@ import com.nadim.bikepart.sync.StockSync
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.ui.ShopApp
+import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -70,6 +81,68 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
     @Inject internal lateinit var outbox: OutboxSyncCoordinator
     @Inject internal lateinit var scheduler: OutboxSyncScheduler
 
+    @Test fun activeV2MarkerBlocksLegacyCatalogWritesAndQueuesLiveIntent() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val arguments = InstrumentationRegistry.getArguments()
+        val authPort = arguments.getString("catalogAuthPort")?.toIntOrNull()
+        val storePort = arguments.getString("catalogFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires loopback Auth and Firestore emulators", authPort != null && storePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val root = "http://$host:$storePort/v1/projects/$project/databases/(default)/documents/shops/$fixture"
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+            .setProjectId(project).setApplicationId("1:123456789:android:123456789").build()
+        val app = FirebaseApp.initializeApp(context, options, "blocked-catalog-$fixture")
+        val name = "blocked-catalog-$fixture.db"
+        try {
+            withTimeout(60_000) {
+                val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(storePort)) }
+                val remote = store.collection("shops").document(fixture)
+                seed("$root/members/$uid", """{"active":{"booleanValue":true},"role":{"stringValue":"admin"},"permissions":{"arrayValue":{}}}""")
+                val member = ShopMembership(uid, ShopRole.Admin, emptySet())
+                shopSession.databaseName = name
+                shopSession.catalogReceiver = RoomCatalogSync(remote, auth)
+                shopSession.outboxAccount.value = member
+                shopSession.liveMarkerReader = { datasetId -> LiveMarkerReader(remote, auth).read(datasetId) }
+                shopSession.liveProductRemote = LiveProductOutboxDrain(remote, auth)
+                val shop = repository.currentShop()
+                val product = shop.createProduct("Blocked legacy writer", shop.snapshot().categories.first().id, "", "1", "25")
+                val catalog = ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1)
+                publish(root, catalog)
+                shop.applyConfirmedCatalog(catalog, adoptPristineDataset = false)
+                assertTrue(shop.applyConfirmedStock(catalog.datasetId, product, 2, 1, "blocked-arrival"))
+                shop.writeCatalog(uid) { createLocation("Blocked counter") }
+                val mutation = shop.catalogMutations().single()
+                val datasetId = shop.snapshot().datasetId
+                val epoch = datasetId
+                seed("$root/sync/live", activationMarker(datasetId, epoch))
+
+                outbox.drain(shop)
+
+                val active = remote.collection("roomCatalog").document("active").get(Source.SERVER).awaitResult()
+                val generation = requireNotNull(active.getString("generation"))
+                val legacy = remote.collection("roomCatalogEdits").document(generation)
+                    .collection("records").document(mutation.operationId).get(Source.SERVER).awaitResult()
+                assertFalse("An active v2 marker must block the legacy catalog writer", legacy.exists())
+
+                val requests = remote.collection("liveGenerations").document(epoch)
+                    .collection("requests").get(Source.SERVER).awaitResult()
+                assertTrue("The same pass must enroll and drain a held live intent", requests.documents.isNotEmpty())
+            }
+        } finally {
+            shopSession.liveProductRemote = null
+            shopSession.liveMarkerReader = null
+            shopSession.outboxAccount.value = null
+            shopSession.catalogReceiver = null
+            repository.close()
+            context.deleteDatabase(name)
+            app.delete()
+        }
+    }
     @Test fun catalogWorkerAndForegroundShareTheOriginalReceiptAfterATransientFailure() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -387,7 +460,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                             val offlineCart = phoneA.createCart()
                             phoneA.saveCart(offlineCart, 0, "", mapOf(productId to "1"))
                             val offlineSale = phoneA.checkoutOffline(
-                                offlineCart, 1, "120", deviceA.designationId, memberA.uid,
+                                offlineCart, 1, "120", deviceA, memberA.uid,
                             )
                             assertEquals(0L, phoneA.snapshot().products.single().quantity)
                             assertEquals(1, phoneA.queuedOfflineSales().size)
@@ -396,7 +469,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                             val otherCart = phoneB.createCart()
                             phoneB.saveCart(otherCart, 0, "", mapOf(productId to "1"))
                             assertTrue(runCatching {
-                                phoneB.checkoutOffline(otherCart, 1, "120", deviceB.designationId, memberB.uid)
+                                phoneB.checkoutOffline(otherCart, 1, "120", deviceB, memberB.uid)
                             }.isFailure)
                             assertTrue(runCatching {
                                 syncB.checkoutOnline(phoneB, otherCart, 1, "120", memberB.uid) { true }
@@ -550,7 +623,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                             storeA.disableNetwork().awaitResult()
                             val cart = phoneA.createCart()
                             phoneA.saveCart(cart, 0, "Customer", mapOf(productId to "1"))
-                            val completed = phoneA.checkoutOffline(cart, 1, "120", oldDevice.designationId, memberA.uid)
+                            val completed = phoneA.checkoutOffline(cart, 1, "120", oldDevice, memberA.uid)
                             val queued = phoneA.stockSyncOutbox().single { it.operationId == completed.id }
                             assertEquals(1L, phoneA.snapshot().products.single().quantity)
                             assertEquals(1L, phoneA.snapshot().offlineStockAllocations.getValue(productId).remaining)
@@ -597,7 +670,7 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                             storeA.disableNetwork().awaitResult()
                             val lateCart = phoneA.createCart()
                             phoneA.saveCart(lateCart, 0, "", mapOf(productId to "1"))
-                            val lateSale = phoneA.checkoutOffline(lateCart, 1, "120", oldDevice.designationId, memberA.uid)
+                            val lateSale = phoneA.checkoutOffline(lateCart, 1, "120", oldDevice, memberA.uid)
                             val lateRow = phoneA.stockSyncOutbox().single { it.operationId == lateSale.id }
                             phase = "retiring phone"
                             assertTrue(runCatching {
@@ -910,19 +983,6 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                         }
                     }
                     verifyNativeScreens(names[index], receiver, member, initial)
-                    if (index == 1) {
-                        shopSession.databaseName = names[index]
-                        shopSession.catalogReceiver = receiver
-                        shopSession.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
-                        ActivityScenario.launch(MainActivity::class.java).use {
-                            compose.onNodeWithText("More").performClick()
-                            compose.onNodeWithText("Catalog sync").performScrollTo().performClick()
-                            compose.waitUntil(15_000) {
-                                compose.onAllNodesWithText("Independent pad").fetchSemanticsNodes().isNotEmpty()
-                            }
-                            compose.onNodeWithText(independent.products.single().sku).performScrollTo().assertIsDisplayed()
-                        }
-                    }
                 }
             }
         } finally {
@@ -1083,8 +1143,10 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                                 assertEquals(310L, source.snapshot().products.single().priceRupees)
                                 assertEquals(310L, target.snapshot().products.single().priceRupees)
                                 sourceJob.cancelAndJoin()
-                                reviewThroughMore(names[0],
-                                    sourceSync, sourceAdmin)
+                                val priceReview = sourceSync.status.first {
+                                    it.reviews?.singleOrNull() != null
+                                }.reviews!!.single()
+                                assertTrue(sourceSync.resolve(priceReview, CatalogDecision.Proposed))
                                 sourceJob = launch { sourceSync.run(source, sourceAdmin) { true } }
                                 for (phone in listOf(source, target)) {
                                     val resolved = phone.snapshots.first { it.products.single().priceRupees == 320L }
@@ -1152,39 +1214,6 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
             },
             sessionCurrent = sessionCurrent,
         )
-    }
-
-    private fun reviewThroughMore(
-        databaseName: String,
-        receiver: RoomCatalogSync,
-        member: ShopMembership,
-    ) {
-        shopSession.databaseName = databaseName
-        shopSession.catalogReceiver = receiver
-        shopSession.outboxAccount.value = member
-        shopSession.setTestAccess(ShopAccess(member.uid, member, ShopAccess.Status.Verified))
-        fun await(text: String) = compose.waitUntil(15_000) {
-            compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
-        }
-        try {
-            ActivityScenario.launch(MainActivity::class.java).use {
-                await("More")
-                compose.onNodeWithText("More").performClick()
-                compose.onNodeWithText("Catalog sync").performScrollTo().performClick()
-                await("1 conflict to review")
-                await("Last successful sync")
-                compose.onNodeWithText("0 pending changes on this phone").assertExists()
-                compose.onNodeWithText("Confirmed: ₹310").assertExists()
-                compose.onNodeWithText("Proposed: ₹320").assertExists()
-                compose.onNodeWithText("Use proposed changes").performScrollTo().performClick()
-                await("No catalog conflicts to review.")
-            }
-        } finally {
-            shopSession.setTestAccess()
-            shopSession.outboxAccount.value = null
-            shopSession.catalogReceiver = null
-            shopSession.databaseName = "shop.db"
-        }
     }
 
     private fun editThroughStock(databaseName: String, admin: ShopMembership) {
@@ -1259,7 +1288,12 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
                 compose.runOnIdle { requireNotNull(frame)(ItemQr.product(publication.datasetId, product.id)) }
                 await(product.details.title)
                 await("On hand: ${product.quantity} pieces")
-                compose.onNodeWithText(product.price.sku).assertIsDisplayed()
+                compose.onAllNodesWithText(
+                    product.price.sku,
+                    substring = true,
+                    useUnmergedTree = true
+                )
+                    .assertCountEquals(0)
             }
         } finally {
             shopSession.setTestAccess()
@@ -1268,6 +1302,17 @@ class RoomCatalogEmulatorTest : HiltShopTest() {
         }
     }
 
+    private fun activationMarker(datasetId: String, epoch: String) = """
+        {"schemaVersion":{"integerValue":"2"},"minimumClientProtocol":{"integerValue":"2"},
+        "datasetId":{"stringValue":"$datasetId"},"epoch":{"stringValue":"$epoch"},
+        "state":{"stringValue":"active"},"activationId":{"stringValue":"activation-k4-catalog"},
+        "seedDigest":{"stringValue":"${"a".repeat(64)}"},"convertedDigest":{"stringValue":"${"b".repeat(64)}"},
+        "parityDigest":{"stringValue":"${"c".repeat(64)}"},"legacyWriters":{"stringValue":"blocked"},
+        "legacyCollections":{"stringValue":"read-only"},
+        "counts":{"mapValue":{"fields":{"publicHeads":{"integerValue":"1"},"privateHeads":{"integerValue":"0"},
+        "stockBalances":{"integerValue":"1"},"stockHistory":{"integerValue":"1"},"sales":{"integerValue":"0"},
+        "carts":{"integerValue":"0"}}}}}
+    """.trimIndent()
     private fun publish(root: String, catalog: ConfirmedCatalog, missingLastPage: Boolean = false,
         corruptFingerprint: Boolean = false, generation: UUID = UUID.randomUUID(),
     ) {

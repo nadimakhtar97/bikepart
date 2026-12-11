@@ -31,7 +31,7 @@ internal fun CartProductsRoute(
             draft?.let {
                 CartProductPicker(
                     shop = shop,
-                    cart = shop.carts.find { cart -> cart.id == it.cart.id } ?: it.cart,
+                    cart = it.cart,
                     busy = busy,
                     error = error,
                     loadPhoto = loadPhoto,
