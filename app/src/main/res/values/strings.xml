@@ -1221,8 +1221,6 @@
     <string name="shop_grant_checkout">Complete sales</string>
     <string name="shop_grant_read_sales">View sales history</string>
     <string name="form_stock_note">Set the opening quantity and selling price.</string>
-    <string name="selling_price_sync_pending">Selling price pending sync</string>
-    <string name="selling_price_sync_conflict">Selling price proposal saved for review</string>
     <string name="private_product_photos">Private product photos</string>
     <string name="private_photo_connect">Connect photo sync</string>
     <string name="private_photo_connect_description">Use this Admin Google account on both phones to sync product photos through a private Drive folder.</string>
@@ -1232,7 +1230,6 @@
     <string name="private_photo_conflict">A photo was also changed on the other phone. Save the photo you want to keep in the product editor.</string>
     <string name="private_photo_drive_error">The product photo folder and its files must be private to this Google account.</string>
     <string name="private_photo_account_mismatch">Product photos are private to a different Google account. Sign in with the Google account that set up photo sync. Sharing the folder publicly is not supported.</string>
-    <string name="catalog_sync">Catalog sync</string>
     <string name="sync_status">Sync status</string>
     <string name="sync_status_automatic_help">Sync runs automatically for every save. You never need this screen to keep working.</string>
     <string name="live_sync_active">Live sync is active.</string>

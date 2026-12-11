@@ -611,6 +611,5 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.onNodeWithText("Zinc finish").assertExists()
         compose.onNodeWithText("12 pieces").assertExists()
         compose.onNodeWithText("Selling price: ₹180").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Selling price pending sync").performScrollTo().assertIsDisplayed()
     }
 }
