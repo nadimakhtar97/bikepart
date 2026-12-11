@@ -101,6 +101,23 @@ class LegacySurfaceAllowlistTest {
         assertTrue(database.contains("SHOP_SCHEMA_VERSION = 24"))
     }
 
+    private val STALE_DOC_TERMS = listOf(
+        "catalog-cutover.mjs", "--legacy-intents", "roomCatalogEdits/{generation}",
+        "live-sync-migrate.mjs --legacy-intents",
+    )
+
+    @Test fun noLegacyProcedureDocs() {
+        val offenders = File(repoRoot, "docs").walk()
+            .filter { it.isFile && it.extension == "md" }
+            .filter { f ->
+                val rel = f.relativeTo(repoRoot).path.replace('\\', '/')
+                !rel.startsWith("docs/adr/") && !rel.startsWith("docs/superpowers/")
+            }
+            .filter { f -> STALE_DOC_TERMS.any { f.readText().contains(it) } }
+            .toList()
+        assertEquals("docs still describe deleted tooling: $offenders", emptyList<File>(), offenders)
+    }
+
     private fun findRepoRoot(): File {
         var dir: File? = File(System.getProperty("user.dir")).absoluteFile
         while (dir != null && !File(dir, "settings.gradle.kts").exists()) dir = dir.parentFile

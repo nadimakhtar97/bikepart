@@ -4,9 +4,10 @@
 [ADR 0009](../adr/0009-automatic-live-sync.md) records the decision. Deployment,
 client compatibility, schema migration and parity checks are gates in the
 [rollout guide](live-rollout.md); console operations are limited by the
-[console guide](console-editing.md). Existing legacy flows remain the baseline
-until an explicitly authorized cutover. The absence or presence of new source
-files alone does not authorize an activation marker.
+[console guide](console-editing.md). The pre-v2 catalog and price flows were
+removed rather than kept as a parallel writer
+([ADR 0010](../adr/0010-remove-legacy-sync-protocol.md)). The absence or
+presence of new source files alone does not authorize an activation marker.
 
 A plain-language walkthrough of the mechanism, the setup path and the vocabulary is
 in [the automatic live sync explainer](live-sync-explainer.md).
@@ -106,7 +107,7 @@ rejected creation retains its local product/opening and diagnostic intent for
 recovery; it does not invent an accepted value to overwrite local business rows.
 
 Generic metadata-only console creation cannot initialize stock. Broader editable
-families, migration and v2 stock/checkout readiness cutover remain separate gates.
+families, migration and v2 stock/checkout readiness remain separate gates.
 Product/category lifecycle support is described in the implementation checkpoint;
 this command does not enable normal-startup production sync.
 
@@ -140,11 +141,12 @@ Continue using the existing `stockBalances`, `stockOperations`, `sales`, checkou
 
 The supported console CRUD surface is the designated editable record collections above. Direct IAM edits to internal commit heads, cursors, proofs, operation receipts or raw financial engine documents are not a supported business-edit API; console IAM operators must treat those as read-only. Security Rules cannot constrain an IAM administrator. Do not promise that arbitrary privileged corruption of internal stock/receipt documents will be automatically reversible. The immutable-data rejection tests below exercise attempts through the designated editable surface, not a fictional Security Rules restriction on the Admin SDK.
 
-Legacy `catalog`, `roomCatalogGenerations` and `roomCatalogEdits` are migration inputs, not an additional active write protocol after activation. Keep their data read-only for rollback/audit during rollout. The console guide must state the supported new editable paths; arbitrary edits to retired legacy copies are not an active sync API.
-
 ## 2. Envelope, types and atomicity
 
-Use stable table/aggregate keys, not display names. For compound keys use the SHA-256 of the canonical JSON tuple, following `RoomCatalogWire.aliasId`; do not concatenate unescaped IDs with a delimiter and assume it is reversible.
+Use stable table/aggregate keys, not display names. For compound keys use the
+SHA-256 of the canonical JSON tuple, following the v2 canonical-JSON digest rule
+used by the wire key helper; do not concatenate unescaped IDs with a delimiter
+and assume it is reversible.
 
 A request has exactly these top-level fields:
 
@@ -345,5 +347,5 @@ restore/account-generation races, terminal carts and origin-only checkout.
 Stock, sale, allocation and receipt regressions must exercise the existing
 transactional entry points. Pure comparator tests do not establish live sync.
 A skipped emulator test or absent test class is not a pass. See the
-[emulator guide](../../tools/firestore/README.md) for existing legacy checks;
-these do not by themselves verify v2.
+[emulator guide](../../tools/firestore/README.md) for emulator setup and the v2
+test entry points; an emulator run does not by itself verify v2.

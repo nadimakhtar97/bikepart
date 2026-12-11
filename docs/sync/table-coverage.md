@@ -109,8 +109,7 @@ It does not prove per-family behaviour: convergence, ordering, retries, permissi
 deletion and other per-family semantics are covered by their own tests. It also does not
 attest deployment, multi-device convergence, backend activation or Drive restore.
 
-The rollout checklist wording for this key is "every table classified, unclassified fails,
-both directions" (`docs/sync/rollout-manifest-template.md`). Read literally, this matrix
+The checklist key is described in [rollout-manifest-template.md](rollout-manifest-template.md) as "every table classified, unclassified fails, both directions"; that is a one-line acceptance criterion, not a table list of its own. This page is the matrix and `LiveTableCoverageTest` is the gate. Read literally, this matrix
 satisfies all three at adapter-presence level: the 39 tables are enumerated from the
 exported schema and each is classified, an unclassified or stale table fails
 `everySchemaTableIsClassified`, and every replicated family names a real apply *and* publish

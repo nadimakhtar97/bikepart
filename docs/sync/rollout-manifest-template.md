@@ -33,7 +33,7 @@ it is not the authorization.
 | `schemaVersion` | `2` | fixed for v2 |
 | `minimumClientProtocol` | `2` | fixed for v2; this is what blocks legacy writers |
 | Marker state at start | `<absent \| preparing \| blocked>` | `shops/<shop-id>/sync/live` read-only check |
-| Cutover time | `<UTC timestamp>` | decided at authorization |
+| Activation time | `<UTC timestamp>` | decided at authorization |
 
 Identity invariants the migration tool enforces — a manifest that violates any of
 these is rejected before a write:
@@ -81,7 +81,7 @@ not an activation identity and cannot be verified against `roomCatalog/active`.
 | Cloud Functions deployment + IAM | `<five functions, scheduler job>` | | |
 | Blaze billing / cost owner | `<cost owner>` | | |
 | Rules + indexes | `<ruleset id>`, `<index id>` | | |
-| Migration data writes | `<seed/legacy-intent scope>` | | |
+| Migration data writes | `<seed scope>` | | |
 | Client release | `<versionCode/versionName>` | | |
 | Activation + rollback window | `<window>` | | |
 | Operator | `<name>` | | |
@@ -100,7 +100,6 @@ Run each command read-only, against the real project, with a read token
 | --- | --- | --- | --- |
 | Inventory / dry run | `node tools/firestore/live-sync-migrate.mjs --dry-run bikepart-e0528 <shop-id> <room-export.json>` | `writes: 0`, `mismatches: []`, `binding.decision != "blocked"` | `<none>` |
 | Seed plan | `... --seed-plan ...` | `writes: 0`, `blocking: []` | `seedDigest`, `pendingDigest` |
-| Legacy intents | `... --legacy-intents ...` | `writes: 0`, `blocking: []`, `operations: []` | `convertedDigest`, `pendingDigest` |
 | Activation plan | `... --activation ...` (after §5) | `writes: 0`, `blocking: []`, all gates `ok` | `parityDigest` |
 
 Commands are exactly `node tools/firestore/live-sync-migrate.mjs <flag> PROJECT SHOP
@@ -114,8 +113,8 @@ SOURCE_JSON [OTHER_JSON ...]`; there is no `--epoch` flag — the epoch is deriv
 | Migration operation IDs | `<ids>` | |
 
 Preserved and must be recorded, not re-created: sale ids, stock operation ids,
-committed results, legacy queue/edit-generation identities, private photo manifests.
-Their counts come back under `preserved` in the seed and legacy-intent plans.
+committed results, retained v1 read-only identities, private photo manifests.
+Their counts come back under `preserved` in the seed plan.
 
 ## 5. Preflight evidence (`BIKEPART_ACTIVATION_PREFLIGHT`)
 
@@ -248,6 +247,6 @@ exists; a `blocked` marker fails closed and editing it is not a parity shortcut.
 | Open blockers | `<list, or "none">` |
 | Rollback owner notified | `<yes/no>` |
 
-If the decision is **stop**, record what was *not* done: no marker write, no seed or
-legacy-intent conversion, no v2 business writes accepted, and preserve an evidence
+If the decision is **stop**, record what was *not* done: no marker write, no seed,
+no v2 business writes accepted, and preserve an evidence
 snapshot of the marker, staging, inventories and results.

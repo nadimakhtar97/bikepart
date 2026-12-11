@@ -1,16 +1,11 @@
 # Automatic live sync — how it works
 
-**Status: v2 is implemented in bounded form and emulator-verified; the backend is
-deployed but NOT activated.** The backend (rules, indexes, five Cloud Functions) is
-live in `bikepart-e0528`, but no `shops/bikepart-shop/sync/live` marker exists, so
-v2 is inert and the shop still runs the legacy sync paths. The live artifact is
-the `b63780e` deployment; later working-tree coverage changes are not redeployed.
-Read this page to understand the mechanism; it is not an activation approval.
+**Status: v2 is implemented in bounded form, emulator-verified, deployed and ACTIVE on `bikepart-e0528` / `bikepart-shop` (marker `sync/live` active, dataset `9e827612...`, epoch `1def7bbb...`, activation `7731e74c...`, `legacyWriters: blocked`, shop phone enrolled). The pre-v2 catalog/price protocol and its cutover tooling have been removed ([ADR 0010](../adr/0010-remove-legacy-sync-protocol.md)), so v2 is the only catalog and price write protocol. Remaining gaps are listed in [implementation-status.md](implementation-status.md).**
 
 - Design decision: [ADR 0009](../adr/0009-automatic-live-sync.md)
 - Wire contract: [live-protocol.md](live-protocol.md)
 - Activation and rollback procedure: [live-rollout.md](live-rollout.md)
-- What was deployed and what is still missing: [deployment-record-2026-12-10.md](deployment-record-2026-12-10.md)
+- What was deployed and what is still missing: [deployment-record-2026-12-11.md](deployment-record-2026-12-11.md)
 
 ## Contents
 
@@ -195,35 +190,7 @@ verify v2.
 Activation is one atomic marker written only after every gate passes. The order is
 fixed by [live-rollout.md](live-rollout.md).
 
-| # | Step | State for `bikepart-shop` |
-| --- | --- | --- |
-| 1 | Authorize project, billing, region, IAM, artifact | Done — Blaze, `asia-south2`, operator-owned ceiling |
-| 2 | Deploy rules, indexes, functions | Done — see the [deployment record](deployment-record-2026-12-10.md) |
-| 3 | Read-only inventory (`--dry-run`) from both phones' export JSON | Blocked — no export file available |
-| 4 | Read-only seed plan (`--seed-plan`) and legacy-intent settlement (`--legacy-intents`) | Blocked — one unsettled legacy intent, and the pre-v2 app keeps producing more |
-| 5 | Verified backup plus restore rehearsal | Not done |
-| 6 | Parity report and `BIKEPART_ACTIVATION_PREFLIGHT` with all ten checklist keys literally `true` | Blocked — parity needs step 3 |
-| 7 | Publish the single `sync/live` marker (`--activation`) | Gated on steps 3–6 |
-| 8 | Both phones re-verify product, SKU, stock, carts, then resume trading | Not started |
-
-The migration tool has four modes and **all four are GET-only**:
-
-```sh
-FIRESTORE_EMULATOR_HOST=127.0.0.1:PORT \
-  node tools/firestore/live-sync-migrate.mjs --dry-run PROJECT SHOP \
-  selected-phone.json other-phone.json
-# modes: --dry-run | --seed-plan | --legacy-intents | --activation
-```
-
-`--dry-run`, `--seed-plan` and `--legacy-intents` print a deterministic JSON plan
-with `writes: 0`. Exit status is `0` when clean, `1` when mismatches or blocking
-codes exist, `2` for usage or input errors. Only the `--activation` plan can emit
-a write operation, and only when every gate passes; the tool itself never writes.
-
-**The missing input only the shop can produce:** on each phone, run
-**More → Google Account → Export catalog for cutover** and keep the JSON. That
-export is the input to steps 3–6. The control is present at commit `ea3ad6c` and on
-installed pre-v2 builds.
+`bikepart-shop` completed that order on 2026-12-11, in place and non-destructively; the record is [deployment-record-2026-12-11.md](deployment-record-2026-12-11.md). For a new shop, run the read-only `--dry-run`, `--seed-plan` and `--activation` modes of `tools/firestore/live-sync-migrate.mjs`; all three are GET-only, and only the `--activation` plan can emit the single `sync/live` marker write. Rollback is described in [live-rollout.md](live-rollout.md).
 
 ## 9. Using it day to day
 
@@ -234,8 +201,7 @@ After activation, the day-to-day experience is:
 - **More → Sync status** becomes a diagnostic: pending count, last successful sync,
   stock conflicts, photo consent state, and the offline-checkout designation and
   retirement controls.
-- **Manual catalog publication retires.** Legacy collections stay read-only for
-  audit and rollback; they do not remain a second source of truth.
+- **Manual catalog publication is gone.** The pre-v2 collections were removed from the client and remain read-only server evidence; they are not a second source of truth.
 - **Setup is once per shop:** the Admin signs in, membership is active, the dataset
   matches, photo consent is requested during Admin account setup, and every reconnect
   re-verifies dataset, epoch and membership. Silent already-authorized startup
@@ -262,15 +228,13 @@ After activation, the day-to-day experience is:
 
 | Item | Value |
 | --- | --- |
-| Branch | `feature/automatic-live-sync` |
-| Deployed backend | ruleset `4204096e-…`, five functions `ACTIVE` in `asia-south2`, one `sync` collection-group index `READY`; artifact `b63780e` |
-| v2 marker | `shops/bikepart-shop/sync/live` → HTTP 404 |
-| Effect | Backend inert; the shop continues on legacy sync |
-| Outstanding | Room export from each phone, legacy-intent settlement, backup and restore rehearsal, parity, ten checklist attestations, activation approval |
+| Branch | `refactor/legacy-sync-removal` |
+| Deployed backend | rules, indexes and five functions recorded in [deployment-record-2026-12-11.md](deployment-record-2026-12-11.md) |
+| v2 marker | `shops/bikepart-shop/sync/live` -> active since 2026-12-11 |
+| Effect | v2 is the only catalog/price protocol; pre-v2 writers are blocked |
+| Outstanding | multi-device convergence, Drive restore of v2 evidence, status-UI replacement, remaining family coverage |
 
-The live functions, rules and index are the `b63780e` artifact; the later
-working-tree coverage changes (carts, photos, table coverage and enrollment) are
-not redeployed.
+The live functions, rules and index are the artifact recorded in the 2026-12-11 deployment record; the later working-tree changes on this legacy-removal branch are not deployed.
 
 The full blocker list and its evidence live in
 [deployment-record-2026-12-10.md](deployment-record-2026-12-10.md) and
