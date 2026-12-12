@@ -305,7 +305,6 @@ async function commit(token, shopPath, mutations, expected=200) {
 async function financialFixture() {
   const f=await fixture(), administrator=await user('financial-admin'), shop=f.base.parent.parent
   await shop.collection('members').doc(administrator.localId).set({active:true,role:'admin',permissions:[]})
-  await shop.collection('roomCatalog').doc('active').set({datasetId:f.datasetId,generation:randomUUID()})
   const create=f.req(), key=create.changes[0].recordKey, productId=key.slice('products-'.length)
   async function submit(r) {
     await f.base.collection('requests').doc(r.operationId).create(r)
