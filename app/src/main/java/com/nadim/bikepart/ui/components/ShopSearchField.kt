@@ -12,8 +12,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,7 +66,13 @@ internal fun ShopSearchField(
         }
     }
 
-    OutlinedTextField(
+    // Contained search-bar styling per the M3 search specs (surface-container-high
+    // container, 56dp spec height, fully rounded). Deliberately NOT a SearchBar:
+    // StockSearch renders live results inline below persistent filter chips,
+    // while a SearchBar owns an expanded results container that would cover
+    // them. The wrapper signature also serves as the SearchLookupDropdown
+    // menu anchor. Revisit if live-inline results are ever redesigned.
+    TextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth()
@@ -82,6 +89,14 @@ internal fun ShopSearchField(
         placeholder = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingText = supporting?.let { { Text(it) } },
         shape = MaterialTheme.shapes.extraLarge,
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedIndicatorColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedIndicatorColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            disabledIndicatorColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = {
             focusManager.clearFocus()

@@ -1,7 +1,6 @@
 package com.nadim.bikepart.ui.components
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,8 +41,16 @@ private fun shopStatusColors(tone: ShopStatusTone): Pair<Color, Color> {
 @Composable
 internal fun ShopStatusChip(label: String, tone: ShopStatusTone = ShopStatusTone.Neutral, modifier: Modifier = Modifier) {
     val (container, content) = shopStatusColors(tone)
-    Surface(modifier.heightIn(min = 24.dp), shape = RoundedCornerShape(8.dp), color = container, contentColor = content) {
-        Box(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
+    // Non-interactive status pill. The chips spec defines assist/filter/input/
+    // suggestion chips as interactive components, and a disabled chip would
+    // announce as a disabled button to assistive tech, so this stays a
+    // tokenized Surface (extraSmall shape, spacing tokens) rather than a chip.
+    // All tone pairings are contrast-guarded in ThemeContrastTest.
+    Surface(modifier, shape = MaterialTheme.shapes.extraSmall, color = container, contentColor = content) {
+        Box(
+            Modifier.padding(horizontal = ShopSpacing.small, vertical = ShopSpacing.tiny),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(label, style = MaterialTheme.typography.labelSmall)
         }
     }

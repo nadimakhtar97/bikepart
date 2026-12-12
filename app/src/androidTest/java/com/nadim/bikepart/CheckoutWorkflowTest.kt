@@ -97,8 +97,13 @@ class CheckoutWorkflowTest : HiltShopTest() {
             assertEquals("Ravi at checkout", snapshot().carts.single { it.id == cart.id }.customer)
             click("Complete cash sale"); await("Cash received must be a nonnegative whole number")
             compose.onNodeWithContentDescription("Cash received (₹)").performTextReplacement("79")
-            click("Complete cash sale"); await("Cash received must cover the whole cart total")
+            val shortCash = "Cash received must cover the whole cart total"
+            // The field explains the problem before the cashier attempts to finish.
+            await(shortCash)
+            compose.onNodeWithText(shortCash).performScrollTo().assertIsDisplayed()
+            assertNull(receipt(cart.id))
             click("Exact amount"); await("Change: ₹0")
+            compose.onNodeWithText(shortCash).assertDoesNotExist()
             compose.onNodeWithContentDescription("Cash received (₹)").performScrollTo().performTextReplacement("100")
             await("Change: ₹20"); click("Complete cash sale"); await("Sale saved on this phone")
             val sale = requireNotNull(receipt(cart.id))

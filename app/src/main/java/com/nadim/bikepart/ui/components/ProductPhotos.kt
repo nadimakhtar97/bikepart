@@ -15,7 +15,6 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,11 +30,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -71,6 +71,15 @@ import java.nio.ByteBuffer
 import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
 
 internal typealias PhotoLoader = suspend (PhotoReference) -> ByteArray?
+
+/** Empty-photo placeholder glyph size (icon-button spec glyph scale). */
+private val PhotoPlaceholderIconSize = 32.dp
+
+/** Single-photo preview height cap; width follows the photo aspect ratio. */
+private val PhotoPreviewMaxHeight = 160.dp
+
+/** Draft strip thumbnail edge. */
+private val DraftPhotoThumbnailSize = 104.dp
 
 @Composable
 internal fun ProductPhoto(
@@ -103,7 +112,7 @@ internal fun ProductPhoto(
         else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(painterResource(R.drawable.ic_stock),
                 contentDescription = if (reference == null && selectedUri == null) stringResource(R.string.no_product_photo) else stringResource(R.string.photo_unavailable),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
+                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(PhotoPlaceholderIconSize))
         }
     }
 }
@@ -232,7 +241,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             var photoAspect by remember(uri, reference, removed) { mutableStateOf<Float?>(null) }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val ratio = photoAspect
-                val previewHeight = if (ratio == null) 160.dp else minOf(160.dp, maxWidth / ratio)
+                val previewHeight = if (ratio == null) PhotoPreviewMaxHeight else minOf(PhotoPreviewMaxHeight, maxWidth / ratio)
                 val previewWidth =
                     if (ratio == null) maxWidth else minOf(maxWidth, previewHeight * ratio)
                 Box(Modifier
@@ -250,18 +259,22 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                         uri, onImageSize = { width, height ->
                             if (width > 0 && height > 0) photoAspect = width.toFloat() / height
                         })
-                    IconButton(
+                    // Filled icon button with scheme roles replaces the hand-colored
+                    // black/white scrim; round shape is the spec default for filled.
+                    FilledIconButton(
                         onClick = remove, enabled = !busy,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(ShopSpacing.small)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = .6f), CircleShape)
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                            disabledContainerColor = MaterialTheme.colorScheme.inverseSurface,
+                            disabledContentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(ShopSpacing.small)
                     ) {
                         Icon(
                             painterResource(R.drawable.ic_close),
                             contentDescription = stringResource(R.string.photo_remove),
-                            tint = Color.White
                         )
                     }
                 }
@@ -272,7 +285,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                 horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ProductPhoto(null, load, Modifier.size(48.dp))
+                ProductPhoto(null, load, Modifier.size(ShopSpacing.touchTarget))
                 Text(
                     description,
                     style = MaterialTheme.typography.bodyMedium,
@@ -293,12 +306,27 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
     }
 
     if (showSourceDialog) {
+        // Dialog actions live in the button slots as trailing-aligned
+        // TextButtons (confirm closest to the trailing edge, dismiss never
+        // disabled) per the M3 dialog spec — not full-width buttons in text.
         AlertDialog(
             onDismissRequest = { showSourceDialog = false },
             title = { Text(if (multiple) addLabel else stringResource(if (uri != null || (!removed && reference != null)) R.string.photo_replace else R.string.photo_choose)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                    ShopSecondaryButton(
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        showSourceDialog = false
+                        val request = PickVisualMediaRequest(PickVisualMedia.ImageOnly)
+                        if (multiple) multiplePicker.launch(request) else picker.launch(request)
+                    },
+                ) {
+                    Text(stringResource(R.string.photo_choose_gallery))
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    TextButton(
                         enabled = !busy,
                         onClick = {
                             showSourceDialog = false
@@ -309,34 +337,12 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                                 permissionLauncher.launch(Manifest.permission.CAMERA)
                             }
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = ShopSpacing.touchTarget)
                     ) {
                         Text(stringResource(R.string.photo_take))
                     }
-                    ShopSecondaryButton(
-                        enabled = !busy,
-                        onClick = {
-                            showSourceDialog = false
-                            val request = PickVisualMediaRequest(PickVisualMedia.ImageOnly)
-                            if (multiple) multiplePicker.launch(request) else picker.launch(request)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = ShopSpacing.touchTarget)
-                    ) {
-                        Text(stringResource(R.string.photo_choose_gallery))
+                    TextButton(onClick = { showSourceDialog = false }) {
+                        Text(stringResource(R.string.cancel))
                     }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                ShopSecondaryButton(
-                    onClick = { showSourceDialog = false },
-                    modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)
-                ) {
-                    Text(stringResource(R.string.cancel))
                 }
             }
         )
@@ -352,19 +358,23 @@ private fun DraftPhotoPreview(
     busy: Boolean,
     remove: () -> Unit,
 ) {
-    Box(Modifier.size(104.dp)) {
+    Box(Modifier.size(DraftPhotoThumbnailSize)) {
         ProductPhoto(reference, load, Modifier.fillMaxSize(), selectedUri = uri)
-        IconButton(
+        FilledIconButton(
             onClick = remove,
             enabled = !busy,
-            modifier = Modifier.align(Alignment.TopEnd)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = .6f), CircleShape),
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                disabledContainerColor = MaterialTheme.colorScheme.inverseSurface,
+                disabledContentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            ),
+            shape = CircleShape,
+            modifier = Modifier.align(Alignment.TopEnd),
         ) {
             Icon(
                 painterResource(R.drawable.ic_close),
                 contentDescription = stringResource(R.string.photos_remove, number),
-                tint = Color.White,
             )
         }
     }

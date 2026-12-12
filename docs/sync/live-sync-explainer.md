@@ -23,17 +23,10 @@
 
 ## 1. What problem this solves
 
-A shop runs on more than one phone. Each phone has its own local database, and
-today each kind of data syncs through a different mechanism: a catalog
-publication, a selling-price listener, a stock outbox, a photo sync. Staff have
-to visit a sync screen, and two people editing the same product need a human to
-pick the winner.
-
-Automatic live sync replaces that with one protocol for every shop business
-record — products, categories, stock, sales, carts, photos — and no buttons.
-Ordinary conflicts resolve by a fixed rule instead of a prompt. The rest of this
-page describes the activated v2 behavior; the banner and Section 11 record what
-is actually live today.
+Staff can keep working from each phone's own shop records when the connection
+drops. Supported product edits are sent automatically once the phone can reach
+the shared shop. Stock, completed sales and photos have their own checks.
+This does not make unfinished carts shared or turn a Drive backup into live sync.
 
 One design rule explains almost everything else:
 
@@ -190,20 +183,22 @@ fixed by [live-rollout.md](live-rollout.md).
 
 ## 9. Using it day to day
 
-After activation, the day-to-day experience is:
+Sync runs in the background. Open **More → Sync status**, if available to
+your account, to see what this phone is waiting on. This screen is not a
+“sync now” button and does not show a last-successful-sync time for all data.
 
-- **Nothing to press.** The status screen reads: "Sync runs automatically for every
-  save. You never need this screen to keep working."
-- **More → Sync status** becomes a diagnostic: pending count, last successful sync,
-  stock conflicts, photo consent state, and the offline-checkout designation and
-  retirement controls.
-- **Manual catalog publication is gone.** The pre-v2 collections were removed from the client and remain read-only server evidence; they are not a second source of truth.
-- **Setup is once per shop:** the Admin signs in, membership is active, the dataset
-  matches, photo consent is requested during Admin account setup, and every reconnect
-  re-verifies dataset, epoch and membership. Silent already-authorized startup
-  remains a verification gate.
-- **Offline still works.** Carts, arrivals and corrections queue locally. An
-  offline sale requires the designated phone's allocation and proof.
+| What you see | What to do |
+| --- | --- |
+| Stock changes or offline sales **waiting to sync** | Leave the original change or receipt in place. Reconnect using the normal shop account and give the phone time to send it. Don't ring up the same sale again just because the other phone can't see it yet. |
+| A stock change **needs review** | Read the reason and compare the two stock counts. Ask the shop admin if you can't resolve it. Don't enter a second correction just to clear a warning. |
+| This phone **is not enrolled**, or edits are **waiting to enroll** | Ask the admin to check the signed-in account, shop membership and phone setup. Local visibility is not confirmation that someone else received the edit. |
+| **Photo access needed** or a photo account mismatch | Check photo access under **More → Google account** with the admin. Keep the photo folder private. This status is separate from shop backups and from the stock queue. |
+
+Even when the visible counters are zero, confirm an important edit or receipt
+on the other authorized phone before relying on it there. A draft cart isn't
+a reservation, and shared offline checkout still needs allocated stock on the
+designated phone. For a device replacement, follow the
+[backup and restore guide](../restore-preview.md), not the live sync counters.
 
 ## What to improve before widening the rollout
 

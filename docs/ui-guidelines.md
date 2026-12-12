@@ -357,8 +357,12 @@ visible in each group.
 - Phone content uses 16dp margins, 8–16dp internal spacing and 16dp between
   grouped sections. Forms constrain width on larger windows. Content scrolls
   safely above the keyboard and system bars.
-- Use 16dp rounded surfaces for grouped forms and settings. Use the
-  reference's primary-at-8%-over-surface treatment for those groups. Group titles
+- Use 16dp rounded surfaces for grouped forms and settings, using the
+  `surfaceContainerLow` role to establish the group hierarchy against the
+  page surface. (Earlier drafts described the reference screenshot's
+  primary-at-8%-over-surface tint; the tokenized surface-container role is
+  the approved M3 treatment — it stays consistent in light/dark and is
+  contrast-guarded in `ThemeContrastTest`.) Group titles
   use title-medium, supporting text uses body-medium, and important stock/price
   values use title or headline roles.
 - Follow the project-wide [list guidance](#lists) for shop collections.
@@ -385,6 +389,18 @@ visible in each group.
   the [buffered draft pattern](quoted-carts.md#persistence-and-save-behavior)
   to preserve typing and the keyboard session; structural actions and leaving the
   cart wait for all pending drafts to commit.
+- Expressive components considered and deferred (2026-12, M3 Expressive
+  refactor): `SearchBar`/`DockedSearchBar` replace the contained-styled
+  `ShopSearchField` only if live-inline search results are redesigned (the
+  search bar owns an expanded results container that would cover the stock
+  screen's persistent filter chips); connected `ToggleButton` groups do not
+  replace the passive-`RadioButton` Appearance rows; no cart quantity stepper
+  exists to pilot a standard `ButtonGroup` (quantity is a typed Pieces field);
+  `SplitButton` has no qualifying primary-plus-related-menu site (the
+  overflow ⋮ menu stays `IconButton + DropdownMenu`); floating toolbars and
+  flexible app bars are deferred until a scroll-collapsing surface or a
+  floating action cluster is designed — labelled navigation and centred
+  titles remain the approved patterns.
 - Product rows show title, category, combined quantity/price and meaningful stock
   status. Do not render permanent SKU or internal product IDs in ordinary browse,
   detail, cart, receiving, scanner-result or receipt-line views. Keep identifiers

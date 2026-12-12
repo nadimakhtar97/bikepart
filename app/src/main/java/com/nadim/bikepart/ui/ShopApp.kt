@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -97,6 +96,7 @@ import com.nadim.bikepart.ui.checkout.CheckoutRoute
 import com.nadim.bikepart.ui.components.ErrorSnackbar
 import com.nadim.bikepart.ui.components.ErrorSnackbarHost
 import com.nadim.bikepart.ui.components.LocalShopRouteBack
+import com.nadim.bikepart.ui.components.ShopLoadingIndicator
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopSearchField
 import com.nadim.bikepart.ui.corrections.CorrectionRoute
@@ -494,7 +494,7 @@ private fun AuthorizedShopApp(
                                                     ShopSpacing.content
                                                 ),
                                             ) {
-                                                CircularProgressIndicator()
+                                                ShopLoadingIndicator()
                                                 Text(
                                                     stringResource(R.string.opening_shop),
                                                     style = MaterialTheme.typography.bodyMedium,
