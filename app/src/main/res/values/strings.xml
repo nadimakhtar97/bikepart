@@ -1348,9 +1348,4 @@
     <string name="catalog_value_empty">None</string>
     <string name="catalog_value_yes">Yes</string>
     <string name="catalog_value_no">No</string>
-    <string name="catalog_cutover_export">Export catalog for cutover</string>
-    <string name="catalog_cutover_export_done">Catalog export saved.</string>
-    <string name="catalog_cutover_export_failed">Could not save the catalog export.</string>
-    <string name="catalog_cutover_review">Products to review after cutover</string>
-    <string name="catalog_cutover_review_help">These products stay on this phone and need an Admin to review their IDs and labels before sharing them.</string>
 </resources>
