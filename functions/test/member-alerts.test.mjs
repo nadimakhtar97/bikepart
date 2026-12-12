@@ -116,30 +116,24 @@ function fakeMessaging(failByToken = {}) {
 }
 
 test('pendingReviewMessageShape', () => {
-  assert.deepEqual(pendingReviewMessage('tok', 'p1', 'Synthetic Pending'), {
+  assert.deepEqual(pendingReviewMessage('tok', 'p1'), {
     token: 'tok',
     data: { type: 'PENDING_MEMBER_REVIEW', pendingUid: 'p1' },
     notification: {
       title: 'New member awaiting approval',
-      body: 'Synthetic Pending requested access to BikePart. Review and assign their shop role.',
+      body: 'Open BikePart to review the access request.',
     },
     android: {
       priority: 'high',
       notification: { channelId: 'member_alerts' },
     },
   })
-  assert.equal(pendingReviewMessage('tok', 'p1', 'Synthetic Pending').android.notification.channelId, 'member_alerts')
-  assert.ok(!JSON.stringify(pendingReviewMessage('tok', 'p1', 'Synthetic Pending')).includes('9876543210'), 'phone must not be sent')
-  assert.equal(
-    pendingReviewMessage('tok', 'p1', '').notification.body,
-    'Someone requested access to BikePart. Review and assign their shop role.',
-  )
 })
 
 test('pendingApprovalTriggersAdminFanout', async () => {
   const { db, rows, shopId } = fanoutShop()
   const messaging = fakeMessaging()
-  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(result, { sent: 2, pruned: 0 })
   assert.equal(messaging.calls.length, 1)
   const messages = messaging.calls[0]
@@ -148,11 +142,12 @@ test('pendingApprovalTriggersAdminFanout', async () => {
   for (const m of messages) {
     assert.equal(m.data.type, 'PENDING_MEMBER_REVIEW')
     assert.equal(m.data.pendingUid, 'p1')
-    assert.ok(m.notification.body.includes('Synthetic Pending'))
+    assert.equal(m.notification.body, 'Open BikePart to review the access request.')
   }
   const serialized = JSON.stringify(messages)
   assert.ok(!serialized.includes('+919876543210'), 'phone must not be sent')
-  assert.ok(!serialized.includes('9876543210'), 'phone must not be sent')
+  assert.ok(!serialized.includes('Synthetic Pending'), 'name must not be sent')
+  assert.ok(!serialized.includes('pending@example.com'), 'email must not be sent')
   assert.ok(rows.get(memberPath(shopId, 'p1')).alertSentAt)
 })
 
@@ -174,7 +169,7 @@ test('staleTokensArePrunedNotRetried', async () => {
   seedDevice(rows, shopId, 'a1', 'tokStale')
   seedMember(rows, shopId, 'p1', pendingMember())
   const messaging = fakeMessaging({ tokStale: 'messaging/registration-token-not-registered' })
-  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(result, { sent: 1, pruned: 1 })
   assert.equal(rows.has(devicePath(shopId, 'a1', 'tokStale')), false)
   assert.equal(rows.has(devicePath(shopId, 'a1', 'tokGood')), true)
@@ -187,7 +182,7 @@ test('invalidArgumentTokensArePruned', async () => {
   seedDevice(rows, shopId, 'a1', 'tokBad')
   seedMember(rows, shopId, 'p1', pendingMember())
   const messaging = fakeMessaging({ tokBad: 'messaging/invalid-argument' })
-  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(result, { sent: 0, pruned: 1 })
   assert.equal(rows.has(devicePath(shopId, 'a1', 'tokBad')), false)
 })
@@ -199,7 +194,7 @@ test('transientSendErrorsKeepDeviceDoc', async () => {
   seedDevice(rows, shopId, 'a1', 'tokSlow')
   seedMember(rows, shopId, 'p1', pendingMember())
   const messaging = fakeMessaging({ tokSlow: 'messaging/internal-error' })
-  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(result, { sent: 0, pruned: 0 })
   assert.equal(rows.has(devicePath(shopId, 'a1', 'tokSlow')), true)
 })
@@ -207,9 +202,9 @@ test('transientSendErrorsKeepDeviceDoc', async () => {
 test('secondInvocationIsDeduped', async () => {
   const { db, shopId } = fanoutShop()
   const messaging = fakeMessaging()
-  const first = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const first = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(first, { sent: 2, pruned: 0 })
-  const second = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const second = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(second, { sent: 0, pruned: 0 })
   assert.equal(messaging.calls.length, 1)
 })
@@ -217,7 +212,7 @@ test('secondInvocationIsDeduped', async () => {
 test('missingPendingMemberSendsNothing', async () => {
   const { db, shopId } = fanoutShop()
   const messaging = fakeMessaging()
-  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'ghost', 'Ghost')
+  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'ghost')
   assert.deepEqual(result, { sent: 0, pruned: 0 })
   assert.equal(messaging.calls.length, 0)
 })
@@ -228,7 +223,7 @@ test('noDevicesNoCrash', async () => {
   seedMember(rows, shopId, 'a1', { active: true, role: 'admin', permissions: [] })
   seedMember(rows, shopId, 'p1', pendingMember())
   const messaging = fakeMessaging()
-  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(result, { sent: 0, pruned: 0 })
   assert.equal(messaging.calls.length, 0)
 })
@@ -244,11 +239,11 @@ test('sendEachThrowLeavesMarkerUnsetAndRetryResends', async () => {
     },
   }
   await assert.rejects(
-    notifyAdminsOfPendingMember(db, flakyMessaging, shopId, 'p1', 'Synthetic Pending'),
+    notifyAdminsOfPendingMember(db, flakyMessaging, shopId, 'p1'),
     /transient send failure/,
   )
   assert.equal(rows.get(memberPath(shopId, 'p1')).alertSentAt, undefined)
-  const second = await notifyAdminsOfPendingMember(db, flakyMessaging, shopId, 'p1', 'Synthetic Pending')
+  const second = await notifyAdminsOfPendingMember(db, flakyMessaging, shopId, 'p1')
   assert.deepEqual(second, { sent: 2, pruned: 0 })
   assert.equal(calls.length, 2)
   assert.ok(rows.get(memberPath(shopId, 'p1')).alertSentAt)
@@ -260,12 +255,12 @@ test('zeroTargetsLeavesMarkerUnsetAndLaterInvocationSends', async () => {
   seedMember(rows, shopId, 'a1', { active: true, role: 'admin', permissions: [] })
   seedMember(rows, shopId, 'p1', pendingMember())
   const messaging = fakeMessaging()
-  const first = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const first = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(first, { sent: 0, pruned: 0 })
   assert.equal(messaging.calls.length, 0)
   assert.equal(rows.get(memberPath(shopId, 'p1')).alertSentAt, undefined)
   seedDevice(rows, shopId, 'a1', 'tokLate')
-  const second = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const second = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(second, { sent: 1, pruned: 0 })
   assert.equal(messaging.calls.length, 1)
   assert.ok(rows.get(memberPath(shopId, 'p1')).alertSentAt)
@@ -278,7 +273,7 @@ test('approvedBeforeFunctionRunsSendsNothingAndSetsNoMarker', async () => {
   seedDevice(rows, shopId, 'a1', 'tokA1a')
   seedMember(rows, shopId, 'p1', pendingMember({ active: true, role: 'staff' }))
   const messaging = fakeMessaging()
-  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1')
   assert.deepEqual(result, { sent: 0, pruned: 0 })
   assert.equal(messaging.calls.length, 0)
   assert.equal(rows.get(memberPath(shopId, 'p1')).alertSentAt, undefined)

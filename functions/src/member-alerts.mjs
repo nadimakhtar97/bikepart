@@ -5,14 +5,13 @@ export function isPendingSignup(data) {
   return data?.role === 'pendingApproval'
 }
 
-export function pendingReviewMessage(token, pendingUid, displayName) {
-  const who = displayName ? `${displayName} requested` : 'Someone requested'
+export function pendingReviewMessage(token, pendingUid) {
   return {
     token,
     data: { type: 'PENDING_MEMBER_REVIEW', pendingUid },
     notification: {
       title: 'New member awaiting approval',
-      body: `${who} access to BikePart. Review and assign their shop role.`,
+      body: 'Open BikePart to review the access request.',
     },
     android: {
       priority: 'high',
@@ -38,7 +37,7 @@ const PRUNE_CODES = new Set([
   'messaging/invalid-argument',
 ])
 
-export async function notifyAdminsOfPendingMember(db, messaging, shopId, pendingUid, displayName) {
+export async function notifyAdminsOfPendingMember(db, messaging, shopId, pendingUid) {
   const memberRef = db.doc(`shops/${shopId}/members/${pendingUid}`)
   const shouldSend = await db.runTransaction(async (tx) => {
     const snap = await tx.get(memberRef)
@@ -52,7 +51,7 @@ export async function notifyAdminsOfPendingMember(db, messaging, shopId, pending
 
   const targets = await adminDeviceTokens(db, shopId)
   if (targets.length === 0) return { sent: 0, pruned: 0 }
-  const messages = targets.map((t) => pendingReviewMessage(t.token, pendingUid, displayName))
+  const messages = targets.map((t) => pendingReviewMessage(t.token, pendingUid))
   const result = await messaging.sendEach(messages)
   let sent = 0, pruned = 0
   for (let i = 0; i < result.responses.length; i++) {
