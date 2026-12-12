@@ -46,6 +46,13 @@ internal fun CashCheckout(
         shop.products.find { it.id == line.productId }?.availableForSelection != true
     }
     var cash by rememberSaveable(cart.id) { mutableStateOf("") }
+    val tender = cash.trim().takeIf { it.matches(Regex("[0-9]+")) }?.toLongOrNull()
+    val tenderError = error?.takeIf { it.field == ProductField.CashReceived }?.message
+        ?: if (tender != null && tender < cart.totalRupees) {
+            stringResource(R.string.cash_received_must_cover_the_whole)
+        } else {
+            null
+        }
 
     ShopGroup(spacing = ShopSpacing.small) {
         if (cart.customer.isNotEmpty()) Text(cart.customer, style = MaterialTheme.typography.titleMedium)
@@ -83,15 +90,22 @@ internal fun CashCheckout(
             onValueChange = { cash = it; onChange() },
             label = stringResource(R.string.cash_received),
             enabled = !busy,
-            error = error?.takeIf { it.field == ProductField.CashReceived }?.message,
+            error = tenderError,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
         ShopSecondaryButton(onClick = { cash = cart.totalRupees.toString(); onChange() }, enabled = !busy,
             modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.exact_amount)) }
-        val tender = cash.trim().takeIf { it.matches(Regex("[0-9]+")) }?.toLongOrNull()
-        Text(if (tender != null && tender >= cart.totalRupees) stringResource(R.string.change, indianNumber(Math.subtractExact(tender, cart.totalRupees))) else stringResource(R.string.enter_enough_cash_to_calculate_change),
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleMedium)
-
+        if (tenderError == null) {
+            Text(
+                if (tender != null && tender >= cart.totalRupees) {
+                    stringResource(R.string.change, indianNumber(Math.subtractExact(tender, cart.totalRupees)))
+                } else {
+                    stringResource(R.string.enter_enough_cash_to_calculate_change)
+                },
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
     }
 
     ShopPrimaryButton(if (busy) stringResource(R.string.saving_sale) else stringResource(R.string.complete_cash_sale), enabled = !busy && !unavailableLines, onClick = { complete(cash) })
