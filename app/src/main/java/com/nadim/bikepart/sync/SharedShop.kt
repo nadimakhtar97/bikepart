@@ -42,7 +42,8 @@ internal class SharedShop @Inject constructor(
     fun memberships() = shop().collection("members").get(Source.SERVER)
 
     suspend fun updateMembership(actorUid: String, current: ShopMember, updated: ShopMember) {
-        require(current.uid != actorUid && updated.uid == current.uid && updated.role == current.role)
+        require(current.uid != actorUid && updated.uid == current.uid &&
+            (updated.role == current.role || current.role == ShopRole.PendingApproval))
         check(auth.currentUser?.uid == actorUid)
         val target = membershipDocument(current.uid)
         firestore.runShopTransaction { transaction ->
@@ -50,17 +51,45 @@ internal class SharedShop @Inject constructor(
             check(member(transaction.get(target)) == current)
             transaction.update(target, mapOf(
                 "active" to updated.active,
+                "role" to updated.role.wireName,
                 "permissions" to updated.permissions.map { it.wireName },
+            ))
+        }.awaitResult()
+    }
+
+    suspend fun submitPendingProfile(uid: String, displayName: String, phone: String, email: String) {
+        require(uid.isNotBlank() && displayName.isNotBlank() && phone.isNotBlank() && email.isNotBlank())
+        check(auth.currentUser?.uid == uid)
+        val target = membershipDocument(uid)
+        firestore.runShopTransaction { transaction ->
+            check(auth.currentUser?.uid == uid)
+            check(!transaction.get(target).exists()) { "Member profile already exists" }
+            transaction.set(target, mapOf(
+                "active" to false,
+                "role" to ShopRole.PendingApproval.wireName,
+                "permissions" to emptyList<String>(),
+                "displayName" to displayName,
+                "phone" to phone,
+                "email" to email,
+                "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
             ))
         }.awaitResult()
     }
 
     fun member(document: DocumentSnapshot): ShopMember? {
         val active = document.get("active") as? Boolean ?: return null
-        val role = ShopRole.entries.firstOrNull { it.name.lowercase() == document.get("role") } ?: return null
+        val role = ShopRole.entries.firstOrNull { it.wireName == document.get("role") } ?: return null
         val names = document.get("permissions") as? List<*> ?: return null
         val grants = ShopPermission.entries.filterTo(mutableSetOf()) { it.wireName in names }
-        return ShopMember(document.id, active, role, grants)
+        return ShopMember(
+            uid = document.id,
+            active = active,
+            role = role,
+            permissions = grants,
+            displayName = document.getString("displayName"),
+            phone = document.getString("phone"),
+            email = document.getString("email"),
+        )
     }
 
     fun cutoverDocument() = shop().collection("roomCatalog").document("cutover")

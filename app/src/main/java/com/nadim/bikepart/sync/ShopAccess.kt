@@ -13,6 +13,9 @@ internal data class ShopMember(
     val active: Boolean,
     val role: ShopRole,
     val permissions: Set<ShopPermission>,
+    val displayName: String? = null,
+    val phone: String? = null,
+    val email: String? = null,
 ) {
     fun membership() = if (active && role != ShopRole.PendingApproval) ShopMembership(uid, role, permissions) else null
 }
@@ -21,6 +24,7 @@ internal data class ShopAccess(
     val uid: String? = null,
     val membership: ShopMembership? = null,
     val status: Status = Status.Checking,
+    val pendingMember: ShopMember? = null,
 ) {
     enum class Status { Checking, Verified, Offline, Missing, Failed }
 }
@@ -84,9 +88,21 @@ internal class ShopAccessObserver(
                 val offline = if (denied) null else readCached(account)
                 onAccess(ShopAccess(account, offline, if (offline == null) ShopAccess.Status.Failed else ShopAccess.Status.Offline))
             } else if (document != null && !document.metadata.isFromCache && !document.metadata.hasPendingWrites()) {
-                val membership = sharedShop.member(document)?.membership()
+                val member = sharedShop.member(document)
+                val membership = member?.membership()
+                val pending = member?.takeIf { it.role == ShopRole.PendingApproval }
                 store(account, membership)
-                onAccess(ShopAccess(account, membership, if (membership == null) ShopAccess.Status.Missing else ShopAccess.Status.Verified))
+                onAccess(
+                    ShopAccess(
+                        uid = account,
+                        membership = membership,
+                        status = when {
+                            membership != null || pending != null -> ShopAccess.Status.Verified
+                            else -> ShopAccess.Status.Missing
+                        },
+                        pendingMember = pending,
+                    )
+                )
             } else if (document?.metadata?.isFromCache == true) {
                 val membership = readCached(account)
                 onAccess(ShopAccess(account, membership, if (membership == null) ShopAccess.Status.Failed else ShopAccess.Status.Offline))

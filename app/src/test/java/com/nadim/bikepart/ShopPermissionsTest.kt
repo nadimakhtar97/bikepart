@@ -65,4 +65,13 @@ class ShopPermissionsTest {
         val forceActivated = pending.copy(active = true)
         assertNull(forceActivated.membership())
     }
+
+    @Test fun shopMemberProfileFieldsDefaultToNullForLegacyMembers() {
+        val legacy = ShopMember("u1", active = true, role = ShopRole.Staff, permissions = emptySet())
+        assertNull(legacy.displayName); assertNull(legacy.phone); assertNull(legacy.email)
+        val pending = ShopMember("u2", active = false, role = ShopRole.PendingApproval,
+            permissions = emptySet(), displayName = "Synthetic User", phone = "+919876543210", email = "synthetic@example.com")
+        assertEquals("Synthetic User", pending.displayName)
+        assertEquals("+919876543210", pending.phone)
+    }
 }
