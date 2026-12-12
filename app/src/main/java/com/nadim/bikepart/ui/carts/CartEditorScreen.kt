@@ -53,7 +53,8 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: Boolean, error: ShopError?,
     edit: (String?, String?, String?) -> Unit, add: () -> Unit, dismissStockNotice: () -> Unit,
     retry: () -> Unit, reload: () -> Unit,
-    pause: () -> Unit = {}, remove: (String) -> Unit = {}, discard: () -> Unit = {}, checkout: () -> Unit = {}) {
+    pause: () -> Unit = {}, remove: (String) -> Unit = {}, discard: () -> Unit = {}, checkout: () -> Unit = {},
+    showCartTotal: Boolean = true) {
     var confirmDiscard by rememberSaveable(cart.id) { mutableStateOf(false) }
     val errorView = remember { BringIntoViewRequester() }
     LaunchedEffect(error) { if (error != null && error.definitionId == null) errorView.bringIntoView() }
@@ -173,7 +174,7 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
         }
     }
 
-    ShopGroup {
+    if (showCartTotal) ShopGroup {
         Text(stringResource(R.string.saved_cart_total, indianNumber(cart.totalRupees)), style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier
                 .fillMaxWidth()
