@@ -40,6 +40,30 @@ jobs:
       - name: Run JVM tests, lint, and assemble debug APK
         run: bash ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 
+      - name: Refuse staging without its own synthetic Firebase configuration
+        run: |
+          if bash ./gradlew --no-daemon --no-configuration-cache :app:processStagingGoogleServices > staging-guard.log 2>&1; then
+            echo "Staging unexpectedly accepted a missing configuration"
+            exit 1
+          fi
+          grep -F 'The offline staging build requires the checked-in synthetic fixture' staging-guard.log
+
+      - name: Assemble and verify the offline Staging APK
+        shell: bash
+        run: |
+          install -D -m 600 tools/ci/firebase-staging-fixture.json app/src/staging/google-services.json
+          bash ./gradlew --no-daemon --no-configuration-cache :app:assembleStaging
+          apk=app/build/outputs/apk/staging/app-staging.apk
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          "$aapt" dump badging "$apk" > staging-badging.txt
+          grep -F "package: name='com.nadim.bikepart.staging'" staging-badging.txt
+          grep -Fx "application-label:'BikePart Staging'" staging-badging.txt
+          "$aapt" dump permissions "$apk" > staging-permissions.txt
+          if grep -E 'android.permission.(INTERNET|REQUEST_INSTALL_PACKAGES)' staging-permissions.txt; then
+            echo "Unexpected network or updater install permission in offline staging"
+            exit 1
+          fi
+
   backend:
     name: Firebase Functions unit tests
     runs-on: ubuntu-latest

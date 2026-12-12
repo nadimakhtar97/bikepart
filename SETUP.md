@@ -68,6 +68,39 @@ due to path filtering. No signing key or live Firebase configuration is used.
 After the new workflow passes on a test PR, a maintainer can consider requiring
 **Android debug checks** and **Firebase Functions unit tests** on both branches.
 
+## Offline Staging APK
+
+`assembleStaging` builds **BikePart Staging** with application ID
+`com.nadim.bikepart.staging`, so it can be installed alongside the normal app.
+This first variant is for testing installation isolation and offline screens
+with sample data. It has no network permission and does not support Google
+sign-in, Firebase sync, Drive or the production updater. It is not the connected
+test shop proposed in [issue #134](https://github.com/nadimakhtar97/bikepart/issues/134).
+
+In a fresh worktree, use the checked-in synthetic fixture without overwriting an
+existing file:
+
+```sh
+mkdir -p app/src/staging
+( set -C; cat tools/ci/firebase-staging-fixture.json > app/src/staging/google-services.json )
+./gradlew :app:assembleStaging
+```
+
+On Windows PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force app/src/staging | Out-Null
+if (Test-Path app/src/staging/google-services.json) {
+    throw 'Staging Firebase configuration already exists; use a fresh worktree.'
+}
+Copy-Item tools/ci/firebase-staging-fixture.json app/src/staging/google-services.json
+.\gradlew.bat :app:assembleStaging
+```
+
+Use `app/build/outputs/apk/staging/app-staging.apk` on an emulator or a
+dedicated test device. Do not use live accounts or shop data. For sync tests
+today, use the [Firebase emulators](tools/firestore/README.md).
+
 ## Theme tooling
 
 The Material 3 contrast test checks the production BikePart light and dark
