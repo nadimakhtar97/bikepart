@@ -32,8 +32,14 @@ internal fun UpdateControls(installed: InstalledApp, state: UpdateState, downloa
         Text(stringResource(R.string.installed_version, installed.versionName, installed.versionCode),
             style = MaterialTheme.typography.bodyMedium)
         val release = download.release ?: (state as? UpdateState.Available)?.release
-        Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-            verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+        // Byte counts keep changing during a download. Let users read progress on demand
+        // and reserve live announcements for the stable status messages.
+        val statusModifier = if (download is DownloadState.Downloading) Modifier
+            else Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        Column(
+            modifier = Modifier.fillMaxWidth().then(statusModifier),
+            verticalArrangement = Arrangement.spacedBy(ShopSpacing.small),
+        ) {
             when (download) {
                 is DownloadState.Downloading -> {
                     ReleaseSummary(download.release)
