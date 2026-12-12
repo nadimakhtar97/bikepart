@@ -14,6 +14,16 @@ def digest(file):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def valid_version_name(value):
+    if not isinstance(value, str) or not value.strip():
+        return False
+    # Match AppUpdater's UTF-16 length limit and ISO control-character check.
+    utf16_units = len(value) + sum(ord(char) > 0xFFFF for char in value)
+    return utf16_units <= 100 and not any(
+        ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F for char in value
+    )
+
+
 def validate(dist):
     for name in FILES:
         if not (dist / name).is_file() or (dist / name).stat().st_size == 0:
@@ -22,12 +32,15 @@ def validate(dist):
     if (dist / 'SHA256SUMS.txt').read_text(encoding='utf-8') != expected:
         raise ValueError('Checksums disagree with prepared assets')
     data = json.loads((dist / 'update.json').read_text(encoding='utf-8'))
-    if (type(data.get('formatVersion')) is not int or data.get('formatVersion') != 1 or data.get('packageId') != 'com.nadim.bikepart'
+    if (not isinstance(data, dict)
+            or type(data.get('formatVersion')) is not int or data['formatVersion'] != 1
+            or data.get('packageId') != 'com.nadim.bikepart'
             or type(data.get('versionCode')) is not int or data['versionCode'] < 1
             or type(data.get('minSdk')) is not int or data['minSdk'] < 1
-            or not isinstance(data.get('versionName'), str) or not data['versionName'].strip()
+            or not valid_version_name(data.get('versionName'))
             or data.get('apkAssetName') != 'bikepart.apk'
-            or data.get('sizeBytes') != (dist / 'bikepart.apk').stat().st_size
+            or type(data.get('sizeBytes')) is not int
+            or data['sizeBytes'] != (dist / 'bikepart.apk').stat().st_size
             or data.get('sha256') != digest(dist / 'bikepart.apk')):
         raise ValueError('Metadata disagrees with prepared APK')
 

@@ -4,7 +4,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
-from publish import publish
+from publish import publish, validate
 
 
 def prepare_valid_release(dist):
@@ -23,6 +23,44 @@ class PublicationContract(unittest.TestCase):
             with self.assertRaises((ValueError, FileNotFoundError)):
                 publish(pathlib.Path(directory), 'v2', lambda command: called.append(command))
             self.assertEqual([], called)
+
+    def test_publisher_rejects_metadata_the_app_cannot_read(self):
+        for field, value, apk in (
+            ('sizeBytes', 15.0, None),
+            ('sizeBytes', True, b'a'),
+            ('versionName', 'v' * 101, None),
+            ('versionName', '😀' * 51, None),
+            ('versionName', '1\n2', None),
+            ('versionName', '1\u00852', None),
+        ):
+            with self.subTest(field=field, value=value), tempfile.TemporaryDirectory() as directory:
+                dist = pathlib.Path(directory)
+                prepare_valid_release(dist)
+                metadata = dist / 'update.json'
+                data = json.loads(metadata.read_text())
+                if apk is not None:
+                    (dist / 'bikepart.apk').write_bytes(apk)
+                    data['sha256'] = hashlib.sha256(apk).hexdigest()
+                    bundle_hash = hashlib.sha256((dist / 'bikepart.aab').read_bytes()).hexdigest()
+                    (dist / 'SHA256SUMS.txt').write_text(
+                        f"{data['sha256']}  bikepart.apk\n{bundle_hash}  bikepart.aab\n"
+                    )
+                data[field] = value
+                metadata.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, 'Metadata disagrees'):
+                    publish(dist, 'v2', lambda command: self.fail(f'Unexpected GitHub call: {command[:3]}'))
+
+    def test_publisher_accepts_version_names_at_the_app_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dist = pathlib.Path(directory)
+            prepare_valid_release(dist)
+            metadata = dist / 'update.json'
+            data = json.loads(metadata.read_text())
+            for version_name in ('v' * 100, '😀' * 50):
+                with self.subTest(version_name=version_name):
+                    data['versionName'] = version_name
+                    metadata.write_text(json.dumps(data))
+                    validate(dist)
 
     def test_failed_upload_validation_leaves_draft_and_existing_binaries_untouched(self):
         with tempfile.TemporaryDirectory() as directory:
