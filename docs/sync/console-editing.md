@@ -33,8 +33,11 @@ stock balances/operations, sales, checkout attempts/holds, offline designations,
 allocation proofs and review receipts. In particular, do not rewrite quantity,
 receipt totals, sale lines, actor identity, permissions or checkout origin through
 the generic editable surface. Use approved in-app stock correction, receiving,
-checkout and reconciliation operations for financial changes. Legacy `catalog`,
-`roomCatalogGenerations` and `roomCatalogEdits` are not v2 edit APIs after cutover.
+checkout and reconciliation operations for financial changes. The pre-v2 catalog
+collections (`catalog`, `roomCatalogGenerations`, `roomCatalogEdits`) were
+removed from the client and are not console edit APIs
+([ADR 0010](../adr/0010-remove-legacy-sync-protocol.md)); the retained read-only
+seed rows are evidence, not a surface.
 
 ## Formats and validation
 
@@ -100,8 +103,8 @@ business writes. Payload and customer text are never copied into error documents
 
 See [the category/schema contract](category-attributes.md) and
 [the backend allowlists and blockers](../../functions/README.md) for the
-implemented subset and remaining gates. Do not copy a legacy wire-v1 record or
-add manual revision/stamp fields.
+implemented subset and remaining gates. Do not copy a pre-v2 catalog record into
+a v2 path or add manual revision/stamp fields.
 
 ### Implemented category/schema bodies (synthetic only)
 

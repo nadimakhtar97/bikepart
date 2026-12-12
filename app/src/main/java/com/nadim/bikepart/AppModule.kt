@@ -8,8 +8,6 @@ import com.nadim.bikepart.printing.DevicePrintJournal
 import com.nadim.bikepart.printing.PrintJournal
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.OfflineDevice
-import com.nadim.bikepart.sync.SellingPriceSync
-import com.nadim.bikepart.sync.SharedShop
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -40,10 +38,6 @@ internal abstract class AppModule {
         @Provides
         fun offlineDevice(@ApplicationContext context: Context): OfflineCheckoutDevice =
             OfflineDevice.credential(context)
-
-        @Provides
-        fun sellingPriceSync(sharedShop: SharedShop, auth: FirebaseAuth): SellingPriceSync =
-            SellingPriceSync(sharedShop.shop(), auth)
 
     }
 }

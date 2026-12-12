@@ -1,5 +1,7 @@
 # Automatic Room-first live sync
 
+> Superseded in part by [ADR 0010](0010-remove-legacy-sync-protocol.md) for the removal work; the decision text below is unchanged.
+
 - Decision date: 2026-12-06
 - Status: accepted design; implementation and production activation are separately gated.
 - Scope: automatic bidirectional shop-business replication, including unfinished carts; not a production deployment approval.

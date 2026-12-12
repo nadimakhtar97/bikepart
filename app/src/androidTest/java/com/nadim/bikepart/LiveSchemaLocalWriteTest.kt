@@ -141,16 +141,6 @@ class LiveSchemaLocalWriteTest {
         assertFalse("Private template photos must stay out of the public payload", change.toString().contains("photo"))
     } }
 
-    @Test fun legacyCatalogRefreshCannotRestoreADeletedCategory() = runBlocking { withShop { shop, _ ->
-        val category = shop.createCategory("Synthetic legacy category")
-        val before = shop.snapshot()
-        shop.applyConfirmedCatalog(com.nadim.bikepart.shop.ConfirmedCatalog.fromSnapshot(before, 1), false)
-        val admin = com.nadim.bikepart.sync.ShopMembership("synthetic-admin", com.nadim.bikepart.sync.ShopRole.Admin, emptySet())
-        shop.deleteCategory(category, admin)
-        shop.applyConfirmedCatalog(com.nadim.bikepart.shop.ConfirmedCatalog.fromSnapshot(before, 2), false)
-        assertTrue("Legacy copies cannot clear a newer category lifecycle marker", shop.snapshot().categories.single { it.id == category }.deleted)
-    } }
-
     @Test fun categoryDeletionRetainsChildrenAndOnlyExplicitAdminRestorationClearsIt() = runBlocking { withShop { shop, name ->
         val category = shop.createCategory("Synthetic retained category")
         val product = shop.createProduct("Synthetic retained pad", category, "", "3", "80")

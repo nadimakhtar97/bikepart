@@ -41,79 +41,6 @@ service cloud.firestore {
         ]);
     }
 
-    function catalogImportPath(shopId) {
-      return /databases/$(database)/documents/shops/$(shopId)/imports/initialCatalog;
-    }
-
-    function legacyCatalogOpen(shopId) {
-      return !exists(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/cutover);
-    }
-
-    function validCatalogProduct() {
-      let product = request.resource.data;
-      return product.keys().hasAll(['title', 'sku', 'priceRupees', 'onHand', 'locationNames'])
-        && product.keys().hasOnly(['title', 'sku', 'priceRupees', 'onHand', 'locationNames'])
-        && product.title is string && product.title.size() > 0
-        && product.sku is string && product.sku.size() > 0
-        && product.priceRupees is int && product.priceRupees >= 0
-        && product.onHand is int && product.onHand >= 0
-        && product.locationNames is list;
-    }
-
-    function priceSyncPath(shopId) {
-      return /databases/$(database)/documents/shops/$(shopId)/sync/sellingPrices;
-    }
-
-    function catalogProductPath(shopId, productId) {
-      return /databases/$(database)/documents/shops/$(shopId)/catalog/$(productId);
-    }
-
-    function priceEditPath(shopId, operationId) {
-      return /databases/$(database)/documents/shops/$(shopId)/priceEdits/$(operationId);
-    }
-
-    function priceBaseMatches(edit, product) {
-      return edit.basePriceRupees == product.priceRupees
-        && edit.baseOperationId == product.get('priceOperationId', '');
-    }
-
-    function priceReceiptMatchesUpdate(edit, productId, before, after, operationId) {
-      return edit.outcome == 'confirmed'
-        && edit.productId == productId && edit.sku == before.sku
-        && priceBaseMatches(edit, before)
-        && after.priceRupees == edit.priceRupees
-        && after.priceVersion is int && after.priceVersion == before.get('priceVersion', 0) + 1
-        && after.priceOperationId == operationId
-        && after.diff(before).affectedKeys().hasOnly(['priceRupees', 'priceVersion', 'priceOperationId']);
-    }
-
-    function validPriceEdit(shopId, operationId) {
-      let edit = request.resource.data;
-      let product = catalogProductPath(shopId, edit.productId);
-      let before = get(product).data;
-      let after = getAfter(product).data;
-      return edit.keys().hasAll(['actorUid', 'datasetId', 'productId', 'sku',
-          'basePriceRupees', 'baseOperationId', 'priceRupees', 'outcome'])
-        && edit.keys().hasOnly(['actorUid', 'datasetId', 'productId', 'sku',
-          'basePriceRupees', 'baseOperationId', 'priceRupees', 'outcome'])
-        && edit.actorUid == request.auth.uid
-        && edit.datasetId == get(priceSyncPath(shopId)).data.datasetId
-        && edit.sku == before.sku
-        && edit.basePriceRupees is int && edit.basePriceRupees >= 0
-        && edit.baseOperationId is string
-        && edit.priceRupees is int && edit.priceRupees >= 0 && edit.priceRupees != edit.basePriceRupees
-        && (priceReceiptMatchesUpdate(edit, edit.productId, before, after, operationId)
-          || (edit.outcome == 'conflict' && !priceBaseMatches(edit, before) && before == after));
-    }
-
-    function updateSellingPrice(shopId, productId) {
-      let operationId = request.resource.data.priceOperationId;
-      let receipt = priceEditPath(shopId, operationId);
-      return !exists(receipt)
-        && getAfter(receipt).data.actorUid == request.auth.uid
-        && priceReceiptMatchesUpdate(getAfter(receipt).data, productId, resource.data, request.resource.data, operationId);
-    }
-
     match /shops/{shopId} {
       allow get: if activeMember(shopId);
 
@@ -125,18 +52,6 @@ service cloud.firestore {
         allow create, update: if admin(shopId)
           && request.auth.uid != uid
           && validMembership();
-      }
-
-      // These documents contain only fields that every shop member may see.
-      match /catalog/{productId} {
-        allow read: if activeMember(shopId) && (admin(shopId)
-          || !exists(catalogImportPath(shopId))
-          || get(catalogImportPath(shopId)).data.complete == true);
-        allow create: if admin(shopId) && legacyCatalogOpen(shopId)
-          && get(catalogImportPath(shopId)).data.complete == false
-          && validCatalogProduct();
-        allow update: if legacyCatalogOpen(shopId)
-          && hasPermission(shopId, 'editProducts') && updateSellingPrice(shopId, productId);
       }
 
       // Generations are published through trusted tooling. Public pages contain no private fields.
@@ -152,188 +67,11 @@ service cloud.firestore {
         allow get: if activeMember(shopId);
       }
 
-      match /roomCatalogEdits/{generation} {
-        function activeSeed() {
-          return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data;
-        }
-
-        function headPath() {
-          return /databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(generation);
-        }
-
-        function receiptPath(operationId) {
-          return /databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(generation)/receipts/$(operationId);
-        }
-
-        function rowPath(key) {
-          return /databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(generation)/records/$(key);
-        }
-
-        function memberCanEdit() {
-          return hasPermission(shopId, 'editProducts') && activeSeed().generation == generation;
-        }
-
-        function priorRevision() {
-          return exists(headPath()) ? get(headPath()).data.revision : 0;
-        }
-
-        function matchesShape(row, fields) {
-          return row.keys().hasAll(fields) && row.keys().hasOnly(fields);
-        }
-
-        function uuid(value) {
-          return value is string && value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
-        }
-
-        function nonnegative(value) {
-          return value is int && value >= 0;
-        }
-
-        function validProduct(key, row) {
-          return key == 'products-' + row.id
-            && matchesShape(row, ['id', 'sku', 'price', 'priceVersion', 'priceOperationId',
-              'details', 'locations', 'quantity', 'threshold', 'archived'])
-            && row.sku == 'BP-' + row.id.upper()
-            && nonnegative(row.price) && nonnegative(row.priceVersion)
-            && row.priceOperationId is string && row.details is string && row.locations is list
-            && nonnegative(row.quantity) && (row.threshold == null || nonnegative(row.threshold))
-            && row.archived is bool && (!row.archived || row.quantity == 0)
-            && (resource == null || row.quantity == resource.data.row.quantity);
-        }
-
-        function validNamedRow(key, row) {
-          return row.name is string && row.name.size() > 0
-            && ((key == 'categories-' + row.id && matchesShape(row, ['id', 'name']))
-              || (row.retired is bool && (
-                ((key == 'makes-' + row.id || key == 'locations-' + row.id)
-                  && matchesShape(row, ['id', 'name', 'retired']))
-                || (key == 'models-' + row.id && matchesShape(row, ['id', 'name', 'make', 'retired']) && uuid(row.make))
-                || (key == 'options-' + row.id && matchesShape(row, ['id', 'name', 'definition', 'retired']) && uuid(row.definition))
-                || (key == 'attributes-' + row.id
-                  && matchesShape(row, ['id', 'category', 'name', 'type', 'required', 'unit', 'product', 'retired'])
-                  && uuid(row.category) && (row.product == null || uuid(row.product))
-                  && row.type in ['Text', 'Decimal', 'SingleChoice', 'MultipleChoice']
-                  && row.required is bool && row.unit is string))));
-        }
-
-        function validPublicRow(key, row) {
-          return row is map && (key.matches('^aliases-[0-9a-f]{64}$')
-            ? matchesShape(row, ['namespace', 'code', 'kind', 'target'])
-              && row.namespace is string && row.code is string && row.kind in ['Product', 'Template'] && uuid(row.target)
-            : uuid(row.id) && (key == 'products-' + row.id ? validProduct(key, row)
-              : key == 'templates-' + row.id
-                ? matchesShape(row, ['id', 'details', 'retired']) && row.details is string && row.retired is bool
-                : validNamedRow(key, row)));
-        }
-
+      // Read-only seed evidence for the surviving stock-head initialiser
+      // (StockSync.initializeStockHead) and for rules get() validators.
+      // The legacy client never writes catalog edits any more.
+      match /roomCatalogEdits/{generation}/records/{key} {
         allow read: if activeMember(shopId);
-        allow create, update: if memberCanEdit()
-          && matchesShape(request.resource.data, ['revision', 'operationId'])
-          && request.resource.data.revision is int
-          && request.resource.data.revision == priorRevision() + 1
-          && uuid(request.resource.data.operationId)
-          && !exists(receiptPath(request.resource.data.operationId))
-          && getAfter(receiptPath(request.resource.data.operationId)).data.actorUid == request.auth.uid
-          && getAfter(receiptPath(request.resource.data.operationId)).data.revision == request.resource.data.revision
-          && getAfter(receiptPath(request.resource.data.operationId)).data.recordKeys is list;
-
-        match /records/{key} {
-          function validChange() {
-            let next = getAfter(headPath()).data;
-            let receipt = getAfter(receiptPath(next.operationId)).data;
-            return matchesShape(request.resource.data, ['revision', 'row'])
-              && request.resource.data.revision == next.revision
-              && next.revision == priorRevision() + 1
-              && receipt.actorUid == request.auth.uid && receipt.recordKeys.hasAny([key])
-              && validPublicRow(key, request.resource.data.row);
-          }
-
-          allow read: if activeMember(shopId);
-          allow create, update: if memberCanEdit() && validChange();
-        }
-
-        match /receipts/{operationId} {
-          function validPublishedReceipt(receipt, version) {
-            let next = getAfter(headPath()).data;
-            return receipt.revision == version + 1 && receipt.recordKeys is list
-              && next.operationId == operationId && next.revision == receipt.revision
-              && (receipt.recordKeys.size() == 0
-                || getAfter(rowPath(receipt.recordKeys[0])).data.revision == receipt.revision);
-          }
-
-          function reviewMatchesReceipt(receipt) {
-            let conflict = get(receiptPath(receipt.resolves)).data;
-            let review = getAfter(receiptPath(receipt.resolves)).data.resolution;
-            return conflict.conflict is string && !('resolution' in conflict)
-              && conflict.datasetId == receipt.datasetId && conflict.fingerprint == receipt.fingerprint
-              && review.actorUid == receipt.actorUid && review.operationId == operationId
-              && review.revision == receipt.revision
-              && ((review.decision == 'confirmed' && receipt.recordKeys.size() == 0)
-                || (review.decision == 'proposed' && receipt.recordKeys.size() > 0));
-          }
-
-          function validReceipt() {
-            let receipt = request.resource.data;
-            let version = priorRevision();
-            return uuid(operationId) && receipt.actorUid == request.auth.uid
-              && receipt.datasetId == activeSeed().datasetId
-              && receipt.revision is int
-              && receipt.fingerprint is string && receipt.fingerprint.matches('^[0-9a-f]{64}$')
-              && (matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'conflict', 'changes', 'current'])
-                ? receipt.revision == version && receipt.conflict is string && receipt.changes is string && receipt.current is string
-                : validPublishedReceipt(receipt, version)
-                  && ((matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'recordKeys'])
-                      && receipt.recordKeys.size() > 0)
-                    || (matchesShape(receipt, ['actorUid', 'datasetId', 'revision', 'fingerprint', 'recordKeys', 'resolves'])
-                      && admin(shopId) && uuid(receipt.resolves) && reviewMatchesReceipt(receipt))));
-          }
-
-          function validResolution() {
-            let row = request.resource.data;
-            let review = row.resolution;
-            let published = getAfter(receiptPath(review.operationId)).data;
-            return resource.data.conflict is string && !('resolution' in resource.data)
-              && row.diff(resource.data).affectedKeys().hasOnly(['resolution'])
-              && matchesShape(review, ['actorUid', 'operationId', 'decision', 'revision'])
-              && review.actorUid == request.auth.uid && review.decision in ['confirmed', 'proposed']
-              && uuid(review.operationId) && !exists(receiptPath(review.operationId))
-              && published.resolves == operationId && published.actorUid == review.actorUid
-              && published.revision == review.revision;
-          }
-
-          allow get: if admin(shopId) || (hasPermission(shopId, 'editProducts')
-            && (resource == null || resource.data.actorUid == request.auth.uid));
-          allow list: if admin(shopId);
-          allow create: if memberCanEdit() && validReceipt();
-          allow update: if memberCanEdit() && admin(shopId) && validResolution();
-        }
-      }
-
-      match /sync/sellingPrices {
-        allow get: if activeMember(shopId);
-      }
-
-      match /priceEdits/{operationId} {
-        allow get: if admin(shopId) || (hasPermission(shopId, 'editProducts')
-          && (resource == null || resource.data.actorUid == request.auth.uid));
-        allow list: if admin(shopId);
-        allow create: if legacyCatalogOpen(shopId) && hasPermission(shopId, 'editProducts') && validPriceEdit(shopId, operationId);
-      }
-
-      match /imports/initialCatalog {
-        allow get: if admin(shopId);
-        allow create: if admin(shopId) && legacyCatalogOpen(shopId)
-          && request.resource.data.keys().hasAll(['datasetId', 'fingerprint', 'complete'])
-          && request.resource.data.keys().hasOnly(['datasetId', 'fingerprint', 'complete'])
-          && request.resource.data.datasetId is string
-          && request.resource.data.datasetId.size() > 0
-          && request.resource.data.fingerprint is string
-          && request.resource.data.fingerprint.matches('^[a-f0-9]{64}$')
-          && request.resource.data.complete == false;
-        allow update: if admin(shopId) && legacyCatalogOpen(shopId)
-          && resource.data.complete == false
-          && request.resource.data.complete == true
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['complete']);
       }
 
       match /locations/{locationId} {
@@ -904,50 +642,12 @@ service cloud.firestore {
       }
 
       match /photoSync/{datasetId} {
-        function settings() {
-          return /databases/$(database)/documents/shops/$(shopId)/photoSync/$(datasetId);
-        }
-
-        function photoOwner() {
-          return admin(shopId) && get(settings()).data.ownerUid == request.auth.uid;
-        }
-
         allow get: if admin(shopId) && (resource == null || resource.data.ownerUid == request.auth.uid);
         allow create: if admin(shopId)
           && request.resource.data.keys().hasOnly(['ownerUid', 'folderId'])
           && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.folderId is string
           && request.resource.data.folderId.matches('^[a-zA-Z0-9_-]{1,128}$');
-
-        match /products/{productId} {
-          function validPhotoUpdate(previousVersion) {
-            let change = request.resource.data;
-            let receipt = /databases/$(database)/documents/shops/$(shopId)/photoSync/$(datasetId)/receipts/$(change.operationId);
-            return change.keys().hasOnly(['version', 'operationId', 'photos'])
-              && change.version is int && change.version == previousVersion + 1
-              && change.operationId is string && change.operationId.matches('^[a-zA-Z0-9_-]{1,128}$')
-              && change.photos is list
-              && !exists(receipt) && getAfter(receipt).data.productId == productId
-              && getAfter(receipt).data.version == change.version;
-          }
-
-          allow read: if photoOwner();
-          allow create: if photoOwner() && validPhotoUpdate(0);
-          allow update: if photoOwner() && validPhotoUpdate(resource.data.version);
-        }
-
-        match /receipts/{operationId} {
-          function validPhotoReceipt() {
-            let receipt = request.resource.data;
-            let product = /databases/$(database)/documents/shops/$(shopId)/photoSync/$(datasetId)/products/$(receipt.productId);
-            return receipt.keys().hasOnly(['productId', 'version'])
-              && getAfter(product).data.operationId == operationId
-              && getAfter(product).data.version == receipt.version;
-          }
-
-          allow get: if photoOwner();
-          allow create: if photoOwner() && validPhotoReceipt();
-        }
       }
 
       // V2 is inactive unless trusted tooling explicitly provisions sync/live.

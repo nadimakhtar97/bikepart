@@ -2,29 +2,18 @@ package com.nadim.bikepart
 
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
-import com.nadim.bikepart.shop.CUTOVER_LOCAL_RECORDS
-import com.nadim.bikepart.shop.CatalogMutation
 import com.nadim.bikepart.shop.DriveTransportFactory
-import com.nadim.bikepart.shop.SellingPriceSyncStatus
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.shop.StockSyncOutboxRow
-import com.nadim.bikepart.sync.CatalogConflictReview
-import com.nadim.bikepart.sync.CatalogDecision
-import com.nadim.bikepart.sync.CatalogSyncStatus
-import com.nadim.bikepart.sync.LOCAL_ONLY_DUPLICATE
-import com.nadim.bikepart.sync.CATALOG_PERMISSION_DENIED
-import com.nadim.bikepart.sync.CATALOG_PERMISSION_REVOKED
 import com.nadim.bikepart.sync.OfflineSaleReview
 import com.nadim.bikepart.sync.PrivatePhotoAccountMismatch
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
-import com.nadim.bikepart.sync.SellingPriceSync
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.StockSyncAdminState
 import javax.inject.Inject
-import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -42,16 +31,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import timber.log.Timber
-
-internal data class CatalogSyncOverview(
-    val pending: Int = 0,
-    val localConflicts: Int = 0,
-    val localOnlyProducts: Int = 0,
-    val reviews: List<CatalogConflictReview>? = null,
-    val lastSuccessfulSync: Long? = null,
-    val cutoverProductIds: Set<String> = emptySet(),
-    val permissionConflicts: List<CatalogMutation> = emptyList(),
-)
 
 internal data class StockSyncOverview(
     val pending: Int = 0,
@@ -72,21 +51,15 @@ internal data class LiveSyncOverview(
 internal class ShopSyncCoordinator @Inject constructor(
     private val repository: ShopRepository,
     private val session: ShopSession,
-    private val sellingPriceSync: Provider<SellingPriceSync>,
     private val driveTransports: DriveTransportFactory,
     private val auth: FirebaseAuth,
     private val outbox: OutboxSyncCoordinator,
     private val outboxScheduler: OutboxSyncScheduler,
 ) {
-    private val catalogReceiver by lazy { session.roomCatalogSync() }
     val stockReceiver by lazy { session.stockSync() }
     private val photoReceiver by lazy { session.privateProductPhotoSync() }
     private val liveReceiver by lazy { session.liveShopSync() }
 
-    private val _sellingPriceStatuses = MutableStateFlow<Map<String, SellingPriceSyncStatus>>(emptyMap())
-    val sellingPriceStatuses = _sellingPriceStatuses.asStateFlow()
-    private val _catalogSync = MutableStateFlow(CatalogSyncOverview())
-    val catalogSync = _catalogSync.asStateFlow()
     private val _stockSync = MutableStateFlow(StockSyncOverview())
     val stockSync = _stockSync.asStateFlow()
     private val _photoSyncStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
@@ -98,8 +71,6 @@ internal class ShopSyncCoordinator @Inject constructor(
 
     fun reset() {
         photoConnectJob?.cancel()
-        _sellingPriceStatuses.value = emptyMap()
-        _catalogSync.value = CatalogSyncOverview()
         _stockSync.value = StockSyncOverview()
         _photoSyncStatus.value = ProductPhotoSyncStatus.Connect
         _liveSync.value = LiveSyncOverview()
@@ -115,39 +86,8 @@ internal class ShopSyncCoordinator @Inject constructor(
             val verified = account.status == ShopAccess.Status.Verified
             coroutineScope {
                 if (member != null) {
-                    launch {
-                        observeSync("Selling price") {
-                            repository.withRemoteSubmissions(shop, ::active) {
-                                shop.observeCatalogReady().distinctUntilChanged().collectLatest { ready ->
-                                    if (!ready && active()) sellingPriceSync.get().run(shop, member, ::active)
-                                }
-                            }
-                        }
-                    }
-                    launch {
-                        observeSync("Selling price status") {
-                            shop.sellingPriceStatuses(member.uid, member.role == ShopRole.Admin).collect {
-                                if (active()) _sellingPriceStatuses.value = it
-                            }
-                        }
-                    }
                     if (member.role == ShopRole.Admin) {
-                        launch { observeCatalogOverview(shop, member, ::active) }
                         if (verified) launch { observePhotos(shop, member, ::active) }
-                    }
-                    if (verified) launch {
-                        observeSync("Catalog") {
-                            repository.withRemoteSubmissions(shop, ::active) {
-                                catalogReceiver?.listen(shop, member,
-                                    withSyncLock = { sync -> outbox.withDrainLock { sync() } },
-                                    onReceived = { current ->
-                                        if (current()) outbox.drain(shop, current)
-                                        true
-                                    },
-                                    sessionCurrent = ::active,
-                                )
-                            }
-                        }
                     }
                 }
                 launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
@@ -170,9 +110,8 @@ internal class ShopSyncCoordinator @Inject constructor(
                 if (account.uid != null) launch {
                     observeSync("Outbox") {
                         combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
-                            shop.observeCatalogReady().distinctUntilChanged(),
-                            shop.observeCatalogMutations().distinctUntilChanged(),
-                            shop.observeLiveProductOutbox()) { _, _, _, _ -> Unit }
+                            shop.observePublicCatalogProgress().distinctUntilChanged(),
+                            shop.observeLiveProductOutbox()) { _, _, _ -> Unit }
                             .conflate().collect {
                                 if (active()) outbox.drain(shop) { active() && session.outboxActor()?.uid == account.uid }
                             }
@@ -211,47 +150,6 @@ internal class ShopSyncCoordinator @Inject constructor(
             outboxScheduler.enqueue()
         } catch (failure: Exception) {
             Timber.w("Could not schedule outbox recovery (%s)", failure.javaClass.simpleName)
-        }
-    }
-
-    suspend fun resolveCatalogConflict(review: CatalogConflictReview, decision: CatalogDecision): Boolean {
-        val resolved = outbox.withDrainLock {
-            val shop = repository.activeShop.value ?: return@withDrainLock false
-            val actor = session.outboxActor() ?: return@withDrainLock false
-            fun current() = actor.isCurrent() && repository.isCurrent(shop)
-            repository.withRemoteSubmissions(shop, ::current) {
-                if (!current()) return@withRemoteSubmissions false
-                val member = session.verifyOutboxMembership(actor.uid)
-                if (member?.uid != actor.uid || member.role != ShopRole.Admin || !current()) {
-                    return@withRemoteSubmissions false
-                }
-                catalogReceiver?.resolve(review, decision, member, ::current) == true
-            }
-        }
-        if (resolved) scheduleOutboxRecovery()
-        return resolved
-    }
-
-    private suspend fun observeCatalogOverview(shop: Shop, member: ShopMembership, active: () -> Boolean) {
-        val receiver = catalogReceiver ?: return
-        observeSync("Catalog status") {
-            combine(shop.observeCatalogMutations(), receiver.status, shop.snapshots) { mutations, remote, snapshot ->
-                val status = remote.takeIf { it.actorUid == member.uid && it.datasetId == snapshot.datasetId }
-                    ?: CatalogSyncStatus()
-                CatalogSyncOverview(
-                    mutations.count { it.conflict == null },
-                    mutations.count { it.conflict != null && it.conflict != LOCAL_ONLY_DUPLICATE && it.conflict != CUTOVER_LOCAL_RECORDS },
-                    mutations.count { it.conflict == LOCAL_ONLY_DUPLICATE },
-                    status.reviews,
-                    status.lastSuccessfulSync ?: shop.lastSuccessfulCatalogSync(snapshot.datasetId),
-                    mutations.filter { it.conflict == CUTOVER_LOCAL_RECORDS }.flatMap { it.edits() }
-                        .mapNotNull { it.key.takeIf { key -> key.startsWith("products-") }?.removePrefix("products-") }
-                        .toSet(),
-                    permissionConflicts = mutations.filter {
-                        it.conflict == CATALOG_PERMISSION_REVOKED || it.conflict == CATALOG_PERMISSION_DENIED
-                    },
-                )
-            }.collect { if (active()) _catalogSync.value = it }
         }
     }
 

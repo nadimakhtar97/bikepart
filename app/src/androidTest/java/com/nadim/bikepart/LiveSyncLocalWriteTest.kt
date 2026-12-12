@@ -4,7 +4,6 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.LocalBackup
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.sync.LiveSyncSession
 import com.nadim.bikepart.sync.ShopMembership
@@ -84,14 +83,6 @@ class LiveSyncLocalWriteTest {
         val before = intents(name)
         shop.writeCatalog("synthetic-admin") { setSellingPrice(id, "80") }
         assertEquals(before, intents(name))
-    } }
-
-    @Test fun legacyAndHeldLiveIntentRetainOneOperationIdentityForCutover() = runBlocking { withShop { shop, name ->
-        shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), false)
-        shop.writeCatalog("synthetic-admin") {
-            createProduct("Synthetic pad", snapshot().categories.first().id, "", "0", "80")
-        }
-        assertEquals(shop.catalogMutations().single().operationId, intents(name).single()["operationId"])
     } }
 
     @Test fun newProductCapturesImmutableOpeningAndNewCategoryBeforeFirstPublication() = runBlocking { withShop { shop, name ->

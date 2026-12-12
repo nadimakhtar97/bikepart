@@ -2,7 +2,6 @@ package com.nadim.bikepart
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
@@ -167,8 +166,8 @@ class StockSyncOutboxTest {
             Shop.open(context, sourceName).use { source ->
                 Shop.open(context, receiverName).use { receiver ->
                     val product = source.createProduct("Last piece", source.snapshot().categories.first().id, "", "1", "80")
-                    val catalog = ConfirmedCatalog.fromSnapshot(source.snapshot(), 1)
-                    receiver.applyConfirmedCatalog(catalog, adoptPristineDataset = true)
+                    val sourceSnapshot = source.snapshot()
+                    seedCatalog(context, receiverName, sourceSnapshot)
                     receiver.correctStock("counted-loss", product, CorrectionKind.Loss, "1", "Missing", "admin")
                     receiver.markStockSyncConflict("counted-loss", "insufficient-stock", 0)
 
@@ -178,7 +177,7 @@ class StockSyncOutboxTest {
                     val lines = mapOf(product to mapOf(
                         "beforeBalance" to 1L, "resultBalance" to 0L, "resultRevision" to 1L,
                     ))
-                    assertEquals(true, receiver.applyConfirmedSale(catalog.datasetId, sale.payload, lines, settleStock = true))
+                    assertEquals(true, receiver.applyConfirmedSale(sourceSnapshot.datasetId, sale.payload, lines, settleStock = true))
 
                     val snapshot = receiver.snapshot()
                     assertEquals(0L, snapshot.products.single().quantity)

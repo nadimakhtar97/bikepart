@@ -5,7 +5,7 @@
 This is the bounded product-lifecycle slice of [automatic live sync](live-protocol.md).
 It is not authorization to activate protocol v2, deploy rules/functions, or install on
 a live shop phone. The production enrollment/transport gate remains disabled; see
-[implementation status](implementation-status.md) for remaining adapters and cutover gates.
+[implementation status](implementation-status.md) for remaining adapters and rollout gates.
 
 ## Local business behavior
 
@@ -14,7 +14,7 @@ a live shop phone. The production enrollment/transport gate remains disabled; se
 - Nonzero stock, product/SKU/QR identities, opening and movement history, receipts and
   unfinished cart lines remain. There is no fabricated stock correction or SQL parent deletion.
 - Only explicit Admin restoration clears the flag and queues a newer `restore` intent.
-  Ordinary descriptive edits, legacy catalog refresh and delayed deliveries cannot restore it.
+  Ordinary descriptive edits and delayed deliveries cannot restore it.
 - Both commands retain their original operation IDs, actor, body, digest and edit stamp
   across reopen/retry. Missing enrollment holds work locally; another sign-in cannot adopt it.
 - Active search, QR/barcode resolution, pickers, receiving and product editing exclude
@@ -63,8 +63,7 @@ an unbounded read of every product head in a large cart.
   receipt reads and materializing a committed hold are not gated by the new fence.
   Designated proof-backed offline sales and Admin reconciliation remain separate
   financial protocols and are not retroactively canceled by deletion.
-- Legacy/unactivated datasets retain their deployed behavior. Old clients lacking
-  the required capture cannot start/commit online v2 attempts after cutover.
+- Pre-v2 client builds are unsupported once the marker is active: a client that lacks the required capture cannot start or commit an online v2 attempt.
 
 Implementation and acceptance evidence for this fence are recorded in the current
 checkpoint; do not infer readiness merely from this contract document.

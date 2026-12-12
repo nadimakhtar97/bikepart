@@ -115,12 +115,6 @@ class SyncStatusAccessibilityTest(
         activeOfflineDesignationId = "phone-code-sentinel",
         offlineSaleReviews = listOf(review),
     )
-    private val sync = CatalogSyncOverview(
-        pending = 3,
-        localOnlyProducts = 1,
-        lastSuccessfulSync = null,
-    )
-
     private val context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 
@@ -147,7 +141,7 @@ class SyncStatusAccessibilityTest(
     private fun SyncStatus() {
         SyncStatusRoute(
             shop = shop,
-            sync = sync,
+            liveSync = LiveSyncOverview(heldIntents = 3),
             stockSync = stockSync,
             photoStatus = ProductPhotoSyncStatus.Ready,
             busy = false,
@@ -236,7 +230,7 @@ class SyncStatusAccessibilityTest(
         val resources = context.resources
         compose.onNodeWithText(resources.getString(R.string.sync_status)).assertIsDisplayed()
         compose.onNodeWithText(
-            resources.getQuantityString(R.plurals.catalog_pending_changes, 3, 3)
+            resources.getQuantityString(R.plurals.live_sync_held_intents, 3, 3)
         ).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("${product.title}:", substring = true)
             .performScrollTo()

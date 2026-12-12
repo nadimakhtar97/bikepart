@@ -14,6 +14,7 @@ import org.junit.Test
 /** Installed schema 21 is reconstructed from its genuine export, not a version relabel. */
 class LiveOutboundMigrationTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val LEGACY_CATALOG_TABLES = setOf("catalog_sync_outbox", "catalog_confirmed_prices", "catalog_confirmed_aliases", "catalog_mutations")
 
     @Test fun enrollmentIsDurableAndDuplicateApprovalCannotRebind() = runBlocking {
         val name = "enrollment-${UUID.randomUUID()}.db"
@@ -111,7 +112,7 @@ class LiveOutboundMigrationTest {
                 assertEquals(3L, restored.snapshot.products.single().quantity)
                 val staged = Shop.openDatabase(context, File(restored.directory, "shop.db").absolutePath)
                 try {
-                    assertEquals(23, staged.openHelper.writableDatabase.version)
+                    assertEquals(24, staged.openHelper.writableDatabase.version)
                     assertNull(staged.dao().liveSyncEnrollment(dataset, "actor"))
                 } finally { staged.close() }
             }
@@ -136,7 +137,6 @@ class LiveOutboundMigrationTest {
                 db.execSQL("INSERT INTO sales(id,cartId,cartNumber,customer,recordedAt,revision,totalRupees,cashRupees,changeRupees,originDeviceId,originLabel) VALUES('sale','completed-cart',2,'Synthetic',2,2,5,5,0,'installation','Phone')")
                 db.execSQL("INSERT INTO sale_lines VALUES('sale','product','BP-PRODUCT','Nut','Hardware','','',1,5,5,4,-1)")
                 db.execSQL("INSERT INTO stock_corrections VALUES('correction','product','PhysicalCount',3,'Synthetic count',4,3,-1,3,3)")
-                db.execSQL("INSERT INTO catalog_sync_outbox(operationId,productId,revision,beforeJson,afterJson) VALUES('legacy-catalog','product',4,NULL,'{}')")
                 db.execSQL("INSERT INTO stock_sync_outbox(operationId,productId,actorUid,datasetId,kind,payload,revision) VALUES('legacy-stock','product','actor','dataset','arrival','{}',5)")
                 db.execSQL("INSERT INTO stock_sync_heads VALUES('product','dataset',6)")
                 db.execSQL("INSERT INTO live_sync_clock(id,deviceId,lastIssuedMillis,counter) VALUES(1,'installation',123,4)")
@@ -175,9 +175,9 @@ class LiveOutboundMigrationTest {
                 }
                 // Intended RED: schema 21 opens successfully but lacks durable enrollment authority.
                 assertTrue("Installed schema 21 must gain live_sync_enrollments on upgrade", "live_sync_enrollments" in actualTables)
-                assertEquals(23, db.version)
-                assertEquals(tables.toSet() + "live_sync_enrollments", actualTables)
-                for (table in tables) {
+                assertEquals(24, db.version)
+                assertEquals((tables.toSet() + "live_sync_enrollments") - LEGACY_CATALOG_TABLES, actualTables)
+                for (table in tables - LEGACY_CATALOG_TABLES) {
                     val after = db.query("SELECT ${columns.getValue(table).joinToString(",") { "`$it`" }} FROM `$table`").use { cursor ->
                         buildList {
                             while (cursor.moveToNext()) add(cursor.columnNames.indices.map { if (cursor.isNull(it)) null else cursor.getString(it) })

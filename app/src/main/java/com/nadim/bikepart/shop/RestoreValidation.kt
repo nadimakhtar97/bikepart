@@ -174,7 +174,7 @@ internal object RestoreValidation {
             row["operationId"]?.let { require(it.isNotBlank()) { "$name: empty operation identity." } }
         } }
         dao.liveRecordVersions().forEach { evidence ->
-            require(evidence.audience in setOf("public", "private", "carts") && evidence.recordKey.isNotBlank() && evidence.acceptedRevision >= 0)
+            require(evidence.audience in setOf("public", "private", "cart") && evidence.recordKey.isNotBlank() && evidence.acceptedRevision >= 0)
             JSONObject(evidence.payloadJson)
             JSONObject(evidence.groupStampsJson)
         }

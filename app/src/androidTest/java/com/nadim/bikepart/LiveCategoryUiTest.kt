@@ -203,7 +203,7 @@ class LiveCategoryUiTest(
                 shop = shop.copy(categories = listOf(category.copy(deleted = true)), products = listOf(item)),
                 product = item, onEdit = {}, onManage = {}, loadPhoto = { null }, busy = false,
                 onCopy = {}, onTemplate = {}, onCorrection = {}, onArchive = {}, onReceive = {},
-                onLabels = {}, sellingPriceStatus = null, correctionHistory = {},
+                onLabels = {}, correctionHistory = {},
             )
         }
         compose.onNodeWithText(item.title).assertExists()

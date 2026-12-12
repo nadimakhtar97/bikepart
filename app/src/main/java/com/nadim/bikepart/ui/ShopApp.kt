@@ -531,10 +531,7 @@ private fun AuthorizedShopApp(
                                                         input.locationIds,
                                                         photo,
                                                         buyingPriceRupees = input.buyingPriceRupees.takeIf { actor.role == ShopRole.Admin },
-                                                        sellingPriceRupees = input.priceRupees,
-                                                        actorUid = actor.uid,
-                                                        baseSellingPriceRupees = input.baseSellingPriceRupees,
-                                                        baseSellingPriceOperationId = input.baseSellingPriceOperationId,
+                                                        sellingPriceRupees = input.sellingPriceEditRupees,
                                                         photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
                                                     )
                                                 }
@@ -707,11 +704,10 @@ private fun AuthorizedShopApp(
                                         }
                                         // The legacy key only reaches here defensively after state restore.
                                         is Screen.CatalogSync, is Screen.SyncStatus -> {
-                                            val sync by model.catalogSync.collectAsStateWithLifecycle()
                                             val stockSync by model.stockSync.collectAsStateWithLifecycle()
                                             val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
                                             val liveSync by model.liveSync.collectAsStateWithLifecycle()
-                                            SyncStatusRoute(shop, sync, stockSync, photoStatus, busy,
+                                            SyncStatusRoute(shop, stockSync, photoStatus, busy,
                                                 model.offlineDeviceDesignationId,
                                                 model::assignOfflineCheckout, model::retryStockChange,
                                                 model::reconcileOfflineSale, model::retireOfflineCheckout,
@@ -1104,7 +1100,6 @@ private fun AuthorizedShopApp(
                                             LabelsRoute(shop, product, busy, error, labelUsb, model)
                                         }
                                         is Screen.Detail -> {
-                                            val priceStatuses by model.sellingPriceStatuses.collectAsStateWithLifecycle()
                                             ProductDetailRoute(
                                                 shop = shop,
                                                 product = product,
@@ -1112,7 +1107,6 @@ private fun AuthorizedShopApp(
                                                 busy = busy,
                                                 error = error,
                                                 loadPhoto = model::readPhoto,
-                                                sellingPriceStatus = priceStatuses[product?.id],
                                                 stockHistory = model.stockHistory,
                                                 onEdit = { navigateTo(Screen.Edit) },
                                                 onManageFields = { navigateTo(Screen.Fields) },

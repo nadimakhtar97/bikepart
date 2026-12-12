@@ -9,10 +9,8 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
-import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.DriveEntry
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.PhotoChange
@@ -86,7 +84,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 shopSession.databaseName = name
                 val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+                seedLiveBaseline(application, name, shop.snapshot().datasetId)
                 val datasetId = shop.snapshot().datasetId
                 val epoch = datasetId
                 val categoryId = shop.snapshot().categories.first().id
@@ -131,120 +129,6 @@ class LiveSyncWorkerTest : HiltShopTest() {
             app.delete()
         }
     }
-    @Test fun processDiesAfterLocalCommitBeforeEnqueue() = runBlocking {
-        val testScope = this
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val application = instrumentation.targetContext.applicationContext
-        val arguments = InstrumentationRegistry.getArguments()
-        val authPort = arguments.getString("photoAuthPort")?.toIntOrNull()
-        val firestorePort = arguments.getString("photoFirestorePort")?.toIntOrNull()
-        assumeTrue("Requires local Firebase emulator ports", authPort != null && firestorePort != null)
-        val authPortValue = requireNotNull(authPort)
-        val firestorePortValue = requireNotNull(firestorePort)
-        val host = "127.0.0.1"
-        val project = "demo-bikepart-permissions"
-        val fixture = UUID.randomUUID().toString()
-        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key").setProjectId(project)
-            .setApplicationId("1:123456789:android:123456789").build()
-        val app = FirebaseApp.initializeApp(application, options, "i1-$fixture")
-        val name = "live-worker-$fixture.db"
-        val manager = WorkManager.getInstance(application)
-        var observing: Job? = null
-        try {
-            withTimeout(180_000) {
-                val password = "emulator-photo-fixture"
-                val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, authPortValue) }
-                val uid = requireNotNull(auth.createUserWithEmailAndPassword("$fixture@example.test", password)
-                    .awaitResult().user).uid
-                val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, firestorePortValue) }
-                val remote = store.collection("shops").document(fixture)
-                seedAdmin("http://$host:$firestorePortValue/v1/projects/$project/databases/(default)/documents/${remote.path}/members/$uid")
-                val admin = ShopMembership(uid, ShopRole.Admin, emptySet())
-                val drive = LoopbackDrive().apply { resume = true }
-
-                shopSession.databaseName = name
-                val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
-                val datasetId = shop.snapshot().datasetId
-                val categoryId = shop.snapshot().categories.first().id
-                val productId = shop.createProduct("Live worker fixture", categoryId, "", "1", "10",
-                    photo = upload(png(Color.RED)), photoActorUid = uid)
-                val pending = requireNotNull(shop.photoSyncRows(datasetId)[productId])
-                assertNotNull("A local photo commit must leave a pending manifest", pending.pendingId)
-                assertEquals(0L, pending.version)
-                val operationId = requireNotNull(pending.pendingId)
-
-                shopSession.outboxAccount.value = admin
-                shopSession.serverMembership = { admin }
-                shopSession.photoReceiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200)
-
-                repository.close()
-                val reopened = repository.currentShop()
-                val durable = requireNotNull(reopened.photoSyncRows(datasetId)[productId])
-                assertEquals(productId, durable.productId)
-                assertEquals(0L, durable.version)
-                assertEquals(operationId, durable.pendingId)
-                assertEquals(uid, durable.actorUid)
-
-                manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()
-                manager.cancelUniqueWork(OutboxSyncScheduler.RECONCILE).result.get()
-                val beforeStartup = immediateWork(manager).map { it.id }.toSet()
-                observing = testScope.launch { scheduler.observe() }
-                withTimeout(60_000) {
-                    while (true) {
-                        val fresh = immediateWork(manager).firstOrNull { it.id !in beforeStartup && it.state.isFinished }
-                        if (fresh != null) return@withTimeout fresh
-                        delay(25)
-                    }
-                    error("unreachable")
-                }
-
-                val settled = reopened.photoSyncRows(datasetId).getValue(productId)
-                assertNull("Worker-only recovery must upload the photo manifest committed before the process died",
-                    settled.pendingId)
-                assertEquals(1L, settled.version)
-                val manifest = serverDocument(manifestDocument(remote, datasetId, productId))
-                assertEquals(operationId, manifest.getString("operationId"))
-                assertEquals(1L, requireNotNull(manifest.getLong("version")))
-                assertEquals(productId, manifest.id)
-                assertEquals(1, drive.uploadTransferTotal)
-
-                manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()
-                val startupIds = immediateWork(manager).map { it.id }.toSet()
-                val current = reopened.snapshot().products.single { it.id == productId }
-                reopened.editProduct(productId, current.title, current.categoryId, current.description,
-                    photo = upload(png(Color.BLUE)), actorUid = uid, photoActorUid = uid)
-                val second = requireNotNull(reopened.photoSyncRows(datasetId)[productId])
-                val secondPending = requireNotNull(second.pendingId)
-                assertEquals(1L, second.version)
-                val enqueued = withTimeoutOrNull(10_000) {
-                    while (immediateWork(manager).none { it.id !in startupIds }) delay(25)
-                    true
-                }
-                assertTrue("A committed photo-manifest event must enqueue the existing outbox worker", enqueued == true)
-                withTimeout(60_000) {
-                    while (true) {
-                        val row = reopened.photoSyncRows(datasetId)[productId]
-                        if (row != null && row.pendingId == null && row.version == 2L) return@withTimeout row
-                        delay(25)
-                    }
-                    error("unreachable")
-                }
-                val secondManifest = serverDocument(manifestDocument(remote, datasetId, productId))
-                assertEquals(secondPending, secondManifest.getString("operationId"))
-                assertEquals(2L, requireNotNull(secondManifest.getLong("version")))
-                assertEquals(2, drive.uploadTransferTotal)
-            }
-        } finally {
-            observing?.cancelAndJoin()
-            manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()
-            manager.cancelUniqueWork(OutboxSyncScheduler.RECONCILE).result.get()
-            shopSession.photoReceiver = null
-            shopSession.databaseName = "shop.db"
-            app.delete()
-            application.deleteDatabase(name)
-        }
-    }
 
     @Test fun processDiesAfterV2PhotoCommitBeforeEnqueuePublishesOnePrivateHead() = runBlocking {
         val testScope = this
@@ -278,7 +162,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 shopSession.databaseName = name
                 val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+                seedLiveBaseline(application, name, shop.snapshot().datasetId)
                 val datasetId = shop.snapshot().datasetId
                 val folderId = "photo-folder-$fixture"
                 seedFields("$projectRoot/${remote.path}/photoSync/$datasetId",
@@ -330,12 +214,10 @@ class LiveSyncWorkerTest : HiltShopTest() {
                 assertEquals(operationId, requests.documents.single().id)
                 assertEquals(listOf(operationId), outboxOperationIds(name, productId))
                 assertEquals(1, drive.uploadTransferTotal)
-                val legacy = remote.collection("photoSync").document(datasetId)
-                    .collection("products").document(productId).get(Source.SERVER).awaitResult()
-                assertFalse("Blocked v2 marker must not write the legacy product manifest", legacy.exists())
-                val receipt = remote.collection("photoSync").document(datasetId)
-                    .collection("receipts").document(operationId).get(Source.SERVER).awaitResult()
-                assertFalse("Blocked v2 marker must not write a legacy receipt", receipt.exists())
+                assertFalse("Blocked v2 marker must not write the legacy product manifest",
+                    ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/products/$productId"))
+                assertFalse("Blocked v2 marker must not write a legacy receipt",
+                    ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/receipts/$operationId"))
             }
         } finally {
             observing?.cancelAndJoin()
@@ -384,7 +266,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 shopSession.databaseName = name
                 val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+                seedLiveBaseline(application, name, shop.snapshot().datasetId)
                 val datasetId = shop.snapshot().datasetId
                 val folderId = "photo-folder-$fixture"
                 seedFields("$projectRoot/${remote.path}/photoSync/$datasetId",
@@ -410,7 +292,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 val current = shop.snapshot().products.single { it.id == productId }
                 shop.editProduct(productId, current.title, current.categoryId, current.description,
-                    photo = upload(png(Color.BLUE)), actorUid = uid, photoActorUid = uid)
+                    photo = upload(png(Color.BLUE)), photoActorUid = uid)
                 val second = requireNotNull(shop.photoSyncRows(datasetId)[productId])
                 val secondPending = requireNotNull(second.pendingId)
                 assertEquals(1L, second.version)
@@ -440,9 +322,10 @@ class LiveSyncWorkerTest : HiltShopTest() {
                 assertEquals(2L, settled.version)
                 assertEquals(secondPending, requests.documents.single().id)
                 assertEquals(1, drive.uploadTransferTotal)
-                val legacy = remote.collection("photoSync").document(datasetId)
-                    .collection("products").document(productId).get(Source.SERVER).awaitResult()
-                assertFalse("Recovered v2 request must not write a legacy manifest", legacy.exists())
+                assertFalse("Recovered v2 request must not write a legacy manifest",
+                    ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/products/$productId"))
+                assertFalse("Recovered v2 request must not write a legacy receipt",
+                    ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/receipts/$secondPending"))
             }
         } finally {
             observing?.cancelAndJoin()
@@ -491,7 +374,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
 
                 shopSession.databaseName = name
                 val shop = repository.currentShop()
-                shop.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), adoptPristineDataset = false)
+                seedLiveBaseline(application, name, shop.snapshot().datasetId)
                 val datasetId = shop.snapshot().datasetId
                 val folderId = "photo-folder-$fixture"
                 seedFields("$projectRoot/${remote.path}/photoSync/$datasetId",
@@ -555,6 +438,11 @@ class LiveSyncWorkerTest : HiltShopTest() {
                     1, liveRequests(remote, datasetId).get(Source.SERVER).awaitResult().size())
                 assertEquals(1, outboxOperationIds(name, productId).size)
                 assertEquals(1, drive.uploadTransfers(sha256))
+                val operationId = outboxOperationIds(name, productId).single()
+                assertFalse("Serialized v2 drains must not write a legacy manifest",
+                    ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/products/$productId"))
+                assertFalse("Serialized v2 drains must not write a legacy receipt",
+                    ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/receipts/$operationId"))
             }
         } finally {
             observing?.cancelAndJoin()
@@ -603,13 +491,6 @@ class LiveSyncWorkerTest : HiltShopTest() {
         }
     }
 
-    private fun manifestDocument(
-        remote: DocumentReference, datasetId: String, productId: String,
-    ): DocumentReference = remote.collection("photoSync").document(datasetId).collection("products").document(productId)
-
-    private suspend fun serverDocument(document: DocumentReference): DocumentSnapshot =
-        withTimeout(30_000) { document.get(Source.SERVER).awaitResult() }
-
     private fun activationMarker(datasetId: String, epoch: String) = """
         {"schemaVersion":{"integerValue":"2"},"minimumClientProtocol":{"integerValue":"2"},
         "datasetId":{"stringValue":"$datasetId"},"epoch":{"stringValue":"$epoch"},
@@ -640,6 +521,18 @@ class LiveSyncWorkerTest : HiltShopTest() {
             val body = JSONObject().put("fields", JSONObject(fields)).toString()
             connection.outputStream.use { it.write(body.toByteArray()) }
             assertEquals(200, connection.responseCode)
+        } finally { connection.disconnect() }
+    }
+
+    /** Admin REST read: client reads of the deleted legacy path are PERMISSION_DENIED by design. */
+    private fun ownerDocumentExists(url: String): Boolean {
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("Authorization", "Bearer owner")
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 5_000
+            return connection.responseCode == 200
         } finally { connection.disconnect() }
     }
     private fun seedAdmin(url: String) {

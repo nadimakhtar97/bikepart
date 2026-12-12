@@ -3,7 +3,6 @@ package com.nadim.bikepart
 import com.nadim.bikepart.sync.PrivateProductPhotoSync
 import com.nadim.bikepart.sync.LiveMarker
 import com.nadim.bikepart.sync.LiveProductOutboxDrain
-import com.nadim.bikepart.sync.RoomCatalogSync
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessSubscription
 import com.nadim.bikepart.sync.ShopMembership
@@ -49,7 +48,6 @@ internal abstract class TestShopModule {
 /** Local workflow tests use real Room and an Admin session supplied by Hilt. */
 @Singleton
 internal class TestShopSession @Inject constructor() : ShopSession, ValidatedConnectivity {
-    var catalogReceiver: RoomCatalogSync? = null
     var photoReceiver: PrivateProductPhotoSync? = null
     var checkout: OnlineCheckout? = null
     @Volatile override var databaseName = "shop.db"
@@ -57,7 +55,6 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     override val changes = validated
     override fun isValidated() = validated.value
 
-    override fun roomCatalogSync() = catalogReceiver
     override fun stockSync() = null
 
     var stockOutboxRemote: StockOutboxRemote? = null
@@ -76,6 +73,9 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     }
 
     override fun stockOutboxRemote() = stockOutboxRemote
+    override suspend fun stockCatalogReady(shop: com.nadim.bikepart.shop.Shop, member: ShopMembership,
+        current: () -> Boolean) = current()
+
     override val outboxActorChanges = outboxAccount.map { it?.uid }
     override fun outboxActor(): OutboxActor? {
         val actor = outboxAccount.value ?: return null

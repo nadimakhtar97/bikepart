@@ -22,7 +22,7 @@ class LiveSyncCoverageTest {
                 val tables = database.openHelper.writableDatabase.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata','room_master_table')")
                     .use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
                 requireLiveTableCoverage(tables)
-                assertEquals(43, tables.size)
+                assertEquals(39, tables.size)
             } finally { database.close() }
         } finally { context.deleteDatabase(name) }
     }

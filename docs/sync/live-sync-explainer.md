@@ -1,5 +1,48 @@
 # How BikePart sync works
 
+**Status: v2 is implemented in bounded form, emulator-verified, deployed and ACTIVE on `bikepart-e0528` / `bikepart-shop` (marker `sync/live` active, dataset `9e827612...`, epoch `1def7bbb...`, activation `7731e74c...`, `legacyWriters: blocked`, shop phone enrolled). The pre-v2 catalog/price protocol and its cutover tooling have been removed ([ADR 0010](../adr/0010-remove-legacy-sync-protocol.md)), so v2 is the only catalog and price write protocol. Remaining gaps are listed in [implementation-status.md](implementation-status.md).**
+
+- Design decision: [ADR 0009](../adr/0009-automatic-live-sync.md)
+- Wire contract: [live-protocol.md](live-protocol.md)
+- Activation and rollback procedure: [live-rollout.md](live-rollout.md)
+- What was deployed and what is still missing: [deployment-record-2026-12-11.md](deployment-record-2026-12-11.md)
+
+## Contents
+
+1. [What problem this solves](#1-what-problem-this-solves)
+2. [The model in one picture](#2-the-model-in-one-picture)
+3. [The pieces](#3-the-pieces)
+4. [Vocabulary](#4-vocabulary)
+5. [Lifecycle of one save](#5-lifecycle-of-one-save)
+6. [Conflicts and awkward cases](#6-conflicts-and-awkward-cases)
+7. [Trying it safely on emulators](#7-trying-it-safely-on-emulators)
+8. [Production rollout](#8-production-rollout)
+9. [Using it day to day](#9-using-it-day-to-day)
+10. [Safety rules](#10-safety-rules)
+11. [Current state](#11-current-state)
+
+## 1. What problem this solves
+
+A shop runs on more than one phone. Each phone has its own local database, and
+today each kind of data syncs through a different mechanism: a catalog
+publication, a selling-price listener, a stock outbox, a photo sync. Staff have
+to visit a sync screen, and two people editing the same product need a human to
+pick the winner.
+
+Automatic live sync replaces that with one protocol for every shop business
+record — products, categories, stock, sales, carts, photos — and no buttons.
+Ordinary conflicts resolve by a fixed rule instead of a prompt. The rest of this
+page describes the activated v2 behavior; the banner and Section 11 record what
+is actually live today.
+
+One design rule explains almost everything else:
+
+> **Room is the only thing the UI reads. Firestore is only the wire.**
+
+Every screen reads the local Room database, never the cloud. The cloud carries
+changes between phones, so screens stay fast, work offline, and converge without
+anyone pressing anything.
+
 **Short version:** BikePart saves changes to Room on the phone first. When it can
 connect, it sends supported changes to Firebase and brings accepted changes back
 into Room. The screens read Room, not Firestore. **Stock and receipts have their
@@ -97,6 +140,70 @@ and [Room apply and checkpoint](../../app/src/main/java/com/nadim/bikepart/shop/
 | **Head / commit / checkpoint** | The currently accepted record / a numbered batch of changes / the last batch this phone finished applying. |
 | **Tombstone** | A deletion marker that keeps references and history intact. It isn't the same as archiving. |
 | **Allocation / checkout fence** | Units set aside for the designated offline installation / the safety version checked before an online sale is finalized. |
+|      |               |
+|      |               |
+| Two people edit the same price | Later edit stamp wins; no Admin prompt. |
+| They edit different fields of the same product | Both survive; LWW is per field. |
+| A device clock is far in the future | Rejected as skew, work retained; it never wins forever. |
+| An old offline edit arrives after a delete | The tombstone wins; stale drafts cannot resurrect it. |
+| Stock, sales, allocations, receipts | Never LWW. Only the transactional stock engine, with holds and immutable receipts. |
+| Two phones check out the same cart | Only the origin phone may complete it; the server re-checks cart version and origin. |
+| A console document is hard-deleted | Normalized to a tombstone using the source event's time, not function run time. |
+| A product in an unfinished cart is deleted | Checkout is blocked until the line is removed; the line stays visible and explainable. |
+
+Category attributes, ordered photos, fitment/location sets and complete cart lines
+are coherent groups: one stamp per group, never merged entry by entry.
+
+## 7. Trying it safely on emulators
+
+Everything below uses the isolated `demo-bikepart-permissions` project and never
+touches live data.
+
+```sh
+# terminal 1 — local Firebase
+npx -y firebase-tools@latest emulators:start --only auth,firestore --project demo-bikepart-permissions
+
+# terminal 2 — connect the device
+adb devices
+adb -s emulator-5554 reverse tcp:9099 tcp:9099
+adb -s emulator-5554 reverse tcp:8080 tcp:8080
+
+# terminal 3 — two-phone scenarios (two Room databases, one device)
+./gradlew :app:connectedDebugAndroidTest \
+  "-Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.RoomCatalogEmulatorTest#competingOnlineCheckoutsLeaveOneReceiptAndOneStockDeductionInRoom" \
+  "-Pandroid.testInstrumentationRunnerArguments.catalogAuthPort=9099" \
+  "-Pandroid.testInstrumentationRunnerArguments.catalogFirestorePort=8080"
+```
+
+The two port arguments are mandatory; without them the instrumentation tests are
+skipped rather than failed. See [tools/firestore/README.md](../../tools/firestore/README.md)
+for the full list of two-phone scenarios. These existing emulator checks exercise
+the legacy two-phone flows; the protocol notes that they do not by themselves
+verify v2.
+
+## 8. Production rollout
+
+Activation is one atomic marker written only after every gate passes. The order is
+fixed by [live-rollout.md](live-rollout.md).
+
+`bikepart-shop` completed that order on 2026-12-11, in place and non-destructively; the record is [deployment-record-2026-12-11.md](deployment-record-2026-12-11.md). For a new shop, run the read-only `--dry-run`, `--seed-plan` and `--activation` modes of `tools/firestore/live-sync-migrate.mjs`; all three are GET-only, and only the `--activation` plan can emit the single `sync/live` marker write. Rollback is described in [live-rollout.md](live-rollout.md).
+
+## 9. Using it day to day
+
+After activation, the day-to-day experience is:
+
+- **Nothing to press.** The status screen reads: "Sync runs automatically for every
+  save. You never need this screen to keep working."
+- **More → Sync status** becomes a diagnostic: pending count, last successful sync,
+  stock conflicts, photo consent state, and the offline-checkout designation and
+  retirement controls.
+- **Manual catalog publication is gone.** The pre-v2 collections were removed from the client and remain read-only server evidence; they are not a second source of truth.
+- **Setup is once per shop:** the Admin signs in, membership is active, the dataset
+  matches, photo consent is requested during Admin account setup, and every reconnect
+  re-verifies dataset, epoch and membership. Silent already-authorized startup
+  remains a verification gate.
+- **Offline still works.** Carts, arrivals and corrections queue locally. An
+  offline sale requires the designated phone's allocation and proof.
 
 ## What to improve before widening the rollout
 
@@ -134,6 +241,35 @@ and [Room apply and checkpoint](../../app/src/main/java/com/nadim/bikepart/shop/
    origin-only checkout, and that a stale draft can't reopen a sold cart.
    Run the [isolated emulator suites](../../tools/firestore/README.md) first;
    unit checks alone don't establish convergence across two devices.
+
+1. Stock, sales, allocations and receipts are never last-writer-wins.
+2. Never clear Room, never run a destructive migration, never restore an old backup
+   to "fix" sync, never replay historic sales. Restore is a staged, validated
+   recovery, not a rollback primitive.
+3. A delete is a tombstone, not a `DELETE`: identity, stock baseline, cart
+   references and receipts survive.
+4. Retries reuse ids. Same operation and digest returns the original result, which
+   is why a lost response cannot double-sell.
+5. Audiences are separate documents. Staff never receive costs, customer text,
+   photo ids or tokens.
+6. Activation is one atomic marker, not a UI toggle, and it is effectively one-way:
+   after activation a rollback is a reconciled recovery plan.
+
+## 11. Current state
+
+| Item | Value |
+| --- | --- |
+| Branch | `refactor/legacy-sync-removal` |
+| Deployed backend | rules, indexes and five functions recorded in [deployment-record-2026-12-11.md](deployment-record-2026-12-11.md) |
+| v2 marker | `shops/bikepart-shop/sync/live` -> active since 2026-12-11 |
+| Effect | v2 is the only catalog/price protocol; pre-v2 writers are blocked |
+| Outstanding | multi-device convergence, Drive restore of v2 evidence, status-UI replacement, remaining family coverage |
+
+The live functions, rules and index are the artifact recorded in the 2026-12-11 deployment record; the later working-tree changes on this legacy-removal branch are not deployed.
+
+The full blocker list and its evidence live in
+[deployment-record-2026-12-10.md](deployment-record-2026-12-10.md) and
+[implementation-status.md](implementation-status.md).
 
 For the exact contract and operator procedures, see the
 [protocol](live-protocol.md), [rollout guide](live-rollout.md), and
