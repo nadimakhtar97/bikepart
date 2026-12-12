@@ -19,20 +19,18 @@ Confirm the account, folder and capture date and keep any original backup
 copies. A missing entry does not prove the backup was deleted: points with
 files that cannot be read or verified are left out.
 
-## Older backups on schema 24
+## Which backup to test
 
-The backup file format is still version 1. The **Room schema version** is a
-separate number that describes the layout of the saved records. The importer
-selects a bundled schema for versions 1–7 and 17–24, but passing that version
-check does not guarantee that a backup can be restored.
+The backup file format is version 1. The Room schema version is a separate
+number that describes how shop records are stored. An older backup can pass
+the version check and still be rejected during preview or validation.
+BikePart has not been released yet, so older pre-release backups do not
+need to restore. See the [schema notes](../app/schemas/README.md#version-25---last-legacy-catalog-tables-dropped).
 
-**Known issue:** a valid schema 23 backup can be omitted from Drive's restore
-list or rejected by the local reader on a schema 24 build. The new reader can
-expect old sync tables that the previous backup writer deliberately left out.
-Keep the original capture and do not install over a working shop phone on
-the strength of a green build alone. Test a real backup from the previous app
-on a spare phone before rollout. An in-place database upgrade test does not
-cover the portable backup path. See [the schema notes](../app/schemas/README.md#version-24--legacy-catalog-queues-dropped).
+Before release, create a fresh backup with the current build and validate it
+on a spare phone using sample data. Include a stock change received through
+sync, then check that the restored quantities, receipts, carts and photos match
+the capture. A database upgrade test on its own does not check the backup path.
 
 ## Isolated preparation
 
@@ -60,7 +58,7 @@ photo dependencies, cart numbering/quotes, archived-product constraints and
 barcode assignment chains. Retired meanings and incomplete fields already allowed
 by normal shop operations remain readable. Stock validation starts from opening
 stock and walks arrivals, corrections and sale deductions in committed revision
-order, checking every before/after balance and final saved balance. Receipts retain
+order, using the balances recorded in those events and checking the final saved balance. Receipts retain
 their historical text and quotes; checked arithmetic verifies quantities, line
 totals, sale totals, cash and change without deducting stock again.
 
@@ -133,4 +131,4 @@ The template-identity finding appeared on both axes.
 
 Physical-device, real Google authorization/folder access and TalkBack checks
 were not part of this run. It predates [safe restore activation](safe-restore.md)
-and does not establish schema 24 compatibility.
+and does not establish restore behavior for the current schema.

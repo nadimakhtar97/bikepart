@@ -2,6 +2,8 @@ package com.nadim.bikepart
 
 import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -14,6 +16,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import java.util.UUID
 import java.util.zip.ZipFile
 import org.json.JSONObject
@@ -76,7 +80,8 @@ class RestoreWorkflowTest : HiltShopTest() {
                     scenario.onActivity { model = ViewModelProvider(it)[ShopViewModel::class.java]; model.loadRestorePoints(drive) }
                     compose.waitUntil(30_000) { model.restorePoints.value != null && !model.driveBusy.value }
                     val point = model.restorePoints.value!!.single()
-                    compose.onNodeWithText("${point.products} products · ${point.sales} sales", substring = true).performScrollTo().performClick()
+                    compose.onNodeWithText(context.getString(R.string.restore_point_counts, point.products, point.sales, point.carts, point.photos))
+                        .performScrollTo().performClick()
                     scenario.onActivity { model.validateSelectedRestore(drive) }
                     compose.waitUntil(30_000) { model.restoreValidated.value && !model.driveBusy.value }
                     compose.onNodeWithText("Replace shop with validated restore").performScrollTo().performClick()
@@ -154,7 +159,13 @@ class RestoreWorkflowTest : HiltShopTest() {
                     scenario.onActivity { model = ViewModelProvider(it)[ShopViewModel::class.java]; model.loadRestorePoints(drive) }
                     compose.waitUntil(30_000) { model.restorePoints.value != null && !model.driveBusy.value }
                     val point = model.restorePoints.value!!.single()
-                    compose.onNodeWithText("${point.products} products · ${point.sales} sales", substring = true).performScrollTo().performClick()
+                    val capturedAt = DateFormat.getDateTimeInstance().format(Date(point.point.capturedAt))
+                    val counts = context.getString(R.string.restore_point_counts, point.products, point.sales, point.carts, point.photos)
+                    val row = compose.onNodeWithText(counts).performScrollTo().assertIsDisplayed().assertIsNotSelected()
+                    val semantics = row.fetchSemanticsNode().config
+                    assertEquals(1, semantics[SemanticsProperties.Text].count { capturedAt in it.text })
+                    assertEquals(context.getString(R.string.restore_select_point), semantics[SemanticsActions.OnClick].label)
+                    row.performClick().assertIsSelected()
                     screenshot("restore-point-${mode.name}-$scale.png")
                     compose.onNodeWithText("Local changes absent from this restore point", substring = true).performScrollTo().assertIsDisplayed()
                     compose.onNodeWithText("Validate selected restore point").performScrollTo().assertIsDisplayed().assertIsEnabled()

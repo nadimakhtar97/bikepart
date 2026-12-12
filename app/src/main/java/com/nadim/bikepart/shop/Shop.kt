@@ -1402,8 +1402,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             else dao.putOfflineAllocation(OfflineAllocationRow(productId, requireNotNull(allocationDesignationId), allocation))
         }
         if (advanceVisibleRevision) advanceRevision()
-        dao.insertCatalogStockConfirmation(CatalogStockConfirmation(productId,
-            requireNotNull(dao.state()).revision.let { if (advanceVisibleRevision) it else Math.addExact(it, 1L) }, quantity))
         dao.putStockSyncHead(StockSyncHead(productId, datasetId, revision))
         projectUnfinishedCarts(previousCartVersions)
         if (!sessionCurrent()) throw CancellationException("Shop membership changed during stock receipt")
@@ -1544,7 +1542,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         val baselineRevision = Math.addExact(state.revision, 1)
         saleLines.forEach { line ->
-            dao.insertCatalogStockConfirmation(CatalogStockConfirmation(line.productId, baselineRevision, line.previousBalance))
             dao.updateBalance(BalanceRow(line.productId, line.previousBalance))
         }
         val saleRevision = Math.addExact(baselineRevision, 1)
@@ -1558,8 +1555,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         saleLines.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
         val settledRevision = Math.addExact(saleRevision, 1)
         saleLines.forEach { line ->
-            dao.insertCatalogStockConfirmation(CatalogStockConfirmation(line.productId, settledRevision,
-                current.getValue(line.productId)))
             dao.updateBalance(BalanceRow(line.productId, current.getValue(line.productId)))
         }
         dao.putState(state.copy(revision = settledRevision))
@@ -1588,7 +1583,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     dao.updateProduct(requireNotNull(dao.product(productId)).copy(buyingPriceRupees = cost))
                 }
                 val baselineRevision = Math.addExact(state.revision, 1)
-                dao.insertCatalogStockConfirmation(CatalogStockConfirmation(productId, baselineRevision, before))
                 eventRevision = Math.addExact(baselineRevision, 1)
                 dao.insertArrival(ArrivalRow(operationId, productId, quantity, cost, before, after,
                     recordedAt, eventRevision))
@@ -1605,7 +1599,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 }
                 require(reason.isNotBlank())
                 val baselineRevision = Math.addExact(state.revision, 1)
-                dao.insertCatalogStockConfirmation(CatalogStockConfirmation(productId, baselineRevision, before))
                 eventRevision = Math.addExact(baselineRevision, 1)
                 dao.insertCorrection(CorrectionRow(operationId, productId, correctionKind.name, quantity,
                     reason, before, after, movement.takeIf { it != 0L }, payload.getLong("recordedAt"), eventRevision))
@@ -1615,7 +1608,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         dao.updateBalance(BalanceRow(productId, before))
         dao.updateBalance(BalanceRow(productId, after))
         val settledRevision = Math.addExact(eventRevision, 1)
-        dao.insertCatalogStockConfirmation(CatalogStockConfirmation(productId, settledRevision, current.quantity))
         dao.updateBalance(current)
         dao.putState(state.copy(revision = settledRevision))
         if (!sessionCurrent()) throw CancellationException("Shop membership changed during stock history receipt")
@@ -1883,7 +1875,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
                 .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
                     CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION,
-                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20, LIVE_SYNC_MIGRATION_20_21, LIVE_SYNC_MIGRATION_21_22, LIVE_SYNC_MIGRATION_22_23, SHOP_SCHEMA_23_24)
+                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20, LIVE_SYNC_MIGRATION_20_21, LIVE_SYNC_MIGRATION_21_22, LIVE_SYNC_MIGRATION_22_23, SHOP_SCHEMA_23_24, SHOP_SCHEMA_24_25)
                 .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =

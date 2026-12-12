@@ -1,19 +1,18 @@
 # Review the restore preview guide
 
-The old guide sent readers to an outdated menu location and said the importer
-staged everything at schema 14. The [updated guide](../restore-preview.md) shows
-where to find the screen, what validation leaves untouched, and why a schema 23
-backup can be rejected on a schema 24 build. The schema notes now separate
-device-only sync state from stock history that belongs in a backup.
+The old guide pointed to an outdated menu and said backups were prepared using
+schema 14. The [updated guide](../restore-preview.md) shows where to find Restore
+preview, explains why validation leaves the current shop untouched, and gives
+a short checklist for testing a backup from the current build.
 
-To review the guide on a spare phone, use a sample shop and test Drive folder.
-Find a capture and validate it without confirming replacement. Check that the
-phone's current stock, receipts and carts are unchanged. To verify backward
-compatibility separately, use an original backup from the previous app build.
-[Android's migration guide](https://developer.android.com/training/data-storage/room/migrating-db-versions)
-explains why checking old versions matters; importing a BikePart backup also
-requires testing the actual backup reader.
+Older pre-release backups may be rejected. Supporting them is not a release
+requirement. That is separate from verifying that a backup made by the current
+build restores the correct stock, receipts, carts and photos.
 
-The menu labels, version check, and older-backup table mismatch were checked
-against source and schema exports. Links and whitespace were checked. No
-backup, phone, or Drive account was used; this PR does not fix restore behavior.
+To review the guide, use a spare phone and a sample shop in a test Drive folder.
+Find a fresh capture and validate it without confirming replacement. Check that
+the phone's current stock, receipts and carts are unchanged.
+
+The menu labels, the backup reader and the schema notes were checked against
+the current source. Links and whitespace were checked. No backup, phone or
+Drive account was used. This PR changes documentation only.

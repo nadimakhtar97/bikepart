@@ -18,15 +18,6 @@ engine, its client write rules and the four legacy catalog tables were deleted,
 and the cutover tooling no longer exists. See
 [ADR 0010](../../docs/adr/0010-remove-legacy-sync-protocol.md).
 
-Firestore still carries read-only migration evidence: the trusted fixture
-publisher's `shops/{shopId}/roomCatalog/active` pointer, the immutable
-`roomCatalogGenerations/{generation}/pages/{pageNumber}` pages behind it, and the
-read-only `roomCatalogEdits/{generation}/records/{key}` sub-collection that the
-stock-head initialiser and the rules validators read. Active members may read
-them; no client write rule remains for any of them. They are evidence, never an
-editing path and never a second source of truth: do not re-enable a writer, and
-seed a new shop through the read-only v2 commands below.
-
 ## Private product photos
 
 Use the same Admin Google account and the same Room dataset on both phones.
@@ -61,8 +52,8 @@ without writing. It reads per-phone Room catalog export JSON files: a
 because the "Export catalog for cutover" control no longer exists. It then
 Admin-reads the current live, catalog, stock, sale, checkout, photo-manifest and
 cart documents. It reports dataset, generation, identity, allocation, origin and
-pending-state mismatches. It does not clear legacy collections, bind a dataset or
-write any document.
+pending-state mismatches. It refuses to activate while legacy collections remain,
+and does not bind a dataset or write any document.
 
 The report includes a `binding` verdict. It is `blocked` for independent nonempty
 datasets, multiple Room datasets, or identity reconciliation; `activation-required`
@@ -99,8 +90,8 @@ seed plan. It plans original-id public and private heads (private costs are
 redacted unless `includePrivate` is requested by the authorized apply path),
 one baseline `stockBalances/{productId}` value per product, and immutable
 `stockOperations/{operationId}` history receipts. Existing sales, stock
-receipts, legacy catalog queues, results, edit generations and private photo
-manifests are reported as preserved and are never reissued or rewritten.
+receipts, results and private photo manifests are reported as preserved and
+are never reissued or rewritten.
 Stock history is imported as confirmed history, never as a repeated deduction.
 
 ```sh
@@ -125,8 +116,6 @@ preflight evidence. It emits exactly one
 `sync/live` activation operation with `state: active` and
 `minimumClientProtocol: 2` only when every gate passes; otherwise it returns
 zero operations. The tool is GET-only and never writes Firestore documents.
-The marker keeps the client-required `convertedDigest` field, which is the
-digest of an empty conversion set now that the legacy-intent mode is gone.
 
 Supply preflight evidence in `BIKEPART_ACTIVATION_PREFLIGHT` as inline JSON or a
 path to a JSON file. If it names an already-active matching marker the plan

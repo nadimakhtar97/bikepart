@@ -7,7 +7,6 @@ import com.nadim.bikepart.shop.AttributeValue
 import com.nadim.bikepart.shop.AttributeValueRow
 import com.nadim.bikepart.shop.BalanceRow
 import com.nadim.bikepart.shop.BarcodeAliasRow
-import com.nadim.bikepart.shop.CatalogReceiveCheckpoint
 import com.nadim.bikepart.shop.CategoryRow
 import com.nadim.bikepart.shop.FitmentRow
 import com.nadim.bikepart.shop.LiveSyncCheckpointRow
@@ -125,7 +124,6 @@ internal suspend fun seedCatalog(
                 dao.putBarcodeAlias(BarcodeAliasRow(alias.namespace, alias.code, alias.target.kind.name, alias.target.id, 0))
             }
 
-            dao.putCatalogCheckpoint(CatalogReceiveCheckpoint(sequence = 1))
         }
     } finally {
         db.close()

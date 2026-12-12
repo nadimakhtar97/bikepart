@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
@@ -170,10 +171,22 @@ private fun RestorePreviewControls(model: ShopViewModel, onRefresh: () -> Unit, 
             ShopListGroup {
                 restorePoints.forEachIndexed { index, point ->
                     val capturedAt = DateFormat.getDateTimeInstance().format(Date(point.point.capturedAt))
+                    val selectLabel = stringResource(R.string.restore_select_point)
                     ShopListRow(
                         title = capturedAt,
-                        supporting = stringResource(R.string.revision_n_products_sales_unfinished_carts, capturedAt, point.point.revision, point.products, point.sales, point.carts, point.photos),
-                        actionLabel = "Select restore point captured $capturedAt",
+                        modifier = Modifier.semantics { onClick(label = selectLabel, action = null) },
+                        supporting = stringResource(R.string.restore_point_revision, point.point.revision),
+                        status = {
+                            Text(
+                                stringResource(
+                                    R.string.restore_point_counts,
+                                    point.products,
+                                    point.sales,
+                                    point.carts,
+                                    point.photos,
+                                )
+                            )
+                        },
                         selected = selected == point,
                         role = androidx.compose.ui.semantics.Role.RadioButton,
                         enabled = !busy,
