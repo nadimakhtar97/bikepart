@@ -13,7 +13,9 @@ import com.nadim.bikepart.updates.*
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.ErrorSnackbar
 import com.nadim.bikepart.ui.components.ShopGroup
+import com.nadim.bikepart.ui.components.ShopIndeterminateProgressIndicator
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
+import com.nadim.bikepart.ui.components.ShopProgressIndicator
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import java.text.NumberFormat
@@ -37,12 +39,12 @@ internal fun UpdateControls(installed: InstalledApp, state: UpdateState, downloa
                     ReleaseSummary(download.release)
                     Text(stringResource(R.string.update_downloading, (download.fraction * 100).roundToInt(),
                         megabytes(download.downloadedBytes), megabytes(download.release.sizeBytes)))
-                    LinearProgressIndicator(progress = { download.fraction }, modifier = Modifier.fillMaxWidth())
+                    ShopProgressIndicator(progress = { download.fraction }, modifier = Modifier.fillMaxWidth())
                 }
                 is DownloadState.Verifying -> {
                     ReleaseSummary(download.release)
                     Text(stringResource(R.string.update_verifying))
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    ShopIndeterminateProgressIndicator(Modifier.fillMaxWidth())
                 }
                 is DownloadState.Ready -> {
                     ReleaseSummary(download.release)
@@ -57,7 +59,7 @@ internal fun UpdateControls(installed: InstalledApp, state: UpdateState, downloa
                     UpdateState.Idle -> Text(stringResource(R.string.update_idle))
                     UpdateState.Checking -> {
                         Text(stringResource(R.string.update_checking_detail))
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        ShopIndeterminateProgressIndicator(Modifier.fillMaxWidth())
                     }
                     UpdateState.NoUpdate -> Text(stringResource(R.string.update_none))
                     is UpdateState.Failed -> ErrorSnackbar(discoveryFailure(state.reason))

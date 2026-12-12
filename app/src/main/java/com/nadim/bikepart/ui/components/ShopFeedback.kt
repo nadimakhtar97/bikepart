@@ -47,6 +47,33 @@ internal fun BoxScope.ErrorSnackbarHost(screen: Any = Unit, content: @Composable
     }
 }
 
+/**
+ * Short indeterminate waits (< ~5s, per the loading-indicator guidelines)
+ * use the morphing Expressive loading indicator. `LoadingIndicator` is still
+ * behind [ExperimentalMaterial3ExpressiveApi] in Material3 1.5.0, so the
+ * opt-in is isolated in this wrapper — call sites never see it.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun ShopLoadingIndicator(modifier: Modifier = Modifier) {
+    LoadingIndicator(modifier = modifier)
+}
+
+/**
+ * Determinate, visible progress (downloads) uses the wavy Expressive linear
+ * indicator; the fill stays truthful to [progress].
+ */
+@Composable
+internal fun ShopProgressIndicator(progress: () -> Float, modifier: Modifier = Modifier) {
+    LinearWavyProgressIndicator(progress = progress, modifier = modifier)
+}
+
+/** Indeterminate linear progress for verifying/checking states. */
+@Composable
+internal fun ShopIndeterminateProgressIndicator(modifier: Modifier = Modifier) {
+    LinearWavyProgressIndicator(modifier = modifier)
+}
+
 @Composable
 internal fun ErrorSnackbar(message: String?, blocking: Boolean = false, attempt: Any? = message) {
     val state = LocalErrorSnackbar.current ?: return
