@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -61,9 +60,6 @@ internal class OutboxSyncScheduler @Inject constructor(
                 launch { shop.observeStockSyncOutbox().distinctUntilChanged().collect { enqueue() } }
                 launch { shop.observeLiveProductOutbox().filter { it.isNotEmpty() }.collect { enqueue() } }
                 launch { shop.observePendingPhotoManifests().filter { it.isNotEmpty() }.collect { enqueue() } }
-                shop.observeCatalogMutations().map { rows ->
-                    rows.filter { it.conflict == null }.map { it.operationId }
-                }.distinctUntilChanged().filter { it.isNotEmpty() }.collect { enqueue() }
             }
         }
     }

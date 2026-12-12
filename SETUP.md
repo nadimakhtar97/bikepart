@@ -33,6 +33,41 @@ Use the checked-in Gradle wrapper from the repository root:
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Gradle
 downloads the wrapper distribution and project dependencies on the first build.
 
+## Clean checkout and pull request checks
+
+For build, lint, and JVM tests only, use the synthetic Firebase fixture. It contains
+no working credentials and must not be used for sign-in, sync, or device tests.
+Do not replace an existing debug Firebase configuration.
+
+```sh
+mkdir -p app/src/debug
+( set -C; cat tools/ci/firebase-debug-fixture.json > app/src/debug/google-services.json )
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
+
+On Windows PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force app/src/debug | Out-Null
+if (-not (Test-Path app/src/debug/google-services.json)) {
+    Copy-Item tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
+} else {
+    throw 'Debug Firebase configuration already exists; use a fresh worktree.'
+}
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
+
+Remove the fixture when switching back to local Firebase testing. The build-type
+file takes precedence over `app/google-services.json`. Do not distribute the
+fixture APK. For Firebase integration tests, use the
+[isolated emulators](tools/firestore/README.md), not a live shop.
+
+[Pull request checks](.github/workflows/pr-checks.yml) run on PRs to `develop` and
+`main`, including docs-only changes so a required check cannot remain pending
+due to path filtering. No signing key or live Firebase configuration is used.
+After the new workflow passes on a test PR, a maintainer can consider requiring
+**Android debug checks** and **Firebase Functions unit tests** on both branches.
+
 ## Theme tooling
 
 The Material 3 contrast test checks the production BikePart light and dark

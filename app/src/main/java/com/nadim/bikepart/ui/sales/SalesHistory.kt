@@ -107,12 +107,6 @@ internal fun SalesHistory(session: SalesReadSession, modifier: Modifier = Modifi
                             label = stringResource(label),
                             selected = period == id,
                             onClick = { period = id },
-                            leading = if (period == id) ({
-                                Icon(
-                                    painterResource(R.drawable.ic_check),
-                                    contentDescription = null
-                                )
-                            }) else null
                         )
                     }
                     ShopChoiceChip(

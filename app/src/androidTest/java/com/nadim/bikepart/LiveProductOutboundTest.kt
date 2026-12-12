@@ -19,7 +19,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.Shop
-import com.nadim.bikepart.shop.ConfirmedCatalog
 import com.nadim.bikepart.shop.CatalogDraft
 import com.nadim.bikepart.shop.DraftField
 import com.nadim.bikepart.shop.AttributeType
@@ -166,7 +165,7 @@ class LiveProductOutboundTest : HiltShopTest() {
                     val product = shop.snapshot().products.single { it.id == productId }
                     val oldBytes = png(Color.GREEN)
                     shop.editProduct(productId, product.title, product.categoryId, product.description, photo = upload(oldBytes))
-                    receiver.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), true)
+                    seedCatalog(context, receiverName, shop.snapshot())
                     receiver.editProduct(productId, product.title, product.categoryId, product.description, photo = upload(oldBytes))
                     val oldReference = requireNotNull(receiver.snapshot().products.single { it.id == productId }.photo)
 
@@ -806,7 +805,7 @@ class LiveProductOutboundTest : HiltShopTest() {
                 val phoneBShop = phoneBStore.collection("shops").document(remoteShop.id)
                 Shop.open(context, receiverName).use { receiver ->
                     // Same shop/dataset on a second phone: the accepted product baseline is adopted locally.
-                    receiver.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), true)
+                    seedCatalog(context, receiverName, shop.snapshot())
                     val listening = launch { LiveShopSync(phoneBShop, authB).listen(receiver, phoneB) { true } }
                     try {
                         // A: real outbound intent -> Functions trigger -> accepted commit.
@@ -869,7 +868,7 @@ class LiveProductOutboundTest : HiltShopTest() {
             val receiverName = "live-created-receiver-${UUID.randomUUID()}.db"
             try { Shop.open(context, receiverName).use { receiver ->
                 // Explicit same-dataset fixture enrollment; no remote legacy publication/checkpoint is created.
-                receiver.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), true)
+                seedCatalog(context, receiverName, shop.snapshot())
                 val listening = launch { LiveShopSync(remoteShop, auth).listen(receiver, session) { true } }
                 try {
                     withTimeout(20_000) { while ((receiver.liveSyncAppliedRevision(session) ?: 0L) < requireNotNull(shop.liveSyncAppliedRevision(session))) delay(25) }
@@ -962,7 +961,7 @@ class LiveProductOutboundTest : HiltShopTest() {
             assertTrue(remote.enrollExistingProductEdits(shop, session) { true })
             val receiverName = "live-lifecycle-receiver-${UUID.randomUUID()}.db"
             try { Shop.open(context, receiverName).use { receiver ->
-                receiver.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), true)
+                seedCatalog(context, receiverName, shop.snapshot())
                 val listening = launch { LiveShopSync(remoteShop, auth).listen(receiver, session) { true } }
                 try {
                     shop.deleteProduct(productId, session.member)
@@ -1560,7 +1559,7 @@ class LiveProductOutboundTest : HiltShopTest() {
     private suspend fun Fixture.withSchemaReceiver(active: LiveSyncSession, action: suspend (Shop) -> Unit) = coroutineScope {
         val receiverName = "live-schema-receiver-${UUID.randomUUID()}.db"
         try { Shop.open(context, receiverName).use { receiver ->
-            receiver.applyConfirmedCatalog(ConfirmedCatalog.fromSnapshot(shop.snapshot(), 1), true)
+            seedCatalog(context, receiverName, shop.snapshot())
             val sourceJob = launch { LiveShopSync(remoteShop, auth).listen(shop, active) { true } }
             val receiverJob = launch { LiveShopSync(remoteShop, auth).listen(receiver, active) { true } }
             try { action(receiver) } finally { sourceJob.cancelAndJoin(); receiverJob.cancelAndJoin() }

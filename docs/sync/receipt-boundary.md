@@ -1,8 +1,6 @@
 # Checkout receipt boundary (v2)
 
-This document resolves whether v2 replaces the legacy receipt engine. It does not.
-There is one authoritative local receipt engine and one immutable remote commit
-marker.
+There is exactly one authoritative local receipt engine (Room) and one immutable remote commit marker; there is no second, legacy receipt engine to replace.
 
 ## What v2 adds: the remote commit marker
 
@@ -72,7 +70,7 @@ The new marker test also asserts the attempt document has the marker's
 `lifecycleEpoch` and `lifecycleFence`, and the rules require an exact fence match
 ([LiveCheckoutFence.kt](../../app/src/main/java/com/nadim/bikepart/sync/LiveCheckoutFence.kt:4),
 [firestore.rules](../../firestore.rules:375)). A wrong fence fails the checkout instead
-of silently taking the legacy no-marker path.
+of silently falling back to a no-marker path.
 
 ## Not covered
 

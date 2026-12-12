@@ -31,19 +31,22 @@ internal object HistoricalSchemaFixture {
                             for (j in 0 until indices.length()) target.execSQL(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", table))
                             val fields = entity.getJSONArray("fields")
                             val columns = (0 until fields.length()).map { fields.getJSONObject(it).getString("columnName") }
-                            // Every old column must really exist; missing source data is a broken fixture.
-                            source.rawQuery("SELECT ${columns.joinToString(",") { "`$it`" }} FROM `$table`", null).use { rows ->
-                                while (rows.moveToNext()) {
-                                    val values = ContentValues()
-                                    columns.forEachIndexed { index, column ->
-                                        when (rows.getType(index)) {
-                                            Cursor.FIELD_TYPE_NULL -> values.putNull(column)
-                                            Cursor.FIELD_TYPE_INTEGER -> values.put(column, rows.getLong(index))
-                                            Cursor.FIELD_TYPE_STRING -> values.put(column, rows.getString(index))
-                                            else -> error("Unsupported historical fixture value: $table.$column")
+                            val exists = source.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", arrayOf(table)).use { it.moveToFirst() }
+                            if (exists) {
+                                // Every old column must really exist; missing source data is a broken fixture.
+                                source.rawQuery("SELECT ${columns.joinToString(", ") { "`$it`" }} FROM `$table`", null).use { rows ->
+                                    while (rows.moveToNext()) {
+                                        val values = ContentValues()
+                                        columns.forEachIndexed { index, column ->
+                                            when (rows.getType(index)) {
+                                                Cursor.FIELD_TYPE_NULL -> values.putNull(column)
+                                                Cursor.FIELD_TYPE_INTEGER -> values.put(column, rows.getLong(index))
+                                                Cursor.FIELD_TYPE_STRING -> values.put(column, rows.getString(index))
+                                                else -> error("Unsupported historical fixture value: $table.$column")
+                                            }
                                         }
+                                        target.insertOrThrow(table, null, values)
                                     }
-                                    target.insertOrThrow(table, null, values)
                                 }
                             }
                         }

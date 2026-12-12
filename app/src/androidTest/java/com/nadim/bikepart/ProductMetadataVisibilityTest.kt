@@ -272,7 +272,7 @@ class ProductMetadataVisibilityTest(
     @Test
     fun productDetailsHideIdentifiersButKeepDescriptionAndStock() {
         show {
-            ProductDetails(shop, product, {}, {}, { null }, false, {}, {}, {}, {}, {}, {}, null, {})
+            ProductDetails(shop, product, {}, {}, { null }, false, {}, {}, {}, {}, {}, {}, {})
         }
         compose.onNodeWithText(product.description).assertExists()
         compose.onNodeWithText("5 pieces").assertExists()

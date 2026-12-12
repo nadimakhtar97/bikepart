@@ -153,28 +153,14 @@ export async function readRemote(db) {
     minimumClientProtocol: scalar(liveDocument, 'minimumClientProtocol'),
     activationId: scalar(liveDocument, 'activationId'),
     seedDigest: scalar(liveDocument, 'seedDigest'),
-    convertedDigest: scalar(liveDocument, 'convertedDigest'),
     parityDigest: scalar(liveDocument, 'parityDigest'),
   } : null
 
-  const activeDocument = await get('roomCatalog/active')
-  const active = activeDocument ? {
-    datasetId: scalar(activeDocument, 'datasetId'),
-    generation: scalar(activeDocument, 'generation'),
-    sequence: scalar(activeDocument, 'sequence'),
-    pageCount: scalar(activeDocument, 'pageCount'),
-    size: scalar(activeDocument, 'size'),
-    sha256: scalar(activeDocument, 'sha256'),
-  } : null
-
-  const cutoverDocument = await get('roomCatalog/cutover')
-  const cutover = cutoverDocument ? {
-    datasetId: scalar(cutoverDocument, 'datasetId'),
-    secondaryDatasetId: scalar(cutoverDocument, 'secondaryDatasetId'),
-    datasets: [scalar(cutoverDocument, 'datasetId'), scalar(cutoverDocument, 'secondaryDatasetId')]
-      .filter(Boolean),
-    phase: scalar(cutoverDocument, 'phase') ?? null,
-  } : null
+  // Bounded probe only: legacy presence is reported (and refused), never preserved.
+  const legacyPresent = Boolean(await get('roomCatalog/active'))
+    || (await list('roomCatalogEdits')).length > 0
+  const active = null
+  const cutover = null
 
   const offlineDocument = await get('offlineCheckout/current')
   const offline = offlineDocument ? {
@@ -186,54 +172,13 @@ export async function readRemote(db) {
   const initialImport = Boolean(await get('imports/initialCatalog'))
 
   const catalogDocuments = await list('catalog')
-  const editGenerationDocuments = await list('roomCatalogEdits')
   const editGenerations = []
-  for (const document of editGenerationDocuments) {
-    const generation = documentId(db, 'roomCatalogEdits', document)
-    const recordDocuments = await list(`roomCatalogEdits/${generation}/records`)
-    const receiptDocuments = await list(`roomCatalogEdits/${generation}/receipts`)
-    editGenerations.push({
-      generation,
-      revision: scalar(document, 'revision') ?? null,
-      records: recordDocuments.length,
-      receipts: receiptDocuments.length,
-      receiptDatasets: receiptDocuments.map((receipt) => scalar(receipt, 'datasetId')).filter(Boolean),
-      edits: recordDocuments.map((record) => ({
-        recordKey: documentId(db, `roomCatalogEdits/${generation}/records`, record),
-        revision: scalar(record, 'revision') ?? null,
-        row: decodeMap(mapFields(record, 'row')),
-      })),
-      receiptsDetail: receiptDocuments.map((receipt) => {
-        const conflict = scalar(receipt, 'conflict')
-        return {
-          key: documentId(db, `roomCatalogEdits/${generation}/receipts`, receipt),
-          actorUid: scalar(receipt, 'actorUid') ?? null,
-          datasetId: scalar(receipt, 'datasetId') ?? null,
-          revision: scalar(receipt, 'revision') ?? null,
-          recordKeys: arrayValues(receipt, 'recordKeys')
-            .map(decodeValue)
-            .filter((value) => typeof value === 'string'),
-          conflict: conflict ? String(conflict) : null,
-          resolved: Boolean(mapFields(receipt, 'resolution')),
-        }
-      }),
-    })
-  }
-
-  const generationIds = new Set((await list('roomCatalogGenerations')).map((document) => (
-    documentId(db, 'roomCatalogGenerations', document)
-  )))
-  if (active?.generation && active.pageCount !== 0) {
-    const page = await get(`roomCatalogGenerations/${active.generation}/pages/0`)
-    if (page) generationIds.add(active.generation)
-  }
-  const generations = [...generationIds]
+  const generations = []
   const epochs = [...new Set([
     ...(await list('liveGenerations')).map((document) => documentId(db, 'liveGenerations', document)),
     ...(live?.epoch ? [live.epoch] : []),
-    ...(active?.generation ? [active.generation] : []),
   ])].sort()
-  const epoch = live?.epoch ?? active?.generation ?? null
+  const epoch = live?.epoch ?? null
 
   let publicHeads = []
   let privateHeads = []
@@ -389,31 +334,19 @@ export async function readRemote(db) {
   const manifests = []
   for (const document of await list('photoSync')) {
     const datasetId = documentId(db, 'photoSync', document)
-    const productDocuments = await list(`photoSync/${datasetId}/products`)
-    const receiptDocuments = await list(`photoSync/${datasetId}/receipts`)
     manifests.push({
       datasetId,
       ownerPresent: Boolean(scalar(document, 'ownerUid')),
       ownerUid: scalar(document, 'ownerUid') ?? null,
-      productIds: productDocuments.map((entry) => (
-        documentId(db, `photoSync/${datasetId}/products`, entry)
-      )),
-      receiptKeys: receiptDocuments.map((entry) => (
-        documentId(db, `photoSync/${datasetId}/receipts`, entry)
-      )),
-      products: productDocuments.map((entry) => ({
-        productId: documentId(db, `photoSync/${datasetId}/products`, entry),
-        operationId: scalar(entry, 'operationId') ?? null,
-        version: scalar(entry, 'version') ?? null,
-        photos: arrayValues(entry, 'photos').map(decodeFields),
-        recordedAtMillis: integerOrNull(scalar(entry, 'recordedAtMillis')),
-        editedAtMillis: integerOrNull(scalar(entry, 'editedAtMillis')),
-      })),
+      productIds: [],
+      receiptKeys: [],
+      products: [],
     })
   }
 
   return {
     live,
+    legacyPresent,
     active,
     cutover,
     offline,
@@ -554,11 +487,8 @@ export function inventory({ exports, remote }) {
     note('datasets', 'cutover-secondary-dataset', remote.cutover.secondaryDatasetId)
   }
 
-  if (remote.active && !remote.live) {
-    add('datasets', 'live-marker-missing', 'roomCatalog/active exists without sync/live')
-  }
-  if (!remote.active && !remote.live) {
-    note('datasets', 'not-activated', 'no sync/live marker or active seed')
+  if (!remote.live) {
+    note('datasets', 'not-activated', 'no sync/live marker')
   }
   if (remote.live?.epoch && remote.active?.generation && remote.live.epoch !== remote.active.generation) {
     add('generation', 'epoch-generation-mismatch', `${remote.live.epoch} != ${remote.active.generation}`)
@@ -566,17 +496,8 @@ export function inventory({ exports, remote }) {
   if (remote.active?.generation && !remote.generations.includes(remote.active.generation)) {
     add('generation', 'active-generation-pages-missing', remote.active.generation)
   }
-  for (const edit of remote.editGenerations) {
-    if (remote.active?.generation && edit.generation !== remote.active.generation) {
-      add('legacy', 'legacy-edit-generation-mismatch', edit.generation)
-    }
-    if (roomDataset) {
-      for (const datasetId of edit.receiptDatasets) {
-        if (datasetId !== roomDataset) {
-          add('legacy', 'legacy-queue-dataset-mismatch', `${edit.generation}:${datasetId}`)
-        }
-      }
-    }
+  if (remote.legacyPresent) {
+    add('legacy', 'legacy-collections-present', 'run the erasure deletion before activation')
   }
   if (remote.catalogCount > 0) note('legacy', 'legacy-catalog-present', `${remote.catalogCount} documents`)
   if (remote.initialImport) note('legacy', 'legacy-import-marker-present', 'imports/initialCatalog')
@@ -844,6 +765,7 @@ export function inventory({ exports, remote }) {
   const report = {
     mode: 'dry-run',
     writes: 0,
+    legacyPresent: Boolean(remote.legacyPresent),
     binding: {
       decision,
       reasons,
@@ -935,12 +857,6 @@ export function inventory({ exports, remote }) {
         epochs: remote.epochs,
         consistent: (remote.live?.epoch ?? null) === (remote.active?.generation ?? null)
           && (!remote.active?.generation || remote.generations.includes(remote.active.generation)),
-      },
-      legacyQueues: {
-        catalog: remote.catalogCount,
-        initialImport: remote.initialImport,
-        editGenerations,
-        receiptDatasets: unique(remote.editGenerations.flatMap((edit) => edit.receiptDatasets)),
       },
       catalogIdentities: {
         exported: productIds.size,
@@ -1516,12 +1432,6 @@ export function seedPlan({ exports, remote, includePrivate = false }) {
     }
   }
 
-  for (const edit of remote.editGenerations ?? []) {
-    if ((edit.receiptDatasets ?? []).some((value) => value !== datasetId)) {
-      blocking.add('queue-identity-mismatch')
-    }
-  }
-
   const digestOperation = (operation) => ({
     path: operation.path,
     audience: operation.audience,
@@ -1559,13 +1469,6 @@ export function seedPlan({ exports, remote, includePrivate = false }) {
     })
     .sort((left, right) => left.path.localeCompare(right.path))
 
-  const editGenerations = (remote.editGenerations ?? []).map((edit) => ({
-    generation: edit.generation,
-    revision: edit.revision,
-    records: edit.records,
-    receipts: edit.receipts,
-  }))
-
   return {
     mode: 'seed-plan',
     writes: 0,
@@ -1586,11 +1489,6 @@ export function seedPlan({ exports, remote, includePrivate = false }) {
         ids: unique((remote.stockOperations ?? []).map((operation) => operation.operationId ?? operation.key)).sort(),
       },
       results: { count: (remote.results ?? []).length },
-      legacyQueues: {
-        catalog: remote.catalogCount,
-        initialImport: remote.initialImport,
-        editGenerations,
-      },
       privateManifests: (remote.manifests ?? []).map((manifest) => ({
         datasetId: manifest.datasetId,
         ownerPresent: manifest.ownerPresent,
@@ -1600,318 +1498,6 @@ export function seedPlan({ exports, remote, includePrivate = false }) {
     },
     blocking: [...blocking].sort(),
     notes: notes.sort(compareMismatches),
-  }
-}
-
-function trustedRecordedTime(value) {
-  const recorded = integerOrNull(value?.recordedAtMillis)
-  if (recorded !== null && recorded >= 0) return recorded
-  const edited = integerOrNull(value?.editedAtMillis)
-  if (edited !== null && edited >= 0) return edited
-  return null
-}
-
-function newestLegacyReceipt(edit, recordKey) {
-  let best = null
-  for (const receipt of edit.receiptsDetail ?? []) {
-    if (receipt.conflict) continue
-    if (!(receipt.recordKeys ?? []).includes(recordKey)) continue
-    const revision = integerOrNull(receipt.revision)
-    if (revision === null) continue
-    if (!best
-      || revision > best.revision
-      || (revision === best.revision && String(receipt.key).localeCompare(String(best.receipt.key)) > 0)) {
-      best = { revision, receipt }
-    }
-  }
-  return best?.receipt ?? null
-}
-
-function legacyHeadDocument({
-  recordKey,
-  recordFields,
-  recordedAtMillis,
-  dependencies,
-  datasetId,
-  actorUid,
-  generation,
-  legacyRevision,
-  legacyOperationId,
-}) {
-  const document = {
-    recordKey: rest.text(recordKey),
-    fields: rest.map(recordFields),
-    stamps: rest.map(recordedAtMillis !== null
-      ? headStamps(recordKey, recordFields, recordedAtMillis, datasetId, actorUid ?? 'migration')
-      : {}),
-    deleted: rest.bool(false),
-    dependencies: rest.list(dependencies.map(rest.text)),
-    legacyIntent: rest.bool(true),
-    legacyGeneration: rest.text(String(generation)),
-  }
-  if (recordedAtMillis !== null) document.recordedAtMillis = rest.int(recordedAtMillis)
-  else document.legacyUnversioned = rest.bool(true)
-  if (legacyRevision !== null) document.legacyRevision = rest.int(legacyRevision)
-  if (legacyOperationId) document.legacyOperationId = rest.text(legacyOperationId)
-  if (actorUid) document.legacyActorUid = rest.text(actorUid)
-  return document
-}
-
-export function legacyIntentPlan({ exports, remote, includePrivate = false }) {
-  const rooms = exports ?? []
-  if (rooms.length === 0) throw new Error('At least one Room export is required')
-  const datasetId = rooms[0].datasetId
-  const epoch = remote.live?.epoch ?? migrationOperationId(datasetId, 'epoch', datasetId)
-  const blocking = new Set()
-  const notes = []
-  const alreadyConverted = []
-  const candidates = []
-  const note = (code, detail) => notes.push({ area: 'legacy-intents', code, detail: String(detail) })
-
-  if (rooms.some((room) => room.datasetId !== datasetId)) {
-    blocking.add('export-dataset-mismatch')
-    notes.push({
-      area: 'datasets',
-      code: 'export-dataset-mismatch',
-      detail: unique(rooms.map((room) => room.datasetId)).join(','),
-    })
-  }
-
-  const catalog = catalogOf(rooms[0]) ?? {}
-  const catalogExcluded = new Set([...headExcludedFields, 'recordedAtMillis', 'editedAtMillis'])
-  const privateExcluded = new Set(['recordedAtMillis', 'editedAtMillis'])
-  const exportRecordFields = new Map()
-  for (const family of publicRecordFamilies) {
-    const records = Array.isArray(catalog[family]) ? catalog[family] : []
-    for (const record of records) {
-      if (!record || typeof record !== 'object' || typeof record.id !== 'string' || record.id.length === 0) continue
-      exportRecordFields.set(`${family}-${record.id}`, encodeRecordFields(record, catalogExcluded))
-    }
-  }
-  for (const record of Array.isArray(catalog.products) ? catalog.products : []) {
-    if (!record || typeof record.id !== 'string') continue
-    const buyingPrice = record.buyingPrice ?? record.buyingPriceRupees
-    if (buyingPrice === undefined || buyingPrice === null) continue
-    exportRecordFields.set(`productCosts-${record.id}`, { buyingPrice: encodeRest(buyingPrice) })
-  }
-
-  const activeGeneration = remote.active?.generation
-  if (!activeGeneration && (remote.editGenerations ?? []).some((edit) => (edit.edits ?? []).length > 0)) {
-    blocking.add('legacy-intent-generation-unknown')
-    note('legacy-intent-generation-unknown', 'active legacy generation missing')
-  }
-  for (const edit of remote.editGenerations ?? []) {
-    const edits = edit.edits ?? []
-    if (edits.length === 0) continue
-    if (!activeGeneration) continue
-    if (edit.generation !== activeGeneration) {
-      note('legacy-intent-stale-generation', edit.generation)
-      continue
-    }
-    for (const record of edits) {
-      const recordKey = record.recordKey
-      const row = record.row
-      if (typeof recordKey !== 'string' || recordKey.length === 0) continue
-      if (!row || typeof row !== 'object' || Array.isArray(row)) continue
-      const audience = recordKey.startsWith('productCosts-') ? 'private' : 'public'
-      const path = `liveGenerations/${epoch}/${audience === 'private' ? 'privateHeads' : 'publicHeads'}/${recordKey}`
-      const recordedAtMillis = trustedRecordedTime(row)
-      const recordFields = encodeRecordFields(row, audience === 'private' ? privateExcluded : catalogExcluded)
-      const exportFields = exportRecordFields.get(recordKey)
-      if (exportFields && canonicalJson(exportFields) !== canonicalJson(recordFields)) {
-        blocking.add(`legacy-intent-conflict:${path}`)
-        continue
-      }
-      const receipt = newestLegacyReceipt(edit, recordKey)
-      const actorUid = receipt?.actorUid ? String(receipt.actorUid) : null
-      const operationId = receipt?.key
-        ?? migrationOperationId(datasetId, 'legacy-catalog-intent', `${edit.generation}:${recordKey}`)
-      const documentFields = legacyHeadDocument({
-        recordKey,
-        recordFields,
-        recordedAtMillis,
-        dependencies: [],
-        datasetId,
-        actorUid,
-        generation: edit.generation,
-        legacyRevision: integerOrNull(record.revision),
-        legacyOperationId: receipt?.key ?? null,
-      })
-      candidates.push({
-        path,
-        audience,
-        kind: 'head',
-        recordKey,
-        operationId,
-        source: 'legacy-catalog-intent',
-        documentFields,
-        hasTrustedTime: recordedAtMillis !== null,
-      })
-    }
-  }
-
-  for (const manifest of remote.manifests ?? []) {
-    const productEntries = manifest.products ?? []
-    if (manifest.datasetId !== datasetId) {
-      if (productEntries.length > 0 || (manifest.productIds ?? []).length > 0) {
-        blocking.add('legacy-photo-intent-dataset-mismatch')
-        note('legacy-photo-intent-dataset-mismatch', manifest.datasetId)
-      }
-      continue
-    }
-    for (const entry of productEntries) {
-      const productId = entry.productId
-      if (typeof productId !== 'string' || productId.length === 0) continue
-      const recordKey = `productPhotos-${productId}`
-      const path = `liveGenerations/${epoch}/privateHeads/${recordKey}`
-      const recordedAtMillis = trustedRecordedTime(entry)
-      const operationId = typeof entry.operationId === 'string' && entry.operationId.length > 0
-        ? entry.operationId
-        : migrationOperationId(datasetId, 'legacy-photo-intent', `${manifest.datasetId}:${productId}`)
-      const version = integerOrNull(entry.version) ?? 0
-      const photos = Array.isArray(entry.photos) ? entry.photos : []
-      const documentFields = legacyHeadDocument({
-        recordKey,
-        recordFields: {
-          productId: rest.text(productId),
-          operationId: rest.text(operationId),
-          version: rest.text(String(version)),
-          photos: rest.list(photos.map((photo) => rest.map({
-            fileId: rest.text(String(photo.fileId)),
-            sha256: rest.text(String(photo.sha256)),
-            sizeBytes: rest.text(String(photo.sizeBytes)),
-          }))),
-        },
-        recordedAtMillis,
-        dependencies: [`products-${productId}`],
-        datasetId,
-        actorUid: manifest.ownerUid ? String(manifest.ownerUid) : null,
-        generation: `photoSync:${manifest.datasetId}`,
-        legacyRevision: null,
-        legacyOperationId: operationId,
-      })
-      candidates.push({
-        path,
-        audience: 'private',
-        kind: 'head',
-        recordKey,
-        operationId,
-        source: 'legacy-photo-intent',
-        documentFields,
-        hasTrustedTime: recordedAtMillis !== null,
-      })
-    }
-  }
-
-  const epochHeads = remote.headsByEpoch?.[epoch]
-    ?? (remote.epoch === epoch
-      ? { publicHeads: remote.publicHeads, privateHeads: remote.privateHeads }
-      : { publicHeads: [], privateHeads: [] })
-  const publicByKey = new Map((epochHeads.publicHeads ?? []).map((head) => [head.recordKey, head.fields]))
-  const privateByKey = new Map((epochHeads.privateHeads ?? []).map((head) => [head.key, head.fields]))
-  const groups = new Map()
-  for (const candidate of candidates) {
-    const group = groups.get(candidate.path) ?? []
-    group.push(candidate)
-    groups.set(candidate.path, group)
-  }
-
-  const conversions = []
-  const pending = []
-  for (const path of [...groups.keys()].sort()) {
-    const group = groups.get(path)
-    const reference = canonicalJson(group[0].documentFields)
-    if (group.some((candidate) => canonicalJson(candidate.documentFields) !== reference)) {
-      blocking.add(`legacy-intent-duplicate:${path}`)
-      continue
-    }
-    const candidate = group[0]
-    const existing = candidate.audience === 'private'
-      ? privateByKey.get(candidate.recordKey)
-      : publicByKey.get(candidate.recordKey)
-    if (existing) {
-      if (comparableHeadJson(existing) === comparableHeadJson(candidate.documentFields)) {
-        alreadyConverted.push(path)
-        conversions.push(candidate)
-      } else {
-        blocking.add(`legacy-intent-conflict:${path}`)
-        continue
-      }
-    } else {
-      pending.push(candidate)
-      conversions.push(candidate)
-    }
-    if (!candidate.hasTrustedTime) note('legacy-unversioned-intent', path)
-  }
-
-  const digestOperation = (candidate) => ({
-    path: candidate.path,
-    audience: candidate.audience,
-    kind: candidate.kind,
-    recordKey: candidate.recordKey ?? null,
-    operationId: candidate.operationId,
-    fields: candidate.documentFields,
-  })
-  const digestFor = (list) => digestJson({
-    datasetId,
-    epoch,
-    operations: list.map(digestOperation).sort((left, right) => left.path.localeCompare(right.path)),
-  })
-  const convertedDigest = digestFor(conversions)
-  const pendingDigest = digestFor(pending)
-
-  const operations = pending
-    .map((candidate) => {
-      const result = {
-        path: candidate.path,
-        audience: candidate.audience,
-        kind: 'head',
-        recordKey: candidate.recordKey,
-        operationId: candidate.operationId,
-        createOnly: true,
-        source: candidate.source,
-        fieldsSha256: digestJson(candidate.documentFields),
-      }
-      if (candidate.audience === 'private' && !includePrivate) {
-        result.redacted = true
-      } else {
-        result.fields = candidate.documentFields
-      }
-      return result
-    })
-    .sort((left, right) => left.path.localeCompare(right.path))
-
-  const editGenerations = (remote.editGenerations ?? []).map((edit) => ({
-    generation: edit.generation,
-    revision: edit.revision,
-    records: edit.records,
-    receipts: edit.receipts,
-  }))
-
-  return {
-    mode: 'legacy-intent-plan',
-    writes: 0,
-    epoch,
-    datasetId,
-    convertedDigest,
-    pendingDigest,
-    operations,
-    alreadyConverted: unique(alreadyConverted).sort(),
-    blocking: [...blocking].sort(),
-    notes: notes.sort(compareMismatches),
-    preserved: {
-      legacyQueues: {
-        catalog: remote.catalogCount,
-        initialImport: remote.initialImport,
-        editGenerations,
-      },
-      privateManifests: (remote.manifests ?? []).map((manifest) => ({
-        datasetId: manifest.datasetId,
-        ownerPresent: manifest.ownerPresent,
-        products: manifest.productIds.length,
-        receipts: manifest.receiptKeys.length,
-      })),
-    },
   }
 }
 
@@ -1931,7 +1517,6 @@ const activationChecklist = [
 export function activationPlan({ exports, remote, preflight }) {
   const inventoryPlan = inventory({ exports, remote })
   const seed = seedPlan({ exports, remote })
-  const legacy = legacyIntentPlan({ exports, remote })
 
   const datasetId = seed.datasetId
   const epoch = seed.epoch
@@ -1969,9 +1554,6 @@ export function activationPlan({ exports, remote, preflight }) {
   const originsMissing = inventoryPlan.mismatches.filter((mismatch) => (
     mismatch.code === 'cart-origin-missing'
   )).length
-  const legacyUnversioned = legacy.notes.filter((entry) => (
-    entry.code === 'legacy-unversioned-intent'
-  )).length
 
   const stage = {
     publicHeads: stageCounts.publicHeads,
@@ -1983,11 +1565,6 @@ export function activationPlan({ exports, remote, preflight }) {
       records: (remote.cartRecords ?? []).length,
       heads: (remote.cartHeads ?? []).length,
       originsMissing,
-    },
-    legacyIntents: {
-      converted: legacy.alreadyConverted.length,
-      pending: legacy.operations.length,
-      unversioned: legacyUnversioned,
     },
   }
 
@@ -2001,8 +1578,6 @@ export function activationPlan({ exports, remote, preflight }) {
   })
   const seedDigest = seed.seedDigest
   const pendingSeedDigest = seed.pendingDigest
-  const convertedDigest = legacy.convertedDigest
-  const pendingLegacyDigest = legacy.pendingDigest
   // The parity digest is fixed before any preflight evidence exists so an
   // operator can compute it, run the checks and attach the matching evidence.
   const parityDigest = digestJson({
@@ -2012,7 +1587,6 @@ export function activationPlan({ exports, remote, preflight }) {
     inventoryMismatches: inventoryPlan.mismatches,
     bindingDecision: inventoryPlan.binding.decision,
     seedDigest,
-    convertedDigest,
     stage: {
       publicHeads: stage.publicHeads.expected,
       privateHeads: stage.privateHeads.expected,
@@ -2020,7 +1594,6 @@ export function activationPlan({ exports, remote, preflight }) {
       stockHistory: stage.stockHistory.expected,
       sales: stage.sales.count,
       carts: stage.carts,
-      legacyIntents: stage.legacyIntents,
     },
     preservedSalesIds: seed.preserved?.sales?.ids ?? [],
     preservedStockIds: seed.preserved?.stockOperations?.ids ?? [],
@@ -2029,8 +1602,6 @@ export function activationPlan({ exports, remote, preflight }) {
     inventoryDigest,
     seedDigest,
     pendingSeedDigest,
-    convertedDigest,
-    pendingLegacyDigest,
     parityDigest,
   }
 
@@ -2058,15 +1629,6 @@ export function activationPlan({ exports, remote, preflight }) {
     ok: seedOk,
     blocking: unique(['seed-incomplete', ...seedBlocking]),
     detail: seedOk ? 'complete' : (seedBlocking.join(',') || `${seed.operations.length} pending seed operation(s)`),
-  })
-
-  const legacyBlocking = legacy.blocking ?? []
-  const legacyOk = legacyBlocking.length === 0 && legacy.operations.length === 0
-  gates.push({
-    name: 'legacy-intents-settled',
-    ok: legacyOk,
-    blocking: unique(['legacy-intents-pending', ...legacyBlocking]),
-    detail: legacyOk ? 'settled' : (legacyBlocking.join(',') || `${legacy.operations.length} pending legacy intent(s)`),
   })
 
   const exportedSaleIds = unique((exports ?? []).flatMap((exported) => (
@@ -2159,10 +1721,7 @@ export function activationPlan({ exports, remote, preflight }) {
     state: rest.text('active'),
     activationId: rest.text(activationId),
     seedDigest: rest.text(seedDigest),
-    convertedDigest: rest.text(convertedDigest),
     parityDigest: rest.text(parityDigest),
-    legacyWriters: rest.text('blocked'),
-    legacyCollections: rest.text('read-only'),
     counts: markerCounts,
   }
 
@@ -2174,7 +1733,6 @@ export function activationPlan({ exports, remote, preflight }) {
     && live.minimumClientProtocol === 2
     && live.activationId === activationId
     && live.seedDigest === seedDigest
-    && live.convertedDigest === convertedDigest
     && live.parityDigest === parityDigest
   let markerAllowed = false
   let existingMarker = false
@@ -2257,7 +1815,6 @@ export function activationPlan({ exports, remote, preflight }) {
   }
   for (const note of inventoryPlan.notes ?? []) addNote(note)
   for (const note of seed.notes ?? []) addNote(note)
-  for (const note of legacy.notes ?? []) addNote(note)
   for (const gate of gates) {
     if (gate.ok) continue
     for (const code of gate.blocking) {
@@ -2266,10 +1823,7 @@ export function activationPlan({ exports, remote, preflight }) {
   }
   notes.sort(compareMismatches)
 
-  const preserved = {
-    ...seed.preserved,
-    legacyEditGenerations: legacy.preserved?.legacyQueues?.editGenerations ?? [],
-  }
+  const preserved = { ...seed.preserved }
 
   const preflightReport = {
     required: [...activationChecklist],
@@ -2278,14 +1832,6 @@ export function activationPlan({ exports, remote, preflight }) {
     functionsVersion: typeof preflight?.functionsVersion === 'string' ? preflight.functionsVersion : null,
     indexesVersion: typeof preflight?.indexesVersion === 'string' ? preflight.indexesVersion : null,
     parityDigest: typeof preflight?.parityDigest === 'string' ? preflight.parityDigest : null,
-  }
-
-  const legacyWriters = {
-    blocked: writesMarker || alreadyActivated,
-    enforceVia: 'minimumClientProtocol',
-    minimumClientProtocol: 2,
-    active: [],
-    readOnly: ['catalog', 'roomCatalogGenerations', 'roomCatalogEdits', 'photoSync'],
   }
 
   return {
@@ -2300,7 +1846,6 @@ export function activationPlan({ exports, remote, preflight }) {
     preflight: preflightReport,
     marker,
     operations,
-    legacyWriters,
     blocking,
     notes,
     preserved,
@@ -2309,22 +1854,20 @@ export function activationPlan({ exports, remote, preflight }) {
 
 export function parseArgs(argv) {
   const flag = argv[0]
-  if ((flag !== '--dry-run' && flag !== '--seed-plan' && flag !== '--legacy-intents' && flag !== '--activation')
+  if ((flag !== '--dry-run' && flag !== '--seed-plan' && flag !== '--activation')
     || argv.slice(1).some((value) => value.startsWith('-'))) {
-    throw new Error('live-sync-migrate supports only --dry-run and --seed-plan; --legacy-intents adds the legacy-intent plan; --activation produces the activation plan')
+    throw new Error('live-sync-migrate supports only --dry-run, --seed-plan and --activation')
   }
   const positionals = argv.slice(1)
   if (positionals.length < 3) {
-    throw new Error(`Usage: node tools/firestore/live-sync-migrate.mjs ${flag} PROJECT SHOP SOURCE_JSON [OTHER_JSON ...] (flags: --dry-run, --seed-plan, --legacy-intents, --activation)`)
+    throw new Error(`Usage: node tools/firestore/live-sync-migrate.mjs ${flag} PROJECT SHOP SOURCE_JSON [OTHER_JSON ...] (flags: --dry-run, --seed-plan, --activation)`)
   }
   const [project, shop, ...sources] = positionals
   const mode = flag === '--seed-plan'
     ? 'seed-plan'
-    : flag === '--legacy-intents'
-      ? 'legacy-intent-plan'
-      : flag === '--activation'
-        ? 'activation-plan'
-        : 'dry-run'
+    : flag === '--activation'
+      ? 'activation-plan'
+      : 'dry-run'
   return { mode, project, shop, sources }
 }
 
@@ -2358,11 +1901,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const remote = await readRemote(db)
     if (args.mode === 'seed-plan') {
       const plan = seedPlan({ exports, remote })
-      console.log(JSON.stringify(plan, null, 2))
-      process.exit(plan.blocking.length === 0 ? 0 : 1)
-    }
-    if (args.mode === 'legacy-intent-plan') {
-      const plan = legacyIntentPlan({ exports, remote })
       console.log(JSON.stringify(plan, null, 2))
       process.exit(plan.blocking.length === 0 ? 0 : 1)
     }

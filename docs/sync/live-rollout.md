@@ -1,5 +1,7 @@
 # Automatic live sync rollout and rollback
 
+> The v1 catalog/price cutover procedure described in earlier revisions is retired; see [ADR 0010](../adr/0010-remove-legacy-sync-protocol.md).
+
 **Planned procedure; no production activation, deployment or billing approval is
 recorded by this document.** [ADR 0009](../adr/0009-automatic-live-sync.md) is a
 design decision, not operational signoff. Follow the
@@ -34,11 +36,12 @@ Read [setup](../../SETUP.md), [schema history](../../app/schemas/README.md), the
 before running anything. J1–J5 of the implementation plan propose
 `tools/firestore/live-sync-migrate.mjs` and its tests. Their existence, supported
 flags, dry-run behavior and output must be checked before use; this document
-does not invent an activation command. Do not substitute the destructive legacy
-`catalog-cutover.mjs reset` for v2 migration.
+does not invent an activation command. The v1 cutover tooling no longer exists;
+v2 migration is only the read-only inventory, seed-plan and activation commands
+below.
 
 A proven read-only `--dry-run` must inventory both phones' Room-approved dataset
-IDs, remote active generation, legacy queues/results, catalog IDs/SKUs/QRs,
+IDs, remote active generation, catalog IDs/SKUs/QRs,
 stock and immutable sale/operation identities, private photo manifests, unfinished
 carts, origins, allocation designations and pending checkout/review state.
 Verify the dry-run makes no writes. Protect complete backups from both phones
@@ -64,14 +67,14 @@ authorized history and cart origins. Keep audiences separate. Existing stock
 opening/receipt/movement history is confirmed history, not commands to repeat
 stock additions or deductions. Preserve financial receipt and operation identities.
 
-Convert legacy catalog/photo intent exactly once, retaining IDs, actor and known
-recorded edit times, and settle converted intent/results idempotently. Keep
-uploads/resume checkpoints recoverable. If original edit time is not trustworthy,
-hold the item as legacy-unversioned recovery for explicit reconciliation; never
-stamp it with migration-time now and falsely claim historical LWW ordering.
-Signed-out local data must not attach to the next arbitrary account.
+Conversion of pre-v2 intent is out of scope: the v1 protocol and its queue
+were removed ([ADR 0010](../adr/0010-remove-legacy-sync-protocol.md)).
+Preserve existing operation, receipt and identity values, keep upload/resume
+checkpoints recoverable, and never restamp an aged local edit with
+migration-time now. Signed-out local data must not attach to the next
+arbitrary account.
 
-For schema 21 verify additive upgrades from actual supported schemas (including
+For schema 24 verify additive upgrades from actual supported schemas (including
 1–7 and 17–20), unchanged IDs/history/stock, FK/integrity checks, `deleted`
 separate from `archived`, and origin-aware cart-number uniqueness. Test portable
 backups against source schema versions. Preserve portable business version and
@@ -80,7 +83,7 @@ receipt authority, credentials and allocation proofs. Excluded portable queues
 must not cause unconfirmed restored business values to disappear: reconcile those
 values rather than calling the snapshot a fresh edit or stock command.
 
-Retain legacy server data for audit/rollback, not destructive clearing. Verify
+Retain existing server history for audit/rollback, not destructive clearing. Verify
 restart/resume at each staging boundary produces the same seed and no duplicate
 sale, assignment history, opening stock or converted intent.
 
@@ -99,7 +102,7 @@ Required evidence:
 | LWW and normalization | Same-field/disjoint-field edits converge; older offline uploads lose correctly; source-event timestamps survive delayed/reordered functions; mirror loop guard and conditional mirroring tested |
 | Durable deletion | Console hard delete with all phones offline survives restart; old edits/backups do not resurrect; malformed console data cannot invalidate Room screens |
 | Dependencies/atomicity | Missing parents wait/resume; complete manifests precede heads; incomplete chunks cannot advance cursors; FK-safe Room transaction emits a coherent snapshot without echo intent |
-| Table coverage | All 36 schema-20 tables and six proposed schema-21 tables explicitly classified; future unclassified table fails; both app and console directions tested for each editable family |
+| Table coverage | All 39 schema-24 tables explicitly classified; future unclassified table fails; both app and console directions tested for each editable family |
 | Financial regression | Existing staged holds, allocation proofs, last-unit races, lost acknowledgment, stable receipt recovery, revocation/review and immutable history exercised through real entry points |
 | Carts | Origin/number disambiguation, stale buffered drafts, complete line groups, terminal discard/completion, origin-only online/offline checkout and version/digest preflight verified |
 | Privacy/photos | Public queries cannot fetch private costs/customer/photos/proofs/history; Admin Drive consent grant/deny/revoke/account-switch, resume and missing/corrupt blobs tested |
@@ -136,22 +139,22 @@ monotonic clocks. The controlled two-device demo targets convergence within
 10 seconds **after backend acceptance**; this is a test timeout, not a production
 latency SLA. Do not claim hardware printing/camera verification from emulators.
 
-## 4. Parity and one cutover boundary
+## 4. Parity and the activation boundary
 
 Before activation compare complete source inventories with seeded heads,
 histories, origins, counts and digests, including private streams and durable
 pending work. Verify rules/functions/indexes, minimum-client enforcement and a
 complete baseline on each phone. Compare identities and balances, not only counts.
-Verify a new v2 product/stock/checkout can use v2 dependency readiness without
-fabricating a legacy `roomCatalog/active` checkpoint.
+Verify a new v2 product/stock/checkout can use v2 dependency readiness from the
+accepted baseline.
 
 Only after explicit activation approval publish one atomic backend-managed marker
 at `shops/{shopId}/sync/live` with `schemaVersion: 2`, the verified `datasetId`,
 stable migration `epoch`, `state: active`, `minimumClientProtocol: 2`. Required
 seed chunks/manifests must exist and validate first. Re-read the exact marker and
-verify each client binds that epoch and complete baseline. Block old writers;
-legacy publication/price/catalog writers must not run beside v2 indefinitely.
-Keep legacy data read-only, not as another active source of truth.
+verify each client binds that epoch and complete baseline. The active marker
+blocks pre-v2 writer builds; they must not run beside v2. Retained v1
+Firestore documents are read-only evidence, never a second source of truth.
 
 Resume authorized business work only after both phones verify Stock search,
 printed product identity/SKU, details, cart origins and permitted history through
@@ -167,9 +170,9 @@ foreground and opportunistic background expectations remain distinct.
 3. Under explicit scope approval, remove **only unactivated v2 preparation** for
    that epoch, or retain it blocked for diagnosis. Never broadly delete a shop,
    its histories, legacy collections or Room data.
-4. Keep legacy queues, local changes and financial recovery work intact. Release
-   only preparation locks that have been verified safe to release; legacy work
-   may resume only after source parity and recovery checks show it is unchanged.
+4. Keep local financial recovery work intact. Release only preparation locks
+   that have been verified safe to release; a previous client build may resume
+   only after source parity and recovery checks show it is unchanged.
 5. Retry with the same resumable identity where safe, or record why a new epoch
    is needed. Do not reuse operation IDs with different bodies.
 
@@ -186,15 +189,17 @@ stock operation, tombstone or draft may already exist only in v2.
 2. Prefer a compatible v2 fix and resume after reconciliation. Retain original
    operation IDs/stamps; retries must resolve original results rather than create
    new stock/sale effects. Keep completed cash sales available for Admin review.
-3. If legacy reversion is unavoidable, obtain a separately approved reconciled
-   rollback plan. Inventory every accepted and pending post-cutover change,
-   confirm financial/receipt/allocation parity, map only compatible changes and
-   preserve terminal/deletion evidence. Unknown/lost edit times remain recovery
-   issues, not invented migration-time stamps.
+3. If a reversion to a previous client build is unavoidable, obtain a
+   separately approved reconciled rollback plan. Inventory every accepted and
+   pending post-cutover change, confirm financial/receipt/allocation parity,
+   map only compatible changes and preserve terminal/deletion evidence.
+   Unknown/lost edit times remain recovery issues, not invented migration-time
+   stamps.
 4. Prove a single writer boundary, compatible clients/read models and explicit
-   minimum-protocol transition before enabling any legacy writer. Prevent old
-   phones from replaying stale drafts or stock allowances. Do not blindly
-   re-enable old writers, lower the minimum protocol or restore legacy copies.
+   minimum-protocol transition before re-enabling a previous client build's
+   writers. Prevent old phones from replaying stale drafts or stock allowances.
+   Do not blindly re-enable an old client build's writers, lower the minimum
+   protocol or restore legacy copies.
 5. Re-run parity and affected regressions, re-read the exact target marker/data,
    and record the recovery checkpoint and responsible operator before resuming.
 

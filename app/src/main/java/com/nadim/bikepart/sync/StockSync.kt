@@ -73,7 +73,7 @@ internal class StockSync(
         val designationReference = shopDocument.collection("offlineCheckout").document("current")
         shopDocument.firestore.runShopTransaction { transaction ->
             check(auth.currentUser?.uid == uid) { "Account changed while allocating stock" }
-            val activeDataset = transaction.get(shopDocument.collection("roomCatalog").document("active")).getString("datasetId")
+            val activeDataset = transaction.get(shopDocument.collection("sync").document("live")).getString("datasetId")
             require(activeDataset == datasetId) { "The shared catalog changed. Refresh and try again." }
             val active = transaction.get(offlineDesignation)
             require(active.getString("designationId").isNullOrBlank()
@@ -122,7 +122,7 @@ internal class StockSync(
         }
         shopDocument.firestore.runShopTransaction { transaction ->
             check(auth.currentUser?.uid == uid) { "Account changed while retiring the offline phone" }
-            val activeDataset = transaction.get(shopDocument.collection("roomCatalog").document("active")).getString("datasetId")
+            val activeDataset = transaction.get(shopDocument.collection("sync").document("live")).getString("datasetId")
             require(activeDataset == datasetId) { "The shared catalog changed. Refresh and try again." }
             val current = transaction.get(offlineDesignation)
             require(current.getString("datasetId") == datasetId && !current.getString("designationId").isNullOrBlank()) {
@@ -198,8 +198,38 @@ internal class StockSync(
         }
     }
 
+    internal suspend fun catalogReadyForStock(
+        shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean,
+    ): Boolean {
+        fun current() = authorized(membership.uid, sessionCurrent)
+        if (!current()) return false
+        val protocol = ActiveShopProtocol(shopDocument, auth)
+        return try {
+            val session = protocol.currentSession(shop.datasetId(), membership, ::current) ?: return false
+            val target = protocol.stockBaseline(session, ::current)
+            shop.hasAppliedPublicStockBaseline(session, target) && current()
+        } catch (error: FirebaseFirestoreException) {
+            // Do not block pending receipt recovery when the new-movement gate cannot be verified.
+            if (error.isRetryableOutboxError() || error.code in setOf(
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED,
+                    FirebaseFirestoreException.Code.UNAUTHENTICATED,
+                    FirebaseFirestoreException.Code.NOT_FOUND,
+                )) false else throw error
+        }
+    }
+
+    private suspend fun waitForCatalog(
+        shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean,
+    ): Boolean {
+        while (authorized(membership.uid, sessionCurrent)) {
+            if (catalogReadyForStock(shop, membership, sessionCurrent)) return true
+            delay(RETRY_DELAY)
+        }
+        return false
+    }
+
     suspend fun run(shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean = { true }) {
-        shop.observeCatalogReady().first { it }
+        if (!waitForCatalog(shop, membership, sessionCurrent)) return
         val datasetId = shop.snapshot().datasetId
         val current = { authorized(membership.uid, sessionCurrent) }
         if (datasetId.isBlank() || !current()) return
@@ -208,7 +238,8 @@ internal class StockSync(
             launch { listen(shop, membership, sessionCurrent) }
             launch {
                 shop.observeStockSyncOutbox().distinctUntilChanged().conflate().collect {
-                    while (current() && drain.run(shop, membership.uid, datasetId, membership, true, current)) {
+                    while (current() && drain.run(shop, membership.uid, datasetId, membership,
+                            catalogReadyForStock(shop, membership, current), current)) {
                         delay(RETRY_DELAY)
                     }
                 }
@@ -217,7 +248,7 @@ internal class StockSync(
     }
 
     suspend fun listen(shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean) {
-        shop.observeCatalogReady().first { it }
+        if (!waitForCatalog(shop, membership, sessionCurrent)) return
         val datasetId = shop.snapshot().datasetId
         if (datasetId.isBlank() || !authorized(membership.uid, sessionCurrent)) return
         coroutineScope {
@@ -365,20 +396,25 @@ internal class StockSync(
         }
     }
 
-    /** Products added after the initial seed get a head from their confirmed opening stock. */
+    /** Products added after the seed get a head from their accepted v2 opening stock. */
     private suspend fun initializeStockHead(datasetId: String, productId: String): Boolean {
         val reference = balances.document(productId)
-        val active = shopDocument.collection("roomCatalog").document("active")
+        val markerRef = shopDocument.collection("sync").document("live")
         return shopDocument.firestore.runShopTransaction { transaction ->
             if (transaction.get(reference).exists()) return@runShopTransaction true
-            val catalog = transaction.get(active)
-            if (catalog.getString("datasetId") != datasetId) return@runShopTransaction false
-            val generation = catalog.getString("generation") ?: return@runShopTransaction false
-            val product = transaction.get(shopDocument.collection("roomCatalogEdits").document(generation)
-                .collection("records").document("products-$productId"))
-            val opening = product.getLong("row.quantity") ?: return@runShopTransaction false
-            if (product.getBoolean("row.archived") != false) return@runShopTransaction false
-            transaction.set(reference, mapOf("datasetId" to datasetId, "onHand" to opening,
+            val marker = transaction.get(markerRef)
+            val fence = runCatching { readLiveCheckoutFence(marker.data, datasetId) }.getOrNull()
+                ?: return@runShopTransaction false
+            val head = transaction.get(
+                shopDocument.collection("liveGenerations").document(fence.epoch)
+                    .collection("publicHeads").document("products-$productId"))
+            if (!head.exists() || head.getBoolean("deleted") == true) return@runShopTransaction false
+            val fields = head.get("fields") as? Map<*, *> ?: return@runShopTransaction false
+            if (fields["archived"] != false) return@runShopTransaction false
+            val opening = fields["openingStock"] as? Map<*, *> ?: return@runShopTransaction false
+            val quantity = (opening["quantity"] as? String)?.toLongOrNull() ?: return@runShopTransaction false
+            if (quantity < 0) return@runShopTransaction false
+            transaction.set(reference, mapOf("datasetId" to datasetId, "onHand" to quantity,
                 "revision" to 0L, "operationId" to "", "allocationDesignationId" to "", "allocatedQuantity" to 0L))
             true
         }.awaitResult()

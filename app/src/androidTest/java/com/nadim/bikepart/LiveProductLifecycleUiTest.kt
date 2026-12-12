@@ -93,7 +93,7 @@ class LiveProductLifecycleUiTest(
                 shop = shop.copy(products = listOf(item)), product = item,
                 onEdit = {}, onManage = {}, loadPhoto = { null }, busy = false,
                 onCopy = {}, onTemplate = {}, onCorrection = {}, onArchive = {},
-                onReceive = {}, onLabels = {}, sellingPriceStatus = null,
+                onReceive = {}, onLabels = {},
                 correctionHistory = {},
             )
         }

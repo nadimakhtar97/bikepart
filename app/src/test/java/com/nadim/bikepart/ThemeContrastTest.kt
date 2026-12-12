@@ -29,6 +29,12 @@ class ThemeContrastTest {
             "inverse surface" to (inverseOnSurface to inverseSurface),
             "primary text" to (primary to surface),
             "primary text on grouped surface" to (primary to surfaceContainerLow),
+            // ShopStatusChip / ShopStatusIconTile tone pairings (ShopFeedbackControls.kt).
+            "status neutral" to (onSurfaceVariant to surfaceContainerHighest),
+            "status accent" to (onSecondaryContainer to secondaryContainer),
+            "status warning" to (onSecondaryFixedVariant to secondaryFixed),
+            "status danger" to (onErrorContainer to errorContainer),
+            "status success" to (onTertiaryContainer to tertiaryContainer),
         )
         for ((name, pair) in textPairs) {
             assertPair(name, pair.first, pair.second, 4.5)

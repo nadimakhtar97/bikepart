@@ -1,5 +1,7 @@
 # Backend deployment record — 2026-12-10 (pre-activation)
 
+> Superseded in part: the v1 legacy-intent conversion mode and its `legacy-intents-settled` gate were removed by [ADR 0010](../adr/0010-remove-legacy-sync-protocol.md). This page remains the 2026-12-10 deployment record.
+
 **Scope: rules, indexes and Cloud Functions deployed. v2 live sync is NOT activated.**
 No `sync/live` marker exists, no migration/seed/parity operation ran, and no Firestore
 shop data was written by this deployment. This record exists because the J8 task requires
@@ -116,7 +118,7 @@ Notes on this deployment:
   settlement fixture, not as an activation identity).
 
 Activation therefore remains gated on: a named shop/dataset/epoch, a Room export from
-the shop phone, a read-only `--dry-run`/`--seed-plan`/`--legacy-intents`/`--activation`
+the shop phone, a read-only `--dry-run`/`--seed-plan`/`--activation`
 run against `bikepart-e0528`, a verified backup plus restore rehearsal, and the ten
 rollout checklist items in `BIKEPART_ACTIVATION_PREFLIGHT`.
 
@@ -166,7 +168,7 @@ Read-only aggregation counts, same timestamp:
 
 ### Why activation still cannot run
 
-1. **Room export missing.** `--dry-run`/`--seed-plan`/`--legacy-intents`/`--activation`
+1. **Room export missing.** `--dry-run`/`--seed-plan`/`--activation`
    all take a per-phone "Export catalog for cutover" JSON (`{datasetId, revision,
    payload, stock, sales}`); this workstation has only synthetic fixtures. The
    export's `datasetId` must equal `9e827612-…`.
@@ -264,7 +266,7 @@ Consequences:
    a write; it does not turn those engineering gates green, and the tool accepts only
    literal `true`.
 5. **The legacy-intent gate is open**: one unsettled `roomCatalogEdits` intent, written
-   after the deploy, must be converted/settled (`--legacy-intents`) before activation.
+   after the deploy, must be converted/settled by the legacy-intent conversion mode that existed at that date before activation.
 
 No activation marker was written, no migration/seed operation ran, no data was
 changed, and no commit/push/deploy was performed in this check.

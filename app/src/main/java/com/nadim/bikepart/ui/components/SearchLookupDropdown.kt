@@ -75,7 +75,8 @@ internal fun SearchLookupDropdown(
         ExposedDropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { if (!busy) dismiss() },
-            modifier = Modifier.heightIn(max = 240.dp),
+            // Docked-search/menu spec height (m3.material.io search specs).
+            modifier = Modifier.heightIn(max = ShopSpacing.menuMaxHeight),
         ) {
             val queryKey = LookupNames.key(query)
             val matches = options.filter { LookupNames.key(it.second).contains(queryKey) }
@@ -120,8 +121,9 @@ internal fun SelectedLookupChips(
                 onClick = { onRemove(id) },
                 label = { Text(name) },
                 enabled = !busy,
-                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)
-                    .semantics { contentDescription = removeLabel },
+                // Spec chip height; the 48dp target comes from
+                // minimum-interactive-component-size.
+                modifier = Modifier.semantics { contentDescription = removeLabel },
                 trailingIcon = { Icon(painterResource(R.drawable.ic_close), contentDescription = null) },
             )
         }

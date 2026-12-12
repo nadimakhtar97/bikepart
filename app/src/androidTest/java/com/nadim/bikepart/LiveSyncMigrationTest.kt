@@ -33,7 +33,7 @@ class LiveSyncMigrationTest {
                 buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
             }
             assertTrue("All six additive tables must exist", tables.containsAll(newTables))
-            assertEquals(1, database.dao().pendingCatalogSync().size)
+            assertFalse("legacy catalog tables must be dropped", tables.any { it in setOf("catalog_sync_outbox", "catalog_confirmed_prices", "catalog_confirmed_aliases", "catalog_mutations") })
         }
     }
 

@@ -1,7 +1,6 @@
 package com.nadim.bikepart.sync
 
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -81,9 +80,7 @@ internal class PrivateProductPhotoSync(
                         when (settingsState) {
                             SettingsState.Missing -> {
                                 status(ProductPhotoSyncStatus.Connect)
-                                if (legacyWritersBlocked(datasetId)) {
-                                    resuming.remove(datasetId)?.cancel()
-                                } else if (datasetId !in resuming) {
+                                if (datasetId !in resuming) {
                                     resuming[datasetId] = launch { resume(datasetId, member, ::active, status) }
                                 }
                             }
@@ -93,13 +90,10 @@ internal class PrivateProductPhotoSync(
                             }
                             is SettingsState.Owned -> {
                                 val folder = settingsState.folder
-                                val products = settings(datasetId).collection("products")
-                                combine(shop.snapshots, photoChanges(products), retries()) { snapshot, remote, _ -> snapshot to remote }
-                                    .conflate().collect { (snapshot, remote) ->
-                                        if (active() && snapshot.datasetId == datasetId) {
-                                            synchronize(shop, member, datasetId, folder, products, snapshot.products.mapTo(mutableSetOf()) { it.id },
-                                                remote, ::active, status)
-                                        }
+                                combine(shop.snapshots, retries()) { snapshot, _ -> snapshot }
+                                    .conflate().collect { snapshot ->
+                                        if (active() && snapshot.datasetId == datasetId)
+                                            synchronize(shop, member, datasetId, folder, ::active, status)
                                     }
                             }
                         }
@@ -137,20 +131,18 @@ internal class PrivateProductPhotoSync(
             status(ProductPhotoSyncStatus.Connect)
             return false
         }
-        val blocked = legacyWritersBlocked(datasetId)
+        if (!v2Active(datasetId)) {
+            status(ProductPhotoSyncStatus.Retry)
+            return true
+        }
         val settings = settings(datasetId)
         val folder = try {
             val snapshot = settings.get(Source.SERVER).awaitResult()
-            if (blocked) {
-                if (!snapshot.exists()) {
-                    status(ProductPhotoSyncStatus.Connect)
-                    return false
-                }
-                folderId(snapshot, member.uid)
-            } else if (snapshot.exists()) folderId(snapshot, member.uid) else {
-                connect(datasetId, member, drive, ::active)
-                folderId(settings.get(Source.SERVER).awaitResult(), member.uid)
+            if (!snapshot.exists()) {
+                status(ProductPhotoSyncStatus.Connect)
+                return false
             }
+            folderId(snapshot, member.uid)
         } catch (_: PrivatePhotoAccountMismatch) {
             status(ProductPhotoSyncStatus.AccountMismatch)
             return false
@@ -161,18 +153,9 @@ internal class PrivateProductPhotoSync(
         var failed = false
         for (row in outbound) {
             val edit = shop.pendingProductPhotos(datasetId, row.productId, member.uid) ?: continue
-            val document = settings.collection("products").document(row.productId)
-            if (blocked) {
-                failed = !attempt {
-                    publishPrivateHead(shop, datasetId, document, folder, transfers, drive, edit, member, ::active)
-                } || failed
-            } else {
-                val snapshot = document.get(Source.SERVER).awaitResult()
-                val observedVersion = if (snapshot.exists()) requireNotNull(PublishedPhotos.read(snapshot)).version else 0
-                failed = !attempt {
-                    publish(shop, datasetId, document, observedVersion, folder, transfers, drive, edit, member, ::active)
-                } || failed
-            }
+            failed = !attempt {
+                publishPrivateHead(shop, datasetId, row.productId, folder, transfers, drive, edit, member, ::active)
+            } || failed
             if (!active()) break
         }
         if (active()) status(if (failed) ProductPhotoSyncStatus.Retry else ProductPhotoSyncStatus.Ready)
@@ -285,19 +268,17 @@ internal class PrivateProductPhotoSync(
     }
 
     private suspend fun synchronize(shop: Shop, member: ShopMembership, datasetId: String, folder: String,
-        products: CollectionReference, knownProducts: Set<String>, remote: Map<String, PublishedPhotos>,
         active: () -> Boolean, status: (ProductPhotoSyncStatus) -> Unit,
     ) {
         val rows = shop.photoSyncRows(datasetId)
         val outbound = rows.values.filter { it.pendingId != null && it.actorUid == member.uid && it.conflictVersion == null }
-        val blocked = legacyWritersBlocked(datasetId)
-        val inbound = remote.values.filter {
-            !blocked && it.productId in knownProducts && rows[it.productId]?.pendingId == null &&
-                it.version > (rows[it.productId]?.version ?: 0)
-        }
         val hasConflict = rows.values.any { it.actorUid == member.uid && it.conflictVersion != null }
-        if (outbound.isEmpty() && inbound.isEmpty()) {
+        if (outbound.isEmpty()) {
             if (active()) status(if (hasConflict) ProductPhotoSyncStatus.Conflict else ProductPhotoSyncStatus.Ready)
+            return
+        }
+        if (!v2Active(datasetId)) {
+            if (active()) status(ProductPhotoSyncStatus.Retry)
             return
         }
         status(ProductPhotoSyncStatus.Syncing)
@@ -314,25 +295,8 @@ internal class PrivateProductPhotoSync(
             for (row in outbound) {
                 if (!active()) return
                 val edit = shop.pendingProductPhotos(datasetId, row.productId, member.uid) ?: continue
-                val document = products.document(row.productId)
-                if (blocked) {
-                    failed = !attempt {
-                        publishPrivateHead(shop, datasetId, document, folder, transfers, drive, edit, member, active)
-                    } || failed
-                } else {
-                    val observedVersion = remote[row.productId]?.version ?: 0
-                    failed = !attempt { publish(shop, datasetId, document, observedVersion,
-                        folder, transfers, drive, edit, member, active) } || failed
-                }
-            }
-            for (publication in inbound) {
-                if (!active()) return
                 failed = !attempt {
-                    for (photo in publication.photos) transfers.cache(folder, photo)
-                    if (active() && PublishedPhotos.read(products.document(publication.productId).get(Source.SERVER).awaitResult()) == publication) {
-                        shop.applyProductPhotos(datasetId, publication.productId, publication.version,
-                            publication.photos.map { it.reference }, active)
-                    }
+                    publishPrivateHead(shop, datasetId, row.productId, folder, transfers, drive, edit, member, active)
                 } || failed
             }
             if (active()) status(when {
@@ -345,62 +309,7 @@ internal class PrivateProductPhotoSync(
         catch (_: Exception) { if (active()) status(ProductPhotoSyncStatus.Retry) }
     }
 
-    private suspend fun publish(shop: Shop, datasetId: String, document: DocumentReference, observedVersion: Long,
-        folder: String, transfers: DriveProductPhotos, drive: PrivatePhotoDrive, edit: PendingProductPhotos,
-        member: ShopMembership, active: () -> Boolean,
-    ) {
-        val change = edit.change
-        val operationId = requireNotNull(change.pendingId)
-        val receipt = requireNotNull(document.parent.parent).collection("receipts").document(operationId)
-        suspend fun settle(result: PublishedVersion) = shop.settleProductPhotos(document.id, operationId, result.version, result.conflict, active)
-        suspend fun enqueue(result: PublishedVersion) {
-            if (result.conflict) return
-            val published = PublishedPhotos.read(document.get(Source.SERVER).awaitResult())
-                ?: throw IOException("The published product photo manifest is missing.")
-            if (published.operationId != operationId || published.version != result.version) {
-                throw IOException("The published product photo manifest does not match the accepted head.")
-            }
-            shop.publishProductPhotosHead(datasetId, document.id, operationId, result.version, published.photos, member, active)
-        }
-        if (observedVersion < change.version) return
-        if (observedVersion > change.version) {
-            // A prior commit may have succeeded before the client lost its response.
-            val previous = receipt.get(Source.SERVER).awaitResult()
-            val result = if (previous.exists()) PublishedVersion(previous.receiptVersion(document.id)) else
-                PublishedVersion(observedVersion, conflict = true)
-            enqueue(result)
-            settle(result)
-            return
-        }
-        val photos = edit.references.map { reference ->
-            val upload = change.upload(reference) ?: PhotoUpload(drive.newId().also(::requireDriveId)).also {
-                if (!shop.recordPhotoUpload(document.id, operationId, reference, it, active)) return
-            }
-            val photo = DrivePhoto(upload.fileId, reference)
-            transfers.upload(folder, photo, upload.session) { session, _ ->
-                if (!shop.recordPhotoUpload(document.id, operationId, reference, upload.copy(session = session), active)) {
-                    throw IOException("The product photo changed during upload.")
-                }
-            }
-            photo
-        }
-        if (!active() || shop.pendingProductPhotos(datasetId, document.id, requireNotNull(change.actorUid))?.change?.pendingId != operationId) return
-        val result = remoteShop.firestore.runShopTransaction { transaction ->
-            check(active())
-            val previous = transaction.get(receipt)
-            if (previous.exists()) return@runShopTransaction PublishedVersion(previous.receiptVersion(document.id))
-            val version = transaction.get(document).version()
-            if (version != change.version) return@runShopTransaction PublishedVersion(version, conflict = true)
-            val next = version + 1
-            transaction.set(document, PublishedPhotos(document.id, operationId, next, photos).fields())
-            transaction.set(receipt, mapOf("productId" to document.id, "version" to next))
-            PublishedVersion(next)
-        }.awaitResult()
-        enqueue(result)
-        settle(result)
-    }
-
-    private suspend fun publishPrivateHead(shop: Shop, datasetId: String, document: DocumentReference,
+    private suspend fun publishPrivateHead(shop: Shop, datasetId: String, productId: String,
         folder: String, transfers: DriveProductPhotos, drive: PrivatePhotoDrive, edit: PendingProductPhotos,
         member: ShopMembership, active: () -> Boolean,
     ) {
@@ -409,20 +318,20 @@ internal class PrivateProductPhotoSync(
         if (!active()) return
         val photos = edit.references.map { reference ->
             val upload = change.upload(reference) ?: PhotoUpload(drive.newId().also(::requireDriveId)).also {
-                if (!shop.recordPhotoUpload(document.id, operationId, reference, it, active)) return
+                if (!shop.recordPhotoUpload(productId, operationId, reference, it, active)) return
             }
             val photo = DrivePhoto(upload.fileId, reference)
             transfers.upload(folder, photo, upload.session) { session, _ ->
-                if (!shop.recordPhotoUpload(document.id, operationId, reference, upload.copy(session = session), active)) {
+                if (!shop.recordPhotoUpload(productId, operationId, reference, upload.copy(session = session), active)) {
                     throw IOException("The product photo changed during upload.")
                 }
             }
             photo
         }
-        if (!active() || shop.pendingProductPhotos(datasetId, document.id, requireNotNull(change.actorUid))?.change?.pendingId != operationId) return
+        if (!active() || shop.pendingProductPhotos(datasetId, productId, requireNotNull(change.actorUid))?.change?.pendingId != operationId) return
         val version = change.version + 1
-        if (shop.publishProductPhotosHead(datasetId, document.id, operationId, version, photos, member, active)) {
-            shop.settleProductPhotos(document.id, operationId, version, conflict = false, active)
+        if (shop.publishProductPhotosHead(datasetId, productId, operationId, version, photos, member, active)) {
+            shop.settleProductPhotos(productId, operationId, version, conflict = false, active)
         }
     }
 
@@ -434,8 +343,12 @@ internal class PrivateProductPhotoSync(
     private fun authorized(member: ShopMembership, sessionCurrent: () -> Boolean) =
         member.role == ShopRole.Admin && sessionCurrent() && auth.currentUser?.uid == member.uid
 
-    private suspend fun legacyWritersBlocked(datasetId: String): Boolean = try {
-        liveMarker(datasetId)?.legacyWritersBlocked == true
+    /**
+     * The v2 private head is the only photo protocol left. A marker read failure must fail closed:
+     * never fall back to the deleted legacy `photoSync/{datasetId}/products|receipts` writer.
+     */
+    private suspend fun v2Active(datasetId: String): Boolean = try {
+        liveMarker(datasetId) != null
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -461,17 +374,6 @@ internal class PrivateProductPhotoSync(
         awaitClose { registration.remove() }
     }.retryListener().distinctUntilChanged()
 
-    private fun photoChanges(collection: CollectionReference) = callbackFlow {
-        val registration = collection.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-            if (error != null) close(error)
-            else if (snapshot != null && !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()) {
-                val verified = snapshot.documents.mapNotNull { runCatching { PublishedPhotos.read(it) }.getOrNull() }
-                trySend(verified.associateBy { it.productId })
-            }
-        }
-        awaitClose { registration.remove() }
-    }.retryListener()
-
     private fun <T> Flow<T>.retryListener() = retryWhen { error, _ ->
         if (error !is FirebaseFirestoreException || error.code in setOf(FirebaseFirestoreException.Code.PERMISSION_DENIED,
                 FirebaseFirestoreException.Code.UNAUTHENTICATED)) return@retryWhen false
@@ -485,8 +387,6 @@ internal class PrivateProductPhotoSync(
             delay(retryDelayMillis)
         }
     }
-
-    private data class PublishedVersion(val version: Long, val conflict: Boolean = false)
 }
 
 private fun folderId(snapshot: DocumentSnapshot, uid: String): String {
@@ -506,36 +406,7 @@ internal fun requireDriveId(id: String) {
     require(id.matches(Regex("[a-zA-Z0-9_-]{1,128}")))
 }
 
-private fun DocumentSnapshot.receiptVersion(productId: String): Long {
-    require(confirmed() && getString("productId") == productId)
-    return requireNotNull(getLong("version")).also { require(it > 0) }
-}
-
 private fun DocumentSnapshot.confirmed() = !metadata.isFromCache && !metadata.hasPendingWrites()
-private fun DocumentSnapshot.version() = if (exists()) requireNotNull(getLong("version")) else 0
-
-private data class PublishedPhotos(val productId: String, val operationId: String, val version: Long, val photos: List<DrivePhoto>) {
-    fun fields() = mapOf("operationId" to operationId, "version" to version, "photos" to photos.map {
-        mapOf("fileId" to it.fileId, "sha256" to it.reference.sha256, "sizeBytes" to it.reference.sizeBytes)
-    })
-
-    companion object {
-        fun read(snapshot: DocumentSnapshot): PublishedPhotos? {
-            if (!snapshot.exists() || !snapshot.confirmed()) return null
-            requireStableId(snapshot.id)
-            val data = requireNotNull(snapshot.data)
-            require(data.keys == setOf("operationId", "version", "photos"))
-            val photos = (data.getValue("photos") as List<*>).map { value ->
-                val fields = value as Map<*, *>
-                require(fields.keys == setOf("fileId", "sha256", "sizeBytes"))
-                DrivePhoto((fields["fileId"] as String).also(::requireDriveId), PhotoReference(fields["sha256"] as String, fields["sizeBytes"] as Long))
-            }
-            require(photos.map { it.reference }.distinct().size == photos.size && photos.map { it.fileId }.distinct().size == photos.size)
-            return PublishedPhotos(snapshot.id, (data["operationId"] as String).also(::requireStableId),
-                snapshot.version().also { require(it > 0) }, photos)
-        }
-    }
-}
 
 private suspend fun attempt(action: suspend () -> Unit): Boolean = try { action(); true }
 catch (cancelled: CancellationException) { throw cancelled }

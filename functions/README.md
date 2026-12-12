@@ -1,10 +1,10 @@
-# Live-sync backend: inactive public catalog slice
+# Live-sync backend: bounded v2 implementation
 
 This is a bounded implementation of A5/A6 and part of C. It is deployed to
 `bikepart-e0528` (tag `live-sync-backend-2026-12-11`, five v2 functions in
 `asia-south2`) and the activation marker is **active** on `bikepart-shop` since
 2026-12-11 (dataset `9e827612…`, epoch `1def7bbb…`, activation `7731e74c…`,
-`legacyWriters: blocked`, phone enrolled). That activation was in place and
+phone enrolled). That activation was in place and
 non-destructive; the identity, digests, preflight evidence and rollback are in
 `docs/sync/deployment-record-2026-12-11.md`. The gated scope listed below is
 still real: enabling the marker for any other shop needs the same parity,
@@ -114,8 +114,8 @@ provisioning their own markers.
   table-coverage matrix are implemented. The marker-ACTIVE checkout publishes one
   immutable `sales/{cartId}` receipt marker with exactly one terminal cart delete
   intent, replay/duplicate suppression, stale-draft no-resurrection, foreign-origin
-  rejection and process-death receipt preservation (emulator-verified); the 43
-  schema-23 Room tables are each classified replicated/legacy-immutable/local-only
+  rejection and process-death receipt preservation (emulator-verified); the 37
+  schema-25 Room tables are each classified replicated/legacy-immutable/local-only
   by a JVM gate. Still gated: immutable-history commands (the legacy Room receipt
   engine remains authoritative), template/barcode lifecycle policies, the remaining
   typed families, and v2 stock-readiness/receiving/allocation/checkout cutover.
@@ -209,13 +209,22 @@ and multilingual normalization. A different runtime is rejected, not guessed.
 
 ## Local verification
 
-Use Node 22. Coordinate ownership of the demo emulators before running this:
+Use the Node patch version in [`.node-version`](.node-version) for local tests and a
+JDK (the workflow uses Java 25). A newer Node 22 patch can ship a different ICU
+version; the normalization guard intentionally rejects it. From the repo root,
+run the same helper as PR CI. It checks the runtime, verifies the downloaded
+ICU4J 76.1 jar's checksum, installs the locked dependencies, and runs the full
+Node unit suite without Firebase credentials or a local Gradle cache.
+
+```sh
+bash tools/ci/test-functions.sh
+```
+
+Emulator verification is separate. Coordinate ownership of the demo emulator:
 `permissions.test.mjs` resets the isolated project. Never run it alongside Android
 integration or any other fixture reset.
 
 ```sh
-npm --prefix functions ci
-npm --prefix functions run test:unit
 npx --yes firebase-tools emulators:exec --only auth,firestore,functions --project demo-bikepart-permissions \
   'node --test tools/firestore/permissions.test.mjs && npm --prefix functions run test:emulator && node --test tools/firestore/live-sync.test.mjs'
 ```

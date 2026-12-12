@@ -180,7 +180,6 @@ class LiveSyncApplyTest {
         val unfinished = shop.createCart()
         shop.saveCart(unfinished, 0, "Synthetic draft", mapOf(productId to "1"))
         val before = shop.snapshot()
-        val legacyQueue = shop.pendingCatalogSync()
         val incoming = productChange(before.products.single(), "Synthetic pad")
         incoming.getJSONObject("fields").put("priceRupees", "90")
         shop.stageLiveCommit(commit(session, 1, incoming), session) { true }
@@ -188,7 +187,6 @@ class LiveSyncApplyTest {
         assertEquals(90L, after.carts.single().lines.single().quotedPriceRupees)
         assertEquals(before.carts.single().editVersion + 1, after.carts.single().editVersion)
         assertEquals(receipt, shop.receipt(sold))
-        assertEquals(legacyQueue, shop.pendingCatalogSync())
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             db.rawQuery("SELECT COUNT(*) FROM live_sync_outbox", null).use { it.moveToFirst(); assertEquals(0L, it.getLong(0)) }
         }

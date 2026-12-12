@@ -57,7 +57,7 @@ internal data class ProductFormInput(
     val catalog: CatalogDraft, val openingPieces: String, val priceRupees: String, val buyingPriceRupees: String,
     val allowSimilar: Boolean, val categoryMappings: Map<String, String>, val locationIds: Set<String>,
     val photoUris: List<String>, val photoRemoved: Boolean,
-    val baseSellingPriceRupees: Long?, val baseSellingPriceOperationId: String?,
+    val sellingPriceEditRupees: String?,
 )
 
 @Composable
@@ -91,9 +91,8 @@ internal fun ProductForm(
     var category by rememberSaveable { mutableStateOf(product?.categoryId ?: initialCatalog?.categoryId ?: "") }
     var description by rememberSaveable { mutableStateOf(product?.description ?: initialCatalog?.description ?: "") }
     var quantity by rememberSaveable { mutableStateOf(if (initialCatalog != null && !templateMode) "" else "0") }
-    val baseSellingPriceRupees by rememberSaveable { mutableStateOf(product?.priceRupees) }
-    val baseSellingPriceOperationId by rememberSaveable { mutableStateOf(product?.sellingPriceOperationId) }
-    var price by rememberSaveable { mutableStateOf(product?.priceRupees?.toString() ?: "") }
+    val initialSellingPrice by rememberSaveable { mutableStateOf(product?.priceRupees?.toString()) }
+    var price by rememberSaveable { mutableStateOf(initialSellingPrice.orEmpty()) }
     var buyingPrice by rememberSaveable { mutableStateOf((product?.buyingPriceRupees ?: 0L).toString()) }
     var distinct by rememberSaveable { mutableStateOf(false) }
     var mappings by rememberSaveable(stateSaver = mappingDraftSaver) { mutableStateOf(emptyMap<String, String>()) }
@@ -279,7 +278,7 @@ internal fun ProductForm(
         }
         save(ProductFormInput(CatalogDraft(title, category, description, applicable, customFields, models, initialCatalog?.photo),
             quantity, price, buyingPrice, distinct, mappings, locations, photoUris, photoRemoved,
-            baseSellingPriceRupees, baseSellingPriceOperationId))
+            sellingPriceEditOrNull(initialSellingPrice, price)))
     }
 }
 

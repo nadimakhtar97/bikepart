@@ -9,7 +9,9 @@
 - **Carts and sales:** Pause and resume carts, check stock at checkout, calculate cash change, and look up past receipts. Checkout records the sale and deducts stock in one database transaction.
 - **Backup and recovery:** Export local backups or configure Google Drive restore points. Review a backup before restoring it and explicitly activate a replacement shop phone.
 
-Google Drive is for backup and recovery, **not live inventory sync between phones**. The [TSC TE244 USB printing workflow](docs/usb-label-printing.md) is implemented, but physical printer validation is still pending.
+Google Drive backups are for recovery, **not live inventory sync between phones**.
+For Firebase sync, offline checkout, and how private photo access differs from backup, see
+[How BikePart sync works](docs/sync/live-sync-explainer.md). The [TSC TE244 USB printing workflow](docs/usb-label-printing.md) is implemented, but physical printer validation is still pending.
 
 ## Run locally
 

@@ -1,5 +1,23 @@
 # Shop schema
 
+## Version 25 - last legacy catalog tables dropped
+
+The 24 → 25 migration drops `catalog_receive_checkpoint` and
+`catalog_stock_confirmations` with `DROP TABLE IF EXISTS`. Stock replay now
+reads the before and after balances from stock events instead of using the
+confirmation table. Portable format 1 is unchanged. The importer uses the
+matching historical schema export to stage an older backup before migration,
+but some pre-release backups may not pass validation. See
+[Restore preview](../../docs/restore-preview.md#which-backup-to-test).
+
+## Version 24 — legacy catalog queues dropped
+
+The 23 → 24 migration drops four legacy catalog tables with `DROP TABLE IF EXISTS`:
+`catalog_sync_outbox`, `catalog_confirmed_prices`, `catalog_confirmed_aliases` and
+`catalog_mutations`. In version 24, `catalog_receive_checkpoint` was device-only
+and `catalog_stock_confirmations` was included in portable backups. The migration
+does not rewrite business records. Room KSP generated the schema 24 export.
+
 ## Version 23 — category tombstones
 
 The additive 22 → 23 migration adds only `categories.deleted INTEGER NOT NULL

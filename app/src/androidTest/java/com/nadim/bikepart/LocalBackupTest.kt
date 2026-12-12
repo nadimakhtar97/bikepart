@@ -246,4 +246,34 @@ class LocalBackupTest {
             }
         } finally { context.deleteDatabase(name); destination.deleteRecursively() }
     }
+
+    @Test fun restoreReconcilesRemoteResetWithoutConfirmationRows() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "reset-sale-${UUID.randomUUID()}.db"
+        val destination = File(context.cacheDir, name)
+        try {
+            Shop.open(context, name).use { shop ->
+                val product = shop.createProduct("Reset widget", shop.snapshot().categories.first().id, "", "5", "80")
+                val datasetId = shop.snapshot().datasetId
+                val cart = shop.createCart()
+                shop.saveCart(cart, 0, "", mapOf(product to "1"))
+                val attempt = shop.prepareOnlineCheckout(cart, 1, "80", "owner")
+                shop.correctStock("counted-loss", product, CorrectionKind.Loss, "2", "Missing", "admin")
+                shop.markStockSyncConflict("counted-loss", "insufficient-stock", 0)
+                val lines = mapOf(product to mapOf(
+                    "beforeBalance" to 5L, "resultBalance" to 4L, "resultRevision" to 1L,
+                ))
+                assertEquals(true, shop.applyConfirmedSale(datasetId, attempt.payload, lines,
+                    settleStock = true, confirmedActorUid = "owner"))
+                assertEquals(4L, shop.snapshot().products.single().quantity)
+                val capture = shop.captureLocalBackup(destination)
+                RestoreValidation.prepare(context, capture.file, context.cacheDir).use { restored ->
+                    assertEquals(4L, restored.snapshot.products.single().quantity)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+            destination.deleteRecursively()
+        }
+    }
 }

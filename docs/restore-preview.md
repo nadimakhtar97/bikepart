@@ -1,20 +1,36 @@
 # Restore preview and validation
 
-Ticket 20 adds **More → Restore preview**. **Find restore points** authorizes the
-saved owner account and enumerates only final completion manifests whose required
-files can all be downloaded and verified. The list shows capture date/time and
-product, sale, unfinished-cart and photo-file counts. Incomplete, unsupported,
-damaged and inaccessible points are excluded. A selected point warns that local
-changes absent from that capture will not be restored.
-Summary buttons use the shared 16dp corners so multiline content remains readable
-at 200% system text size.
+## Preview a backup without replacing the shop
 
-**Validate selected restore point** reauthorizes the saved account, redownloads
-every dependency and binds the selection to the original manifest SHA-256 and
-account/folder. A changed manifest, changed connection, duplicate remote identity,
-missing file, size/hash mismatch or conflicting portable metadata fails validation.
-The current dataset need not match: a replacement phone must be able to inspect
-the owner's existing shop. This does not designate that phone as an active writer.
+1. Open **More → Shop backups → Restore preview**, then tap **Find restore
+   points**. If the button is disabled, check the saved Google account and
+   backup folder. The list shows the capture date and counts for products,
+   sales, unfinished carts and photos.
+2. Select the capture you expect and tap **Validate selected restore point**.
+   BikePart checks the downloaded files and prepares a separate copy. Stock,
+   receipts and carts on this phone are unchanged at this point.
+3. If the review looks right and you intend to replace the local shop, follow
+   [safe restore activation](safe-restore.md). If this is a replacement phone,
+   [making it the active backup phone](active-phone-replacement.md) is a
+   separate step. Preview and validation do not start a new Drive backup.
+
+If an expected backup is missing, do not delete it or clear the old phone.
+Confirm the account, folder and capture date and keep any original backup
+copies. A missing entry does not prove the backup was deleted: points with
+files that cannot be read or verified are left out.
+
+## Which backup to test
+
+The backup file format is version 1. The Room schema version is a separate
+number that describes how shop records are stored. An older backup can pass
+the version check and still be rejected during preview or validation.
+BikePart has not been released yet, so older pre-release backups do not
+need to restore. See the [schema notes](../app/schemas/README.md#version-25---last-legacy-catalog-tables-dropped).
+
+Before release, create a fresh backup with the current build and validate it
+on a spare phone using sample data. Include a stock change received through
+sync, then check that the restored quantities, receipts, carts and photos match
+the capture. A database upgrade test on its own does not check the backup path.
 
 ## Isolated preparation
 
@@ -30,15 +46,10 @@ The ViewModel retains successful staging across activity recreation and closes
 it on selection/connection changes and ViewModel disposal. Process death can
 leave an unused staging directory; it is never automatically opened or activated.
 
-The portable UTF-8 format remains version 1. Room schema versions 1–14 have bundled
-trusted definitions. The importer verifies the table/column sets, declared types,
-nullability, primary keys, foreign keys and Room identity against the matching
-bundled version. It creates tables and unique indexes from **bundled** SQL, never
-from backup-provided SQL. Values are inserted with explicit integer parsing and
-null checks; SQLite checks keys, uniqueness, relationships and integrity. Existing
-application migrations upgrade only the staged database to version 14; Room then
-validates the resulting schema. Unsupported versions fail before activation can
-be considered. No active schema change is introduced by this ticket.
+The importer checks the backup against the matching bundled schema: table and
+column names, types, keys, and Room identity. It builds a separate database
+using the app's trusted SQL, never SQL supplied by the backup. Only the staged
+copy goes through app migrations and Room validation.
 
 Business validation checks all implemented tables, including normalized scoped
 names, stable IDs, booleans/settings, field ownership and value types, exact
@@ -47,7 +58,7 @@ photo dependencies, cart numbering/quotes, archived-product constraints and
 barcode assignment chains. Retired meanings and incomplete fields already allowed
 by normal shop operations remain readable. Stock validation starts from opening
 stock and walks arrivals, corrections and sale deductions in committed revision
-order, checking every before/after balance and final saved balance. Receipts retain
+order, using the balances recorded in those events and checking the final saved balance. Receipts retain
 their historical text and quotes; checked arithmetic verifies quantities, line
 totals, sale totals, cash and change without deducting stock again.
 
@@ -73,7 +84,7 @@ device and TalkBack acceptance require owner/device access and are not establish
 by the deterministic transport tests. The existing Google acceptance checklist in
 [manual-drive-backup.md](manual-drive-backup.md) still applies.
 
-## Implementation review
+## Historical implementation review (ticket 20)
 
 Independent standards and specification reviews compared the restore changes
 with starting commit `63efc9a`. Concurrent automatic-backup changes were excluded.
@@ -95,7 +106,7 @@ the fixes and found no remaining issue.
 Review accounting: Standards 2 addressed, 0 remaining; Spec 2 addressed, 0 remaining.
 The template-identity finding appeared on both axes.
 
-## Execution results
+## Historical test results (ticket 20)
 
 - Final Kotlin compilation, app/test APK builds and all 7 unit tests passed.
   Android lint completed with 0 errors and 17 warnings.
@@ -119,4 +130,5 @@ The template-identity finding appeared on both axes.
   lint and focused instrumentation checks after that work committed separately.
 
 Physical-device, real Google authorization/folder access and TalkBack checks
-remain pending; no active-state replacement was implemented or exercised.
+were not part of this run. It predates [safe restore activation](safe-restore.md)
+and does not establish restore behavior for the current schema.

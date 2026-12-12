@@ -1,5 +1,39 @@
 # Contextual offline scanning
 
+## Scan a part at the counter
+
+- **For a sale:** In a cart, tap **Add products → Scan for sale**. Tap
+  **Start camera** if prompted. Check the product name and **On hand** count,
+  enter **Pieces to add**, then tap **Add to cart**. Scanning alone does not add
+  a line or deduct stock. Three identical parts from one bin use one scan and
+  a quantity of three, not three scans.
+- **For a delivery:** Open **Receive stock → Scan for receiving**. Check the
+  product and tap **Enter quantity and cost**. Review and save the arrival to
+  change stock; recognizing the label alone does not record the delivery.
+- **For a new product:** **Add product → Scan catalog details** can open an
+  existing part or copy its details. A template label only prefills the
+  catalog form. It cannot be used to sell or receive stock.
+
+### If the scanner pauses or picks the wrong label
+
+1. Show just one label to the camera. The on-screen frame helps you aim, but the
+   scanner can also read codes outside that frame. Cover neighbouring labels
+   or scan one in isolation. Use **Flashlight** if available. If the label is
+   small or blurry, move closer and let the camera focus before trying again.
+2. If BikePart says more than one code is visible, or shows the wrong product,
+   do not confirm the result. Isolate the right label and tap **Resume
+   scanning**. Confirm the product name every time.
+3. If the camera is unavailable or the label will not scan, use **Manual
+   search**. If you scan a supplier barcode BikePart does not recognize, have
+   an authorized staff member link it to a known product or use manual
+   search; do not guess the match. See [barcode aliases](barcode-aliases.md).
+
+The scanner does not need to download a model on first use. Test with sample
+parts in airplane mode with Wi-Fi off. Google's [barcode image guidance](https://developers.google.com/ml-kit/vision/barcode-scanning/android#input_image_guidelines)
+explains why code size and focus matter.
+
+## Implementation
+
 Ticket: `.scratch/shop-implementation/issues/13-contextual-offline-scanning.md`.
 
 Shared product labels use exactly
@@ -21,8 +55,9 @@ Staff enter scanning from Add to cart, Receive stock, or New product. The scan
 screen labels its purpose and explains the shared-label quantity requirement.
 Recognition starts explicitly, requests camera permission in context, and uses
 CameraX 1.5.3 with bundled ML Kit barcode-scanning 17.3.0. There is no model
-download dependency. Ticket 14 enables all bundled barcode formats. Multiple visible code values
-produce an error instead of selecting an arbitrary product.
+download dependency. Ticket 14 enables all bundled barcode formats. Multiple distinct decoded values in the analysis image
+produce an error instead of automatically picking one. The visual guide does
+not filter the decoded values.
 
 Every result or camera error pauses recognition. The first callback closes the
 current attempt; repeated frames, late callbacks from old attempts, navigation
