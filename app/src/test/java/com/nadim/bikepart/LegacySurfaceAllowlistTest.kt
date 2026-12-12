@@ -68,12 +68,12 @@ class LegacySurfaceAllowlistTest {
         assertFalse(migrate.contains("convertedDigest"))
     }
 
-    @Test fun schemaIs25() {
+    @Test fun schemaIs26() {
         assertTrue(File(repoRoot,
-            "app/schemas/com.nadim.bikepart.shop.ShopDatabase/25.json").exists())
+            "app/schemas/com.nadim.bikepart.shop.ShopDatabase/26.json").exists())
         val database = File(repoRoot,
             "app/src/main/java/com/nadim/bikepart/shop/ShopDatabase.kt").readText()
-        assertTrue(database.contains("SHOP_SCHEMA_VERSION = 25"))
+        assertTrue(database.contains("SHOP_SCHEMA_VERSION = 26"))
     }
 
     private val STALE_DOC_TERMS = listOf(

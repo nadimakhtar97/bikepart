@@ -1,6 +1,5 @@
 package com.nadim.bikepart.ui.account
 
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -22,15 +21,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.ClearCredentialException
-import androidx.credentials.exceptions.GetCredentialCancellationException
-import androidx.credentials.exceptions.NoCredentialException
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.GoogleAuthProvider
 import androidx.compose.material3.Scaffold
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
@@ -38,16 +30,11 @@ import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
-import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 @Composable
 internal fun GoogleAccountRoute(
@@ -58,8 +45,6 @@ internal fun GoogleAccountRoute(
 ) {
     val auth = model.auth
     val context = LocalContext.current
-    val webClientId = stringResource(R.string.default_web_client_id)
-    val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val credentials = remember(context) { CredentialManager.create(context) }
     var user by remember(auth) { mutableStateOf(auth.currentUser) }
@@ -79,35 +64,7 @@ internal fun GoogleAccountRoute(
         ShopRouteColumn(contentPadding = padding) {
             val account = user
             if (account == null) {
-                ShopPrimaryButton(
-                    stringResource(if (busy) R.string.google_account_signing_in else R.string.google_account_sign_in),
-                    enabled = !busy && activity != null,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    busy = true
-                    message = null
-                    scope.launch {
-                        try {
-                            val option = GetSignInWithGoogleOption.Builder(webClientId).build()
-                            val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
-                            val credential = credentials.getCredential(checkNotNull(activity), request).credential
-                            check(credential is CustomCredential &&
-                                credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
-                            val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                            auth.signInWithGoogleToken(token)
-                        } catch (_: GetCredentialCancellationException) {
-                            // Closing the system account picker returns to the sign-in action.
-                        } catch (_: NoCredentialException) {
-                            message = R.string.google_account_no_credential
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            message = R.string.google_account_sign_in_failed
-                        } finally {
-                            busy = false
-                        }
-                    }
-                }
+                GoogleSignInButton(auth, { busy = it }, { message = it }, Modifier.fillMaxWidth())
             } else {
                 Text(stringResource(R.string.google_account_signed_in), style = MaterialTheme.typography.titleMedium)
                 SelectionContainer {
@@ -176,6 +133,7 @@ private fun ShopMembershipStatus(
         ShopRole.Admin -> R.string.shop_membership_admin
         ShopRole.Owner -> R.string.shop_membership_owner
         ShopRole.Staff -> R.string.shop_membership_staff
+        ShopRole.PendingApproval -> R.string.shop_membership_pending_approval
         null -> when (access.status) {
             ShopAccess.Status.Missing -> R.string.shop_membership_missing
             ShopAccess.Status.Failed -> R.string.shop_membership_failed
@@ -183,6 +141,9 @@ private fun ShopMembershipStatus(
         }
     }
     Text(stringResource(status), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (access.pendingMember != null) {
+        Text(stringResource(R.string.pending_approval_title))
+    }
     if (access.status == ShopAccess.Status.Offline) {
         Text(stringResource(R.string.shop_membership_offline))
     }
@@ -193,15 +154,5 @@ private fun ShopMembershipStatus(
     }
     if (member?.role == ShopRole.Admin && shop != null) {
         MemberGrants(member.uid, accountBusy, model)
-    }
-}
-
-private suspend fun FirebaseAuth.signInWithGoogleToken(token: String) = suspendCancellableCoroutine<Unit> { continuation ->
-    signInWithCredential(GoogleAuthProvider.getCredential(token, null)).addOnCompleteListener { task ->
-        when {
-            task.isCanceled -> continuation.cancel()
-            task.isSuccessful -> continuation.resume(Unit)
-            else -> continuation.resumeWithException(checkNotNull(task.exception))
-        }
     }
 }

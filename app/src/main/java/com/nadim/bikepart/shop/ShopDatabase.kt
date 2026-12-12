@@ -13,6 +13,9 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.Upsert
+import com.nadim.bikepart.sync.ShopMember
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopRole
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "categories", indices = [Index(value = ["normalizedName"], unique = true)])
@@ -384,6 +387,10 @@ internal interface ShopDao {
     @Insert suspend fun insertBalance(row: BalanceRow)
     @Insert suspend fun insertOpening(row: OpeningRow)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
+    @Query("SELECT * FROM member_profiles WHERE uid = :uid") suspend fun memberProfile(uid: String): MemberProfileRow?
+    @Query("SELECT * FROM member_profiles WHERE uid = :uid") fun observeMemberProfile(uid: String): Flow<MemberProfileRow?>
+    @Upsert suspend fun putMemberProfile(row: MemberProfileRow)
+    @Query("SELECT * FROM member_profiles ORDER BY uid") suspend fun allMemberProfiles(): List<MemberProfileRow>
 }
 
 @Entity(tableName = "online_checkout_receipts", foreignKeys = [ForeignKey(
@@ -391,9 +398,42 @@ internal interface ShopDao {
 )])
 internal data class OnlineCheckoutReceiptOwner(@PrimaryKey val saleId: String, val actorUid: String)
 
-internal const val SHOP_SCHEMA_VERSION = 25
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+
+@Entity(tableName = "member_profiles")
+internal data class MemberProfileRow(
+    @PrimaryKey val uid: String,
+    val displayName: String,
+    val phone: String,
+    val email: String,
+    val role: String,
+    val active: Boolean,
+    val permissions: String = "",
+    val updatedAtMillis: Long,
+)
+
+// Fail-closed: an unrecognized stored role maps to PendingApproval, never to a wider role.
+internal fun MemberProfileRow.toShopMember(): ShopMember = ShopMember(
+    uid = uid, active = active,
+    role = ShopRole.entries.firstOrNull { it.wireName == role } ?: ShopRole.PendingApproval,
+    permissions = ShopPermission.entries.filterTo(mutableSetOf()) { it.wireName in permissions.split(",") },
+    displayName = displayName, phone = phone, email = email,
+)
+
+internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfileRow = MemberProfileRow(
+    uid = uid,
+    displayName = displayName.orEmpty(),
+    phone = phone.orEmpty(),
+    email = email.orEmpty(),
+    role = role.wireName,
+    active = active,
+    permissions = permissions.joinToString(",") { it.wireName },
+    updatedAtMillis = updatedAtMillis,
+)
+
+internal const val SHOP_SCHEMA_VERSION = 26
+
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

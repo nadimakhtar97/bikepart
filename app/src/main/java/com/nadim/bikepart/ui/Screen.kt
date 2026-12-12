@@ -92,6 +92,7 @@ sealed class Screen : NavKey, java.io.Serializable {
 internal fun ShopMembership?.allows(screen: Screen): Boolean {
     if (screen == Screen.GoogleAccount) return true
     if (this == null) return false
+    if (role == ShopRole.PendingApproval) return false
     return when (screen) {
         Screen.Home, Screen.Stock, Screen.More, Screen.AppearanceSettings, Screen.Scan,
         Screen.CatalogSearch, Screen.Detail, Screen.ArchivedProducts -> true

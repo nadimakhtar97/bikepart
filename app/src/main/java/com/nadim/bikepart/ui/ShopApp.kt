@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -58,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
+import com.nadim.bikepart.notifications.FcmTokenRegistrar
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.CatalogDraft
@@ -68,10 +72,15 @@ import com.nadim.bikepart.shop.copyCatalog
 import com.nadim.bikepart.shop.decodeCatalog
 import com.nadim.bikepart.shop.encode
 import com.nadim.bikepart.shop.prefillTemplate
+import com.nadim.bikepart.shop.toShopMember
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.account.GoogleAccountRoute
+import com.nadim.bikepart.ui.account.OnboardingGate
+import com.nadim.bikepart.ui.account.OnboardingRoute
+import com.nadim.bikepart.ui.account.PendingApprovalRoute
+import com.nadim.bikepart.ui.account.onboardingGate
 import com.nadim.bikepart.ui.backups.BackupsRoute
 import com.nadim.bikepart.ui.carts.CartProductsRoute
 import com.nadim.bikepart.ui.carts.CartRoute
@@ -149,17 +158,41 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     },
     updater: @Composable () -> AppUpdater = { viewModel<UpdateViewModel>().updater },
     reminders: @Composable () -> UpdateReminders = { viewModel<UpdateViewModel>().reminders },
-    installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer }) {
+    installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer },
+    openMemberReview: Boolean = false, onMemberReviewHandled: () -> Unit = {}) {
     val access by model.access.collectAsStateWithLifecycle()
     val membership = access.membership
+    val ownProfileRow by model.ownMemberProfile.collectAsStateWithLifecycle()
+    val ownProfile = ownProfileRow?.takeIf { it.uid == access.uid }
+    val ownRole = ownProfile?.let { row ->
+        ShopRole.entries.firstOrNull { it.wireName == row.role }
+    }
+    val context = LocalContext.current
+    LaunchedEffect(access.uid) {
+        if (access.uid != null) FcmTokenRegistrar.register(context)
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(membership?.role) {
+        if (membership?.role == ShopRole.Admin &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     key(access.uid, membership) {
-        if (membership == null) {
-            BikepartTheme {
-                GoogleAccountRoute(null, access, model, showBack = false)
+        when (onboardingGate(access, ownRole)) {
+            OnboardingGate.Authorized -> {
+                val authorized = membership!!
+                CompositionLocalProvider(LocalShopMembership provides authorized) {
+                    AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled)
+                }
             }
-        } else {
-            CompositionLocalProvider(LocalShopMembership provides membership) {
-                AuthorizedShopApp(model, membership, camera, labelUsb, updater, reminders, installer)
+            OnboardingGate.PendingApproval -> BikepartTheme {
+                PendingApprovalRoute(model, access.pendingMember ?: ownProfile?.toShopMember())
+            }
+            OnboardingGate.Onboarding -> BikepartTheme { OnboardingRoute(model) }
+            OnboardingGate.SignIn, OnboardingGate.Checking -> BikepartTheme {
+                GoogleAccountRoute(null, access, model, showBack = false)
             }
         }
     }
@@ -176,6 +209,8 @@ private fun AuthorizedShopApp(
     updater: @Composable () -> AppUpdater,
     reminders: @Composable () -> UpdateReminders,
     installer: @Composable () -> AppInstaller,
+    openMemberReview: Boolean,
+    onMemberReviewHandled: () -> Unit,
 ) {
     val availableDestinations = destinations.filter { membership.allows(it.screen) }
     val updateService = updater()
@@ -256,6 +291,12 @@ private fun AuthorizedShopApp(
         if (backStack.lastOrNull() != targetRoute) {
             backStack.add(targetRoute)
         }
+    }
+    LaunchedEffect(openMemberReview, membership.role) {
+        if (openMemberReview && membership.role == ShopRole.Admin) {
+            navigateTo(Screen.GoogleAccount)
+        }
+        if (openMemberReview) onMemberReviewHandled()
     }
     val currentRoute by rememberUpdatedState(route)
     val currentDestination by rememberUpdatedState(destination)

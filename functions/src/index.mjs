@@ -7,6 +7,7 @@ import { processRequest, retryWaiting } from './process-request.mjs'
 import { processConsole, retryConsole } from './process-console.mjs'
 import { digest } from './commit.mjs'
 import { uuid } from './validate.mjs'
+import { notifyAdminsOfPendingMember, isPendingSignup, pendingReviewMessaging } from './member-alerts.mjs'
 initializeApp()
 setGlobalOptions({ region: 'asia-south2' })
 const db=getFirestore()
@@ -56,3 +57,13 @@ export const liveReconcile=onSchedule('every 5 minutes',async ()=> {
     cursor=markers.docs.at(-1)
   }
 })
+export const memberPendingReviewAlert=onDocumentCreated(
+  {document:'shops/{shopId}/members/{uid}',retry:true},async event=>{
+    const data=event.data?.data()
+    if(!data||!isPendingSignup(data))return
+    await notifyAdminsOfPendingMember(
+      db,pendingReviewMessaging(),event.params.shopId,event.params.uid,
+      typeof data.displayName==='string'?data.displayName:'',
+    )
+  },
+)

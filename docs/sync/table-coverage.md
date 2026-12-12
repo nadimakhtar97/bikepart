@@ -1,7 +1,7 @@
 # Table coverage matrix
 
-This matrix grades every Room table in schema 25 (exported at
-`app/schemas/com.nadim.bikepart.shop.ShopDatabase/25.json`) into exactly one live-sync
+This matrix grades every Room table in schema 26 (exported at
+`app/schemas/com.nadim.bikepart.shop.ShopDatabase/26.json`) into exactly one live-sync
 bucket and records which v2 apply and publish adapters serve the replicated families.
 It is a policy/coverage classification, not a behavioural proof: passing the gate means
 every table is classified and every v2-claimed family names real adapters and a record
@@ -41,6 +41,7 @@ failure behaviour has been exercised.
 | `live_sync_errors` | local-only | — | — | — | — | Local retry/error ledger. |
 | `live_sync_inbox` | local-only | — | — | — | — | Inbound dedupe ledger. |
 | `live_sync_outbox` | local-only | — | — | — | — | Staged v2 intents awaiting upload. |
+| `member_profiles` | local-only | — | — | — | — | Local mirror of the signed-in member profile; never crosses the wire. |
 | `motorcycle_makes` | v2-replicated | `makes-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Name plus retired. |
 | `motorcycle_models` | v2-replicated | `models-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Name plus retired plus make dependency. |
 | `offline_allocations` | local-only | — | — | — | — | Local projection of the server allocation. |
@@ -82,25 +83,29 @@ failure behaviour has been exercised.
 |---|---|
 | v2-replicated | 15 |
 | legacy-immutable | 6 |
-| local-only | 16 |
-| Total | 37 |
+| local-only | 17 |
+| Total | 38 |
+| local-only | 17 |
+| Total | 38 |
 
 ## What the automated gate checks
 
 The JVM test `LiveTableCoverageTest` fails when:
 
-1. The schema's tables are not exactly the 37 classified tables (an unclassified table or
+1. The schema's tables are not exactly the 38 classified tables (an unclassified table or
+1. The schema's tables are not exactly the 38 classified tables (an unclassified table or
    a stale matrix row is reported).
 2. A v2-replicated row names a record type that the v2 wire vocabulary does not accept,
    or names an apply/publish adapter method that cannot be found in the compiled class or
    its source declaration.
 3. The documentation matrix drifts from the code-backed matrix in table set, bucket,
    record types, audience or adapter method names, or the Counts table stops showing
-   15 / 6 / 16 / 37.
+   15 / 6 / 17 / 38.
+   15 / 6 / 17 / 38.
 
 ## Is `table-coverage` attestable?
 
-Yes, but only for the narrow claim that every Room table in schema 25 carries exactly one
+Yes, but only for the narrow claim that every Room table in schema 26 carries exactly one
 explicit classification and that every v2-claimed family names an apply and a publish
 adapter which the test verifies exists and whose record type is in the v2 wire vocabulary.
 It does not prove per-family behaviour: convergence, ordering, retries, permission changes,
@@ -108,7 +113,8 @@ deletion and other per-family semantics are covered by their own tests. It also 
 attest deployment, multi-device convergence, backend activation or Drive restore.
 
 The checklist key is described in [rollout-manifest-template.md](rollout-manifest-template.md) as "every table classified, unclassified fails, both directions"; that is a one-line acceptance criterion, not a table list of its own. This page is the matrix and `LiveTableCoverageTest` is the gate. Read literally, this matrix
-satisfies all three at adapter-presence level: the 37 tables are enumerated from the
+satisfies all three at adapter-presence level: the 38 tables are enumerated from the
+satisfies all three at adapter-presence level: the 38 tables are enumerated from the
 exported schema and each is classified, an unclassified or stale table fails
 `everySchemaTableIsClassified`, and every replicated family names a real apply *and* publish
 adapter which `everyV2FamilyHasVerifiedApplyAndPublishAdapters` resolves in compiled code or
@@ -119,7 +125,8 @@ tests named in the anchors and their own cards.
 ## Reconciliation with docs/sync/implementation-status.md
 
 - Added an "Implemented and exercised" bullet naming this matrix and the JVM gate, with
-  the 37-table 15/6/16 classification and the classification-only scope.
+  the 38-table 15/6/17 classification and the classification-only scope.
+  the 38-table 15/6/17 classification and the classification-only scope.
 - Replaced the "shared cart aggregates" item in "Still required before claiming the plan
   complete" with the implemented and emulator-exercised marker-ACTIVE path and its
   remaining multi-device/deployed-rules/UI limits.

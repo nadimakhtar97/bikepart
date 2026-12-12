@@ -17,6 +17,8 @@ import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.sync.canResumeAfterStockGrant
+import com.nadim.bikepart.ui.account.OnboardingValidator
+import com.nadim.bikepart.ui.account.messageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -34,6 +36,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import timber.log.Timber
 
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
@@ -236,6 +241,15 @@ class ShopViewModel @Inject internal constructor(
     val state = _state.asStateFlow()
     private val _access = kotlinx.coroutines.flow.MutableStateFlow(ShopAccess())
     internal val access = _access.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal val ownMemberProfile = combine(readyShop, access.map { it.uid }.distinctUntilChanged()) { shop, uid ->
+        shop to uid
+    }.flatMapLatest { (shop, uid) ->
+        if (shop == null || uid == null) flowOf<MemberProfileRow?>(null) else shop.observeMemberProfile(uid)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    internal val onboardingBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val onboardingError = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     internal val stockHistory = StockHistoryReader(readyShop, access)
     internal val barcodeHistory = BarcodeHistoryReader(readyShop, access)
     private var latestSnapshot: ShopSnapshot? = null
@@ -283,6 +297,39 @@ class ShopViewModel @Inject internal constructor(
     }
     internal fun refreshAccess() = accessObserver.refresh()
 
+    internal fun submitOnboarding(displayName: String, phone: String) {
+        val user = auth.currentUser ?: return
+        val email = user.email ?: run {
+            onboardingError.value = R.string.onboarding_email_missing
+            return
+        }
+        val nameError = OnboardingValidator.validateName(displayName)
+        val phoneError = OnboardingValidator.validatePhone(phone)
+        if (nameError != null || phoneError != null) {
+            onboardingError.value = nameError?.messageRes() ?: phoneError!!.messageRes()
+            return
+        }
+        if (onboardingBusy.value) return
+        onboardingBusy.value = true
+        onboardingError.value = null
+        viewModelScope.launch {
+            try {
+                val normalizedName = displayName.trim()
+                val normalizedPhone = OnboardingValidator.normalizePhone(phone)
+                sharedShop.submitPendingProfile(user.uid, normalizedName, normalizedPhone, email)
+                // Firestore first (queued writes complete offline; rules denials throw).
+                // Room second: the offline pending gate reads this row.
+                shop?.putMemberProfile(
+                    ShopMember(user.uid, false, ShopRole.PendingApproval, emptySet(),
+                        normalizedName, normalizedPhone, email).toMemberProfileRow(System.currentTimeMillis())
+                )
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                onboardingError.value = R.string.onboarding_submit_failed
+            } finally { onboardingBusy.value = false }
+        }
+    }
+
     private val isAdmin get() = _access.value.membership?.role == ShopRole.Admin
 
     internal suspend fun updateMembership(uid: String, original: ShopMember, updated: ShopMember) =
@@ -315,6 +362,7 @@ class ShopViewModel @Inject internal constructor(
             cartDraft.value = null
             clearCheckoutReceipt()
             error.value = null
+            onboardingError.value = null
             driveTransport = null
             driveAccount.value = null
             driveFolders.value = emptyList()
@@ -330,6 +378,36 @@ class ShopViewModel @Inject internal constructor(
         }
         _state.value = latestSnapshot?.visibleTo(next.membership)
         _access.value = next
+        mirrorMemberProfile(next)
+    }
+
+    private fun mirrorMemberProfile(next: ShopAccess) {
+        val pending = next.pendingMember
+        val membership = next.membership
+        if (pending == null && membership == null) return
+        val currentShop = readyShop.value ?: shop ?: return
+        viewModelScope.launch {
+            try {
+                if (readyShop.value !== currentShop) return@launch
+                val member = when {
+                    pending != null -> pending
+                    membership != null -> {
+                        val existing = currentShop.memberProfile(membership.uid)
+                        ShopMember(
+                            membership.uid, true, membership.role, membership.permissions,
+                            existing?.displayName.orEmpty(), existing?.phone.orEmpty(), existing?.email.orEmpty(),
+                        )
+                    }
+                    else -> return@launch
+                }
+                if (readyShop.value !== currentShop) return@launch
+                currentShop.putMemberProfile(member.toMemberProfileRow(System.currentTimeMillis()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Room is a best-effort mirror; Firestore remains the source of truth.
+            }
+        }
     }
 
     private fun publishSnapshot(snapshot: ShopSnapshot) {
