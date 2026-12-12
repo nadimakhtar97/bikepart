@@ -123,8 +123,13 @@ test('pendingReviewMessageShape', () => {
       title: 'New member awaiting approval',
       body: 'Synthetic Pending requested access to BikePart. Review and assign their shop role.',
     },
-    android: { priority: 'high' },
+    android: {
+      priority: 'high',
+      notification: { channelId: 'member_alerts' },
+    },
   })
+  assert.equal(pendingReviewMessage('tok', 'p1', 'Synthetic Pending').android.notification.channelId, 'member_alerts')
+  assert.ok(!JSON.stringify(pendingReviewMessage('tok', 'p1', 'Synthetic Pending')).includes('9876543210'), 'phone must not be sent')
   assert.equal(
     pendingReviewMessage('tok', 'p1', '').notification.body,
     'Someone requested access to BikePart. Review and assign their shop role.',
@@ -226,4 +231,55 @@ test('noDevicesNoCrash', async () => {
   const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
   assert.deepEqual(result, { sent: 0, pruned: 0 })
   assert.equal(messaging.calls.length, 0)
+})
+
+test('sendEachThrowLeavesMarkerUnsetAndRetryResends', async () => {
+  const { db, rows, shopId } = fanoutShop()
+  const calls = []
+  const flakyMessaging = {
+    sendEach: async (messages) => {
+      calls.push(messages)
+      if (calls.length === 1) throw new Error('transient send failure')
+      return { responses: messages.map(() => ({ success: true })) }
+    },
+  }
+  await assert.rejects(
+    notifyAdminsOfPendingMember(db, flakyMessaging, shopId, 'p1', 'Synthetic Pending'),
+    /transient send failure/,
+  )
+  assert.equal(rows.get(memberPath(shopId, 'p1')).alertSentAt, undefined)
+  const second = await notifyAdminsOfPendingMember(db, flakyMessaging, shopId, 'p1', 'Synthetic Pending')
+  assert.deepEqual(second, { sent: 2, pruned: 0 })
+  assert.equal(calls.length, 2)
+  assert.ok(rows.get(memberPath(shopId, 'p1')).alertSentAt)
+})
+
+test('zeroTargetsLeavesMarkerUnsetAndLaterInvocationSends', async () => {
+  const { db, rows } = fakeFirestore()
+  const shopId = 'shop1'
+  seedMember(rows, shopId, 'a1', { active: true, role: 'admin', permissions: [] })
+  seedMember(rows, shopId, 'p1', pendingMember())
+  const messaging = fakeMessaging()
+  const first = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  assert.deepEqual(first, { sent: 0, pruned: 0 })
+  assert.equal(messaging.calls.length, 0)
+  assert.equal(rows.get(memberPath(shopId, 'p1')).alertSentAt, undefined)
+  seedDevice(rows, shopId, 'a1', 'tokLate')
+  const second = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  assert.deepEqual(second, { sent: 1, pruned: 0 })
+  assert.equal(messaging.calls.length, 1)
+  assert.ok(rows.get(memberPath(shopId, 'p1')).alertSentAt)
+})
+
+test('approvedBeforeFunctionRunsSendsNothingAndSetsNoMarker', async () => {
+  const { db, rows } = fakeFirestore()
+  const shopId = 'shop1'
+  seedMember(rows, shopId, 'a1', { active: true, role: 'admin', permissions: [] })
+  seedDevice(rows, shopId, 'a1', 'tokA1a')
+  seedMember(rows, shopId, 'p1', pendingMember({ active: true, role: 'staff' }))
+  const messaging = fakeMessaging()
+  const result = await notifyAdminsOfPendingMember(db, messaging, shopId, 'p1', 'Synthetic Pending')
+  assert.deepEqual(result, { sent: 0, pruned: 0 })
+  assert.equal(messaging.calls.length, 0)
+  assert.equal(rows.get(memberPath(shopId, 'p1')).alertSentAt, undefined)
 })

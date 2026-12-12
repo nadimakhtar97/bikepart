@@ -14,7 +14,10 @@ export function pendingReviewMessage(token, pendingUid, displayName) {
       title: 'New member awaiting approval',
       body: `${who} access to BikePart. Review and assign their shop role.`,
     },
-    android: { priority: 'high' },
+    android: {
+      priority: 'high',
+      notification: { channelId: 'member_alerts' },
+    },
   }
 }
 
@@ -37,13 +40,15 @@ const PRUNE_CODES = new Set([
 
 export async function notifyAdminsOfPendingMember(db, messaging, shopId, pendingUid, displayName) {
   const memberRef = db.doc(`shops/${shopId}/members/${pendingUid}`)
-  const alreadySent = await db.runTransaction(async (tx) => {
+  const shouldSend = await db.runTransaction(async (tx) => {
     const snap = await tx.get(memberRef)
-    if (!snap.exists || snap.data().alertSentAt) return true
-    tx.update(memberRef, { alertSentAt: FieldValue.serverTimestamp() })
-    return false
+    if (!snap.exists) return false
+    const data = snap.data()
+    if (data.alertSentAt) return false
+    if (data.role !== 'pendingApproval') return false
+    return true
   })
-  if (alreadySent) return { sent: 0, pruned: 0 }
+  if (!shouldSend) return { sent: 0, pruned: 0 }
 
   const targets = await adminDeviceTokens(db, shopId)
   if (targets.length === 0) return { sent: 0, pruned: 0 }
@@ -54,10 +59,22 @@ export async function notifyAdminsOfPendingMember(db, messaging, shopId, pending
     const response = result.responses[i]
     if (response.success) { sent++; continue }
     if (PRUNE_CODES.has(response.error?.code)) {
-      await targets[i].ref.delete().catch(() => {})
-      pruned++
+      try {
+        await targets[i].ref.delete()
+        pruned++
+      } catch {
+        // Delete failed; do not count as pruned.
+      }
     }
   }
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(memberRef)
+    if (!snap.exists) return
+    const data = snap.data()
+    if (data.role !== 'pendingApproval') return
+    if (data.alertSentAt) return
+    tx.update(memberRef, { alertSentAt: FieldValue.serverTimestamp() })
+  })
   return { sent, pruned }
 }
 

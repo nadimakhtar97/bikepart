@@ -1,5 +1,6 @@
 package com.nadim.bikepart.ui.account
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
@@ -11,14 +12,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.exceptions.ClearCredentialException
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.R
@@ -27,7 +33,9 @@ import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
+import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.ui.components.ShopTextField
+import kotlinx.coroutines.launch
 
 internal fun OnboardingFieldError.messageRes(): Int = when (this) {
     OnboardingFieldError.NameTooShort -> R.string.onboarding_name_too_short
@@ -39,6 +47,11 @@ internal fun OnboardingFieldError.messageRes(): Int = when (this) {
 @Composable
 internal fun OnboardingRoute(model: ShopViewModel) {
     val auth = model.auth
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentials = remember(context) { CredentialManager.create(context) }
+    var signOutBusy by remember { mutableStateOf(false) }
+    var signOutMessage by remember { mutableStateOf<Int?>(null) }
     val busy by model.onboardingBusy.collectAsStateWithLifecycle()
     val errorRes by model.onboardingError.collectAsStateWithLifecycle()
     var user by remember(auth) { mutableStateOf(auth.currentUser) }
@@ -57,7 +70,7 @@ internal fun OnboardingRoute(model: ShopViewModel) {
             ShopRouteAppBar(
                 title = stringResource(R.string.google_account),
                 showBack = false,
-                enabled = !busy && !signInBusy,
+                enabled = !busy && !signInBusy && !signOutBusy,
             )
         },
     ) { padding ->
@@ -76,9 +89,38 @@ internal fun OnboardingRoute(model: ShopViewModel) {
         } else {
             OnboardingForm(
                 initialName = account.displayName.orEmpty(),
-                busy = busy,
+                busy = busy || signOutBusy,
                 errorRes = errorRes,
                 onSubmit = model::submitOnboarding,
+                footer = {
+                    ShopSecondaryButton(
+                        enabled = !signOutBusy && !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            signOutBusy = true
+                            signOutMessage = null
+                            scope.launch {
+                                try {
+                                    auth.signOut()
+                                    credentials.clearCredentialState(ClearCredentialStateRequest())
+                                } catch (_: ClearCredentialException) {
+                                    signOutMessage = R.string.google_account_clear_failed
+                                } finally {
+                                    signOutBusy = false
+                                }
+                            }
+                        },
+                    ) {
+                        Text(stringResource(if (signOutBusy) R.string.google_account_signing_out else R.string.google_account_sign_out))
+                    }
+                    signOutMessage?.let {
+                        Text(
+                            stringResource(it),
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
                 contentPadding = padding,
             )
         }
@@ -91,6 +133,7 @@ internal fun OnboardingForm(
     busy: Boolean,
     errorRes: Int?,
     onSubmit: (name: String, phone: String) -> Unit,
+    footer: @Composable ColumnScope.() -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
@@ -133,5 +176,6 @@ internal fun OnboardingForm(
                 onSubmit(name, OnboardingValidator.normalizePhone(phone))
             }
         }
+        footer()
     }
 }
