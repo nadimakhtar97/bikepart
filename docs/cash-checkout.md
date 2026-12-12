@@ -31,6 +31,9 @@ printing and backup integration are separate tickets.
 
 ## Verification
 
+For a real-phone smoke test with sample data, use the
+[single-phone pilot checklist](reviews/single-phone-pilot-check.md).
+
 `CheckoutTest` exercises the public Shop boundary with file-backed Room: retained
 quotes, tender/change, invalid and overflowing cash, stale versions, empty carts,
 all-line shortages, explicit correction, zero-price goods, maximum tender,

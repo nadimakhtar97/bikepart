@@ -7,7 +7,8 @@ BikePart is an Android inventory and cash POS app for a motorcycle-parts shop. T
 - Read this file and any applicable, more specific `AGENTS.md` before editing. Read the nearest implementation and tests before proposing changes. Verify commands and architecture against source, not against another project's example.
 - For domain work, use [the glossary](GLOSSARY.md), [domain guidance](docs/agents/domain.md), and relevant [ADRs](docs/adr/). For UI, start with the current [Material 3 guidelines](docs/ui-guidelines.md); older Fluent UI decisions are historical, not the current design reference.
 - Keep the diff focused. Preserve existing work and local changes. For multi-step work that affects stored data, sync, permissions, or release behavior, identify the affected contract, failure cases, and verification plan before editing.
-- For GitHub issues, use [issue tracker guidance](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when the task calls for them.
+- For GitHub issues, use [issue tracker guidance](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when the task calls for them. For Hermes work, follow the [coding handoff](docs/agents/coding-handoff.md).
+- Start with the [skill routing table](docs/agents/skills.md). Use only the skills needed for the task; BikePart’s rules take precedence over generic skill recipes.
 
 ## Repository map
 
@@ -17,12 +18,15 @@ BikePart is an Android inventory and cash POS app for a motorcycle-parts shop. T
 | UI, state, and navigation | [ShopViewModel](app/src/main/java/com/nadim/bikepart/ShopViewModel.kt), [Compose UI](app/src/main/java/com/nadim/bikepart/ui/) |
 | Business logic and persistence | [Shop](app/src/main/java/com/nadim/bikepart/shop/Shop.kt), [ShopDatabase](app/src/main/java/com/nadim/bikepart/shop/ShopDatabase.kt), [Room schema history](app/schemas/README.md) |
 | Sync and access | [sync code](app/src/main/java/com/nadim/bikepart/sync/), [Firestore rules](firestore.rules), [emulator checks](tools/firestore/README.md) |
+| Firebase Functions | [Backend runbook](functions/README.md), [Node test scripts](functions/package.json) |
 | Tests and releases | [JVM tests](app/src/test/), [device tests](app/src/androidTest/), [release workflow](.github/workflows/release.yml), [release procedure](docs/releases.md) |
 
 ## Build and verify
 
 Read [SETUP.md](SETUP.md) first. The current setup uses JDK 25, Android SDK API 37.1,
-Build Tools 37.0.0, and a local `app/google-services.json`. Use the checked-in Gradle
+Build Tools 37.0.0, and Firebase configuration. A clean checkout can use the
+[synthetic debug fixture](SETUP.md#clean-checkout-and-pull-request-checks) for build,
+lint, and JVM tests only; it is not a live Firebase project. Use the checked-in Gradle
 wrapper from the repo root. There is one Gradle module, `:app`, with debug and release
 build types and no product flavors.
 
@@ -43,6 +47,7 @@ tasks that it supports. For local Auth and Firestore testing, follow the
 | App code, dependencies, or resources            | Run `./gradlew :app:assembleDebug :app:lintDebug` in addition to relevant tests.                                                                                            |
 | Compose, navigation, Room, restore, or checkout | Run the relevant tests via `./gradlew :app:connectedDebugAndroidTest`. For UI changes, also exercise the affected flow, light/dark themes, and accessibility as applicable. |
 | Firestore rules or sync                         | Follow the [emulator guide](tools/firestore/README.md) with its isolated test project and any required instrumentation arguments. A skipped emulator test is not a pass.    |
+| Firebase Functions                              | Use the [pinned Node patch](functions/.node-version) and run `bash tools/ci/test-functions.sh` for unit and Unicode parity tests. Also run the [isolated backend emulator checks](functions/README.md) for rules, replication, or trigger behavior; never deploy as verification. |
 | Printing or other hardware behavior             | Use the intended hardware with sample data. State exactly what was tested; an emulator does not verify USB printing.                                                        |
 
 If setup, an emulator, credentials, or hardware are missing, report the exact blocker
@@ -59,6 +64,7 @@ configuration just to make local validation pass.
 
 ## Git and handoff
 
+- Make changes in a dedicated worktree from `develop`, not in a dirty or shared shop checkout. Generic skills may not authorize dispatch, commits, pushes, issue closure, merges, or deploys beyond the user’s request.
 - Branch from `develop` for normal work using `feature/<short-description>` or `bugfix/<short-description>`; open a PR back to `develop`. Keep branch names lowercase and hyphenated. Do not push directly to `main` or merge feature/fix branches into it.
 - Cut `release/<version>` from `develop` for release fixes and metadata only; cut `hotfix/<short-description>` from `main` for urgent production fixes. Merge release and hotfix work to both branches and tag the resulting `main` release commit only when authorized. Follow the [release procedure](docs/releases.md).
 - In the handoff or PR, say what changed and why, list the checks and results, and identify anything not verified. Include a synthetic screenshot for a meaningful visual change when available. Do not merge or publish as part of an ordinary implementation request.

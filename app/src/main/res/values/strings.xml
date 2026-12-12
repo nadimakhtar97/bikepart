@@ -337,6 +337,10 @@
 
     <!-- Stock search -->
     <string name="search_products">Search products</string>
+    <string name="stock_result_locations">Locations: %1$s</string>
+    <string name="stock_result_fitment">Fits: %1$s</string>
+    <string name="stock_result_more_findings">%1$s + %2$d more</string>
+    <string name="stock_open_product">Open %1$s</string>
     <string name="search_products_supporting">Title, SKU, description, fields, fitment or location</string>
     <string name="search_exit">Exit search</string>
     <string name="search_focus">Focus search</string>

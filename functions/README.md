@@ -1,4 +1,4 @@
-# Live-sync backend: inactive public catalog slice
+# Live-sync backend: bounded v2 implementation
 
 This is a bounded implementation of A5/A6 and part of C. It is deployed to
 `bikepart-e0528` (tag `live-sync-backend-2026-12-11`, five v2 functions in
@@ -209,13 +209,22 @@ and multilingual normalization. A different runtime is rejected, not guessed.
 
 ## Local verification
 
-Use Node 22. Coordinate ownership of the demo emulators before running this:
+Use the Node patch version in [`.node-version`](.node-version) for local tests and a
+JDK (the workflow uses Java 25). A newer Node 22 patch can ship a different ICU
+version; the normalization guard intentionally rejects it. From the repo root,
+run the same helper as PR CI. It checks the runtime, verifies the downloaded
+ICU4J 76.1 jar's checksum, installs the locked dependencies, and runs the full
+Node unit suite without Firebase credentials or a local Gradle cache.
+
+```sh
+bash tools/ci/test-functions.sh
+```
+
+Emulator verification is separate. Coordinate ownership of the demo emulator:
 `permissions.test.mjs` resets the isolated project. Never run it alongside Android
 integration or any other fixture reset.
 
 ```sh
-npm --prefix functions ci
-npm --prefix functions run test:unit
 npx --yes firebase-tools emulators:exec --only auth,firestore,functions --project demo-bikepart-permissions \
   'node --test tools/firestore/permissions.test.mjs && npm --prefix functions run test:emulator && node --test tools/firestore/live-sync.test.mjs'
 ```
