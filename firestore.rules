@@ -31,7 +31,7 @@ service cloud.firestore {
     function validMembership() {
       let member = request.resource.data;
       return member.keys().hasAll(['active', 'role', 'permissions'])
-        && member.keys().hasOnly(['active', 'role', 'permissions', 'displayName', 'phone', 'email', 'createdAt'])
+        && member.keys().hasOnly(['active', 'role', 'permissions', 'displayName', 'phone', 'email', 'createdAt', 'alertSentAt'])
         && member.active is bool
         && member.role in ['admin', 'owner', 'staff', 'pendingApproval']
         && member.permissions is list

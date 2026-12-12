@@ -709,3 +709,22 @@ test('deviceTokensAreSelfWriteAdminRead', async () => {
   await remove('staff', 'members/staff/devices/tokToDelete')
   await remove('admin', 'members/admin/devices/adminTok')
 })
+
+test('adminApprovesPendingMemberWithAlertSentAt', async () => {
+  await write(null, member('pendingAlert'), {
+    active: false, role: 'pendingApproval', permissions: [],
+    displayName: 'Synthetic Alerted', phone: '+919876543211',
+    email: 'pendingAlert@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+    alertSentAt: new Date('2026-01-03T03:04:05.000Z'),
+  })
+  // A masked client update leaves alertSentAt on the resulting document;
+  // the approval write therefore carries the server-set marker, and
+  // validMembership must allowlist it or the first approval is denied.
+  await write('admin', member('pendingAlert'), {
+    active: true, role: 'staff', permissions: ['checkout'],
+    displayName: 'Synthetic Alerted', phone: '+919876543211',
+    email: 'pendingAlert@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+    alertSentAt: new Date('2026-01-03T03:04:05.000Z'),
+  })
+  await read('pendingAlert', 'sync/live')
+})
