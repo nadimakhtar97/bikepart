@@ -286,6 +286,56 @@ internal interface ShopDao {
         from: Long, before: Long, pattern: String?, prefix: String, suffix: String,
         afterAmount: Long?, limit: Int,
     ): List<SaleAmountCount>
+    // Reports aggregates. Money is summed in Kotlin (BigInteger) from grouped rows;
+    // SQL SUM over quantity*price is never trusted with money.
+    @Query("""
+        SELECT sale_lines.productId AS productId, sale_lines.title AS title,
+               sale_lines.category AS category, sale_lines.quotedPriceRupees AS quotedPriceRupees,
+               SUM(sale_lines.quantity) AS units, MAX(sales.recordedAt) AS latestAt
+        FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sales.recordedAt >= :from AND sales.recordedAt < :before
+        GROUP BY sale_lines.productId, sale_lines.title, sale_lines.category, sale_lines.quotedPriceRupees
+    """)
+    suspend fun reportProductGroups(from: Long, before: Long): List<ReportProductGroup>
+
+    @Query("""
+        SELECT sale_lines.category AS category, sale_lines.quotedPriceRupees AS quotedPriceRupees,
+               SUM(sale_lines.quantity) AS units
+        FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sales.recordedAt >= :from AND sales.recordedAt < :before
+        GROUP BY sale_lines.category, sale_lines.quotedPriceRupees
+    """)
+    suspend fun reportCategoryGroups(from: Long, before: Long): List<ReportCategoryGroup>
+
+    @Query("""
+        SELECT COALESCE(SUM(sale_lines.quantity), 0) FROM sale_lines
+        JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sales.recordedAt >= :from AND sales.recordedAt < :before
+    """)
+    suspend fun reportUnitsSold(from: Long, before: Long): Long
+
+    @Query("SELECT MIN(recordedAt) FROM sales")
+    suspend fun reportEarliestSaleAt(): Long?
+
+    @Query("""
+        SELECT productId, SUM(quantity) AS pieces FROM stock_arrivals
+        WHERE recordedAt >= :from AND recordedAt < :before GROUP BY productId
+    """)
+    suspend fun reportArrivals(from: Long, before: Long): List<ReportMovementCount>
+
+    @Query("""
+        SELECT productId, SUM(COALESCE(movement, 0)) AS pieces, COUNT(*) AS events FROM stock_corrections
+        WHERE recordedAt >= :from AND recordedAt < :before GROUP BY productId
+    """)
+    suspend fun reportCorrections(from: Long, before: Long): List<ReportCorrectionCount>
+
+    @Query("""
+        SELECT sale_lines.productId AS productId, SUM(sale_lines.quantity) AS pieces
+        FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sales.recordedAt >= :from AND sales.recordedAt < :before GROUP BY sale_lines.productId
+    """)
+    suspend fun reportSoldByProduct(from: Long, before: Long): List<ReportMovementCount>
+
     @Insert suspend fun insertSaleRow(row: SaleRow)
     @androidx.room.Transaction
     suspend fun insertSale(row: SaleRow) {

@@ -11,6 +11,7 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.issueLiveEditStamp
 import java.io.IOException
+import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -1129,6 +1130,31 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }.distinctUntilChanged()
 
     private fun salesChanges() = database.invalidationTracker.createFlow("sales", "sale_lines")
+
+    /**
+     * Reports read. Permission is re-checked here (not only at the UI gate):
+     * a member without ReadSales gets an empty report, mirroring observeSalesHistory.
+     * Inventory "Now" still reads the current projection; the range moves only history.
+     */
+    internal fun observeReports(member: ShopMembership, zone: ZoneId, range: ReportRange) = flow {
+        val query = ReportsQuery(dao, zone, range)
+        val allowed = member.allows(ShopPermission.ReadSales)
+        database.invalidationTracker.createFlow(
+            "sales", "sale_lines", "stock_arrivals", "stock_corrections",
+            "balances", "products", "categories", "product_fitments", "product_locations",
+        ).collect {
+            val data = try {
+                checkActive()
+                if (!allowed) ReportData(range)
+                else ReportData(range, query.readSales(), query.readInventory())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ReportData(range, failed = true)
+            }
+            emit(data)
+        }
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
 
     /** The cart is the retry identity. A committed sale wins even over stale/invalid retry inputs. */
     suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String): Sale =

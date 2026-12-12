@@ -34,6 +34,125 @@ internal data class ReportCategoryGroup(
     val category: String, val quotedPriceRupees: Long, val units: Long,
 )
 
+internal class ReportsQuery(
+    private val dao: ShopDao, private val zone: ZoneId, private val range: ReportRange,
+) {
+    // Explicit vals (not destructuring): KSP crashes on property destructuring in this file.
+    private val rangeMillis = reportRangeMillis(zone, range)
+    private val from: Long = rangeMillis.first
+    private val before: Long = rangeMillis.second
+
+    suspend fun readSales(): SalesReport {
+        val (total, count) = moneyTotal(from, before)
+        val merged = mergeProductGroups(dao.reportProductGroups(from, before))
+        val byUnits = merged.sortedWith(
+            compareByDescending<ProductRank> { it.units }
+                .thenByDescending { it.amountRupees }.thenBy { it.title })
+        val byAmount = merged.sortedWith(
+            compareByDescending<ProductRank> { it.amountRupees }
+                .thenByDescending { it.units }.thenBy { it.title })
+        return SalesReport(
+            totalRupees = total,
+            receiptCount = count,
+            unitsSold = byUnits.fold(BigInteger.ZERO) { acc, r -> acc + r.units },
+            averageSaleValue = averageSaleValue(total, count),
+            days = dailyTotals(),
+            productsByUnits = byUnits.take(5),
+            productsByAmount = byAmount.take(5),
+            categories = mergeCategoryGroups(dao.reportCategoryGroups(from, before)).take(10),
+            earliestSaleAt = dao.reportEarliestSaleAt(),
+        )
+    }
+
+    /** Overflow-safe range total: page totalRupees groups exactly like SalesHistoryQuery.summary(). */
+    private suspend fun moneyTotal(rangeFrom: Long, rangeBefore: Long): Pair<BigInteger, Long> {
+        var count = 0L
+        var total = BigInteger.ZERO
+        var amount: Long? = null
+        do {
+            val groups = dao.saleAmounts(rangeFrom, rangeBefore, null, "", "", amount, SALES_WINDOW_SIZE)
+            groups.forEach { group ->
+                count += group.receiptCount
+                total += group.totalRupees.toBigInteger() * group.receiptCount.toBigInteger()
+            }
+            amount = groups.lastOrNull()?.totalRupees
+        } while (groups.size == SALES_WINDOW_SIZE)
+        return total to count
+    }
+
+    private suspend fun dailyTotals(): List<DayTotal> {
+        val out = mutableListOf<DayTotal>()
+        var day = range.from
+        while (!day.isAfter(range.until)) {
+            val dayStart = day.atStartOfDay(zone).toInstant().toEpochMilli()
+            val dayEnd = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val (total, count) = moneyTotal(dayStart, dayEnd)
+            out += DayTotal(day, count, total, BigInteger.valueOf(dao.reportUnitsSold(dayStart, dayEnd)))
+            day = day.plusDays(1)
+        }
+        return out
+    }
+
+    private fun mergeCategoryGroups(groups: List<ReportCategoryGroup>): List<CategoryRank> =
+        groups.groupBy { it.category }.map { (category, rows) ->
+            CategoryRank(
+                category = category,
+                units = rows.fold(BigInteger.ZERO) { acc, r -> acc + BigInteger.valueOf(r.units) },
+                amountRupees = rows.fold(BigInteger.ZERO) { acc, r ->
+                    acc + BigInteger.valueOf(r.units) * BigInteger.valueOf(r.quotedPriceRupees)
+                },
+            )
+        }.sortedWith(compareByDescending<CategoryRank> { it.amountRupees }
+            .thenByDescending { it.units }.thenBy { it.category })
+
+    suspend fun readInventory(): InventoryReport {
+        val balances = dao.balances().associateBy { it.productId }
+        val categories = dao.categories().associateBy { it.id }
+        val makes = dao.makes().associateBy { it.id }
+        val models = dao.models().associateBy { it.id }
+        val locations = dao.locations().associateBy { it.id }
+        val fitmentsByProduct = dao.fitments().groupBy { it.productId }
+        val locationsByProduct = dao.productLocations().groupBy { it.productId }
+        val sold = dao.reportSoldByProduct(from, before).associateBy { it.productId }
+        val arrived = dao.reportArrivals(from, before).associateBy { it.productId }
+        val corrections = dao.reportCorrections(from, before).associateBy { it.productId }
+
+        val restock = dao.products()
+            .filter { !it.archived && !it.deleted }
+            .mapNotNull { product ->
+                val quantity = balances[product.id]?.quantity ?: return@mapNotNull null
+                val health = when {
+                    quantity == 0L -> StockHealth.OutOfStock
+                    product.lowStockThreshold?.let { quantity <= it } == true -> StockHealth.LowStock
+                    else -> return@mapNotNull null
+                }
+                val entry = RestockEntry(
+                    productId = product.id,
+                    title = product.title,
+                    categoryName = categories[product.categoryId]?.name.orEmpty(),
+                    quantityNow = quantity,
+                    threshold = product.lowStockThreshold,
+                    shelfLabels = locationsByProduct[product.id].orEmpty()
+                        .mapNotNull { locations[it.locationId]?.name }.sorted(),
+                    fitmentLabels = fitmentsByProduct[product.id].orEmpty()
+                        .mapNotNull { row -> models[row.modelId]?.let { m -> makes[m.makeId]?.name?.let { make -> "$make · ${m.name}" } } }
+                        .sorted(),
+                    soldPieces = sold[product.id]?.pieces ?: 0,
+                    arrivedPieces = arrived[product.id]?.pieces ?: 0,
+                    correctionNetPieces = corrections[product.id]?.pieces ?: 0,
+                    correctionEvents = corrections[product.id]?.events ?: 0,
+                )
+                health to entry
+            }
+            .sortedWith(compareBy({ it.second.quantityNow }, { it.second.title }))
+
+        return InventoryReport(
+            lowStock = restock.filter { it.first == StockHealth.LowStock }.map { it.second },
+            outOfStock = restock.filter { it.first == StockHealth.OutOfStock }.map { it.second },
+        )
+    }
+}
+
 internal data class ProductRank(
     val productId: String, val title: String, val category: String,
     val units: BigInteger, val amountRupees: BigInteger,
