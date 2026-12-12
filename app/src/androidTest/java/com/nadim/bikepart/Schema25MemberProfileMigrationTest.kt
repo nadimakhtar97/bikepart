@@ -4,7 +4,10 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.MemberProfileRow
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.toMemberProfileRow
 import com.nadim.bikepart.shop.toShopMember
+import com.nadim.bikepart.sync.ShopMember
+import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -52,6 +55,33 @@ class Schema25MemberProfileMigrationTest {
             assertEquals("9000000000", member.phone)
             assertEquals("member@example.test", member.email)
             assertTrue("pending profile carries no grants", member.permissions.isEmpty())
+
+            // Fail-closed fallback: an unrecognized stored role must never widen access.
+            val unknownRole = row.copy(role = "superadmin")
+            assertEquals(ShopRole.PendingApproval, unknownRole.toShopMember().role)
+
+            // Non-empty permissions CSV parses back to exactly the known grants.
+            val granted = row.copy(role = "staff", permissions = "checkout,readSales")
+            assertEquals(
+                setOf(ShopPermission.Checkout, ShopPermission.ReadSales),
+                granted.toShopMember().permissions,
+            )
+
+            // ShopMember -> row -> ShopMember round-trip preserves identity and grants.
+            val source = ShopMember(
+                uid = "member-2", active = true, role = ShopRole.Staff,
+                permissions = setOf(ShopPermission.Checkout),
+                displayName = "Second Member", phone = "9000000001", email = "second@example.test",
+            )
+            assertEquals(source, source.toMemberProfileRow(7).toShopMember())
+
+            // Null profile fields map to empty strings in the row (legacy tolerance).
+            val legacy = ShopMember("member-3", active = true, role = ShopRole.Owner, permissions = emptySet())
+            val legacyRow = legacy.toMemberProfileRow(9)
+            assertEquals("", legacyRow.displayName)
+            assertEquals("", legacyRow.phone)
+            assertEquals("", legacyRow.email)
+            assertEquals("", legacyRow.permissions)
         } finally {
             db.close()
         }
