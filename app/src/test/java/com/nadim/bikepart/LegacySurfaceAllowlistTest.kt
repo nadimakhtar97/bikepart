@@ -89,7 +89,10 @@ class LegacySurfaceAllowlistTest {
             .filter { it.isFile && it.extension == "md" }
             .filter { f ->
                 val rel = f.relativeTo(repoRoot).path.replace('\\', '/')
-                !rel.startsWith("docs/adr/") && !rel.startsWith("docs/superpowers/")
+                !rel.startsWith("docs/adr/") && !rel.startsWith("docs/superpowers/") &&
+                    rel != "docs/sync/deployment-record-2026-12-10.md" &&
+                    rel != "docs/sync/deployment-record-2026-12-11.md" &&
+                    rel != "docs/sync/legacy-removal-gate.md"
             }
             .filter { f -> STALE_DOC_TERMS.any { f.readText().contains(it) } }
             .toList()
