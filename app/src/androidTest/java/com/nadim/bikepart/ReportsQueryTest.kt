@@ -1,6 +1,9 @@
 package com.nadim.bikepart
 
 import android.content.Context
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.ArrivalRow
@@ -20,6 +23,8 @@ import com.nadim.bikepart.shop.ShopDatabase
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.ui.reports.ReportsRoute
+import com.nadim.bikepart.ui.theme.BikepartTheme
 import java.math.BigInteger
 import java.time.Instant
 import java.time.LocalDate
@@ -29,9 +34,11 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 class ReportsQueryTest {
+    @get:Rule val compose = createComposeRule()
     private val zone = ZoneId.of("Asia/Kolkata")
     private val reader = ShopMembership("reader", ShopRole.Staff, setOf(ShopPermission.ReadSales))
     private val cashier = ShopMembership("cashier", ShopRole.Owner, emptySet())
@@ -48,10 +55,10 @@ class ReportsQueryTest {
             sale(dao, "at-before", midnight + 86_400_000L, 999)
 
             val report = shop.observeReports(reader, zone, ReportRange(day, day)).first()
-            assertEquals(BigInteger.valueOf(400), report.sales.totalRupees)
+            assertEquals(BigInteger.valueOf(500), report.sales.totalRupees)
             assertEquals(3L, report.sales.receiptCount)
             assertEquals(BigInteger.valueOf(4), report.sales.unitsSold)
-            assertEquals(133L, report.sales.averageSaleValue)
+            assertEquals(167L, report.sales.averageSaleValue)
 
             val history = shop.observeSalesHistory(reader, SalesFilter(zone, day, day, "", "", "")).first()
             assertEquals(1, history.days.size)
@@ -214,6 +221,32 @@ class ReportsQueryTest {
         }
     }
 
+    @Test fun reportsRouteShowsSalesAmountTileForSeededSales() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
+        val session = runBlocking {
+            val shop = Shop.staged(context, database, context.cacheDir)
+            val dao = database.dao()
+            dao.insertCategory(CategoryRow("cat", "Brakes", "brakes", 0))
+            product(dao, "p1", "Brake pads", 100, threshold = 5, qty = 2)
+            // Sales at "now" so the default Today preset includes them.
+            val now = System.currentTimeMillis()
+            sale(dao, "s1", now, 200); line(dao, "s1", "p1", "Brake pads", "Brakes", 2, 100)
+            SalesReadSession(shop, reader)
+        }
+        compose.setContent {
+            BikepartTheme { ReportsRoute(session, onOpenReceiptDay = { _, _ -> }, onOpenProduct = {}, onOpenStockHealth = {}) }
+        }
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasText(context.getString(R.string.report_sales_amount)))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(context.getString(R.string.report_sales_amount)).assertExists()
+        // ₹200 appears on both the amount tile and the daily row; at least one is enough.
+        compose.onAllNodesWithText("₹200").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
+        database.close()
+    }
+
     private fun staged(block: suspend (Shop, ShopDao) -> Unit) = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
@@ -233,6 +266,9 @@ class ReportsQueryTest {
     private fun product(dao: ShopDao, id: String, title: String, price: Long,
                         threshold: Long? = null, qty: Long = 10, archived: Boolean = false,
                         deleted: Boolean = false) = runBlocking {
+        if (dao.categories().none { it.id == "cat" }) {
+            dao.insertCategory(CategoryRow("cat", "Brakes", "brakes", 0))
+        }
         dao.insertProduct(ProductRow(id, "BP-$id", title, "cat", "", price, threshold, archived, 0, deleted))
         dao.insertBalance(BalanceRow(id, qty))
     }

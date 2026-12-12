@@ -33,11 +33,11 @@ internal fun SalesRoute(
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
             if (session != null) key(session) {
                 SalesHistory(
-                    session,
-                    Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth(),
-                    onOpenReceipt,
+                    session = session,
+                    modifier = Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth(),
                     initialFrom = initialFrom,
                     initialUntil = initialUntil,
+                    open = onOpenReceipt,
                 )
             }
         }

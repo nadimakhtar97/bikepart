@@ -64,9 +64,9 @@ import com.nadim.bikepart.ui.components.ShopSectionHeader
 internal fun SalesHistory(
     session: SalesReadSession,
     modifier: Modifier = Modifier,
-    open: (String) -> Unit,
     initialFrom: LocalDate? = null,
     initialUntil: LocalDate? = null,
+    open: (String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var period by rememberSaveable(initialFrom, initialUntil) {
