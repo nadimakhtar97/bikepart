@@ -49,21 +49,35 @@ jobs:
 
       - uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-37.1'
+          packages: 'platform-tools platforms;android-37.1 build-tools;37.0.0'
 
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: true
 
+      - name: Install release Firebase configuration
+        env:
+          FIREBASE_RELEASE_CONFIG: ${{ secrets.FIREBASE_RELEASE_CONFIG }}
+        run: |
+          if [[ -z "$FIREBASE_RELEASE_CONFIG" ]]; then
+            echo "::error::Missing FIREBASE_RELEASE_CONFIG. See docs/releases.md."
+            exit 1
+          fi
+          umask 077
+          install -d app/src/release
+          printf '%s' "$FIREBASE_RELEASE_CONFIG" > app/src/release/google-services.json
+
       - name: Test, lint and build release
-        run: bash ./gradlew --no-daemon --no-configuration-cache :app:test :app:lintRelease :app:assembleRelease :app:bundleRelease
+        run: |
+          install -D -m 600 tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
+          bash ./gradlew --no-daemon --no-configuration-cache :app:test :app:lintRelease :app:assembleRelease :app:bundleRelease
 
       - name: Prepare release files
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/bikepart.apk
           cp app/build/outputs/bundle/release/app-release.aab dist/bikepart.aab
-          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          build_tools="$ANDROID_HOME/build-tools/37.0.0"
           "$build_tools/apksigner" verify --verbose dist/bikepart.apk
           python3 tools/release/metadata.py dist/bikepart.apk "$build_tools/aapt" dist/update.json
           python3 tools/release/test_metadata.py dist/bikepart.apk "$build_tools/aapt"
@@ -78,9 +92,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Remove signing key
+      - name: Remove signing key and release Firebase configuration
         if: always()
-        run: rm -f -- "$RUNNER_TEMP/release.jks"
+        run: rm -f -- "$RUNNER_TEMP/release.jks" app/src/release/google-services.json
 
   publish:
     name: Publish GitHub release

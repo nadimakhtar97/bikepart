@@ -2,12 +2,12 @@
 
 The `App release` GitHub Actions workflow runs the configured unit tests and lints
 the release variant, then builds a signed APK and Android App Bundle using Java 25
-and Android SDK 37.
+and Android SDK 37.1 (Build Tools 37.0.0).
 Pushing a version tag publishes both files, SHA-256 checksums and APK-derived update metadata to GitHub Releases.
 Running the workflow manually builds downloadable artifacts without publishing.
 This workflow does not upload to Google Play or run device instrumentation tests.
 
-## One-time signing setup
+## One-time signing and Firebase setup
 
 In repository Settings → Secrets and variables → Actions, add these repository secrets:
 
@@ -17,6 +17,12 @@ In repository Settings → Secrets and variables → Actions, add these reposito
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | Signing key alias |
 | `ANDROID_KEY_PASSWORD` | Signing key password |
+| `FIREBASE_RELEASE_CONFIG` | Raw JSON from the release Firebase Android app’s `google-services.json` for `com.nadim.bikepart`; not Base64 |
+
+The release job writes the Firebase configuration only to the release source set.
+Its debug tests use the synthetic CI fixture, not the release Firebase project.
+Verify the setup first with a manual, artifact-only workflow run. Do not include
+configuration contents in logs or review evidence.
 
 Use the existing app signing key if the app has already been distributed so updates
 can be installed over it. Keep a secure backup of the keystore and passwords.
