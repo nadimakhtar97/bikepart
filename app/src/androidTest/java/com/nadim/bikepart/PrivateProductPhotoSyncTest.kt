@@ -19,7 +19,6 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
-import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.CatalogDraft
@@ -28,7 +27,6 @@ import com.nadim.bikepart.shop.DriveTransportFactory
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.PhotoChange
 import com.nadim.bikepart.shop.PhotoReference
-import com.nadim.bikepart.shop.ProductPhotoSyncRow
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.canonicalLiveJson
 import com.nadim.bikepart.printing.LabelPrinter
@@ -88,95 +86,6 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
     @Inject internal lateinit var printerFactory: UsbLabelPrinter.Factory
     @Inject internal lateinit var labelPrinter: Provider<LabelPrinter>
 
-    @Test fun anInterruptedUploadResumesAfterReopeningAndBothPhonesKeepVerifiedPhotos() = runBlocking {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val application = instrumentation.targetContext.applicationContext
-        val arguments = InstrumentationRegistry.getArguments()
-        val authPort = arguments.getString("photoAuthPort")?.toIntOrNull()
-        val firestorePort = arguments.getString("photoFirestorePort")?.toIntOrNull()
-        assumeTrue("Requires local Firebase emulator ports", authPort != null && firestorePort != null)
-        val host = "127.0.0.1"
-        val project = "demo-bikepart-permissions"
-        val fixture = UUID.randomUUID().toString()
-        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key").setProjectId(project)
-            .setApplicationId("1:123456789:android:123456789").build()
-        val sourceApp = FirebaseApp.initializeApp(application, options, "photo-source-$fixture")
-        val targetApp = FirebaseApp.initializeApp(application, options, "photo-target-$fixture")
-        val sourceName = "photo-source-$fixture.db"
-        val targetName = "photo-target-$fixture.db"
-        try {
-            withTimeout(60_000) {
-                val email = "$fixture@example.test"
-                val password = "emulator-photo-fixture"
-                val sourceAuth = FirebaseAuth.getInstance(sourceApp).apply { useEmulator(host, requireNotNull(authPort)) }
-                val targetAuth = FirebaseAuth.getInstance(targetApp).apply { useEmulator(host, requireNotNull(authPort)) }
-                val uid = requireNotNull(sourceAuth.createUserWithEmailAndPassword(email, password).awaitResult().user).uid
-                assertEquals(uid, targetAuth.signInWithEmailAndPassword(email, password).awaitResult().user?.uid)
-                val sourceStore = FirebaseFirestore.getInstance(sourceApp).apply { useEmulator(host, requireNotNull(firestorePort)) }
-                val targetStore = FirebaseFirestore.getInstance(targetApp).apply { useEmulator(host, requireNotNull(firestorePort)) }
-                val remote = sourceStore.collection("shops").document(fixture)
-                seedAdmin("http://$host:$firestorePort/v1/projects/$project/databases/(default)/documents/${remote.path}/members/$uid")
-                val admin = ShopMembership(uid, ShopRole.Admin, emptySet())
-                val drive = LoopbackDrive()
-                val sender = PrivateProductPhotoSync(remote, sourceAuth, { _, _ -> drive }, 200)
-                val receiver = PrivateProductPhotoSync(targetStore.collection("shops").document(fixture), targetAuth,
-                    { _, _ -> drive.receiver }, 200)
-                val first = png(Color.RED)
-                val replacement = png(Color.BLUE)
-                val snapshot = Shop.open(application, sourceName).use { shop ->
-                    val category = shop.snapshot().categories.first().id
-                    shop.createProduct("Photo fixture brake pad", category, "", "2", "80", photo = upload(first), photoActorUid = uid)
-                    shop.snapshot()
-                }
-                val productId = snapshot.products.single().id
-                val document = remote.collection("photoSync").document(snapshot.datasetId).collection("products").document(productId)
-                seedCatalog(application, targetName, snapshot)
-                sender.connect(snapshot.datasetId, admin, drive) { true }
-                Shop.open(application, sourceName).use { source ->
-                    val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
-                    val sending = launch { sender.run(source, admin, { true }) { status.value = it } }
-                    try {
-                        status.first { it == ProductPhotoSyncStatus.Retry }
-                        assertFalse(document.get(Source.SERVER).awaitResult().exists())
-                    } finally { sending.cancelAndJoin() }
-                }
-                drive.resume = true
-                Shop.open(application, sourceName).use { source ->
-                    Shop.open(application, targetName).use { target ->
-                        val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
-                        val sending = launch { sender.run(source, admin, { true }) }
-                        val receiving = launch { receiver.run(target, admin, { true }) { status.value = it } }
-                        try {
-                            val initial = target.snapshots.first { it.products.single().photo != null }.products.single()
-                            assertArrayEquals(first, target.readPhoto(requireNotNull(initial.photo)))
-                            assertTrue(drive.reusedInterruptedSession)
-                            drive.download = Download.Missing
-                            source.editProduct(initial.id, initial.title, initial.categoryId, "", photo = upload(replacement), photoActorUid = uid)
-                            status.first { it == ProductPhotoSyncStatus.Retry }
-                            assertArrayEquals(first, target.readPhoto(requireNotNull(target.snapshot().products.single().photo)))
-                            for (failure in listOf(Download.Corrupt, Download.Inaccessible)) {
-                                drive.download = failure
-                                drive.checked.first { it == failure }
-                                assertEquals(initial.photo, target.snapshot().products.single().photo)
-                            }
-                            drive.download = Download.Normal
-                            val changed = target.snapshots.first { it.products.single().photo != initial.photo }.products.single()
-                            assertArrayEquals(replacement, target.readPhoto(requireNotNull(changed.photo)))
-                        } finally {
-                            sending.cancelAndJoin()
-                            receiving.cancelAndJoin()
-                        }
-                    }
-                }
-                verifyNormalDetails(application, targetName, receiver, admin, "Photo fixture brake pad")
-            }
-        } finally {
-            sourceApp.delete()
-            targetApp.delete()
-            application.deleteDatabase(sourceName)
-            application.deleteDatabase(targetName)
-        }
-    }
 
     @Test fun authorizedStartupCreatesOrReusesPrivateFolderAutomatically() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -349,332 +258,40 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
         }
     }
 
-    @Test fun newerPhotoManifestWinsWithoutDuplicateBlobUpload() = runBlocking {
+    @Test fun applyingAPhotoHeadWithoutAVerifiedBlobKeepsThePreviousPhoto() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = instrumentation.targetContext.applicationContext
-        val arguments = InstrumentationRegistry.getArguments()
-        val authPort = arguments.getString("photoAuthPort")?.toIntOrNull()
-        val firestorePort = arguments.getString("photoFirestorePort")?.toIntOrNull()
-        assumeTrue("Requires local Firebase emulator ports", authPort != null && firestorePort != null)
-        val host = "127.0.0.1"
-        val project = "demo-bikepart-permissions"
-        val fixture = UUID.randomUUID().toString()
-        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key").setProjectId(project)
-            .setApplicationId("1:123456789:android:123456789").build()
-        val sourceApp = FirebaseApp.initializeApp(application, options, "photo-order-source-$fixture")
-        val targetApp = FirebaseApp.initializeApp(application, options, "photo-order-target-$fixture")
-        val sourceName = "photo-order-source-$fixture.db"
-        val targetName = "photo-order-target-$fixture.db"
-        try {
-            withTimeout(60_000) {
-                val email = "$fixture@example.test"
-                val password = "emulator-photo-fixture"
-                val sourceAuth = FirebaseAuth.getInstance(sourceApp).apply { useEmulator(host, requireNotNull(authPort)) }
-                val targetAuth = FirebaseAuth.getInstance(targetApp).apply { useEmulator(host, requireNotNull(authPort)) }
-                val uid = requireNotNull(sourceAuth.createUserWithEmailAndPassword(email, password).awaitResult().user).uid
-                assertEquals(uid, targetAuth.signInWithEmailAndPassword(email, password).awaitResult().user?.uid)
-                val sourceStore = FirebaseFirestore.getInstance(sourceApp).apply { useEmulator(host, requireNotNull(firestorePort)) }
-                val targetStore = FirebaseFirestore.getInstance(targetApp).apply { useEmulator(host, requireNotNull(firestorePort)) }
-                val remote = sourceStore.collection("shops").document(fixture)
-                seedAdmin("http://$host:$firestorePort/v1/projects/$project/databases/(default)/documents/${remote.path}/members/$uid")
-                val admin = ShopMembership(uid, ShopRole.Admin, emptySet())
-                val drive = LoopbackDrive().apply { resume = true }
-                val sender = PrivateProductPhotoSync(remote, sourceAuth, { _, _ -> drive }, 200)
-                val receiver = PrivateProductPhotoSync(targetStore.collection("shops").document(fixture), targetAuth,
-                    { _, _ -> drive.receiver }, 200)
-                val first = png(Color.RED)
-                val second = png(Color.BLUE)
-                val localEdit = png(Color.GREEN)
-                val snapshot = Shop.open(application, sourceName).use { shop ->
-                    val category = shop.snapshot().categories.first().id
-                    shop.createFromCatalog(CatalogDraft("Photo fixture ordered list", category, ""), "2", "80",
-                        photo = upload(first), additionalPhotos = listOf(upload(second)), photoActorUid = uid)
-                    shop.snapshot()
-                }
-                val productId = snapshot.products.single().id
-                seedCatalog(application, targetName, snapshot)
-                val document = remote.collection("photoSync").document(snapshot.datasetId)
-                    .collection("products").document(productId)
-                sender.connect(snapshot.datasetId, admin, drive) { true }
-                val source = Shop.open(application, sourceName)
-                val target = Shop.open(application, targetName)
-                var sending: kotlinx.coroutines.Job? = null
-                var receiving: kotlinx.coroutines.Job? = null
-                try {
-                    val expected = photosOf(source, productId)
-                    assertEquals("Fixture must hold an ordered pair", 2, expected.size)
-                    val firstReference = expected[0]
-                    val secondReference = expected[1]
-                    sending = launch { sender.run(source, admin, { true }) }
-                    val receiveStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
-                    receiving = launch { receiver.run(target, admin, { true }) { receiveStatus.value = it } }
-                    awaitProduct(target, productId) { it.size == 2 }
-                    assertEquals(expected, photosOf(target, productId))
-
-                    val firstManifest = document.get(Source.SERVER).awaitResult()
-                    assertEquals(1L, firstManifest.getLong("version"))
-                    val firstWire = wirePhotos(firstManifest)
-                    assertEquals(listOf(firstReference, secondReference), firstWire.map { it.reference })
-                    assertEquals(1, drive.uploadTransfers(firstReference.sha256))
-                    assertEquals(1, drive.uploadTransfers(secondReference.sha256))
-                    assertEquals(2, drive.uploadTransferTotal)
-                    assertEquals(1, drive.receivedBytes(firstWire[0].fileId))
-                    assertEquals(1, drive.receivedBytes(firstWire[1].fileId))
-                    assertEquals(2, drive.receivedByteTotal)
-
-                    awaitRow(source, snapshot.datasetId, productId) { it.version == 1L && it.pendingId == null }
-                    val settled = source.photoSyncRows(snapshot.datasetId).getValue(productId)
-                    assertTrue("A successful publish must retain upload checkpoints", settled.uploads != "{}")
-                    val sourceProduct = source.snapshot().products.single { it.id == productId }
-                    source.editProduct(productId, sourceProduct.title, sourceProduct.categoryId, "",
-                        photo = upload(first), photoActorUid = uid)
-                    awaitRow(target, snapshot.datasetId, productId) { it.version == 2L && it.pendingId == null }
-                    assertEquals("A duplicate save must reuse the stored file identities",
-                        firstWire.map { it.fileId }, wirePhotos(document.get(Source.SERVER).awaitResult()).map { it.fileId })
-                    assertEquals("A duplicate save must not re-upload identical A bytes", 1,
-                        drive.uploadTransfers(firstReference.sha256))
-                    assertEquals("A duplicate save must not re-upload identical B bytes", 1,
-                        drive.uploadTransfers(secondReference.sha256))
-                    assertEquals("A duplicate save must transfer each distinct blob once", 2, drive.uploadTransferTotal)
-                    assertEquals("A duplicate save must not download existing blobs", 2, drive.receivedByteTotal)
-                    assertEquals(expected, photosOf(target, productId))
-                    assertArrayEquals(first, target.readPhoto(photosOf(target, productId)[0]))
-                    assertArrayEquals(second, target.readPhoto(photosOf(target, productId)[1]))
-
-                    receiving.cancelAndJoin()
-                    receiving = null
-                    val replay = PrivateProductPhotoSync(targetStore.collection("shops").document(fixture), targetAuth,
-                        { _, _ -> drive.receiver }, 200)
-                    val replayStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
-                    receiving = launch { replay.run(target, admin, { true }) { replayStatus.value = it } }
-                    withTimeout(20_000) { replayStatus.first { it == ProductPhotoSyncStatus.Ready } }
-                    assertEquals("Replaying the winning manifest must not upload bytes", 2, drive.uploadTransferTotal)
-                    assertEquals("Replaying the winning manifest must not download bytes", 2, drive.receivedByteTotal)
-                    assertEquals(expected, photosOf(target, productId))
-                    receiving.cancelAndJoin()
-                    receiving = null
-
-                    val winning = document.get(Source.SERVER).awaitResult()
-                    assertEquals(2L, winning.getLong("version"))
-                    val winningWire = wirePhotos(winning)
-                    writePhotoManifest(emulatorDocumentUrl(host, requireNotNull(firestorePort), project, document), UUID.randomUUID().toString(),
-                        1L, winningWire.reversed())
-                    val stale = PrivateProductPhotoSync(targetStore.collection("shops").document(fixture), targetAuth,
-                        { _, _ -> drive.receiver }, 200)
-                    val staleStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
-                    receiving = launch { stale.run(target, admin, { true }) { staleStatus.value = it } }
-                    withTimeout(20_000) { staleStatus.first { it == ProductPhotoSyncStatus.Ready } }
-                    assertEquals("A superseded manifest must not reorder photos", expected, photosOf(target, productId))
-                    assertEquals("A superseded manifest must not upload bytes", 2, drive.uploadTransferTotal)
-                    assertEquals("A superseded manifest must not download bytes", 2, drive.receivedByteTotal)
-                    assertArrayEquals(first, target.readPhoto(photosOf(target, productId)[0]))
-                    assertArrayEquals(second, target.readPhoto(photosOf(target, productId)[1]))
-                    receiving.cancelAndJoin()
-                    receiving = null
-
-                    val beforePending = target.snapshot().products.single { it.id == productId }
-                    target.editProduct(productId, beforePending.title, beforePending.categoryId, "",
-                        photo = upload(localEdit), photoActorUid = uid)
-                    val localReference = requireNotNull(target.snapshot().products.single { it.id == productId }.photo)
-                    assertEquals(listOf(localReference, secondReference), photosOf(target, productId))
-                    assertTrue("Local edit must remain pending",
-                        target.photoSyncRows(snapshot.datasetId).getValue(productId).pendingId != null)
-                    writePhotoManifest(emulatorDocumentUrl(host, requireNotNull(firestorePort), project, document), UUID.randomUUID().toString(),
-                        3L, winningWire.reversed())
-                    val guarded = PrivateProductPhotoSync(targetStore.collection("shops").document(fixture), targetAuth,
-                        { _, _ -> drive.receiver }, 200)
-                    val guardedStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
-                    receiving = launch { guarded.run(target, admin, { true }) { guardedStatus.value = it } }
-                    withTimeout(20_000) {
-                        guardedStatus.first { it == ProductPhotoSyncStatus.Ready || it == ProductPhotoSyncStatus.Conflict }
-                    }
-                    assertEquals("A pending local edit must not be overwritten by an inbound manifest",
-                        listOf(localReference, secondReference), photosOf(target, productId))
-                    assertArrayEquals(localEdit, target.readPhoto(localReference))
-                    assertArrayEquals(second, target.readPhoto(secondReference))
-                } finally {
-                    receiving?.cancelAndJoin()
-                    sending?.cancelAndJoin()
-                    source.close()
-                    target.close()
-                }
-            }
-        } finally {
-            sourceApp.delete()
-            targetApp.delete()
-            application.deleteDatabase(sourceName)
-            application.deleteDatabase(targetName)
-        }
-    }
-
-    @Test fun missingOrCorruptBlobKeepsPreviousImageAndRetries() = runBlocking {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val application = instrumentation.targetContext.applicationContext
-        val arguments = InstrumentationRegistry.getArguments()
-        val authPort = requireNotNull(arguments.getString("photoAuthPort")?.toIntOrNull()) {
-            "photoAuthPort instrumentation argument is required"
-        }
-        val firestorePort = requireNotNull(arguments.getString("photoFirestorePort")?.toIntOrNull()) {
-            "photoFirestorePort instrumentation argument is required"
-        }
-        val host = "127.0.0.1"
-        val project = "demo-bikepart-permissions"
         val fixture = UUID.randomUUID().toString()
         val photoA = png(Color.RED)
-        val photoB = png(Color.BLUE)
         val localName = "photo-blob-local-$fixture.db"
         val unrelatedBytes = "unrelated photo bytes $fixture".toByteArray()
         val unrelatedReference = PhotoReference(
             MessageDigest.getInstance("SHA-256").digest(unrelatedBytes).joinToString("") { "%02x".format(it) },
             unrelatedBytes.size.toLong(),
         )
-        Shop.open(application, localName).use { local ->
-            val category = local.snapshot().categories.first().id
-            val localId = local.createProduct("Blob guard fixture", category, "", "1", "10", photo = upload(photoA))
-            val datasetId = local.snapshot().datasetId
-            val referenceA = requireNotNull(local.snapshot().products.single { it.id == localId }.photo)
-            assertEquals(listOf(referenceA), photosOf(local, localId))
-            assertArrayEquals(photoA, local.readPhoto(referenceA))
-            val failure = try {
-                local.applyProductPhotos(datasetId, localId, 1, listOf(unrelatedReference)) { true }
-                null
-            } catch (error: Throwable) {
-                error
-            }
-            assertTrue("Applying a photo without a verified blob must throw IOException", failure is IOException)
-            assertEquals("A rejected application must keep the previous photo rows",
-                listOf(referenceA), photosOf(local, localId))
-            assertArrayEquals(photoA, local.readPhoto(referenceA))
-            assertEquals("A rejected application must not advance the photo-sync version",
-                0L, local.photoSyncRows(datasetId)[localId]?.version ?: 0L)
-        }
-
-        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key").setProjectId(project)
-            .setApplicationId("1:123456789:android:123456789").build()
-        val sourceApp = FirebaseApp.initializeApp(application, options, "photo-blob-source-$fixture")
-        val targetApp = FirebaseApp.initializeApp(application, options, "photo-blob-target-$fixture")
-        val sourceName = "photo-blob-source-$fixture.db"
-        val targetName = "photo-blob-target-$fixture.db"
         try {
-            withTimeout(90_000) {
-                val email = "$fixture@example.test"
-                val password = "emulator-photo-fixture"
-                val sourceAuth = FirebaseAuth.getInstance(sourceApp).apply { useEmulator(host, authPort) }
-                val targetAuth = FirebaseAuth.getInstance(targetApp).apply { useEmulator(host, authPort) }
-                val uid = requireNotNull(sourceAuth.createUserWithEmailAndPassword(email, password).awaitResult().user).uid
-                assertEquals(uid, targetAuth.signInWithEmailAndPassword(email, password).awaitResult().user?.uid)
-                val sourceStore = FirebaseFirestore.getInstance(sourceApp).apply { useEmulator(host, firestorePort) }
-                val targetStore = FirebaseFirestore.getInstance(targetApp).apply { useEmulator(host, firestorePort) }
-                val remote = sourceStore.collection("shops").document(fixture)
-                seedAdmin("http://$host:$firestorePort/v1/projects/$project/databases/(default)/documents/${remote.path}/members/$uid")
-                val admin = ShopMembership(uid, ShopRole.Admin, emptySet())
-                val drive = LoopbackDrive().apply { resume = true }
-                val sender = PrivateProductPhotoSync(remote, sourceAuth, { _, _ -> drive }, 200)
-                val receiver = PrivateProductPhotoSync(targetStore.collection("shops").document(fixture), targetAuth,
-                    { _, _ -> drive.receiver }, 200)
-                val snapshot = Shop.open(application, sourceName).use { shop ->
-                    val category = shop.snapshot().categories.first().id
-                    shop.createProduct("Blob guard sync fixture", category, "", "1", "10",
-                        photo = upload(photoA), photoActorUid = uid)
-                    shop.snapshot()
+            Shop.open(application, localName).use { local ->
+                val category = local.snapshot().categories.first().id
+                val localId = local.createProduct("Blob guard fixture", category, "", "1", "10", photo = upload(photoA))
+                val datasetId = local.snapshot().datasetId
+                val referenceA = requireNotNull(local.snapshot().products.single { it.id == localId }.photo)
+                assertEquals(listOf(referenceA), photosOf(local, localId))
+                assertArrayEquals(photoA, local.readPhoto(referenceA))
+                val failure = try {
+                    local.applyProductPhotos(datasetId, localId, 1, listOf(unrelatedReference)) { true }
+                    null
+                } catch (error: Throwable) {
+                    error
                 }
-                val productId = snapshot.products.single().id
-                val document = remote.collection("photoSync").document(snapshot.datasetId)
-                    .collection("products").document(productId)
-                seedCatalog(application, targetName, snapshot)
-                sender.connect(snapshot.datasetId, admin, drive) { true }
-                val source = Shop.open(application, sourceName)
-                val target = Shop.open(application, targetName)
-                var sending: kotlinx.coroutines.Job? = null
-                var receiving: kotlinx.coroutines.Job? = null
-                try {
-                    val emissions = CopyOnWriteArrayList<ProductPhotoSyncStatus>()
-                    sending = launch { sender.run(source, admin, { true }) }
-                    receiving = launch { receiver.run(target, admin, { true }) { emissions += it } }
-                    awaitRow(target, snapshot.datasetId, productId) { it.version == 1L && it.pendingId == null }
-                    val referenceA = photosOf(target, productId).single()
-                    assertArrayEquals(photoA, target.readPhoto(referenceA))
-
-                    val sourceProduct = source.snapshot().products.single { it.id == productId }
-                    val retriesBeforeMissing = emissions.count { it == ProductPhotoSyncStatus.Retry }
-                    drive.download = Download.Missing
-                    source.editProduct(productId, sourceProduct.title, sourceProduct.categoryId, sourceProduct.description,
-                        photo = upload(photoB), photoActorUid = uid)
-                    val referenceB = photosOf(source, productId).single()
-                    withTimeout(20_000) {
-                        while (emissions.count { it == ProductPhotoSyncStatus.Retry } <= retriesBeforeMissing) delay(50)
-                    }
-                    assertEquals("A missing blob must keep the previous photo", listOf(referenceA), photosOf(target, productId))
-                    assertArrayEquals(photoA, target.readPhoto(referenceA))
-                    assertEquals("A missing blob must not advance the photo manifest version",
-                        1L, target.photoSyncRows(snapshot.datasetId).getValue(productId).version)
-
-                    val newTitle = "Blob guard title $fixture"
-                    val newDescription = "Text-only update $fixture"
-                    val textSource = source.snapshot().products.single { it.id == productId }
-                    source.editProduct(productId, newTitle, textSource.categoryId, newDescription)
-                    seedCatalog(application, targetName, source.snapshot())
-                    val targetText = target.snapshot().products.single { it.id == productId }
-                    assertEquals(newTitle, targetText.title)
-                    assertEquals(newDescription, targetText.description)
-                    assertEquals("Text sync must keep the previous photo", listOf(referenceA), photosOf(target, productId))
-                    assertArrayEquals(photoA, target.readPhoto(referenceA))
-                    assertEquals("Text sync must not advance the photo manifest version",
-                        1L, target.photoSyncRows(snapshot.datasetId).getValue(productId).version)
-
-                    val retriesBeforeCorrupt = emissions.count { it == ProductPhotoSyncStatus.Retry }
-                    drive.download = Download.Corrupt
-                    withTimeout(20_000) {
-                        while (emissions.count { it == ProductPhotoSyncStatus.Retry } <= retriesBeforeCorrupt) delay(50)
-                    }
-                    assertEquals("A corrupt blob must keep the previous photo", listOf(referenceA), photosOf(target, productId))
-                    assertArrayEquals(photoA, target.readPhoto(referenceA))
-                    assertEquals("A corrupt blob must not advance the photo manifest version",
-                        1L, target.photoSyncRows(snapshot.datasetId).getValue(productId).version)
-
-                    drive.download = Download.Normal
-                    awaitProduct(target, productId) { it == listOf(referenceB) }
-                    assertEquals("The verified blob must apply in order", listOf(referenceB), photosOf(target, productId))
-                    assertArrayEquals(photoB, target.readPhoto(referenceB))
-                    awaitRow(target, snapshot.datasetId, productId) { it.version == 2L && it.pendingId == null }
-                } finally {
-                    receiving?.cancelAndJoin()
-                    sending?.cancelAndJoin()
-                    source.close()
-                    target.close()
-                }
+                assertTrue("Applying a photo without a verified blob must throw IOException", failure is IOException)
+                assertEquals("A rejected application must keep the previous photo rows",
+                    listOf(referenceA), photosOf(local, localId))
+                assertArrayEquals(photoA, local.readPhoto(referenceA))
+                assertEquals("A rejected application must not advance the photo-sync version",
+                    0L, local.photoSyncRows(datasetId)[localId]?.version ?: 0L)
             }
         } finally {
-            sourceApp.delete()
-            targetApp.delete()
-            application.deleteDatabase(sourceName)
-            application.deleteDatabase(targetName)
             application.deleteDatabase(localName)
-        }
-    }
-    private fun verifyNormalDetails(application: Context, name: String, receiver: PrivateProductPhotoSync,
-        admin: ShopMembership, title: String,
-    ) {
-        shopSession.databaseName = name
-        shopSession.photoReceiver = receiver
-        shopSession.setTestAccess(ShopAccess(admin.uid, admin, ShopAccess.Status.Verified))
-        try {
-            ActivityScenario.launch(MainActivity::class.java).use {
-                compose.waitUntil(10_000) { compose.onAllNodesWithText("Stock").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("Stock").performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText(title).performScrollTo().performClick()
-                val photo = application.getString(R.string.product_photo)
-                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(photo).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithContentDescription(photo).assertIsDisplayed()
-                val staff = ShopMembership("photo-staff", ShopRole.Staff, emptySet())
-                compose.runOnIdle { shopSession.setTestAccess(ShopAccess(staff.uid, staff, ShopAccess.Status.Verified)) }
-                compose.onAllNodesWithContentDescription(photo).assertCountEquals(0)
-            }
-        } finally {
-            shopSession.setTestAccess()
-            shopSession.photoReceiver = null
-            shopSession.databaseName = "shop.db"
         }
     }
 
@@ -842,12 +459,10 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
 
                     receiver.drainPending(shop, admin, { true })
 
-                    val legacy = remote.collection("photoSync").document(datasetId)
-                        .collection("products").document(productId).get(Source.SERVER).awaitResult()
-                    assertFalse("Blocked legacy photo writer must not publish a legacy manifest", legacy.exists())
-                    val receipt = remote.collection("photoSync").document(datasetId)
-                        .collection("receipts").document(operationId).get(Source.SERVER).awaitResult()
-                    assertFalse("Blocked legacy photo writer must not create a receipt", receipt.exists())
+                    assertFalse("Blocked legacy photo writer must not publish a legacy manifest",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/products/$productId"))
+                    assertFalse("Blocked legacy photo writer must not create a receipt",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/receipts/$operationId"))
 
                     val productRows = liveOutbox(name).filter { row ->
                         row.getString("payloadJson").contains("productPhotos-$productId")
@@ -859,6 +474,142 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     val fields = change.getJSONObject("fields")
                     assertEquals(operationId, fields.getString("operationId"))
                     assertEquals((pending.version + 1).toString(), fields.getString("version"))
+                }
+            }
+        } finally {
+            application.deleteDatabase(name)
+            app.delete()
+        }
+    }
+    @Test fun runWithActiveMarkerQueuesOneHeadAndWritesNoLegacyManifest() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = instrumentation.targetContext.applicationContext
+        val arguments = InstrumentationRegistry.getArguments()
+        val authPort = arguments.getString("photoAuthPort")?.toIntOrNull()
+        val firestorePort = arguments.getString("photoFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires local Firebase emulator ports", authPort != null && firestorePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key").setProjectId(project)
+            .setApplicationId("1:123456789:android:123456789").build()
+        val app = FirebaseApp.initializeApp(application, options, "photo-run-$fixture")
+        val name = "photo-run-$fixture.db"
+        val projectRoot = "http://$host:$firestorePort/v1/projects/$project/databases/(default)/documents"
+        try {
+            withTimeout(60_000) {
+                val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                val uid = requireNotNull(auth.createUserWithEmailAndPassword("$fixture@example.test", "emulator-photo-fixture")
+                    .awaitResult().user).uid
+                val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(firestorePort)) }
+                val remote = store.collection("shops").document(fixture)
+                seedFields("$projectRoot/${remote.path}/members/$uid",
+                    """{"active":{"booleanValue":true},"role":{"stringValue":"admin"},"permissions":{"arrayValue":{}}}""")
+                val admin = ShopMembership(uid, ShopRole.Admin, emptySet())
+                val drive = LoopbackDrive().apply { resume = true }
+                Shop.open(application, name).use { shop ->
+                    val datasetId = shop.snapshot().datasetId
+                    val folderId = "photo-folder-$fixture"
+                    seedFields("$projectRoot/${remote.path}/photoSync/$datasetId",
+                        """{"folderId":{"stringValue":"$folderId"},"ownerUid":{"stringValue":"$uid"}}""")
+                    seedFields("$projectRoot/${remote.path}/sync/live", activationMarker(datasetId, datasetId))
+                    drive.ensurePrivatePhotoFolder(folderId)
+                    val categoryId = shop.snapshot().categories.first().id
+                    val productId = shop.createProduct("Run photo fixture", categoryId, "", "1", "10",
+                        photo = upload(png(Color.GREEN)), photoActorUid = uid)
+                    val operationId = requireNotNull(shop.photoSyncRows(datasetId)[productId]?.pendingId)
+                    val receiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200,
+                        liveMarker = { requested -> LiveMarkerReader(remote, auth).read(requested) })
+                    val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
+                    val job = launch { receiver.run(shop, admin, { true }) { status.value = it } }
+                    try {
+                        withTimeout(30_000) {
+                            while (true) {
+                                val row = shop.photoSyncRows(datasetId)[productId]
+                                if ((row != null && row.pendingId == null && row.version == 1L) ||
+                                    status.value == ProductPhotoSyncStatus.Ready) return@withTimeout
+                                delay(50)
+                            }
+                        }
+                    } finally {
+                        job.cancelAndJoin()
+                    }
+                    val productRows = liveOutbox(name).filter { row ->
+                        row.getString("payloadJson").contains("productPhotos-$productId")
+                    }
+                    assertEquals("Exactly one private photo head must be queued", 1, productRows.size)
+                    assertFalse("An active v2 marker must not write a legacy manifest",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/products/$productId"))
+                    assertFalse("An active v2 marker must not write a legacy receipt",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/receipts/$operationId"))
+                }
+            }
+        } finally {
+            application.deleteDatabase(name)
+            app.delete()
+        }
+    }
+
+    @Test fun markerReadFailurePublishesNothingAndWritesNoLegacyManifest() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = instrumentation.targetContext.applicationContext
+        val arguments = InstrumentationRegistry.getArguments()
+        val authPort = arguments.getString("photoAuthPort")?.toIntOrNull()
+        val firestorePort = arguments.getString("photoFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires local Firebase emulator ports", authPort != null && firestorePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key").setProjectId(project)
+            .setApplicationId("1:123456789:android:123456789").build()
+        val app = FirebaseApp.initializeApp(application, options, "photo-marker-failure-$fixture")
+        val name = "photo-marker-failure-$fixture.db"
+        val projectRoot = "http://$host:$firestorePort/v1/projects/$project/databases/(default)/documents"
+        try {
+            withTimeout(60_000) {
+                val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                val uid = requireNotNull(auth.createUserWithEmailAndPassword("$fixture@example.test", "emulator-photo-fixture")
+                    .awaitResult().user).uid
+                val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(firestorePort)) }
+                val remote = store.collection("shops").document(fixture)
+                seedFields("$projectRoot/${remote.path}/members/$uid",
+                    """{"active":{"booleanValue":true},"role":{"stringValue":"admin"},"permissions":{"arrayValue":{}}}""")
+                val admin = ShopMembership(uid, ShopRole.Admin, emptySet())
+                val drive = LoopbackDrive().apply { resume = true }
+                Shop.open(application, name).use { shop ->
+                    val datasetId = shop.snapshot().datasetId
+                    val folderId = "photo-folder-$fixture"
+                    seedFields("$projectRoot/${remote.path}/photoSync/$datasetId",
+                        """{"folderId":{"stringValue":"$folderId"},"ownerUid":{"stringValue":"$uid"}}""")
+                    drive.ensurePrivatePhotoFolder(folderId)
+                    val categoryId = shop.snapshot().categories.first().id
+                    val productId = shop.createProduct("Marker failure fixture", categoryId, "", "1", "10",
+                        photo = upload(png(Color.GREEN)), photoActorUid = uid)
+                    val operationId = requireNotNull(shop.photoSyncRows(datasetId)[productId]?.pendingId)
+                    val receiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200,
+                        liveMarker = { throw IllegalStateException("live marker unavailable") })
+                    val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
+                    val job = launch { receiver.run(shop, admin, { true }) { status.value = it } }
+                    try {
+                        withTimeout(30_000) { status.first { it == ProductPhotoSyncStatus.Retry } }
+                    } finally {
+                        job.cancelAndJoin()
+                    }
+                    assertTrue("A marker read failure must queue nothing",
+                        liveOutbox(name).none { it.getString("payloadJson").contains("productPhotos-") })
+                    assertFalse("A marker read failure must not write a legacy manifest",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/products/$productId"))
+                    assertFalse("A marker read failure must not write a legacy receipt",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/receipts/$operationId"))
+                    assertEquals("A marker read failure must not upload bytes", 0, drive.uploadTransferTotal)
+
+                    assertTrue("The worker drain must ask WorkManager to retry",
+                        receiver.drainPending(shop, admin, { true }))
+                    assertFalse("A failed drain must not write a legacy manifest",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/products/$productId"))
+                    assertFalse("A failed drain must not write a legacy receipt",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/receipts/$operationId"))
+                    assertEquals("A failed drain must not upload bytes", 0, drive.uploadTransferTotal)
                 }
             }
         } finally {
@@ -963,6 +714,18 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
             assertEquals(200, connection.responseCode)
         } finally { connection.disconnect() }
     }
+
+    /** Admin REST read: client reads of the deleted legacy path are PERMISSION_DENIED by design. */
+    private fun ownerDocumentExists(url: String): Boolean {
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("Authorization", "Bearer owner")
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 5_000
+            return connection.responseCode == 200
+        } finally { connection.disconnect() }
+    }
     private fun seedAdmin(url: String) {
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
         try {
@@ -989,60 +752,6 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
         val product = shop.snapshot().products.single { it.id == productId }
         return listOfNotNull(product.photo) + product.additionalPhotos
     }
-
-    private suspend fun awaitProduct(shop: Shop, productId: String, condition: (List<PhotoReference>) -> Boolean) {
-        withTimeout(30_000) {
-            while (!condition(photosOf(shop, productId))) delay(50)
-        }
-    }
-
-    private suspend fun awaitRow(shop: Shop, datasetId: String, productId: String,
-        condition: (ProductPhotoSyncRow) -> Boolean,
-    ) {
-        withTimeout(30_000) {
-            while (true) {
-                val row = shop.photoSyncRows(datasetId)[productId]
-                if (row != null && condition(row)) return@withTimeout
-                delay(50)
-            }
-        }
-    }
-
-    private data class WirePhoto(val fileId: String, val reference: PhotoReference)
-
-    @Suppress("UNCHECKED_CAST")
-    private fun wirePhotos(snapshot: DocumentSnapshot): List<WirePhoto> =
-        (snapshot.get("photos") as List<Map<String, Any>>).map { fields ->
-            WirePhoto(fields["fileId"] as String,
-                PhotoReference(fields["sha256"] as String, fields["sizeBytes"] as Long))
-        }
-
-    private fun emulatorDocumentUrl(host: String, port: Int, project: String, document: DocumentReference) =
-        "http://$host:$port/v1/projects/$project/databases/(default)/documents/${document.path}"
-
-    private fun writePhotoManifest(url: String, operationId: String, version: Long, photos: List<WirePhoto>) {
-        val values = photos.joinToString(",") { photo ->
-            """{"mapValue":{"fields":{"fileId":{"stringValue":"${photo.fileId}"},""" +
-                """"sha256":{"stringValue":"${photo.reference.sha256}"},""" +
-                """"sizeBytes":{"integerValue":"${photo.reference.sizeBytes}"}}}}"""
-        }
-        val body = """{"fields":{"operationId":{"stringValue":"$operationId"},""" +
-            """"version":{"integerValue":"$version"},""" +
-            """"photos":{"arrayValue":{"values":[$values]}}}}"""
-        val connection = URI(url).toURL().openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = "PATCH"
-            connection.setRequestProperty("Authorization", "Bearer owner")
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.connectTimeout = 5_000
-            connection.readTimeout = 5_000
-            connection.doOutput = true
-            connection.outputStream.use { it.write(body.toByteArray()) }
-            assertEquals(200, connection.responseCode)
-        } finally { connection.disconnect() }
-    }
-
-    private enum class Download { Normal, Missing, Corrupt, Inaccessible }
 
     private class FolderBookkeeping {
         val newIds = AtomicInteger()
@@ -1099,30 +808,10 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
         private var firstSession: String? = null
         @Volatile var resume = false
         @Volatile var reusedInterruptedSession = false
-        @Volatile var download = Download.Normal
-        val checked = MutableStateFlow(Download.Normal)
         private val uploadsByName = ConcurrentHashMap<String, AtomicInteger>()
-        private val receivedByFile = ConcurrentHashMap<String, AtomicInteger>()
 
         fun uploadTransfers(sha256: String) = uploadsByName[sha256]?.get() ?: 0
         val uploadTransferTotal: Int get() = uploadsByName.values.sumOf { it.get() }
-        fun receivedBytes(fileId: String) = receivedByFile[fileId]?.get() ?: 0
-        val receivedByteTotal: Int get() = receivedByFile.values.sumOf { it.get() }
-
-        val receiver = object : PrivatePhotoDrive by this {
-            override suspend fun downloadPhoto(id: String): ByteArray? {
-                val mode = download
-                checked.value = mode
-                val bytes = when (mode) {
-                    Download.Normal -> files[id]
-                    Download.Missing -> null
-                    Download.Corrupt -> files[id]?.let { ByteArray(it.size) }
-                    Download.Inaccessible -> throw IOException("Drive permission denied")
-                }
-                if (bytes != null) receivedByFile.computeIfAbsent(id) { AtomicInteger() }.incrementAndGet()
-                return bytes
-            }
-        }
         override suspend fun newId() = UUID.randomUUID().toString()
         override suspend fun ensurePrivatePhotoFolder(id: String) { folder = id }
         override suspend fun verifyPrivatePhotoFolder(id: String) { check(id == folder) }
