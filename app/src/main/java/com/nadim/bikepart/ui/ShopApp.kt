@@ -69,10 +69,15 @@ import com.nadim.bikepart.shop.copyCatalog
 import com.nadim.bikepart.shop.decodeCatalog
 import com.nadim.bikepart.shop.encode
 import com.nadim.bikepart.shop.prefillTemplate
+import com.nadim.bikepart.shop.toShopMember
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.account.GoogleAccountRoute
+import com.nadim.bikepart.ui.account.OnboardingGate
+import com.nadim.bikepart.ui.account.OnboardingRoute
+import com.nadim.bikepart.ui.account.PendingApprovalRoute
+import com.nadim.bikepart.ui.account.onboardingGate
 import com.nadim.bikepart.ui.backups.BackupsRoute
 import com.nadim.bikepart.ui.carts.CartProductsRoute
 import com.nadim.bikepart.ui.carts.CartRoute
@@ -152,14 +157,24 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer }) {
     val access by model.access.collectAsStateWithLifecycle()
     val membership = access.membership
+    val ownProfile by model.ownMemberProfile.collectAsStateWithLifecycle()
+    val ownRole = ownProfile?.let { row ->
+        ShopRole.entries.firstOrNull { it.wireName == row.role }
+    }
     key(access.uid, membership) {
-        if (membership == null) {
-            BikepartTheme {
-                GoogleAccountRoute(null, access, model, showBack = false)
+        when (onboardingGate(access, ownRole)) {
+            OnboardingGate.Authorized -> {
+                val authorized = membership!!
+                CompositionLocalProvider(LocalShopMembership provides authorized) {
+                    AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer)
+                }
             }
-        } else {
-            CompositionLocalProvider(LocalShopMembership provides membership) {
-                AuthorizedShopApp(model, membership, camera, labelUsb, updater, reminders, installer)
+            OnboardingGate.PendingApproval -> BikepartTheme {
+                PendingApprovalRoute(model, access.pendingMember ?: ownProfile?.toShopMember())
+            }
+            OnboardingGate.Onboarding -> BikepartTheme { OnboardingRoute(model) }
+            OnboardingGate.SignIn, OnboardingGate.Checking -> BikepartTheme {
+                GoogleAccountRoute(null, access, model, showBack = false)
             }
         }
     }
