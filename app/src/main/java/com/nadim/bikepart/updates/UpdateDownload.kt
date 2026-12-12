@@ -90,17 +90,28 @@ class UpdateDownloads(
             if (ready != null && matches(ready.release, release)) return
             val current = ++generation
             val previous = job
-            job = scope.launch {
+            var terminalState: DownloadState? = null
+            val transferJob = scope.launch {
                 try {
                     previous?.join()
                     if (generation != current) return@launch
                     restored.await()
                     if (generation != current) return@launch
-                    downloadAndVerify(release, current)
+                    terminalState = downloadAndVerify(release, current)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    publishIfCurrent(current, DownloadState.Failed(release, DownloadFailure.Unknown))
+                    terminalState = DownloadState.Failed(release, DownloadFailure.Unknown)
+                }
+            }
+            job = transferJob
+            // A terminal state invites a new tap. Publish it only after the job
+            // is no longer active so an immediate retry cannot be dropped.
+            transferJob.invokeOnCompletion { cause ->
+                synchronized(startLock) {
+                    if (cause == null && generation == current) {
+                        terminalState?.let { mutableState.value = it }
+                    }
                 }
             }
         }
@@ -148,7 +159,7 @@ class UpdateDownloads(
         scope.coroutineContext[Job]?.cancel()
     }
 
-    private suspend fun downloadAndVerify(release: AvailableUpdate, current: Int) = withContext(Dispatchers.IO) {
+    private suspend fun downloadAndVerify(release: AvailableUpdate, current: Int): DownloadState = withContext(Dispatchers.IO) {
         val partial = File(directory, PARTIAL_NAME)
         val target = File(directory, APK_NAME)
         fun publishIfCurrent(value: DownloadState) {
@@ -176,7 +187,7 @@ class UpdateDownloads(
             coroutineContext.ensureActive()
             persist(release)
             coroutineContext.ensureActive()
-            publishIfCurrent(DownloadState.Ready(release, target))
+            DownloadState.Ready(release, target)
         } catch (cancelled: CancellationException) {
             partial.delete()
             deleteCompleted()
@@ -184,7 +195,7 @@ class UpdateDownloads(
         } catch (error: Exception) {
             partial.delete()
             deleteCompleted()
-            publishIfCurrent(DownloadState.Failed(release, classify(error)))
+            DownloadState.Failed(release, classify(error))
         }
     }
 
@@ -247,10 +258,6 @@ class UpdateDownloads(
         File(directory, COMPLETED_NAME).delete()
         File(directory, "$COMPLETED_NAME.tmp").delete()
         File(directory, APK_NAME).delete()
-    }
-
-    private fun publishIfCurrent(current: Int, value: DownloadState) {
-        if (generation == current) mutableState.value = value
     }
 
     private fun classify(error: Throwable): DownloadFailure {
