@@ -63,7 +63,6 @@ export const memberPendingReviewAlert=onDocumentCreated(
     if(!data||!isPendingSignup(data))return
     await notifyAdminsOfPendingMember(
       db,pendingReviewMessaging(),event.params.shopId,event.params.uid,
-      typeof data.displayName==='string'?data.displayName:'',
     )
   },
 )
