@@ -53,6 +53,18 @@ const denied = (uid, path, data) => request(uid, path, data, 403)
 const write = (uid, path, data) => request(uid, path, data)
 const operation = (actorUid, kind) => ({ actorUid, kind, deviceId: 'check-phone', payload: {} })
 
+// DELETE helper for the devices subcollection (self/admin cleanup).
+async function remove(uid, path, expected = 200) {
+  const token = uid === null ? 'owner' : emulatorUser(uid)
+  const response = await fetch(`${database}/${shop}/${path}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10_000),
+  })
+  const body = await response.text()
+  assert.equal(response.status, expected, `${uid} DELETE ${path}: ${body}`)
+}
+
 before(async () => {
   const response = await fetch(`http://${host}/emulator/v1/projects/${project}/databases/(default)/documents`, {
     method: 'DELETE', signal: AbortSignal.timeout(10_000),
@@ -642,11 +654,11 @@ test('pendingSignupDeniesEscalation', async () => {
   await signupDenied('phoneuser', member('phoneuser'), noPhone)
   await signupDenied('badphone', member('badphone'), { ...pendingSignup('badphone'), phone: 'abc' })
   await signupDenied('emailuser', member('emailuser'), pendingSignup('emailuser', 'someoneelse@example.com'))
-  await signupDenied('newuser', member('foreignuser'), pendingSignup('foreignuser'))
+  await signupDenied('newuser', member('foreignuser'), pendingSignup('newuser'))
 })
 
 test('pendingMemberHasNoShopAccess', async () => {
-  for (const path of ['catalog/part', 'sales/admin-receipt', 'roomCatalog/active']) {
+  for (const path of ['catalog/part', 'sales/admin-receipt', 'roomCatalog/active', 'sync/live']) {
     await denied('pending', path)
   }
   await read('pending', member('pending'))
@@ -686,5 +698,14 @@ test('deviceTokensAreSelfWriteAdminRead', async () => {
   await read('admin', devicePath)
   await read('admin', 'members/staff/devices')
   await denied('owner', 'members/staff/devices')
+  await read('staff', 'members/staff/devices')
+  // updatedAt must be a real timestamp (the client sends serverTimestamp()).
+  await denied('staff', devicePath, { updatedAt: 'not-a-timestamp' })
+  await denied('staff', devicePath, {})
   await write('admin', 'members/admin/devices/adminTok', { updatedAt: new Date() })
+  // Delete: other users denied; self and admin allowed.
+  await remove('owner', devicePath, 403)
+  await write('staff', 'members/staff/devices/tokToDelete', { updatedAt: new Date() })
+  await remove('staff', 'members/staff/devices/tokToDelete')
+  await remove('admin', 'members/admin/devices/adminTok')
 })

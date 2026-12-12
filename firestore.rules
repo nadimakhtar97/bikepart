@@ -80,7 +80,8 @@ service cloud.firestore {
         match /devices/{token} {
           allow get, list: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
           allow create, update: if request.auth != null && request.auth.uid == uid
-            && request.resource.data.keys().hasOnly(['updatedAt']);
+            && request.resource.data.keys().hasOnly(['updatedAt'])
+            && request.resource.data.updatedAt is timestamp;
           allow delete: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
         }
       }
