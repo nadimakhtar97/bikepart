@@ -56,6 +56,11 @@ class SearchWorkflowTest : HiltShopTest() {
             search.assertTextContains(token)
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
 
+            search.performClick().assertIsFocused()
+            compose.onNodeWithContentDescription("Finish editing search").performClick()
+            search.assertIsNotFocused().assertTextContains(token)
+            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+
             scenario.recreate()
             search.assertTextContains(token)
             compose.onNodeWithText("Clear search and filters").performScrollTo().performClick()

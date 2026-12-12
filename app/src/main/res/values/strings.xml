@@ -343,6 +343,7 @@
     <string name="stock_open_product">Open %1$s</string>
     <string name="search_products_supporting">Title, SKU, description, fields, fitment or location</string>
     <string name="search_exit">Exit search</string>
+    <string name="search_finish_editing">Finish editing search</string>
     <string name="search_focus">Focus search</string>
     <string name="search_clear">Clear search</string>
     <string name="search_scan_stock">Scan stock</string>

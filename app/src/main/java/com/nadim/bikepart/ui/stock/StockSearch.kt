@@ -172,7 +172,8 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
     }
     ShopSearchField(query, { query = it }, stringResource(R.string.search_products),
         enabled = !busy, supporting = stringResource(R.string.search_products_supporting),
-        scanLabel = stringResource(R.string.search_scan_stock), onScan = onScan)
+        scanLabel = stringResource(R.string.search_scan_stock), onScan = onScan,
+        clearOnExit = false)
     Row(Modifier
         .fillMaxWidth()
         .horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {

@@ -51,6 +51,7 @@ internal fun ShopSearchField(
     onScan: () -> Unit = {},
     onSearchFocusChanged: (Boolean) -> Unit = {},
     inputModifier: Modifier = Modifier,
+    clearOnExit: Boolean = true,
 ) {
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
@@ -107,7 +108,7 @@ internal fun ShopSearchField(
                 modifier = Modifier.size(ShopSpacing.touchTarget),
                 onClick = {
                     if (focused) {
-                        if (value.isNotEmpty()) onValueChange("")
+                        if (clearOnExit && value.isNotEmpty()) onValueChange("")
                         focusManager.clearFocus()
                     } else {
                         focusRequester.requestFocus()
@@ -117,7 +118,13 @@ internal fun ShopSearchField(
             ) {
                 Icon(
                     shopIconPainter(if (focused) R.drawable.ic_arrow_back else R.drawable.ic_search),
-                    contentDescription = if (focused) stringResource(R.string.search_exit) else stringResource(R.string.search_focus),
+                    contentDescription = stringResource(
+                        when {
+                            !focused -> R.string.search_focus
+                            clearOnExit -> R.string.search_exit
+                            else -> R.string.search_finish_editing
+                        }
+                    ),
                 )
             }
         },
