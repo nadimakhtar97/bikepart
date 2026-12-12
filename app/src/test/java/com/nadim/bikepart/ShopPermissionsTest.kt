@@ -54,6 +54,9 @@ class ShopPermissionsTest {
         assertFalse(pending.allows(Screen.More))
         assertFalse(pending.allows(Screen.Checkout))
         assertTrue(pending.allows(Screen.GoogleAccount))
+        // Defense-in-depth: even a pending membership carrying every grant must allow nothing.
+        val armedPending = ShopMembership("pending", ShopRole.PendingApproval, ShopPermission.entries.toSet())
+        ShopPermission.entries.forEach { assertFalse(armedPending.allows(it)) }
     }
 
     @Test fun pendingMemberNeverProducesGrantableMembership() {
