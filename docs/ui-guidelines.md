@@ -357,8 +357,12 @@ visible in each group.
 - Phone content uses 16dp margins, 8–16dp internal spacing and 16dp between
   grouped sections. Forms constrain width on larger windows. Content scrolls
   safely above the keyboard and system bars.
-- Use 16dp rounded surfaces for grouped forms and settings. Use the
-  reference's primary-at-8%-over-surface treatment for those groups. Group titles
+- Use 16dp rounded surfaces for grouped forms and settings, using the
+  `surfaceContainerLow` role to establish the group hierarchy against the
+  page surface. (Earlier drafts described the reference screenshot's
+  primary-at-8%-over-surface tint; the tokenized surface-container role is
+  the approved M3 treatment — it stays consistent in light/dark and is
+  contrast-guarded in `ThemeContrastTest`.) Group titles
   use title-medium, supporting text uses body-medium, and important stock/price
   values use title or headline roles.
 - Follow the project-wide [list guidance](#lists) for shop collections.
