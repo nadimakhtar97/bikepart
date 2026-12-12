@@ -14,7 +14,7 @@ internal data class ShopMember(
     val role: ShopRole,
     val permissions: Set<ShopPermission>,
 ) {
-    fun membership() = if (active) ShopMembership(uid, role, permissions) else null
+    fun membership() = if (active && role != ShopRole.PendingApproval) ShopMembership(uid, role, permissions) else null
 }
 
 internal data class ShopAccess(
@@ -27,6 +27,7 @@ internal data class ShopAccess(
 
 internal fun ShopSnapshot.visibleTo(membership: ShopMembership?): ShopSnapshot? {
     if (membership == null) return null
+    if (membership.role == ShopRole.PendingApproval) return null
     if (membership.role == ShopRole.Admin) return this
     return copy(
         products = products.map { it.copy(buyingPriceRupees = 0, photo = null, additionalPhotos = emptyList()) },
@@ -95,7 +96,7 @@ internal class ShopAccessObserver(
 
     private fun readCached(account: String): ShopMembership? {
         val entries = cache.getStringSet(account, null) ?: return null
-        val role = ShopRole.entries.singleOrNull { "role:${it.name}" in entries } ?: return null
+        val role = ShopRole.entries.singleOrNull { "role:${it.name}" in entries }?.takeIf { it != ShopRole.PendingApproval } ?: return null
         val grants = ShopPermission.entries.filterTo(mutableSetOf()) { it.wireName in entries }
         return ShopMembership(account, role, grants)
     }

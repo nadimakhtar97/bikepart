@@ -3,6 +3,7 @@ package com.nadim.bikepart
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.sync.ShopMember
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
@@ -39,5 +40,26 @@ class ShopPermissionsTest {
         assertTrue(granted.allows(Screen.Sales))
         assertFalse(granted.allows(Screen.Carts))
         assertTrue(granted.allows(Screen.Receipt))
+    }
+
+    @Test fun pendingApprovalMembershipGrantsNothing() {
+        val pending = ShopMembership("pending", ShopRole.PendingApproval, emptySet())
+        assertEquals("pendingApproval", ShopRole.PendingApproval.wireName)
+        assertEquals("admin", ShopRole.Admin.wireName)
+        assertFalse(pending.allows(ShopPermission.Checkout))
+        assertFalse(pending.allows(ShopPermission.ReadSales))
+        assertNull(shop.visibleTo(pending))
+        assertFalse(pending.allows(Screen.Home))
+        assertFalse(pending.allows(Screen.Stock))
+        assertFalse(pending.allows(Screen.More))
+        assertFalse(pending.allows(Screen.Checkout))
+        assertTrue(pending.allows(Screen.GoogleAccount))
+    }
+
+    @Test fun pendingMemberNeverProducesGrantableMembership() {
+        val pending = ShopMember("pending", active = false, role = ShopRole.PendingApproval, permissions = emptySet())
+        assertNull(pending.membership())
+        val forceActivated = pending.copy(active = true)
+        assertNull(forceActivated.membership())
     }
 }

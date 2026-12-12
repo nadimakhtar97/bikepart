@@ -176,6 +176,7 @@ private fun ShopMembershipStatus(
         ShopRole.Admin -> R.string.shop_membership_admin
         ShopRole.Owner -> R.string.shop_membership_owner
         ShopRole.Staff -> R.string.shop_membership_staff
+        ShopRole.PendingApproval -> R.string.shop_membership_checking
         null -> when (access.status) {
             ShopAccess.Status.Missing -> R.string.shop_membership_missing
             ShopAccess.Status.Failed -> R.string.shop_membership_failed
