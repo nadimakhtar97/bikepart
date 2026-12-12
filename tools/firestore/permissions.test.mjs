@@ -63,7 +63,7 @@ before(async () => {
     write(null, member('owner'), membership('owner')),
     write(null, member('staff'), membership('staff')),
     write(null, member('inactive'), membership('staff', ['readSales', 'checkout'], false)),
-    write(null, 'roomCatalog/active', { datasetId: 'test-dataset', generation: 'g1' }),
+    write(null, 'sync/live', { datasetId: 'test-dataset', epoch: '00000000-0000-4000-8000-000000000001', state: 'active', schemaVersion: 2, minimumClientProtocol: 2 }),
     write(null, 'privateProducts/part', { buyingPriceRupees: 65 }),
     write(null, 'sales/admin-receipt', { actorUid: 'admin', cashRupees: 100 }),
     write(null, 'sales/owner-receipt', { actorUid: 'owner', cashRupees: 100 }),
@@ -93,7 +93,7 @@ test('legacy catalog write paths are gone', async () => {
   const operationId = '55000000-0000-4000-8000-000000000003'
   const recordId = '55000000-0000-4000-8000-000000000004'
   await write(null, member('admin'), membership('admin', ['editProducts']))
-  await write(null, 'roomCatalog/active', { datasetId, generation })
+  await write(null, 'sync/live', { datasetId, epoch: '55000000-0000-4000-8000-000000000005', state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
   await write(null, 'imports/initialCatalog', { datasetId, fingerprint: 'a'.repeat(64), complete: false })
   const head = `roomCatalogEdits/${generation}`
   const key = `categories-${recordId}`
@@ -113,26 +113,31 @@ test('legacy catalog write paths are gone', async () => {
   await denied('admin', `${head}/records/${key}`, { revision: 1, row: { id: recordId, name: 'Electrical' } })
 })
 
-test('seed evidence and photo folder settings stay readable', async () => {
+test('legacy seed paths are gone; v2 head seeds stock', async () => {
   const dataset = 'l5-photo-dataset'
-  const generation = '55000000-0000-4000-8000-00000000000a'
+  const datasetId = 'l5-dataset'
+  const epoch = '55000000-0000-4000-8000-00000000000a'
+  const productId = 'v2-seed-product'
   await write(null, member('staff'), membership('staff'))
   await write(null, member('admin'), membership('admin'))
-  await write(null, 'roomCatalog/active', { datasetId: 'l5-dataset', generation })
-  await write(null, `roomCatalogGenerations/${generation}/pages/0`, { payload: 'fixture' })
-  await write(null, `roomCatalogEdits/${generation}/records/products-1`, { revision: 1, row: { id: '1' } })
+  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
+  await write(null, `liveGenerations/${epoch}/publicHeads/products-${productId}`,
+    { fields: { openingStock: { quantity: '7' }, archived: false }, deleted: false, revision: 1 })
   await write(null, `photoSync/${dataset}`, { ownerUid: 'admin', folderId: 'folder_1' })
   for (const uid of ['admin', 'owner', 'staff']) {
-    await read(uid, 'roomCatalog/active')
-    await read(uid, `roomCatalogGenerations/${generation}/pages/0`)
-    await read(uid, `roomCatalogEdits/${generation}/records/products-1`)
+    await denied(uid, 'roomCatalog/active')
+    await denied(uid, `roomCatalogEdits/${epoch}/records/products-1`)
   }
   await denied('non-member', 'roomCatalog/active')
+  await write('staff', `stockBalances/${productId}`,
+    { datasetId, onHand: 7, revision: 0, operationId: '', allocationDesignationId: '', allocatedQuantity: 0 })
+  await denied('staff', `stockBalances/${productId}-x`,
+    { datasetId, onHand: 8, revision: 0, operationId: '', allocationDesignationId: '', allocatedQuantity: 0 })
   await read('admin', `photoSync/${dataset}`)
   for (const uid of ['owner', 'staff']) await denied(uid, `photoSync/${dataset}`)
   await denied('admin', `photoSync/${dataset}/products/part`, { version: 1, operationId: 'op-1', photos: [] })
   await denied('admin', `photoSync/${dataset}/receipts/op-1`, { productId: 'part', version: 1 })
-  await denied('staff', `roomCatalogEdits/${generation}/records/products-1`, { revision: 1, row: { id: '1' } })
+  await denied('staff', `roomCatalogEdits/${epoch}/records/products-1`, { revision: 1, row: { id: '1' } })
 })
 
 test('Admin grants and revokes rights while server checks reject stale or impersonated writes', async () => {
@@ -157,15 +162,15 @@ test('Admin grants and revokes rights while server checks reject stale or impers
   await denied('owner', 'sales/owner-receipt')
 })
 
-test('only active members can get public Room catalog generations and clients cannot publish', async () => {
+test('public Room catalog generations are gone and clients cannot publish', async () => {
   await write(null, member('owner'), membership('owner'))
   const manifest = 'roomCatalog/active'
   const page = 'roomCatalogGenerations/demo-generation/pages/0'
   await write(null, manifest, { wireVersion: 1 })
   await write(null, page, { payload: 'fixture' })
   for (const uid of ['admin', 'owner', 'staff']) {
-    await read(uid, manifest)
-    await read(uid, page)
+    await denied(uid, manifest)
+    await denied(uid, page)
     await denied(uid, manifest, { wireVersion: 2 })
     await denied(uid, page, { payload: 'altered' })
   }
@@ -289,7 +294,10 @@ test('stock movements pair an authorized receipt with one atomic balance update'
   const datasetId = 'stock-movements'
   const productId = randomUUID()
   const initial = stockHead(datasetId, 0)
-  await write(null, 'roomCatalog/active', { datasetId, generation: 'stock-test' })
+  const epoch = randomUUID()
+  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
+  await write(null, `liveGenerations/${epoch}/publicHeads/products-${productId}`,
+    { fields: { openingStock: { quantity: '0', recordedAtMillis: '0' }, archived: false }, deleted: false, revision: 1 })
   await write(null, stockPath(productId), initial)
   const arrivalId = randomUUID()
   const arrival = { actorUid: 'admin', datasetId, productId, kind: 'arrival',
@@ -321,16 +329,16 @@ test('stock movements pair an authorized receipt with one atomic balance update'
 
 test('a new product stock head starts at the confirmed opening stock', async () => {
   const datasetId = 'opening-stock-test'
-  const generation = 'opening-stock-fixture'
+  const epoch = 'opening-stock-epoch'
   const productId = 'opening-stock-product'
   const head = { datasetId, onHand: 4, revision: 0, operationId: '',
     allocationDesignationId: '', allocatedQuantity: 0 }
   const path = 'stockBalances/' + productId
 
-  await write(null, 'roomCatalog/active', { datasetId, generation })
+  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
   await denied('owner', path, head)
-  await write(null, 'roomCatalogEdits/' + generation + '/records/products-' + productId,
-    { revision: 1, row: { id: productId, quantity: 4, archived: false } })
+  await write(null, `liveGenerations/${epoch}/publicHeads/products-${productId}`,
+    { fields: { openingStock: { quantity: '4' }, archived: false }, deleted: false, revision: 1 })
   await denied('owner', path, { ...head, onHand: 5 })
   await write('owner', path, head)
   assert.equal((await read('staff', path)).fields.onHand.integerValue, '4')
@@ -340,14 +348,17 @@ test('only one competing online sale can commit for the last piece', async () =>
   const datasetId = 'stock-competition'
   const productId = randomUUID()
   const initial = stockHead(datasetId, 1)
-  await write(null, 'roomCatalog/active', { datasetId, generation: 'race-fixture' })
+  const epoch = randomUUID()
+  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
+  await write(null, `liveGenerations/${epoch}/publicHeads/products-${productId}`,
+    { fields: { openingStock: { quantity: '1' }, archived: false }, deleted: false, revision: 1 })
   await write(null, member('owner'), membership('owner'))
   await write(null, member('second-owner'), membership('owner'))
   await write(null, stockPath(productId), initial)
   const requested = { [productId]: 1 }
   const attempts = await Promise.all([
-    beginCheckout('owner', datasetId, requested),
-    beginCheckout('second-owner', datasetId, requested),
+    beginCheckout('owner', datasetId, requested, { lifecycleFence: 0, lifecycleEpoch: epoch }),
+    beginCheckout('second-owner', datasetId, requested, { lifecycleFence: 0, lifecycleEpoch: epoch }),
   ])
   const statuses = await Promise.all(attempts.map(attempt => stageCheckout(attempt, productId, initial, [200, 403])))
   assert.deepEqual(statuses.toSorted(), [200, 403])
@@ -369,10 +380,13 @@ test('checkout stages every line of a large cart before one receipt can commit',
   const datasetId = 'large-checkout'
   const products = Array.from({ length: 24 }, () => randomUUID())
   const initial = stockHead(datasetId, 2)
-  await write(null, 'roomCatalog/active', { datasetId, generation: 'large-fixture' })
+  const epoch = randomUUID()
+  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
+  await Promise.all(products.map(productId => write(null, `liveGenerations/${epoch}/publicHeads/products-${productId}`,
+    { fields: { openingStock: { quantity: '2' }, archived: false }, deleted: false, revision: 1 })))
   await Promise.all(products.map(productId => write(null, stockPath(productId), initial)))
   const attempt = await beginCheckout('owner', datasetId,
-    Object.fromEntries(products.map(productId => [productId, 1])))
+    Object.fromEntries(products.map(productId => [productId, 1])), { lifecycleFence: 0, lifecycleEpoch: epoch })
   await stageCheckout(attempt, products[0], initial)
   await stageCheckout(attempt, products[0], initial, 403)
   await finishCheckout(attempt, 403)
@@ -406,7 +420,8 @@ test('only the selected installation can consume its offline allocation exactly 
   const initial = stockHead(datasetId, 1)
   const allocated = { ...initial, allocationDesignationId: device.designationId, allocatedQuantity: 1 }
   const designation = { datasetId, designationId: device.designationId }
-  await write(null, 'roomCatalog/active', { datasetId, generation: 'allocation-fixture' })
+  const epoch = randomUUID()
+  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
   await write(null, stockPath(productId), initial)
   assert.equal((await read('staff', stockPath(productId))).fields.allocatedQuantity.integerValue, '0')
   await denied('owner', offlineDesignationPath, designation)
@@ -414,7 +429,7 @@ test('only the selected installation can consume its offline allocation exactly 
   await commitCatalog('admin', [[offlineDesignationPath, designation], [stockPath(productId), allocated]])
 
   const requested = { [productId]: 1 }
-  const online = await beginCheckout('owner', datasetId, requested)
+  const online = await beginCheckout('owner', datasetId, requested, { lifecycleFence: 0, lifecycleEpoch: epoch })
   await stageCheckout(online, productId, allocated, 403)
   await beginCheckout('owner', datasetId, requested, { designationId: device.designationId, expected: 403 })
   await beginCheckout('owner', datasetId, requested, {
@@ -448,7 +463,7 @@ test('offline staging and commit revalidate the selected installation', async ()
   const device = offlineDevice()
   const replacement = offlineDevice()
   const allocated = { ...stockHead(datasetId, 1), allocationDesignationId: device.designationId, allocatedQuantity: 1 }
-  await write(null, 'roomCatalog/active', { datasetId, generation: 'selection-fixture' })
+  await write(null, 'sync/live', { datasetId, epoch: randomUUID(), state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
   await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
   await Promise.all(products.map(productId => write(null, stockPath(productId), allocated)))
   const requested = Object.fromEntries(products.map(productId => [productId, 1]))
@@ -471,7 +486,7 @@ test('a revoked designated phone can submit a sale for Admin review only until i
   const saleId = randomUUID()
   const device = offlineDevice()
   const productId = randomUUID()
-  await write(null, 'roomCatalog/active', { datasetId, generation: 'review-fixture' })
+  await write(null, 'sync/live', { datasetId, epoch: randomUUID(), state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
   await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
   await write(null, stockPath(productId), {
     ...stockHead(datasetId, 1), allocationDesignationId: device.designationId, allocatedQuantity: 1,
@@ -515,7 +530,7 @@ test('only a checkout past the server deadline can expire and release its hold',
   const productId = randomUUID()
   const device = offlineDevice()
   const allocated = { ...stockHead(datasetId, 2), allocationDesignationId: device.designationId, allocatedQuantity: 2 }
-  await write(null, 'roomCatalog/active', { datasetId, generation: 'expiry-fixture' })
+  await write(null, 'sync/live', { datasetId, epoch: randomUUID(), state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
   await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
   await write(null, stockPath(productId), allocated)
   const requested = { [productId]: 1 }
@@ -549,7 +564,6 @@ test('remotePhoneCannotCheckoutOriginOwnedCart', async () => {
   const productId = randomUUID()
   const cartOrigin = '00000000-0000-4000-8000-00000000000a'
   const phoneB = randomUUID()
-  await write(null, 'roomCatalog/active', { datasetId, generation: 'g6-origin' })
   await write(null, 'sync/live', {
     schemaVersion: 2, minimumClientProtocol: 2, datasetId, epoch, state: 'active',
   })
