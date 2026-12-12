@@ -1,25 +1,40 @@
 # Consistent local shop captures
 
-Under **More → Local backup**, **Capture local backup** creates a verified ZIP on
-this phone. **Save a copy…** copies that exact artifact through Android's document
-picker. A successful capture is a local recovery artifact, not confirmation of a
-Drive backup. Ordinary shop writes remain available during staging. Only committed
-changes are captured; text still buffered in an open editor is not committed state.
-The screen shows the captured revision/time and whether newer changes exist.
-Failure preserves the previous successful capture, including after reopening.
-Reopening selects the highest committed revision, then capture time, so a phone
-clock correction cannot make an older revision replace a newer local success.
+## Make a local copy you can find again
 
-## Format 1 (independent of Room version 14)
+1. Save the cart or product you were editing first. BikePart captures saved shop
+   records, not text still open in an editor.
+2. Go to **More → Shop backups**, scroll to **Local backup**, and tap **Capture
+   local backup**. Wait for the capture time to appear. If BikePart says newer
+   changes are waiting, capture again to include those changes.
+3. Tap **Save a copy…**, choose a location in the Android file picker, and wait
+   for **Backup copy saved.** Check that you can find the ZIP in that location.
+   Keep a private copy off this phone if you need it after the phone is lost
+   or damaged. Don't unzip or edit your only copy.
+
+Cancelling the picker leaves the original capture on this phone. **Save a
+copy…** exports that capture; it does not include later changes or confirm a
+BikePart Drive backup, even if you choose a cloud folder in the picker.
+
+## What a saved ZIP does and does not prove
+
+The ZIP is a recovery artifact, not an automatic replacement-phone restore.
+The in-app [Restore preview](restore-preview.md) lists verified BikePart Drive
+restore points; it does not let you pick an arbitrary ZIP from Files. To rehearse
+replacement from the app, use a fresh Drive backup from the current build and a
+spare phone with sample data. A successful local export alone does not prove
+that the current shop can be restored.
+
+## Format 1 (separate from the Room schema version)
 
 Every archive has a random capture UUID and contains:
 
-- `tables/<name>.csv`: one file for each of the 24 implemented business tables,
+- `tables/<name>.csv`: one file for each portable business table in the captured schema,
   including retired/archived records, lookup normalization keys, settings, durable
   counters, attribute history, stock history/balances, cart quotes, receipt
   snapshots/movements and barcode assignments. Credentials and operational jobs
-  are not included. The explicit table allowlist fails closed when schema coverage
-  changes; future entities require a codec update/classification.
+  are not included. The explicit table allowlist requires new tables to be classified before
+  the current schema can be captured.
 - `schema.json`: Room version and identity hash, SQLite table/index DDL for
   provenance, ordered columns, declared SQLite types, nullability, defaults,
   primary keys, foreign-key relationships and row counts. DDL is provenance;
@@ -78,3 +93,7 @@ rows in memory, suited to the existing local shop scope; it does not hold all
 photos in memory while staging or checking the latest artifact. Document-provider
 copy failures leave the internal verified artifact available for retry; durability
 of an external destination is governed by that provider.
+
+
+Platform reference: [Android’s document picker](https://developer.android.com/training/data-storage/shared/documents-files)
+explains how the user chooses a destination outside the app.
