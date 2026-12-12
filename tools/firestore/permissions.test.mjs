@@ -12,11 +12,12 @@ const base64Json = (value) => Buffer.from(JSON.stringify(value)).toString('base6
 const membership = (role, permissions = [], active = true) => ({ active, role, permissions })
 const member = (uid) => `members/${uid}`
 
-function emulatorUser(uid) {
+function emulatorUser(uid, email = `${uid}@example.com`) {
   const now = Math.floor(Date.now() / 1000)
   return `${base64Json({ alg: 'none', typ: 'JWT' })}.${base64Json({
     aud: project, iss: `https://securetoken.google.com/${project}`, sub: uid, user_id: uid,
-    iat: now, exp: now + 3600, auth_time: now, firebase: { sign_in_provider: 'custom' },
+    iat: now, exp: now + 3600, auth_time: now, email, email_verified: true,
+    firebase: { sign_in_provider: 'custom', email },
   })}.`
 }
 
@@ -63,6 +64,12 @@ before(async () => {
     write(null, member('owner'), membership('owner')),
     write(null, member('staff'), membership('staff')),
     write(null, member('inactive'), membership('staff', ['readSales', 'checkout'], false)),
+    write(null, member('pending'), {
+      active: false, role: 'pendingApproval', permissions: [],
+      displayName: 'Synthetic Pending', phone: '+919876543210',
+      email: 'pending@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+    }),
+    write(null, 'members/admin/devices/adminTok', { updatedAt: new Date() }),
     write(null, 'roomCatalog/active', { datasetId: 'test-dataset', generation: 'g1' }),
     write(null, 'privateProducts/part', { buyingPriceRupees: 65 }),
     write(null, 'sales/admin-receipt', { actorUid: 'admin', cashRupees: 100 }),
@@ -574,4 +581,95 @@ test('remotePhoneCannotCheckoutOriginOwnedCart', async () => {
     saleId: originMismatchSaleId, originDeviceId: phoneB, deviceId: phoneB,
     lifecycleFence: 0, lifecycleEpoch: epoch, expected: 403,
   })
+})
+
+// Pending self-signup: the real client sends FieldValue.serverTimestamp() for
+// createdAt, so the confirming write must carry a REQUEST_TIME transform for
+// the rules' createdAt == request.time check (same mechanism commitCatalog
+// uses for startedAt). The transformed field is omitted from fields.
+async function signupRequest(uid, path, data, expected = 200) {
+  const name = new URL(`${database}/${shop}/${path}`).pathname.slice(4)
+  const response = await fetch(`${database}:commit`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${emulatorUser(uid)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes: [{
+      update: { name, fields: firestoreFields(data) },
+      updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+    }] }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const body = await response.text()
+  assert.equal(response.status, expected, `${uid} ${path}: ${body}`)
+  return JSON.parse(body)
+}
+
+const signupDenied = (uid, path, data) => signupRequest(uid, path, data, 403)
+
+const pendingSignup = (uid, email = `${uid}@example.com`) => ({
+  active: false, role: 'pendingApproval', permissions: [],
+  displayName: 'Synthetic User', phone: '+919876543210', email,
+})
+
+test('pendingSignupAllowsExactSelfCreate', async () => {
+  await signupRequest('newuser', member('newuser'), pendingSignup('newuser'))
+  const doc = await read('newuser', member('newuser'))
+  assert.equal(doc.fields.role.stringValue, 'pendingApproval')
+  assert.equal(doc.fields.active.booleanValue, false)
+  assert.deepEqual(doc.fields.permissions.arrayValue.values ?? [], [])
+  assert.ok(doc.fields.createdAt.timestampValue)
+})
+
+test('pendingSignupDeniesEscalation', async () => {
+  await signupDenied('roleadmin', member('roleadmin'), { ...pendingSignup('roleadmin'), role: 'admin' })
+  await signupDenied('activeuser', member('activeuser'), { ...pendingSignup('activeuser'), active: true })
+  await signupDenied('permuser', member('permuser'), { ...pendingSignup('permuser'), permissions: ['checkout'] })
+  await signupDenied('extrauser', member('extrauser'), { ...pendingSignup('extrauser'), admin: true })
+  const { phone, ...noPhone } = pendingSignup('phoneuser')
+  await signupDenied('phoneuser', member('phoneuser'), noPhone)
+  await signupDenied('badphone', member('badphone'), { ...pendingSignup('badphone'), phone: 'abc' })
+  await signupDenied('emailuser', member('emailuser'), pendingSignup('emailuser', 'someoneelse@example.com'))
+  await signupDenied('newuser', member('foreignuser'), pendingSignup('foreignuser'))
+})
+
+test('pendingMemberHasNoShopAccess', async () => {
+  for (const path of ['catalog/part', 'sales/admin-receipt', 'roomCatalog/active']) {
+    await denied('pending', path)
+  }
+  await read('pending', member('pending'))
+  await denied('pending', 'members')
+})
+
+test('staffApprovalAttemptDenied', async () => {
+  await denied('staff', member('pending'), {
+    active: true, role: 'staff', permissions: ['checkout'],
+    displayName: 'Synthetic Pending', phone: '+919876543210',
+    email: 'pending@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+  })
+})
+
+test('adminApprovesPendingMember', async () => {
+  await write('admin', member('pending'), {
+    active: true, role: 'staff', permissions: ['checkout'],
+    displayName: 'Synthetic Pending', phone: '+919876543210',
+    email: 'pending@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+  })
+  // catalog/part has no allow rule for any role (see the pre-existing
+  // sensitive-documents test); roomCatalog/active is the activeMember-gated
+  // catalog manifest the approved member must now be able to read.
+  await read('pending', 'roomCatalog/active')
+  await denied('admin', member('staff'), { active: true, role: 'owner', permissions: [] })
+  await denied('admin', member('admin'), { active: false, role: 'admin', permissions: [] })
+})
+
+test('deviceTokensAreSelfWriteAdminRead', async () => {
+  const devicePath = 'members/staff/devices/tok123'
+  await write('staff', devicePath, { updatedAt: new Date() })
+  await read('staff', devicePath)
+  await denied('staff', devicePath, { updatedAt: new Date(), token: 'tok123' })
+  await denied('owner', devicePath, { updatedAt: new Date() })
+  await denied('owner', devicePath)
+  await read('admin', devicePath)
+  await read('admin', 'members/staff/devices')
+  await denied('owner', 'members/staff/devices')
+  await write('admin', 'members/admin/devices/adminTok', { updatedAt: new Date() })
 })

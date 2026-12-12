@@ -31,14 +31,32 @@ service cloud.firestore {
     function validMembership() {
       let member = request.resource.data;
       return member.keys().hasAll(['active', 'role', 'permissions'])
-        && member.keys().hasOnly(['active', 'role', 'permissions'])
+        && member.keys().hasOnly(['active', 'role', 'permissions', 'displayName', 'phone', 'email', 'createdAt'])
         && member.active is bool
-        && member.role in ['admin', 'owner', 'staff']
+        && member.role in ['admin', 'owner', 'staff', 'pendingApproval']
         && member.permissions is list
         && member.permissions.size() <= 5
         && member.permissions.hasOnly([
           'editProducts', 'receiveStock', 'correctStock', 'checkout', 'readSales'
-        ]);
+        ])
+        && (!('displayName' in member)
+          || (member.displayName is string && member.displayName.size() >= 2 && member.displayName.size() <= 80))
+        && (!('phone' in member)
+          || (member.phone is string && member.phone.matches('^[+]?[0-9]{7,15}$')))
+        && (!('email' in member) || (member.email is string && member.email.size() <= 254));
+    }
+
+    function validPendingSignup(uid) {
+      let m = request.resource.data;
+      return request.auth != null && request.auth.uid == uid
+        && m.keys().hasOnly(['active', 'role', 'permissions', 'displayName', 'phone', 'email', 'createdAt'])
+        && m.active == false
+        && m.role == 'pendingApproval'
+        && m.permissions == []
+        && m.displayName is string && m.displayName.size() >= 2 && m.displayName.size() <= 80
+        && m.phone is string && m.phone.matches('^[+]?[0-9]{7,15}$')
+        && m.email == request.auth.token.email
+        && m.createdAt == request.time;
     }
 
     match /shops/{shopId} {
@@ -49,9 +67,22 @@ service cloud.firestore {
         allow list: if admin(shopId);
         // Bootstrap the first Admin through Firebase IAM. Protect the acting
         // membership from accidental self-demotion or self-revocation.
-        allow create, update: if admin(shopId)
+        allow create: if (admin(shopId) && request.auth.uid != uid && validMembership())
+          || validPendingSignup(uid);
+        // Role may change only out of pendingApproval (approval); an approved
+        // member's role is immutable through this API.
+        allow update: if admin(shopId)
           && request.auth.uid != uid
-          && validMembership();
+          && validMembership()
+          && (resource.data.role == request.resource.data.role
+            || resource.data.role == 'pendingApproval');
+
+        match /devices/{token} {
+          allow get, list: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
+          allow create, update: if request.auth != null && request.auth.uid == uid
+            && request.resource.data.keys().hasOnly(['updatedAt']);
+          allow delete: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
+        }
       }
 
       // Generations are published through trusted tooling. Public pages contain no private fields.
