@@ -2,7 +2,10 @@ package com.nadim.bikepart.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -57,7 +60,13 @@ fun BikepartTheme(appearance: Appearance = Appearance.System, content: @Composab
             }
         }
     }
-    MaterialTheme(colorScheme = if (dark) BikepartDarkColors else BikepartLightColors, content = content)
+    MaterialExpressiveTheme(
+        colorScheme = if (dark) BikepartDarkColors else BikepartLightColors,
+        motionScheme = MotionScheme.expressive(),
+        shapes = Shapes(),
+        typography = Typography(),
+        content = content,
+    )
 }
 
 @Composable
