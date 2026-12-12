@@ -1,9 +1,36 @@
 # Search and stock health
 
-Ticket 09 adds manual descriptive product search, combined catalog filters,
-optional low-stock thresholds and replenishment alerts. All currently stored
-products are active; product archival and backup/restore are separate future
-slices.
+## Find the right part at the counter
+
+1. Open **Stock**. Start with **All stock** and type a part name, SKU, bike model
+   or shelf name in **Search products**. You can combine terms, for example
+   `brake shoe Activa B2` if the part’s fitment and shelf were recorded.
+2. Compare the fitment, shelf and on-hand quantity on the matching rows. If the
+   result says the fitment is unknown or has no location, confirm the part and
+   physical shelf instead of assuming a match. Open the row for its full details.
+3. Use **More filters** to narrow by make, model or location, then tap
+   **Show results**. The filters also apply to your typed search. Use **Clear
+   filters** inside the panel to keep the text, or **Clear search and filters**
+   on the Stock screen to start over. If more matches are available, use
+   **Show more products**.
+
+### Which stock filter should I use?
+
+| Filter | What it shows |
+| --- | --- |
+| **All stock** | Matching active items, including low and zero stock. Start here to check what’s available. |
+| **In stock** | Items with a positive balance that are not marked low. |
+| **Low stock** | Items with pieces left, at or below their saved low-stock threshold. |
+| **Out of stock** | Items recorded with zero pieces. |
+
+For example, a brake shoe with 2 pieces and a threshold of 3 appears in
+**Low stock**, not **In stock**. If you’re looking for any available piece, use
+**All stock** and check the number on the row. Changing a filter never changes
+stock. Archived and deleted items are not part of this search.
+
+The workflow of narrowing a stock list and checking quantity is comparable to
+[Odoo’s stock report](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/inventory/warehouses_storage/reporting/stock.html).
+BikePart’s filters here are for finding parts in the shop, not for forecasting.
 
 ## Search decision
 
@@ -73,8 +100,9 @@ emulator timings to shop hardware.
 
 Home shows labelled low/out-of-stock alert counts linking to Stock. Stock has
 health chips and searchable manual catalog-filter dialogs, result counts, clear
-actions and truthful empty states. Product rows retain category, current combined
-quantity/price, text/icon status, catalog completeness and permanent SKU.
+actions and empty states. Product rows show category, on-hand quantity, selling
+price, shelf and fitment summaries, and applicable status labels. The permanent
+SKU is searchable but is not printed on the Stock result row.
 
 Product details offer a labelled whole-piece threshold editor. Blank clears the
 setting, zero is valid, and invalid fractional, negative, grouped or overflowing
