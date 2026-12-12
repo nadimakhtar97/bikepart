@@ -389,9 +389,7 @@
 
     <!-- Scan camera -->
     <string name="camera_position_barcode">Position barcode within the frame</string>
-    <string name="camera_flash">Flash</string>
-    <string name="camera_flash_on">On</string>
-    <string name="camera_flash_off">Off</string>
+    <string name="camera_flash">Flashlight</string>
 
     <!-- Barcode linker -->
     <string name="barcode_link_section">Link external barcode</string>

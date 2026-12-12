@@ -9,13 +9,14 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.CameraState
+import androidx.camera.core.TorchState
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -26,8 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import com.nadim.bikepart.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
@@ -84,16 +83,11 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
             ).forEach { (start, end) -> drawLine(Color.White, start, end, stroke) }
         }
         boundCamera?.takeIf { it.cameraInfo.hasFlashUnit() }?.let { activeCamera ->
-            IconButton(onClick = {
-                val next = !torchEnabled
-                activeCamera.cameraControl.enableTorch(next).addListener({
-                    torchEnabled = activeCamera.cameraInfo.torchState.value == androidx.camera.core.TorchState.ON
-                }, ContextCompat.getMainExecutor(context))
-            }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
-                .background(Color.Black.copy(alpha = .6f), androidx.compose.foundation.shape.CircleShape)
-                .semantics { stateDescription = if (torchEnabled) resources.getString(R.string.camera_flash_on) else resources.getString(R.string.camera_flash_off) }) {
-                Icon(painterResource(R.drawable.ic_flash), contentDescription = stringResource(R.string.camera_flash), tint = Color.White)
-            }
+            ScannerTorchToggle(
+                checked = torchEnabled,
+                onCheckedChange = { activeCamera.cameraControl.enableTorch(it) },
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            )
         }
         Text(stringResource(R.string.camera_position_barcode), modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
             color = Color.White, style = MaterialTheme.typography.bodyLarge)
@@ -108,6 +102,8 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
         val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
         var provider: ProcessCameraProvider? = null
         var cameraState: LiveData<CameraState>? = null
+        var torchState: LiveData<Int>? = null
+        val torchObserver = Observer<Int> { state -> torchEnabled = state == TorchState.ON }
         val observer = Observer<CameraState> { state ->
             if (state.error != null && !disposed.get()) failure(resources.getString(R.string.camera_unavailable_use_manual_search_or))
         }
@@ -137,6 +133,10 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
                 provider = future.get()
                 val camera = requireNotNull(provider).bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                 boundCamera = camera
+                if (camera.cameraInfo.hasFlashUnit()) {
+                    torchState = camera.cameraInfo.torchState
+                    torchState?.observe(owner, torchObserver)
+                }
                 cameraState = camera.cameraInfo.cameraState
                 cameraState?.observe(owner, observer)
             } catch (_: Exception) { if (!disposed.get()) failure(resources.getString(R.string.camera_unavailable_use_manual_search_or)) }
@@ -145,10 +145,29 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
             disposed.set(true)
             boundCamera = null
             torchEnabled = false
+            torchState?.removeObserver(torchObserver)
             cameraState?.removeObserver(observer)
             analysis.clearAnalyzer()
             provider?.unbind(preview, analysis)
             scanner.close()
         }
+    }
+}
+
+@Composable
+internal fun ScannerTorchToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilledTonalIconToggleButton(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+    ) {
+        Icon(
+            painterResource(R.drawable.ic_flash),
+            contentDescription = stringResource(R.string.camera_flash),
+        )
     }
 }
