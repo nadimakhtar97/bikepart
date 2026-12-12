@@ -166,8 +166,6 @@ internal interface ShopDao {
     @Query("SELECT * FROM live_sync_checkpoints WHERE audience = 'public'")
     fun observePublicCatalogProgress(): kotlinx.coroutines.flow.Flow<List<LiveSyncCheckpointRow>>
     @Upsert suspend fun putCatalogCheckpoint(row: CatalogReceiveCheckpoint)
-    @Insert suspend fun insertCatalogStockConfirmation(row: CatalogStockConfirmation)
-    @Query("SELECT * FROM catalog_stock_confirmations ORDER BY revision") suspend fun catalogStockConfirmations(): List<CatalogStockConfirmation>
     @Query("DELETE FROM attribute_options") suspend fun deletePristineOptions()
     @Query("DELETE FROM category_attributes") suspend fun deletePristineAttributes()
     @Query("DELETE FROM categories") suspend fun deletePristineCategories()
