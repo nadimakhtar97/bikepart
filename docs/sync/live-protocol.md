@@ -251,8 +251,6 @@ Replicate coherent business aggregates; “every table” does not mean publishi
 | `barcode_assignments` | Immutable assignment history generated from accepted target changes; no duplicate history on retries |
 | `offline_allocations` | Local projection of server designation/allocation, filtered to this installation; never upload this SQL table as LWW |
 | `offline_sale_queue` | Device-local durable queue; only approved offline-sale protocol uploads its business event |
-| `catalog_receive_checkpoint` | Local legacy cursor; retained for migration/rollback, not shared |
-| `catalog_stock_confirmations` | Portable reconciliation baseline; produce locally from accepted stock commits, never blindly import another phone's local revision |
 | `product_photo_sync` | Device-local upload/resume state; preserve uploads; synchronize accepted manifest only |
 | `stock_sync_outbox` | Device-local transactional outbox; keep stable IDs and current stock engine |
 | `stock_sync_heads` | Device-local version cursor for accepted stock; not a business record |

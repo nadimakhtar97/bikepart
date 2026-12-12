@@ -288,13 +288,6 @@ class ShopViewModel @Inject internal constructor(
     internal suspend fun updateMembership(uid: String, original: ShopMember, updated: ShopMember) =
         submitAdminChange(uid) { sharedShop.updateMembership(uid, original, updated) }
 
-    internal suspend fun publishInitialCatalog(uid: String, snapshot: ShopSnapshot, progress: (Int) -> Unit) {
-        check(access.value.status == ShopAccess.Status.Verified && state.value?.datasetId == snapshot.datasetId)
-        submitAdminChange(uid) { active ->
-            sharedShop.publishInitialCatalog(uid, snapshot) { if (active()) progress(it) }
-        }
-    }
-
     private suspend fun submitAdminChange(uid: String, action: suspend (() -> Boolean) -> Unit) {
         val current = checkNotNull(readyShop.value)
         val revision = accessRevision

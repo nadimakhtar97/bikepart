@@ -1244,7 +1244,6 @@
         <item quantity="one">%d edit waiting to enroll</item>
         <item quantity="other">%d edits waiting to enroll</item>
     </plurals>
-    <string name="live_sync_legacy_writers_blocked">Legacy catalog and photo writers are blocked.</string>
     <string name="more_sync_status_supporting">Automatic; open only to check progress</string>
     <plurals name="catalog_pending_changes">
         <item quantity="one">%d pending change on this phone</item>

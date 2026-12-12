@@ -177,16 +177,6 @@ function baseSeed(datasetId = datasetA, generation = epoch) {
       epoch: text(generation),
       state: text('active'),
     },
-    'roomCatalog/active': {
-      wireVersion: int(1),
-      datasetId: text(datasetId),
-      generation: text(generation),
-      sequence: int(1),
-      pageCount: int(1),
-      size: int(128),
-      sha256: text('b'.repeat(64)),
-    },
-    [`roomCatalogGenerations/${generation}/pages/0`]: { index: int(0) },
     [`liveGenerations/${generation}/publicHeads/products-${productOne}`]: publicHead(productOne),
     [`liveGenerations/${generation}/publicHeads/categories-${category}`]: categoryHead(category),
     [`liveGenerations/${generation}/cartRecords/carts-${consistentCart}`]: acceptedCart(consistentCart),
@@ -224,8 +214,42 @@ test('inventoryAcceptsConsistentShop', async () => {
   assert.deepEqual(db.writes, { put: 0, commit: 0, set: 0, delete: 0 })
 })
 
-test('cutoverSecondaryDatasetIsInformational', async () => {
+test('inventory refuses legacy collections instead of preserving them', async () => {
   const seed = baseSeed()
+  seed['roomCatalog/active'] = { datasetId: text(datasetA), generation: text(epoch) }
+  const remote = await readRemote(fakeDb(seed))
+  const report = inventory({
+    exports: [roomExport(datasetA, '7', [product(productOne)])],
+    remote,
+  })
+  assert.equal(report.legacyPresent, true)
+  assert.ok(report.mismatches.some((entry) => entry.code === 'legacy-collections-present'))
+  assert.equal('legacyQueues' in report, false)
+})
+
+test('activation marker carries no legacy fields', async () => {
+  const seed = baseSeed()
+  seed['sync/live'] = { ...seed['sync/live'], state: text('preparing') }
+  const remote = await readRemote(fakeDb(seed))
+  const plan = activationPlan({
+    exports: [roomExport(datasetA, '7', [product(productOne)])],
+    remote,
+  })
+  const fields = plan.marker.fields
+  assert.ok(fields)
+  assert.equal('legacyWriters' in fields, false)
+  assert.equal('legacyCollections' in fields, false)
+  assert.equal('convertedDigest' in fields, false)
+  assert.equal('legacyWriters' in plan, false)
+  assert.equal('legacyQueues' in plan.preserved, false)
+})
+
+test('legacyCatalogPresenceIsReportedAndRefused', async () => {
+  const seed = baseSeed()
+  seed['roomCatalog/active'] = {
+    datasetId: text(datasetA),
+    generation: text(epoch),
+  }
   seed['roomCatalog/cutover'] = {
     datasetId: text(datasetA),
     secondaryDatasetId: text(datasetB),
@@ -237,13 +261,10 @@ test('cutoverSecondaryDatasetIsInformational', async () => {
     exports: [roomExport(datasetA, '7', [product(productOne)])],
     remote,
   })
-  assert.deepEqual(report.mismatches, [])
-  assert.deepEqual(
-    report.notes.filter((entry) => entry.code === 'cutover-secondary-dataset').map((entry) => entry.detail),
-    [datasetB],
-  )
-  assert.deepEqual(report.sources.remote.cutover.datasets, [datasetA, datasetB])
-  assert.deepEqual(report.domains.datasets.cutover, [datasetA, datasetB])
+  assert.equal(report.legacyPresent, true)
+  assert.ok(report.mismatches.some((entry) => entry.code === 'legacy-collections-present'))
+  assert.equal(report.sources.remote.cutover, null)
+  assert.deepEqual(report.domains.datasets.cutover, [])
   assert.equal(report.writes, 0)
   assert.deepEqual(db.writes, { put: 0, commit: 0, set: 0, delete: 0 })
 })
@@ -641,12 +662,9 @@ test('migrationIsResumableAndDoesNotReissueSales', async () => {
 
   assert.deepEqual(plan.preserved.sales.ids, ['sale-one'])
   assert.equal(plan.preserved.sales.count, 1)
-  assert.deepEqual(plan.preserved.legacyQueues.editGenerations, [
-    { generation: 'gen-one', revision: '3', records: 1, receipts: 1 },
-  ])
-  assert.equal(plan.preserved.legacyQueues.catalog, 1)
+  assert.equal('legacyQueues' in plan.preserved, false)
   assert.deepEqual(plan.preserved.privateManifests, [
-    { datasetId: datasetA, ownerPresent: true, products: 1, receipts: 1 },
+    { datasetId: datasetA, ownerPresent: true, products: 0, receipts: 0 },
   ])
   assert.equal(plan.preserved.results.count, 1)
   assert.deepEqual(plan.blocking, [])
@@ -805,7 +823,6 @@ test('activationIsOneAtomicMarkerAfterCompleteSeed', async () => {
 
   const blocked = activationPlan({ exports: [exported], remote })
   assert.equal(blocked.writes, 0)
-  assert.equal(blocked.legacyWriters.blocked, false)
   assert.ok(blocked.blocking.includes('preflight-evidence-missing'))
   assert.deepEqual(blocked.operations, [])
   const rulesGate = blocked.gates.find((gate) => gate.name === 'rules-functions')
@@ -862,10 +879,6 @@ test('activationIsOneAtomicMarkerAfterCompleteSeed', async () => {
   assert.equal(plan.marker.atomic, true)
   assert.equal(plan.marker.atomicWriteCount, 1)
   assert.equal(plan.marker.alreadyActivated, false)
-  assert.equal(plan.legacyWriters.blocked, true)
-  assert.equal(plan.legacyWriters.enforceVia, 'minimumClientProtocol')
-  assert.equal(plan.legacyWriters.minimumClientProtocol, 2)
-  assert.deepEqual(plan.legacyWriters.active, [])
 
   assert.deepEqual(plan.stage.publicHeads, { ...plan.stage.publicHeads, expected: 1, seeded: 1, pending: 0 })
   assert.deepEqual(plan.stage.privateHeads, { ...plan.stage.privateHeads, expected: 1, seeded: 1, pending: 0 })
@@ -887,10 +900,11 @@ test('activationIsOneAtomicMarkerAfterCompleteSeed', async () => {
   assert.equal(fields.activationId.stringValue, activationId)
   assert.equal(operation.operationId, activationId)
   assert.equal(fields.seedDigest.stringValue, plan.digests.seedDigest)
-  assert.equal(fields.convertedDigest.stringValue, plan.digests.convertedDigest)
+  assert.equal('convertedDigest' in plan.digests, false)
+  assert.equal('convertedDigest' in fields, false)
   assert.equal(fields.parityDigest.stringValue, plan.digests.parityDigest)
-  assert.equal(fields.legacyWriters.stringValue, 'blocked')
-  assert.equal(fields.legacyCollections.stringValue, 'read-only')
+  assert.equal('legacyWriters' in fields, false)
+  assert.equal('legacyCollections' in fields, false)
   assert.equal(fields.counts.mapValue.fields.publicHeads.integerValue, '1')
   assert.equal(fields.counts.mapValue.fields.privateHeads.integerValue, '1')
   assert.equal(fields.counts.mapValue.fields.stockBalances.integerValue, '1')
@@ -908,7 +922,6 @@ test('activationIsOneAtomicMarkerAfterCompleteSeed', async () => {
   const activatedRemote = await readRemote(activatedDb)
   const resumed = activationPlan({ exports: [exported], remote: activatedRemote, preflight })
   assert.equal(resumed.marker.alreadyActivated, true)
-  assert.equal(resumed.legacyWriters.blocked, true)
   assert.equal(resumed.marker.atomicWriteCount, 0)
   assert.deepEqual(resumed.operations, [], 'an activated marker is never written twice')
   assert.deepEqual(resumed.blocking, [])
@@ -917,7 +930,6 @@ test('activationIsOneAtomicMarkerAfterCompleteSeed', async () => {
   delete incompleteSeed[`liveGenerations/${epoch}/publicHeads/products-${productOne}`]
   const incompleteRemote = await readRemote(fakeDb(incompleteSeed))
   const incomplete = activationPlan({ exports: [exported], remote: incompleteRemote, preflight })
-  assert.equal(incomplete.legacyWriters.blocked, false)
   assert.ok(incomplete.blocking.includes('seed-incomplete'), 'an incomplete seed never activates')
   assert.deepEqual(incomplete.operations, [])
 
@@ -947,7 +959,6 @@ test('activationIsOneAtomicMarkerAfterCompleteSeed', async () => {
       state: text('active'),
       activationId: text(migrationOperationId(datasetA, 'activation', uuid(99))),
       seedDigest: text('d'.repeat(64)),
-      convertedDigest: text('e'.repeat(64)),
       parityDigest: text('f'.repeat(64)),
     },
   }

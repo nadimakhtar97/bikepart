@@ -54,26 +54,6 @@ service cloud.firestore {
           && validMembership();
       }
 
-      // Generations are published through trusted tooling. Public pages contain no private fields.
-      match /roomCatalog/cutover {
-        allow get: if activeMember(shopId);
-      }
-
-      match /roomCatalog/active {
-        allow get: if activeMember(shopId);
-      }
-
-      match /roomCatalogGenerations/{generation}/pages/{page} {
-        allow get: if activeMember(shopId);
-      }
-
-      // Read-only seed evidence for the surviving stock-head initialiser
-      // (StockSync.initializeStockHead) and for rules get() validators.
-      // The legacy client never writes catalog edits any more.
-      match /roomCatalogEdits/{generation}/records/{key} {
-        allow read: if activeMember(shopId);
-      }
-
       match /locations/{locationId} {
         allow read: if activeMember(shopId);
       }
@@ -87,12 +67,12 @@ service cloud.firestore {
       }
 
       // Only the matching active v2 dataset uses accepted lifecycle authority.
-      // Missing accepted identities fail closed; legacy datasets keep their rules.
+      // Missing accepted identities fail closed.
       function liveProductAvailable(datasetId, productId) {
         let markerPath = /databases/$(database)/documents/shops/$(shopId)/sync/live;
-        return !exists(markerPath)
-          || !matchingLiveDataset(get(markerPath).data, datasetId)
-          || acceptedLiveProduct(get(markerPath).data.epoch, productId);
+        return exists(markerPath)
+          && matchingLiveDataset(get(markerPath).data, datasetId)
+          && acceptedLiveProduct(get(markerPath).data.epoch, productId);
       }
 
       function matchingLiveDataset(marker, datasetId) {
@@ -105,9 +85,9 @@ service cloud.firestore {
       // Proof-backed completed offline sales use their existing designation path.
       function checkoutLifecycleCurrent(attempt) {
         let path = /databases/$(database)/documents/shops/$(shopId)/sync/live;
-        return attempt.designationId != '' || !exists(path)
-          || !matchingLiveDataset(get(path).data, attempt.datasetId)
-          || matchingCheckoutLifecycle(attempt, get(path).data);
+        return attempt.designationId != '' || (exists(path)
+          && matchingLiveDataset(get(path).data, attempt.datasetId)
+          && matchingCheckoutLifecycle(attempt, get(path).data));
       }
 
       function matchingCheckoutLifecycle(attempt, marker) {
@@ -125,7 +105,7 @@ service cloud.firestore {
       }
 
       function checkoutDataset() {
-        return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId;
+        return get(/databases/$(database)/documents/shops/$(shopId)/sync/live).data.datasetId;
       }
 
       function checkoutActor(attempt) {
@@ -327,14 +307,12 @@ service cloud.firestore {
           return /databases/$(database)/documents/shops/$(shopId)/liveGenerations/$(epoch)/cartHeads/$(key);
         }
 
-        // Online staging is origin-owned only when the accepted cart head exists.
-        // Legacy carts and brand-new local carts without an accepted head fail open.
         function checkoutOriginAuthorized(next) {
           let livePath = /databases/$(database)/documents/shops/$(shopId)/sync/live;
           return next.designationId != ''
-            || !exists(livePath)
-            || !matchingLiveDataset(get(livePath).data, next.datasetId)
-            || acceptedCartOriginForMarker(next, get(livePath).data);
+            || (exists(livePath)
+              && matchingLiveDataset(get(livePath).data, next.datasetId)
+              && acceptedCartOriginForMarker(next, get(livePath).data));
         }
 
         function acceptedCartOriginForMarker(next, marker) {
@@ -529,7 +507,7 @@ service cloud.firestore {
           return admin(shopId)
             && change.diff(resource.data).affectedKeys().hasOnly(['allocationDesignationId', 'allocatedQuantity'])
             && change.datasetId == resource.data.datasetId
-            && change.datasetId == get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId
+            && change.datasetId == checkoutDataset()
             && change.onHand == resource.data.onHand
             && change.revision == resource.data.revision
             && change.operationId == resource.data.operationId
@@ -543,14 +521,15 @@ service cloud.firestore {
 
         function validInitialStock() {
           let next = request.resource.data;
-          let catalog = get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data;
+          let marker = get(/databases/$(database)/documents/shops/$(shopId)/sync/live).data;
           let key = 'products-' + productId;
-          let product = get(/databases/$(database)/documents/shops/$(shopId)/roomCatalogEdits/$(catalog.generation)/records/$(key)).data.row;
+          let head = get(/databases/$(database)/documents/shops/$(shopId)/liveGenerations/$(marker.epoch)/publicHeads/$(key)).data;
+          let opening = head.fields.openingStock;
           return next.keys().hasOnly(['datasetId', 'onHand', 'revision', 'operationId',
               'allocationDesignationId', 'allocatedQuantity'])
-            && next.datasetId == catalog.datasetId
-            && product.id == productId && !product.archived
-            && next.onHand is int && next.onHand == product.quantity
+            && next.datasetId == marker.datasetId
+            && head.deleted == false && head.fields.archived == false
+            && next.onHand is int && next.onHand == int(opening.quantity)
             && next.revision == 0 && next.operationId == ''
             && next.allocationDesignationId == '' && next.allocatedQuantity == 0;
         }
@@ -571,10 +550,6 @@ service cloud.firestore {
       }
 
       match /stockOperations/{operationId} {
-        function activeDataset() {
-          return get(/databases/$(database)/documents/shops/$(shopId)/roomCatalog/active).data.datasetId;
-        }
-
         function permissionFor(kind) {
           return (kind == 'arrival' && hasPermission(shopId, 'receiveStock'))
             || (kind == 'correction' && hasPermission(shopId, 'correctStock'))
@@ -592,7 +567,7 @@ service cloud.firestore {
               'payloadJson', 'quantity', 'expectedBefore', 'beforeBalance', 'correctionKind',
               'reason', 'saleId', 'designationId', 'outcome', 'conflict', 'resultBalance', 'resultRevision'])
             && receipt.actorUid == request.auth.uid
-            && receipt.datasetId == activeDataset()
+            && receipt.datasetId == checkoutDataset()
             && receipt.productId is string && receipt.productId.size() > 0
             && receipt.operationId == operationId
             && receipt.kind in ['arrival', 'correction', 'sale']

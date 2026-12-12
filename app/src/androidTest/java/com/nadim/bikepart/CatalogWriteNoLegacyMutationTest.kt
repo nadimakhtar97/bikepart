@@ -2,7 +2,6 @@ package com.nadim.bikepart
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.nadim.bikepart.shop.CatalogReceiveCheckpoint
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.ui.products.sellingPriceEditOrNull
 import java.util.UUID
@@ -17,8 +16,6 @@ import org.junit.Test
 /**
  * L1: catalog writes must be v2-only.
  *
- * A shipped v1 install keeps a `catalog_receive_checkpoint` row, seeded here so the former
- * legacy-write trigger is present in the fixture; schema 24 drops `catalog_mutations` entirely.
  * A fresh database's live intent is unbound (`awaiting-enrollment`, null epoch), which is why the
  * assertion reads `observeHeldLiveProductIntents()`: `observeLiveProductOutbox()` only reports
  * intents that already carry an enrolled epoch.
@@ -31,11 +28,6 @@ class CatalogWriteNoLegacyMutationTest {
         try {
             Shop.open(context, name).use { }
             val db = Shop.openDatabase(context, name)
-            try {
-                db.dao().putCatalogCheckpoint(CatalogReceiveCheckpoint(sequence = 1))
-            } finally {
-                db.close()
-            }
             Shop.open(context, name).use { shop ->
                 val category = shop.snapshot().categories.first().id
                 shop.writeCatalog("synthetic-admin") {

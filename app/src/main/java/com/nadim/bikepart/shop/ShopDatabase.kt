@@ -160,14 +160,8 @@ internal interface ShopDao {
         initializeLiveSyncClock(LiveSyncClockRow(deviceId = java.util.UUID.randomUUID().toString()))
         return requireNotNull(liveSyncClock()).deviceId.also { require(it.isNotBlank()) }
     }
-    @Query("SELECT sequence FROM catalog_receive_checkpoint WHERE id = 1") suspend fun appliedCatalogSequence(): Long?
-    @Query("SELECT * FROM catalog_receive_checkpoint WHERE id = 1")
-    suspend fun catalogCheckpoint(): CatalogReceiveCheckpoint?
     @Query("SELECT * FROM live_sync_checkpoints WHERE audience = 'public'")
     fun observePublicCatalogProgress(): kotlinx.coroutines.flow.Flow<List<LiveSyncCheckpointRow>>
-    @Upsert suspend fun putCatalogCheckpoint(row: CatalogReceiveCheckpoint)
-    @Insert suspend fun insertCatalogStockConfirmation(row: CatalogStockConfirmation)
-    @Query("SELECT * FROM catalog_stock_confirmations ORDER BY revision") suspend fun catalogStockConfirmations(): List<CatalogStockConfirmation>
     @Query("DELETE FROM attribute_options") suspend fun deletePristineOptions()
     @Query("DELETE FROM category_attributes") suspend fun deletePristineAttributes()
     @Query("DELETE FROM categories") suspend fun deletePristineCategories()
@@ -397,9 +391,9 @@ internal interface ShopDao {
 )])
 internal data class OnlineCheckoutReceiptOwner(@PrimaryKey val saleId: String, val actorUid: String)
 
-internal const val SHOP_SCHEMA_VERSION = 24
+internal const val SHOP_SCHEMA_VERSION = 25
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, CatalogReceiveCheckpoint::class, CatalogStockConfirmation::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

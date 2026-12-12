@@ -44,7 +44,6 @@ internal data class LiveSyncOverview(
     val active: Boolean = false,
     val enrolled: Boolean = false,
     val heldIntents: Int = 0,
-    val legacyWritersBlocked: Boolean = false,
 )
 
 /** Runs the live sync paths for the foreground shop and applies their outcomes to the active generation. */
@@ -140,7 +139,6 @@ internal class ShopSyncCoordinator @Inject constructor(
                 active = marker != null,
                 enrolled = enrolled,
                 heldIntents = count,
-                legacyWritersBlocked = marker?.legacyWritersBlocked == true,
             )
         }
     }
