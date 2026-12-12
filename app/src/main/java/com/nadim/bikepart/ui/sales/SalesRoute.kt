@@ -17,16 +17,28 @@ import com.nadim.bikepart.SalesReadSession
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
+import java.time.LocalDate
 
 @Composable
-internal fun SalesRoute(session: SalesReadSession?, onOpenReceipt: (String) -> Unit) {
+internal fun SalesRoute(
+    session: SalesReadSession?,
+    initialFrom: LocalDate? = null,
+    initialUntil: LocalDate? = null,
+    onOpenReceipt: (String) -> Unit,
+) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = { ShopRouteAppBar(title = stringResource(R.string.title_sales_history), showBack = true) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
             if (session != null) key(session) {
-                SalesHistory(session, Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth(), onOpenReceipt)
+                SalesHistory(
+                    session,
+                    Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth(),
+                    onOpenReceipt,
+                    initialFrom = initialFrom,
+                    initialUntil = initialUntil,
+                )
             }
         }
     }

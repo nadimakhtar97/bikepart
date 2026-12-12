@@ -111,6 +111,7 @@ import com.nadim.bikepart.ui.products.ProductFormMode
 import com.nadim.bikepart.ui.products.ProductFormRouteContext
 import com.nadim.bikepart.ui.receiving.ArrivalRoute
 import com.nadim.bikepart.ui.receiving.ReceiveProductsRoute
+import com.nadim.bikepart.ui.reports.ReportsRoute
 import com.nadim.bikepart.ui.sales.ReceiptRoute
 import com.nadim.bikepart.ui.sales.SalesRoute
 import com.nadim.bikepart.ui.scanner.ScanCamera
@@ -270,6 +271,8 @@ private fun AuthorizedShopApp(
     var destination by rememberSaveable(stateSaver = screenSaver) { mutableStateOf<Screen>(Screen.Home) }
     var route by rememberSaveable(stateSaver = screenSaver) { mutableStateOf<Screen>(Screen.Home) }
     var selectedId by rememberSaveable { mutableStateOf("") }
+    var salesInitialFrom by rememberSaveable { mutableStateOf<String?>(null) }
+    var salesInitialUntil by rememberSaveable { mutableStateOf<String?>(null) }
     val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
     val salesSession = readSession?.takeIf { it.member == membership }
@@ -702,6 +705,7 @@ private fun AuthorizedShopApp(
                                                     onFindingLookups = { navigateTo(Screen.FindingLookups) },
                                                     onArchived = { navigateTo(Screen.ArchivedProducts) },
                                                     onSales = { navigateTo(Screen.Sales) },
+                                                    onReports = { navigateTo(Screen.Reports) },
                                                     onTemplates = { navigateTo(Screen.Templates) }, onBackups = { navigateTo(Screen.Backups) },
                                                     updates = { UpdateControls(updateService.installed, updateState, downloadState, {
                                                         if (updateJob?.isActive != true && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
@@ -977,11 +981,31 @@ private fun AuthorizedShopApp(
                                             )
                                         }
                                         is Screen.Sales -> {
-                                            SalesRoute(salesSession) {
+                                            SalesRoute(
+                                                session = salesSession,
+                                                initialFrom = salesInitialFrom?.let(java.time.LocalDate::parse),
+                                                initialUntil = salesInitialUntil?.let(java.time.LocalDate::parse),
+                                            ) {
                                                 selectedId = it
                                                 model.error.value = null
                                                 navigateTo(Screen.Receipt)
                                             }
+                                        }
+                                        is Screen.Reports -> {
+                                            ReportsRoute(
+                                                session = salesSession,
+                                                onOpenReceiptDay = { fromDay, untilDay ->
+                                                    salesInitialFrom = fromDay.toString()
+                                                    salesInitialUntil = untilDay.toString()
+                                                    navigateTo(Screen.Sales)
+                                                },
+                                                onOpenProduct = {
+                                                    selectedId = it
+                                                    model.error.value = null
+                                                    navigateTo(Screen.Detail)
+                                                },
+                                                onOpenStockHealth = { openStock(it) },
+                                            )
                                         }
                                         is Screen.Receipt -> {
                                             ReceiptRoute(
