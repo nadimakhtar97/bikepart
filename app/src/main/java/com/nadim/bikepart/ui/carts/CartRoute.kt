@@ -47,6 +47,8 @@ internal fun CartRoute(
     discard: () -> Unit,
 ) {
     val cart = draft?.cart
+    val density = LocalDensity.current
+    val needsEditingSpace = density.fontScale >= 1.5f && WindowInsets.ime.getBottom(density) > 0
     val originLocked = cart?.isForeignOrigin(shop.localOriginDeviceId) == true
     val unavailableLines = cart?.lines?.any { line ->
         shop.products.find { it.id == line.productId }?.availableForSelection != true
@@ -83,8 +85,6 @@ internal fun CartRoute(
             )
         },
         bottomBar = {
-            val density = LocalDensity.current
-            val needsEditingSpace = density.fontScale >= 1.5f && WindowInsets.ime.getBottom(density) > 0
             if (cart != null && !needsEditingSpace) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (originLocked) Text(
@@ -108,7 +108,8 @@ internal fun CartRoute(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 CartEditor(shop, cart, draft, busy, error, edit, addProduct, dismissStockNotice, retry, reload,
-                    remove = { id -> edit(null, id, "0"); retry() })
+                    remove = { id -> edit(null, id, "0"); retry() },
+                    showCartTotal = needsEditingSpace)
             }
         }
     }

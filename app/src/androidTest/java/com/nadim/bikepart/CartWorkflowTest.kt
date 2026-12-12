@@ -194,8 +194,9 @@ class CartWorkflowTest : HiltShopTest() {
                 capture("carts-error-keyboard-${mode.name}-$scale")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
                 click("Reload saved cart"); await("Saved on this phone")
-                val savedTotals = compose.onAllNodesWithText("Saved cart total: ₹92,23,37,20,36,85,47,75,807")
-                assertTrue((0 until savedTotals.fetchSemanticsNodes().size).any { savedTotals[it].isDisplayed() })
+                val savedTotal = "Saved cart total: ₹92,23,37,20,36,85,47,75,807"
+                compose.onAllNodesWithText(savedTotal).assertCountEquals(1)
+                compose.onNodeWithText(savedTotal).assertIsDisplayed()
                 capture("carts-total-${mode.name}-$scale")
                 click("Save and return to carts"); click(empty.name)
                 await("No products in this cart. Add a product to begin.")
