@@ -7,6 +7,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
+import com.nadim.bikepart.R
+import timber.log.Timber
 
 internal object FcmTokenRegistrar {
     const val CHANNEL_ID = "member_alerts"
@@ -18,8 +20,11 @@ internal object FcmTokenRegistrar {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Member approvals", NotificationManager.IMPORTANCE_HIGH)
-                    .apply { description = "New member sign-ups waiting for an admin to assign a shop role" }
+                NotificationChannel(
+                    CHANNEL_ID,
+                    context.getString(R.string.member_alert_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply { description = context.getString(R.string.member_alert_channel_description) },
             )
         }
     }
@@ -27,6 +32,7 @@ internal object FcmTokenRegistrar {
     fun register(context: Context) {
         ensureChannel(context)
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (!task.isSuccessful) return@addOnCompleteListener
             val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return@addOnCompleteListener
             val token = task.result ?: return@addOnCompleteListener
             registerToken(uid, token)
@@ -39,5 +45,8 @@ internal object FcmTokenRegistrar {
             .collection("members").document(uid)
             .collection("devices").document(token)
             .set(mapOf("updatedAt" to FieldValue.serverTimestamp()))
+            .addOnFailureListener { error ->
+                Timber.w(error, "Could not register FCM token")
+            }
     }
 }
