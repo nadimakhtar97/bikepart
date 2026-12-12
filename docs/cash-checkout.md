@@ -24,6 +24,7 @@ Before commit, an interruption leaves the entire unfinished cart recoverable.
 After commit, reopening by cart identity returns the same receipt. A saved cart
 or checkout route automatically shows its receipt if that cart has completed.
 After a fresh app launch, More → Sales history opens the durable local receipt.
+See [the sales history guide](sales-history.md) for receipt search and date totals.
 Product details also show sale stock history with quantities and balances.
 Sale confirmation describes local persistence independently of future backup
 and printing capabilities. The receipt is a cash-sale record; physical receipt
