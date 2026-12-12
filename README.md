@@ -48,4 +48,4 @@ To try the main flow, create a product with opening stock, find it in Stock, add
 
 The second command needs a connected device or emulator. Instrumented tests cover stock, checkout, scanning, and backup and restore workflows.
 
-[Shop glossary](GLOSSARY.md) · [Checkout design](docs/cash-checkout.md) · [Offline scanning](docs/contextual-offline-scanning.md) · [Safe restore](docs/safe-restore.md) · [Release process](docs/releases.md)
+[Shop glossary](GLOSSARY.md) · [Checkout design](docs/cash-checkout.md) · [Offline scanning](docs/contextual-offline-scanning.md) · [Count and correct stock](docs/stock-corrections-validation.md) · [Safe restore](docs/safe-restore.md) · [Release process](docs/releases.md)
