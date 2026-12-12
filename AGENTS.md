@@ -8,7 +8,7 @@ BikePart is an Android inventory and cash POS app for a motorcycle-parts shop. T
 - For domain work, use [the glossary](GLOSSARY.md), [domain guidance](docs/agents/domain.md), and relevant [ADRs](docs/adr/). For UI, start with the current [Material 3 guidelines](docs/ui-guidelines.md); older Fluent UI decisions are historical, not the current design reference.
 - Keep the diff focused. Preserve existing work and local changes. For multi-step work that affects stored data, sync, permissions, or release behavior, identify the affected contract, failure cases, and verification plan before editing.
 - For GitHub issues, use [issue tracker guidance](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when the task calls for them. For Hermes work, follow the [coding handoff](docs/agents/coding-handoff.md).
-- Start with the [skill routing table](docs/agents/skills.md). Use only the skills needed for the task; BikePart’s rules take precedence over generic skill recipes.
+- Start with the [skill routing table](docs/agents/skills.md) for the relevant BikePart guides. Use any skills available in your environment only as supplemental guidance.
 
 ## Repository map
 
@@ -30,9 +30,7 @@ lint, and JVM tests only; it is not a live Firebase project. Use the checked-in 
 wrapper from the repo root. There is one Gradle module, `:app`, with debug and release
 build types and no product flavors.
 
-Use the Android CLI (`android`) for supported operations; see the
-[Android CLI skill](.agents/skills/android-cli/SKILL.md). Use the documented Gradle
-and ADB entry points for the rest. Run `adb devices` before device checks. Prefer an
+Use the Android CLI (`android`) for supported operations when available. Follow [build setup](SETUP.md) for the Gradle and ADB entry points. Run `adb devices` before device checks. Prefer an
 authorized physical test device with sample data, or use an emulator. Never install
 over a live shop device or test against live shop data without explicit approval.
 
