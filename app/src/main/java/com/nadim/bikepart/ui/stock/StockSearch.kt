@@ -180,24 +180,12 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
             label = stringResource(R.string.search_all_stock),
             selected = health == null,
             onClick = { health = null },
-            leading = if (health == null) ({
-                Icon(
-                    painterResource(R.drawable.ic_check),
-                    contentDescription = null
-                )
-            }) else null
         )
         StockHealth.entries.forEach { state ->
             ShopChoiceChip(
                 label = stringResource(state.label),
                 selected = health == state,
                 onClick = { health = if (health == state) null else state },
-                leading = if (health == state) ({
-                    Icon(
-                        painterResource(R.drawable.ic_check),
-                        contentDescription = null
-                    )
-                }) else null
             )
         }
     }
