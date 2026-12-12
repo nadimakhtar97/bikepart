@@ -300,6 +300,23 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
 internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: PhotoLoader, enabled: Boolean = true, menu: (@Composable () -> Unit)? = null,
     position: ShopListPosition = ShopListPosition.Single, onOpen: () -> Unit) {
     val category = shop.categories.single { it.id == product.categoryId }.name
+    val retiredSuffix = stringResource(R.string.retired_suffix)
+    val locations = shop.locations.asSequence()
+        .filter { it.id in product.locationIds }
+        .sortedWith(compareBy({ it.retired }, { LookupNames.key(it.name) }))
+        .map { it.name + if (it.retired) retiredSuffix else "" }
+        .toList()
+    val fitments = shop.models.asSequence()
+        .filter { it.id in product.modelIds }
+        .mapNotNull { model ->
+            val make = shop.makes.find { it.id == model.makeId } ?: return@mapNotNull null
+            val name = "${make.name} ${model.name}"
+            val retired = make.retired || model.retired
+            retired to name
+        }
+        .sortedWith(compareBy({ it.first }, { LookupNames.key(it.second) }))
+        .map { (retired, name) -> name + if (retired) retiredSuffix else "" }
+        .toList()
     ShopListRow(
         title = product.title,
         position = position,
@@ -308,6 +325,14 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
         leading = { ProductPhoto(product.photo, loadPhoto, Modifier.size(52.dp)) },
         status = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                StockFindingText(
+                    label = if (locations.isEmpty()) stringResource(R.string.no_location_assigned)
+                    else stringResource(R.string.stock_result_locations, stockFindingPreview(locations)),
+                )
+                StockFindingText(
+                    label = if (fitments.isEmpty()) stringResource(R.string.finding_unknown_fitment)
+                    else stringResource(R.string.stock_result_fitment, stockFindingPreview(fitments)),
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -335,7 +360,23 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
         trailing = menu,
         onClick = onOpen,
         enabled = enabled,
-        actionLabel = "Open ${product.title}",
+        actionLabel = stringResource(R.string.stock_open_product, product.title),
         minHeight = 72.dp,
     )
+}
+
+@Composable
+private fun StockFindingText(label: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun stockFindingPreview(names: List<String>): String {
+    val visible = names.take(2).joinToString(" · ")
+    val remaining = names.size - 2
+    return if (remaining > 0) stringResource(R.string.stock_result_more_findings, visible, remaining) else visible
 }

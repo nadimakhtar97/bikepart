@@ -78,6 +78,7 @@ class SearchWorkflowTest : HiltShopTest() {
         val makeName = "Workshop make $token"
         val locationName = "Workshop shelf $token"
         lateinit var id: String
+        lateinit var sku: String
         val originalAppearance = runBlocking { Shop.open(context).use { shop ->
             val appearance = shop.snapshot().appearance
             val category = shop.createCategory(categoryName)
@@ -85,8 +86,12 @@ class SearchWorkflowTest : HiltShopTest() {
             val make = shop.createMake(makeName)
             val model = shop.createModel(make, "Touring")
             val location = shop.createLocation(locationName)
+            val rearBin = shop.createLocation("X rear bin $token")
+            val upperBin = shop.createLocation("Y upper bin $token")
             id = shop.createProduct(title, category, "Zinc special $token", "5", Long.MAX_VALUE.toString(),
-                attributes = mapOf(diameter to AttributeValue.Decimal("008.00")), modelIds = setOf(model), locationIds = setOf(location))
+                attributes = mapOf(diameter to AttributeValue.Decimal("008.00")), modelIds = setOf(model),
+                locationIds = setOf(location, rearBin, upperBin))
+            sku = shop.snapshot().products.single { it.id == id }.sku
             shop.createProduct("Empty companion $token", category, "Zinc special $token", "0", "80")
             appearance
         } }
@@ -133,6 +138,12 @@ class SearchWorkflowTest : HiltShopTest() {
                 compose.onNodeWithContentDescription("Search products").performTextInput("$token 8.000")
                 await("1 matching products")
                 compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+                androidx.test.espresso.Espresso.closeSoftKeyboard()
+                compose.onNodeWithText("Locations: $locationName · X rear bin $token + 1 more", useUnmergedTree = true)
+                    .performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Fits: $makeName Touring", useUnmergedTree = true)
+                    .performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText(sku, substring = true, useUnmergedTree = true).assertDoesNotExist()
                 capture("search-row-${appearance.name.lowercase()}-$scale")
                 click("More filters")
                 choose("Category", categoryName)
@@ -190,6 +201,9 @@ class SearchWorkflowTest : HiltShopTest() {
                 compose.onAllNodesWithText("Out of stock").onFirst().performScrollTo().performClick()
                 await("1 matching products")
                 compose.onNodeWithText("Empty companion $token").performScrollTo().assertIsDisplayed()
+                androidx.test.espresso.Espresso.closeSoftKeyboard()
+                compose.onNodeWithText("No location assigned", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Unknown fitment", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextReplacement("no-such-part-$token")
                 await("No matching products")
                 compose.onNodeWithText("No matching products").performScrollTo().assertIsDisplayed()
