@@ -27,8 +27,19 @@ Read [SETUP.md](SETUP.md) first. The current setup uses JDK 25, Android SDK API 
 Build Tools 37.0.0, and Firebase configuration. A clean checkout can use the
 [synthetic debug fixture](SETUP.md#clean-checkout-and-pull-request-checks) for build,
 lint, and JVM tests only; it is not a live Firebase project. Use the checked-in Gradle
-wrapper from the repo root. There is one Gradle module, `:app`, with debug and release
-build types and no product flavors.
+wrapper from the repo root. There is one Gradle module, `:app`, with `debug`,
+`release`, and `staging` build types and no product flavors.
+
+- **Debug and release** use the normal app ID, `com.nadim.bikepart`. Do not treat
+  a debug APK as a separate test app on a phone that has BikePart installed.
+- **Offline Staging** uses `com.nadim.bikepart.staging` and the visible
+  **BikePart Staging** name. Use the [offline Staging build steps](SETUP.md#offline-staging-apk)
+  and its own checked-in synthetic fixture. Use synthetic data on an authorized
+  test device or emulator. This APK does not have network permission and is
+  not suitable for testing Google sign-in, Firestore, or Drive.
+- To test sync without a live shop, use the [isolated Firebase emulators](tools/firestore/README.md).
+  Do not turn on networking in Offline Staging or point it at a live shop as a
+  shortcut for connected testing.
 
 Use the Android CLI (`android`) for supported operations when available. Follow [build setup](SETUP.md) for the Gradle and ADB entry points. Run `adb devices` before device checks. Prefer an
 authorized physical test device with sample data, or use an emulator. Never install
