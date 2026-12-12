@@ -157,7 +157,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer }) {
     val access by model.access.collectAsStateWithLifecycle()
     val membership = access.membership
-    val ownProfile by model.ownMemberProfile.collectAsStateWithLifecycle()
+    val ownProfileRow by model.ownMemberProfile.collectAsStateWithLifecycle()
+    val ownProfile = ownProfileRow?.takeIf { it.uid == access.uid }
     val ownRole = ownProfile?.let { row ->
         ShopRole.entries.firstOrNull { it.wireName == row.role }
     }

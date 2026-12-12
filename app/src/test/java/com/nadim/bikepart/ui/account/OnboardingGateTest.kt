@@ -26,4 +26,18 @@ class OnboardingGateTest {
         assertEquals(OnboardingGate.Checking, onboardingGate(ShopAccess("u", null, ShopAccess.Status.Failed), null))
         assertEquals(OnboardingGate.SignIn, onboardingGate(ShopAccess(), null))
     }
+
+    @Test fun gateMissingStatusMeansOnboardingForSignedInUser() {
+        // Task 2 observer emits Missing (never Verified) for an absent member doc.
+        assertEquals(OnboardingGate.Onboarding,
+            onboardingGate(ShopAccess("u", null, ShopAccess.Status.Missing), null))
+        // Server-verified absence beats a stale Room pending mirror.
+        assertEquals(OnboardingGate.Onboarding,
+            onboardingGate(ShopAccess("u", null, ShopAccess.Status.Missing), ShopRole.PendingApproval))
+        // Signed-out Missing has no uid, so SignIn is preserved.
+        assertEquals(OnboardingGate.SignIn,
+            onboardingGate(ShopAccess(null, null, ShopAccess.Status.Missing), null))
+        assertEquals(OnboardingGate.SignIn,
+            onboardingGate(ShopAccess(null, null, ShopAccess.Status.Missing), ShopRole.PendingApproval))
+    }
 }

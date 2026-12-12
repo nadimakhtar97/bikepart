@@ -362,6 +362,7 @@ class ShopViewModel @Inject internal constructor(
             cartDraft.value = null
             clearCheckoutReceipt()
             error.value = null
+            onboardingError.value = null
             driveTransport = null
             driveAccount.value = null
             driveFolders.value = emptyList()
