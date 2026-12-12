@@ -194,7 +194,7 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
     @Test fun syncStatusShowsLiveEnrollmentFromShippedActivity() {
         val name = "live-status-${UUID.randomUUID()}.db"
         shopSession.databaseName = name
-        shopSession.liveMarkerOverride = LiveMarker(UUID.randomUUID().toString(), 0L, legacyWritersBlocked = true)
+        shopSession.liveMarkerOverride = LiveMarker(UUID.randomUUID().toString(), 0L)
         shopSession.liveEnrollmentOverride = true
         try {
             ActivityScenario.launch(MainActivity::class.java).use {

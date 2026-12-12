@@ -327,3 +327,7 @@ private fun quoteLiveJson(text: String): String = buildString {
     }
     append('"')
 }
+
+internal fun requireStableId(id: String) {
+    require(UUID.fromString(id).toString() == id) { "Invalid catalog identity" }
+}

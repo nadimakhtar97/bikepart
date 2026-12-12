@@ -58,3 +58,29 @@ v2 is the only catalog and price write protocol.
   [the live protocol](../sync/live-protocol.md) and
   [the live rollout guide](../sync/live-rollout.md); their presence does not claim
   activation status.
+
+## Erasure addendum 2026-12-12
+
+The items listed under "Kept on purpose" above are removed by this addendum:
+they are superseded, not deleted from the record.
+
+- Room schema 25 drops `catalog_receive_checkpoint` and
+  `catalog_stock_confirmations` (37 entities remain), and portable-backup
+  restore no longer produces or requires them: a remote-reset stock event is
+  recorded on the event itself. The last legacy catalog importer is deleted.
+- Stock-head initialisation and the Firestore `validInitialStock` rule seed
+  from the v2 public head (`openingStock`) instead of legacy seed evidence.
+  The `roomCatalog*` rule paths are erased; the checkout dataset and
+  lifecycle/origin checks fail closed on `sync/live`, and
+  `liveProductAvailable` has no legacy fail-open branch.
+- New activation markers carry no `legacyWriters`, `legacyCollections` or
+  `convertedDigest` fields; the client tolerates their presence on the
+  existing marker until it is rewritten.
+- Production `roomCatalog`, `roomCatalogEdits`, `roomCatalogGenerations`,
+  `catalog`, `priceEdits`, `imports` and `sync/sellingPrices` documents
+  are deleted by the one-shot `tools/firestore/erase-legacy.mjs`, which also
+  strips the legacy fields from `sync/live`. As of this addendum that
+  production deletion and the rules deploy remain **pending operator
+  authorization**; they were not executed with this branch. The Task 5 ruleset
+  is verified in the emulator only until then.
+- `photoSync/{datasetId}` owner/folder settings are not legacy and remain.

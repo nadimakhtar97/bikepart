@@ -10,21 +10,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
 
-class Schema24LegacyTableDropTest {
+class Schema25LegacyTableDropTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-    private val name = "schema24-drop-test.db"
+    private val name = "schema25-drop-test.db"
 
     private val DROPPED = setOf(
         "catalog_sync_outbox", "catalog_confirmed_prices",
         "catalog_confirmed_aliases", "catalog_mutations",
+        "catalog_receive_checkpoint", "catalog_stock_confirmations",
     )
-    private val KEPT = listOf("catalog_stock_confirmations", "catalog_receive_checkpoint")
+    private val KEPT = listOf("live_record_versions", "products", "balances")
     private val product = "11111111-1111-4111-8111-111111111111"
     private val category = "22222222-2222-4222-8222-222222222222"
 
-    @Test fun migrationFrom23DropsFourTablesAndKeepsStockEvidence() = runBlocking {
+    @Test fun migrationFrom24DropsLegacyTables() = runBlocking {
         context.deleteDatabase(name)
-        seedSchema23()
+        seedSchema24()
 
         val seeded = Shop.open(context, name).use { shop ->
             shop.snapshot().products.associate { it.id to it.quantity }
@@ -49,10 +50,10 @@ class Schema24LegacyTableDropTest {
         assertEquals("stock untouched", seeded, reopened)
     }
 
-    /** Genuine schema-23 fixture built from the checked-in export, so RED and GREEN share one input. */
-    private fun seedSchema23() {
+    /** Genuine schema-24 fixture built from the checked-in export, so RED and GREEN share one input. */
+    private fun seedSchema24() {
         val schema = context.assets
-            .open("com.nadim.bikepart.shop.ShopDatabase/23.json")
+            .open("com.nadim.bikepart.shop.ShopDatabase/24.json")
             .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
         context.getDatabasePath(name).parentFile?.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(name), null).use { db ->
@@ -74,7 +75,7 @@ class Schema24LegacyTableDropTest {
             db.execSQL("INSERT INTO balances VALUES('$product',3)")
             db.execSQL("INSERT INTO opening_stock(productId,quantity,recordedAt) VALUES('$product',3,1)")
             db.execSQL("INSERT INTO live_record_versions VALUES('public','products-$product','{}','{}',0,1)")
-            db.version = 23
+            db.version = 24
         }
     }
 }

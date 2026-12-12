@@ -2,13 +2,27 @@ package com.nadim.bikepart
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Shop
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
+import com.nadim.bikepart.sync.MovementUploadResult
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
+import com.nadim.bikepart.sync.StockSync
+import com.nadim.bikepart.sync.awaitResult
+import java.net.HttpURLConnection
+import java.net.URI
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.util.UUID
 
@@ -243,4 +257,66 @@ class StockSyncOutboxTest {
             context.deleteDatabase(name)
         }
     }
-}
+
+    @Test fun missingStockHeadInitializesFromV2PublicHead() = runBlocking {
+        val arguments = InstrumentationRegistry.getArguments()
+        val authPort = arguments.getString("liveAuthPort")?.toIntOrNull()
+        val firestorePort = arguments.getString("liveFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires local Firebase emulator ports", authPort != null && firestorePort != null)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fixture = UUID.randomUUID().toString()
+        val name = "v2-head-$fixture.db"
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+            .setProjectId("demo-bikepart-permissions").setApplicationId("1:123456789:android:123456789").build()
+        val app = FirebaseApp.initializeApp(context, options, "v2-head-$fixture")
+        val store = FirebaseFirestore.getInstance(app).apply { useEmulator("127.0.0.1", firestorePort!!) }
+        val root = "http://127.0.0.1:$firestorePort/v1/projects/demo-bikepart-permissions/databases/(default)/documents/shops/$fixture"
+        try {
+            withTimeout(60_000) {
+                val auth = FirebaseAuth.getInstance(app).apply { useEmulator("127.0.0.1", authPort!!) }
+                val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                seedFields("$root/members/$uid", """{"active":{"booleanValue":true},"role":{"stringValue":"admin"},"permissions":{"arrayValue":{}}}""")
+                val remote = store.collection("shops").document(fixture)
+                val sync = StockSync(remote, auth)
+                val epoch = UUID.randomUUID().toString()
+                Shop.open(context, name).use { shop ->
+                    val category = shop.snapshot().categories.first().id
+                    val product = shop.createProduct("V2 head target", category, "", "7", "80")
+                    val datasetId = shop.snapshot().datasetId
+                    seedFields("$root/sync/live", """{"schemaVersion":{"integerValue":"2"},"minimumClientProtocol":{"integerValue":"2"},"datasetId":{"stringValue":"$datasetId"},"epoch":{"stringValue":"$epoch"},"state":{"stringValue":"active"}}""")
+                    seedFields("$root/liveGenerations/$epoch/publicHeads/products-$product",
+                        """{"deleted":{"booleanValue":false},"fields":{"mapValue":{"fields":{"openingStock":{"mapValue":{"fields":{"quantity":{"stringValue":"7"},"recordedAtMillis":{"stringValue":"0"}}}},"archived":{"booleanValue":false}}}}}""")
+                    shop.receiveStock("arrival-v2-$fixture", product, "2", "9", actorUid = uid)
+                    val row = shop.stockSyncOutbox().single { it.kind == "arrival" }
+                    assertEquals(MovementUploadResult.WaitingForStock, sync.uploadStockMovement(row))
+                    val head = remote.collection("stockBalances").document(product).get(Source.SERVER).awaitResult()
+                    assertTrue("v2 head must create the stock balance", head.exists())
+                    assertEquals(datasetId, head.getString("datasetId"))
+                    assertEquals(7L, head.getLong("onHand"))
+                    assertEquals(0L, head.getLong("revision"))
+                    val confirmed = sync.uploadStockMovement(row)
+                    assertTrue("arrival must confirm after head init, was $confirmed", confirmed is MovementUploadResult.Confirmed)
+                    assertEquals(9L, (confirmed as MovementUploadResult.Confirmed).balance)
+                }
+            }
+        } finally {
+            store.terminate().awaitResult()
+            app.delete()
+            context.deleteDatabase(name)
+        }
+    }
+
+    private fun seedFields(url: String, fields: String) {
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "PATCH"
+            connection.setRequestProperty("Authorization", "Bearer owner")
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 5_000
+            connection.doOutput = true
+            val body = JSONObject().put("fields", JSONObject(fields)).toString()
+            connection.outputStream.use { it.write(body.toByteArray()) }
+            assertEquals(200, connection.responseCode)
+        } finally { connection.disconnect() }
+    }}

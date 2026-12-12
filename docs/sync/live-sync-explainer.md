@@ -1,6 +1,6 @@
 # How BikePart sync works
 
-**Status: v2 is implemented in bounded form, emulator-verified, deployed and ACTIVE on `bikepart-e0528` / `bikepart-shop` (marker `sync/live` active, dataset `9e827612...`, epoch `1def7bbb...`, activation `7731e74c...`, `legacyWriters: blocked`, shop phone enrolled). The pre-v2 catalog/price protocol and its cutover tooling have been removed ([ADR 0010](../adr/0010-remove-legacy-sync-protocol.md)), so v2 is the only catalog and price write protocol. Remaining gaps are listed in [implementation-status.md](implementation-status.md).**
+**Status: v2 is implemented in bounded form, emulator-verified, deployed and ACTIVE on `bikepart-e0528` / `bikepart-shop` (marker `sync/live` active, dataset `9e827612...`, epoch `1def7bbb...`, activation `7731e74c...`, shop phone enrolled). The pre-v2 catalog/price protocol and its cutover tooling have been removed ([ADR 0010](../adr/0010-remove-legacy-sync-protocol.md)), so v2 is the only catalog and price write protocol. Remaining gaps are listed in [implementation-status.md](implementation-status.md).**
 
 - Design decision: [ADR 0009](../adr/0009-automatic-live-sync.md)
 - Wire contract: [live-protocol.md](live-protocol.md)

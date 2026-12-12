@@ -68,8 +68,7 @@ internal class ActiveShopProtocol(
             // A missing revision counter is valid for a verified migration that seeded
             // accepted catalog records without publishing any edit commits.
             if (revision == 0L && !(marker.getString("activationId")?.isNotBlank() == true &&
-                    marker.getString("seedDigest") != null && marker.getString("parityDigest") != null &&
-                    marker.getString("legacyWriters") == "blocked")) {
+                    marker.getString("seedDigest") != null && marker.getString("parityDigest") != null)) {
                 return@runTransaction null
             }
             revision

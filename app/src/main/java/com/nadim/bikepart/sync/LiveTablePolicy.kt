@@ -39,8 +39,6 @@ internal val liveTablePolicies = mapOf(
     "barcode_assignments" to LiveTablePolicy.ImmutableHistory,
     "offline_allocations" to LiveTablePolicy.LocalOnly,
     "offline_sale_queue" to LiveTablePolicy.LocalOnly,
-    "catalog_receive_checkpoint" to LiveTablePolicy.LocalOnly,
-    "catalog_stock_confirmations" to LiveTablePolicy.AcceptedVersionEvidence,
     "product_photo_sync" to LiveTablePolicy.LocalOnly,
     "stock_sync_outbox" to LiveTablePolicy.LocalOnly,
     "stock_sync_heads" to LiveTablePolicy.LocalOnly,

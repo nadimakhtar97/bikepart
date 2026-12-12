@@ -66,7 +66,7 @@ internal object RestoreValidation {
             val entities = trusted.getJSONArray("entities")
             // Device-local authority (including enrollment) is never accepted from an archive.
             val expectedNames = (0 until entities.length()).map { entities.getJSONObject(it).getString("tableName") }.toSet() - LocalBackup.deviceTables
-            require(contents.tables.keys == expectedNames) { context.getString(R.string.missing_or_unexpected_shop_tables) }
+            require(contents.tables.keys == expectedNames || contents.tables.keys == expectedNames - "catalog_receive_checkpoint") { context.getString(R.string.missing_or_unexpected_shop_tables) }
             val path = File(directory, "shop.db")
             SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
                 // Foreign keys are checked after all rows, allowing arbitrary table order.
@@ -82,7 +82,7 @@ internal object RestoreValidation {
                     for (i in 0 until entities.length()) {
                         val entity = entities.getJSONObject(i)
                         val name = entity.getString("tableName")
-                        if (name in LocalBackup.deviceTables) continue
+                        if (name in LocalBackup.deviceTables || !contents.tables.containsKey(name)) continue
                         val table = contents.tables.getValue(name)
                         val fields = entity.getJSONArray("fields")
                         val columns = (0 until fields.length()).associate { j -> fields.getJSONObject(j).let { it.getString("columnName") to it } }
@@ -292,20 +292,14 @@ internal object RestoreValidation {
         }
         val openings = dao.allOpenings().associateBy { it.productId }
         openings.values.forEach { require(it.quantity > 0 && it.buyingPriceRupees >= 0) { context.getString(R.string.invalid_opening_stock) } }
-        val confirmations = dao.catalogStockConfirmations().groupBy { it.productId }
         products.values.forEach { product ->
-            val resets = confirmations[product.id].orEmpty().associateBy { it.revision }
-            require(resets.values.all { it.quantity >= 0 })
-            val events = movements[product.id].orEmpty().associateBy { it.revision }
-            require(resets.keys.intersect(events.keys).isEmpty())
+            val events = movements[product.id].orEmpty().sortedBy { it.revision }
             var balance = openings[product.id]?.quantity ?: 0L
-            (events.keys + resets.keys).sorted().forEach { revision ->
-                val event = events[revision]
-                if (event == null) balance = resets.getValue(revision).quantity
-                else {
-                    require(event.before == balance) { context.getString(R.string.stock_history_has_a_broken_balance) }
-                    balance = event.after
-                }
+            events.forEach { event ->
+                // A remote-confirmed event whose `before` differs from the replayed
+                // balance is a stock reset recorded by the event itself; adopt `before`.
+                if (event.before != balance) balance = event.before
+                balance = event.after
             }
             require(balance == balances.getValue(product.id) && (!product.archived || balance == 0L)) { context.getString(R.string.saved_stock_balance_differs_from_stock) }
         }

@@ -1,6 +1,6 @@
 # Automatic live sync implementation checkpoint
 
-**The full automatic Room-first bidirectional sync plan is not fully implemented, but v2 IS activated on `bikepart-e0528` / `bikepart-shop` as of 2026-12-11 (marker `sync/live` active, dataset `9e827612…`, epoch `1def7bbb…`, activation `7731e74c…`, `legacyWriters: blocked`; the shop phone is enrolled). The deployed backend, parity/preflight evidence and the in-place (non-destructive) activation record are in [the 2026-12-11 deployment record](deployment-record-2026-12-11.md). The protocol/rollout documents describe the target; the remaining gaps are listed below and in that record.**
+**The full automatic Room-first bidirectional sync plan is not fully implemented, but v2 IS activated on `bikepart-e0528` / `bikepart-shop` as of 2026-12-11 (marker `sync/live` active, dataset `9e827612…`, epoch `1def7bbb…`, activation `7731e74c…`; the shop phone is enrolled). The deployed backend, parity/preflight evidence and the in-place (non-destructive) activation record are in [the 2026-12-11 deployment record](deployment-record-2026-12-11.md). The protocol/rollout documents describe the target; the remaining gaps are listed below and in that record.**
 
 For a plain-language explanation of how the mechanism works and what setup remains,
 see [the automatic live sync explainer](live-sync-explainer.md).

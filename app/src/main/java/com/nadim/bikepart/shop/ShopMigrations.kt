@@ -78,6 +78,13 @@ internal val SHOP_SCHEMA_23_24 = object : Migration(23, 24) {
 
 internal val SHOP_SCHEMA_24_25 = object : Migration(24, 25) {
     override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS `catalog_receive_checkpoint`")
+        db.execSQL("DROP TABLE IF EXISTS `catalog_stock_confirmations`")
+    }
+}
+
+internal val SHOP_SCHEMA_25_26 = object : Migration(25, 26) {
+    override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS `member_profiles` (`uid` TEXT NOT NULL, `displayName` TEXT NOT NULL, `phone` TEXT NOT NULL, `email` TEXT NOT NULL, `role` TEXT NOT NULL, `active` INTEGER NOT NULL, `permissions` TEXT NOT NULL, `updatedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`uid`))")
     }
 }

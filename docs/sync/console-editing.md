@@ -33,11 +33,7 @@ stock balances/operations, sales, checkout attempts/holds, offline designations,
 allocation proofs and review receipts. In particular, do not rewrite quantity,
 receipt totals, sale lines, actor identity, permissions or checkout origin through
 the generic editable surface. Use approved in-app stock correction, receiving,
-checkout and reconciliation operations for financial changes. The pre-v2 catalog
-collections (`catalog`, `roomCatalogGenerations`, `roomCatalogEdits`) were
-removed from the client and are not console edit APIs
-([ADR 0010](../adr/0010-remove-legacy-sync-protocol.md)); the retained read-only
-seed rows are evidence, not a surface.
+checkout and reconciliation operations for financial changes.
 
 ## Formats and validation
 

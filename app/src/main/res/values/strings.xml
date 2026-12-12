@@ -792,7 +792,9 @@
     <string name="pending_backup">Pending backup</string>
     <string name="uploading_capture">Uploading capture</string>
     <string name="revision_captured">%1$s · revision %2$s · captured %3$s.</string>
-    <string name="revision_n_products_sales_unfinished_carts">%1$s · revision %2$s\n%3$s products · %4$s sales · %5$s unfinished carts · %6$s photos</string>
+    <string name="restore_point_revision">Revision %1$d</string>
+    <string name="restore_point_counts">%1$d products · %2$d sales · %3$d unfinished carts · %4$d photos</string>
+    <string name="restore_select_point">select this restore point</string>
     <string name="fitment_unknown">Fitment: Unknown</string>
     <string name="fitment_assigned">Fitment: Assigned</string>
     <string name="cart_3">Cart %1$s</string>
@@ -1244,7 +1246,6 @@
         <item quantity="one">%d edit waiting to enroll</item>
         <item quantity="other">%d edits waiting to enroll</item>
     </plurals>
-    <string name="live_sync_legacy_writers_blocked">Legacy catalog and photo writers are blocked.</string>
     <string name="more_sync_status_supporting">Automatic; open only to check progress</string>
     <plurals name="catalog_pending_changes">
         <item quantity="one">%d pending change on this phone</item>

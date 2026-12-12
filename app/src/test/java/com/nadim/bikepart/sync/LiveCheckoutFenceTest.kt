@@ -13,6 +13,13 @@ class LiveCheckoutFenceTest {
         assertEquals(LiveCheckoutFence(epoch, 3), readLiveCheckoutFence(marker() + ("checkoutFence" to 3L), dataset))
         assertEquals(LiveCheckoutFence(epoch, 0), readLiveCheckoutFence(marker(), dataset))
     }
+    @Test fun markerWithLegacyFieldsStillParses() {
+        val legacy = marker() + mapOf<String, Any>(
+            "legacyWriters" to "stale", "legacyCollections" to "writable",
+            "convertedDigest" to "a".repeat(64),
+        )
+        assertEquals(LiveCheckoutFence(epoch, 0), readLiveCheckoutFence(legacy, dataset))
+    }
     @Test fun staleEpochOrRevisionDoesNotAuthorizeAPendingAttempt() {
         val fence = LiveCheckoutFence(epoch, 3)
         assertFalse(fence.matches(mapOf("lifecycleEpoch" to epoch, "lifecycleFence" to 2L)))
