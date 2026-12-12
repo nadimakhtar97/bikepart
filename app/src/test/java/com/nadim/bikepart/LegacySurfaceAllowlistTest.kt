@@ -19,7 +19,7 @@ class LegacySurfaceAllowlistTest {
     private val FORBIDDEN_SYMBOLS = listOf(
         "RoomCatalogSync", "RoomCatalogWire", "CatalogMutation", "CatalogSyncOutbox",
         "SellingPriceSync", "ConfirmedCatalog", "CatalogCutover", "ApplyCatalogRecords",
-        "catalogRecordEdits",
+        "catalogRecordEdits", "SharedProduct", "publishInitialCatalog",
     )
     private val FORBIDDEN_TABLES = listOf(
         "catalog_sync_outbox", "catalog_confirmed_prices",
