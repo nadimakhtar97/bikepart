@@ -14,7 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,10 +59,10 @@ internal fun ShopSectionHeader(title: String, supporting: String? = null, modifi
         .fillMaxWidth()
         .padding(top = ShopSpacing.small),
         horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
         Column(Modifier
             .weight(1f)
-            .widthIn(min = 160.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            .widthIn(min = 160.dp), verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             if (supporting != null) Text(supporting, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -114,7 +115,8 @@ internal fun ShopIconTile(icon: Int, modifier: Modifier = Modifier, size: Dp = 4
                           container: Color = MaterialTheme.colorScheme.primaryContainer,
                           contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer
 ) {
-    Surface(modifier.size(size), shape = RoundedCornerShape(12.dp), color = container) {
+    // shapes.medium is the default 12dp corner scale token (was a hardcoded radius).
+    Surface(modifier.size(size), shape = MaterialTheme.shapes.medium, color = container) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(painterResource(icon), contentDescription = null, tint = contentColor,
                 modifier = Modifier.size(if (size >= 40.dp) 22.dp else 18.dp))
@@ -137,14 +139,16 @@ internal fun ShopStatCard(label: String, value: String, icon: Int, modifier: Mod
         Text(value, style = MaterialTheme.typography.headlineSmall)
     }
     val containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-    if (onClick != null) Surface(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        modifier = modifier.heightIn(min = 88.dp)) {
+    val cardColors = CardDefaults.cardColors(containerColor = containerColor)
+    val cardModifier = modifier.heightIn(min = ShopSpacing.tileMinHeight)
+    if (onClick != null) Card(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.medium,
+        colors = cardColors,
+        modifier = cardModifier) {
         Column(Modifier
             .fillMaxWidth()
             .padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small), content = content)
-    } else Surface(shape = MaterialTheme.shapes.medium, color = containerColor,
-        modifier = modifier.heightIn(min = 88.dp)) {
+    } else Card(shape = MaterialTheme.shapes.medium, colors = cardColors,
+        modifier = cardModifier) {
         Column(Modifier
             .fillMaxWidth()
             .padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small), content = content)
@@ -157,9 +161,9 @@ internal fun ShopActionTile(label: String, icon: Int, modifier: Modifier = Modif
     val colors = MaterialTheme.colorScheme
     val container = if (primary) colors.primary else colors.secondaryContainer
     val content = if (primary) colors.onPrimary else colors.onSecondaryContainer
-    Surface(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.medium, color = container,
-        contentColor = content,
-        modifier = modifier.heightIn(min = 88.dp)) {
+    Card(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
+        modifier = modifier.heightIn(min = ShopSpacing.tileMinHeight)) {
         Column(Modifier
             .fillMaxWidth()
             .padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {

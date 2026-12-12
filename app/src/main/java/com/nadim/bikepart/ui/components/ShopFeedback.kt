@@ -23,7 +23,7 @@ internal fun ShopEmptyState(title: String, description: String, icon: Int) {
             modifier = Modifier.semantics { heading() })
         Text(description, style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.widthIn(max = 360.dp))
+            modifier = Modifier.widthIn(max = ShopSpacing.emptyStateMaxWidth))
     }
 }
 
@@ -36,7 +36,7 @@ internal fun BoxScope.ErrorSnackbarHost(screen: Any = Unit, content: @Composable
     SnackbarHost(
         hostState = state,
         modifier = Modifier.align(Alignment.BottomCenter)
-            .widthIn(max = 560.dp)
+            .widthIn(max = ShopSpacing.bottomCardMaxWidth)
             .fillMaxWidth()
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
