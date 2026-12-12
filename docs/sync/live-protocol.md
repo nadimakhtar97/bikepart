@@ -1,6 +1,9 @@
 # Automatic live sync protocol (v2)
 
-**Status: planned contract, not evidence of an active implementation or production activation.**
+**Status: design contract.** This page describes the target; some parts are implemented
+and a bounded activation is recorded. See [implementation status](implementation-status.md)
+and the [December 11 activation record](deployment-record-2026-12-11.md#j8-activation--2026-12-11-in-place-no-wipe)
+for what has actually been verified.
 [ADR 0009](../adr/0009-automatic-live-sync.md) records the decision. Deployment,
 client compatibility, schema migration and parity checks are gates in the
 [rollout guide](live-rollout.md); console operations are limited by the
@@ -31,7 +34,7 @@ this document does not invent those unspecified schemas. The synthetic request
 illustrates a patch, not a complete product-create payload. Room schema 20 is
 the table-policy baseline; the additive schema-21/22/23 foundations and the bounded
 creation command below are implemented. See [implementation status](implementation-status.md)
-for actual verification and the still-inactive rollout boundary.
+for actual verification and the remaining rollout boundaries.
 
 ## Implemented create-once product command
 
