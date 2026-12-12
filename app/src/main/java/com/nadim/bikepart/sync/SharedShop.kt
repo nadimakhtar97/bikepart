@@ -86,9 +86,11 @@ internal class SharedShop @Inject constructor(
             active = active,
             role = role,
             permissions = grants,
-            displayName = document.getString("displayName"),
-            phone = document.getString("phone"),
-            email = document.getString("email"),
+            // `as? String` (not getString, which throws) keeps a malformed profile field
+            // from breaking an otherwise valid legacy member document.
+            displayName = document.get("displayName") as? String,
+            phone = document.get("phone") as? String,
+            email = document.get("email") as? String,
         )
     }
 
