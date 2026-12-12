@@ -4,9 +4,11 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.CatalogReceiveCheckpoint
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.ui.products.sellingPriceEditOrNull
 import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,6 +49,40 @@ class CatalogWriteNoLegacyMutationTest {
                 }
                 assertFalse("legacy catalog_mutations table must be dropped", legacyTable)
                 assertTrue("live intent queued", shop.observeHeldLiveProductIntents().first() > 0)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun titleOnlyEditPreservesNewerPriceAndDoesNotQueueOldPrice() = runBlocking {
+        val name = "catalog-price-edit-${UUID.randomUUID()}.db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val id = shop.createProduct("Bolt", category, "", "12", "80")
+                val openingPrice = shop.snapshot().products.single { it.id == id }.priceRupees.toString()
+
+                // A newer price reaches Room after the editing screen captures its draft.
+                shop.setSellingPrice(id, "95")
+                shop.writeCatalog("synthetic-admin") {
+                    editProduct(id, "Flanged bolt", category, "",
+                        sellingPriceRupees = sellingPriceEditOrNull(openingPrice, openingPrice))
+                }
+
+                val product = shop.snapshot().products.single { it.id == id }
+                assertEquals("Flanged bolt", product.title)
+                assertEquals(95L, product.priceRupees)
+            }
+            val db = Shop.openDatabase(context, name)
+            try {
+                val intent = db.dao().liveSyncOutbox().single()
+                val fields = JSONObject(intent.payloadJson).getJSONArray("changes")
+                    .getJSONObject(0).getJSONObject("fields")
+                assertEquals("Flanged bolt", fields.getString("title"))
+                assertFalse(fields.has("priceRupees"))
+            } finally {
+                db.close()
             }
         } finally {
             context.deleteDatabase(name)

@@ -531,7 +531,7 @@ private fun AuthorizedShopApp(
                                                         input.locationIds,
                                                         photo,
                                                         buyingPriceRupees = input.buyingPriceRupees.takeIf { actor.role == ShopRole.Admin },
-                                                        sellingPriceRupees = input.priceRupees,
+                                                        sellingPriceRupees = input.sellingPriceEditRupees,
                                                         photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
                                                     )
                                                 }

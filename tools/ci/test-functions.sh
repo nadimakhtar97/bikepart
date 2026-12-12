@@ -17,8 +17,17 @@ JS
 scratch="$(mktemp -d)"
 trap 'rm -f -- "$scratch/icu4j-76.1.jar"; rmdir -- "$scratch"' EXIT
 jar="$scratch/icu4j-76.1.jar"
-curl --fail --silent --show-error --location --retry 3 \
-  https://repo.maven.apache.org/maven2/com/ibm/icu/icu4j/76.1/icu4j-76.1.jar --output "$jar"
+artifact='com/ibm/icu/icu4j/76.1/icu4j-76.1.jar'
+# Maven Central rate-limits some shared runners. Use its Google-hosted mirror,
+# with Central as a fallback, then verify the same pinned bytes either way.
+download_icu4j() {
+  curl --fail --silent --show-error --location --retry 2 \
+    --connect-timeout 10 --max-time 45 --retry-max-time 90 "$1/$artifact" --output "$jar"
+}
+if ! download_icu4j 'https://maven-central.storage-download.googleapis.com/maven2'; then
+  echo 'ICU4J mirror unavailable; trying Maven Central.' >&2
+  download_icu4j 'https://repo.maven.apache.org/maven2'
+fi
 printf '%s  %s\n' '732cdf18121b1642899da1f5e37e52cc7f48e3ec07fa737105d4603976781b33' "$jar" | sha256sum --check
 
 export ICU4J76_JAR="$jar"
