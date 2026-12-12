@@ -1,28 +1,48 @@
-# Persistent quoted carts — implementation ticket 10
+# Saved carts
 
-Cashiers can start a New sale from Home or Carts, optionally label the customer,
-add products through catalog search, change whole-piece quantities, and return
-to the cart list to serve another customer. Cart names use a durable increasing
-number. Discard asks for confirmation and removes only the unfinished bill.
+## Pause and reopen a sale
 
-Cart rows show the product title, permanent SKU, on-hand balance, other-cart
-demand, quoted unit price and saved line total. The cart total uses Indian
-grouping and whole rupees. Other-cart demand is informational: several carts
-can request the last piece, and carts never reduce or reserve stock.
+1. Tap **New sale** from Home or Carts. Add a customer label if it helps you
+   recognize the cart, then use **Add products** and enter the number of pieces.
+2. Open **Cart actions** (the three-dot menu) and choose **Save and return to
+   carts**. When the customer comes back, open that cart from **Carts** and check
+   the quantity, price, and total before taking cash.
+3. To remove just one item, use **Remove line** on its row. To cancel the whole
+   unfinished bill, choose **Discard cart** in **Cart actions** and confirm.
+   Neither action changes stock.
+
+**Saved on this phone** means your latest edits are saved. If you see
+**Changes not saved**, fix the highlighted input or use **Retry saving cart**
+when offered. If BikePart reports that the saved cart changed, **Reload saved
+cart** loads the saved version instead of keeping your unsaved edits.
+
+An unfinished cart does not reserve or deduct stock. Two carts can both ask for
+the last piece. BikePart checks stock again at [cash checkout](cash-checkout.md),
+so check the final cart before taking payment. A selling-price update can change
+the amount on an unfinished cart; it cannot rewrite a completed receipt.
+
+Like [Odoo POS's active-order list](https://www.odoo.com/documentation/saas-19.1/applications/sales/point_of_sale/use.html#access-the-orders-overview),
+BikePart lets you return to an unfinished sale. The steps above describe the
+same-phone workflow; saving a cart is not the same as completing a sale.
+
+## What the cart shows
+
+Cart rows show the product title, on-hand balance, other-cart demand, quoted
+price and saved line total. The cart total uses Indian grouping and whole
+rupees. Cart names use a durable increasing number.
 
 Each new line captures the current selling price in its database transaction.
-Changing a product's selling price updates matching lines in every unfinished
-cart. Quantity edits and additions to an existing line keep its current quote.
-Removing the whole line ends it; adding it again captures the current product
-price. Completed sale snapshots are unchanged by later price edits. Cash payment
-and checkout are separate implementation ticket 11.
+Changing a product's selling price updates matching lines in unfinished carts.
+Quantity edits and additions to an existing line keep its current quote.
+Removing a line and adding it again captures the current selling price.
+Completed sale snapshots are unchanged by later price edits.
 
 ## Persistence and save behavior
 
-Room schema 9 adds carts, product-referencing lines and a durable numbering
-sequence. Its explicit additive migration preserves existing shop state. See
-[schema history](../app/schemas/README.md) for the table and transaction contract.
-Backup/restore is not implemented yet, so there is no snapshot codec to extend.
+Room schema 9 introduced carts, product-referencing lines and a durable
+numbering sequence. See the [schema history](../app/schemas/README.md) for the
+current table and transaction contract and [local backup](local-backup.md) for
+how to save a copy of the shop.
 
 Field edits autosave after a 450 ms pause. During a local commit, structural
 actions and navigation are disabled. The screen reports unsaved/saving state until commit
@@ -45,7 +65,7 @@ version. Cart edits advance a per-cart edit version.
 Saving or discarding with an old version fails without overwriting current work.
 An unchanged save writes nothing. A discarded cart cannot be recreated by an
 old draft. The ViewModel's `flushCart` is the save barrier for navigation and the
-future checkout entry point.
+checkout entry point.
 
 Quantities accept positive ASCII whole numbers within signed 64-bit bounds.
 Line multiplication, cart-total addition, quantity addition, numbering and
@@ -53,7 +73,7 @@ version advances are checked. Invalid input and overflow retain the previously
 saved cart and stock. Other-cart demand uses an exact arbitrary-precision sum
 because independent valid carts can together exceed one 64-bit quantity.
 
-## Verification
+## Historical implementation verification
 
 The tests use the public `Shop` boundary and actual app UI with file-backed Room;
 there are no mocked cart repositories. `CartsTest` covers all-cart repricing,
