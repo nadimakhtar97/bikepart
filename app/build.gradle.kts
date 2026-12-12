@@ -41,6 +41,12 @@ android {
     }
 
     buildTypes {
+        create("staging") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".staging"
+            versionNameSuffix = "-staging"
+            matchingFallbacks += listOf("debug")
+        }
         release {
             if (releaseStoreFile != null) {
                 signingConfig = signingConfigs.getByName("release")
@@ -59,6 +65,21 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+// Keep the first staging build offline and tied to the synthetic fixture.
+// Other build types do not require a staging configuration.
+val verifyOfflineStagingFirebase = tasks.register("verifyOfflineStagingFirebase") {
+    val expected = rootProject.layout.projectDirectory.file("tools/ci/firebase-staging-fixture.json")
+    val supplied = layout.projectDirectory.file("src/staging/google-services.json")
+    doLast {
+        check(supplied.asFile.isFile && supplied.asFile.readText().lines() == expected.asFile.readText().lines()) {
+            "The offline staging build requires the checked-in synthetic fixture. See SETUP.md."
+        }
+    }
+}
+tasks.matching { it.name == "processStagingGoogleServices" }.configureEach {
+    dependsOn(verifyOfflineStagingFirebase)
 }
 
 dependencies {
