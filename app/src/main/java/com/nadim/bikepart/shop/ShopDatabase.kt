@@ -163,9 +163,8 @@ internal interface ShopDao {
     @Query("SELECT sequence FROM catalog_receive_checkpoint WHERE id = 1") suspend fun appliedCatalogSequence(): Long?
     @Query("SELECT * FROM catalog_receive_checkpoint WHERE id = 1")
     suspend fun catalogCheckpoint(): CatalogReceiveCheckpoint?
-    /** Stock writes wait for the v2 baseline: at least one applied live revision. */
-    @Query("SELECT EXISTS (SELECT 1 FROM live_sync_checkpoints WHERE appliedRevision > 0)")
-    fun observeCatalogReady(): kotlinx.coroutines.flow.Flow<Boolean>
+    @Query("SELECT * FROM live_sync_checkpoints WHERE audience = 'public'")
+    fun observePublicCatalogProgress(): kotlinx.coroutines.flow.Flow<List<LiveSyncCheckpointRow>>
     @Upsert suspend fun putCatalogCheckpoint(row: CatalogReceiveCheckpoint)
     @Insert suspend fun insertCatalogStockConfirmation(row: CatalogStockConfirmation)
     @Query("SELECT * FROM catalog_stock_confirmations ORDER BY revision") suspend fun catalogStockConfirmations(): List<CatalogStockConfirmation>

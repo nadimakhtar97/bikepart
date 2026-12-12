@@ -198,8 +198,38 @@ internal class StockSync(
         }
     }
 
+    internal suspend fun catalogReadyForStock(
+        shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean,
+    ): Boolean {
+        fun current() = authorized(membership.uid, sessionCurrent)
+        if (!current()) return false
+        val protocol = ActiveShopProtocol(shopDocument, auth)
+        return try {
+            val session = protocol.currentSession(shop.datasetId(), membership, ::current) ?: return false
+            val target = protocol.stockBaseline(session, ::current)
+            shop.hasAppliedPublicStockBaseline(session, target) && current()
+        } catch (error: FirebaseFirestoreException) {
+            // Do not block pending receipt recovery when the new-movement gate cannot be verified.
+            if (error.isRetryableOutboxError() || error.code in setOf(
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED,
+                    FirebaseFirestoreException.Code.UNAUTHENTICATED,
+                    FirebaseFirestoreException.Code.NOT_FOUND,
+                )) false else throw error
+        }
+    }
+
+    private suspend fun waitForCatalog(
+        shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean,
+    ): Boolean {
+        while (authorized(membership.uid, sessionCurrent)) {
+            if (catalogReadyForStock(shop, membership, sessionCurrent)) return true
+            delay(RETRY_DELAY)
+        }
+        return false
+    }
+
     suspend fun run(shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean = { true }) {
-        shop.observeCatalogReady().first { it }
+        if (!waitForCatalog(shop, membership, sessionCurrent)) return
         val datasetId = shop.snapshot().datasetId
         val current = { authorized(membership.uid, sessionCurrent) }
         if (datasetId.isBlank() || !current()) return
@@ -208,7 +238,8 @@ internal class StockSync(
             launch { listen(shop, membership, sessionCurrent) }
             launch {
                 shop.observeStockSyncOutbox().distinctUntilChanged().conflate().collect {
-                    while (current() && drain.run(shop, membership.uid, datasetId, membership, true, current)) {
+                    while (current() && drain.run(shop, membership.uid, datasetId, membership,
+                            catalogReadyForStock(shop, membership, current), current)) {
                         delay(RETRY_DELAY)
                     }
                 }
@@ -217,7 +248,7 @@ internal class StockSync(
     }
 
     suspend fun listen(shop: Shop, membership: ShopMembership, sessionCurrent: () -> Boolean) {
-        shop.observeCatalogReady().first { it }
+        if (!waitForCatalog(shop, membership, sessionCurrent)) return
         val datasetId = shop.snapshot().datasetId
         if (datasetId.isBlank() || !authorized(membership.uid, sessionCurrent)) return
         coroutineScope {

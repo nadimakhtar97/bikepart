@@ -51,6 +51,8 @@ internal interface ShopSession {
     fun onlineCheckout(): OnlineCheckout? = stockSync()?.let { OnlineCheckout(it::checkoutOnline) }
     fun stockSync(): StockSync?
     fun stockOutboxRemote(): StockOutboxRemote? = stockSync()
+    suspend fun stockCatalogReady(shop: Shop, member: ShopMembership, current: () -> Boolean): Boolean =
+        stockSync()?.catalogReadyForStock(shop, member, current) == true
     fun liveProductOutboxRemote(): LiveProductOutboxDrain? = null
     fun liveShopSync(): LiveShopSync? = null
     suspend fun liveMarker(datasetId: String): LiveMarker? = null

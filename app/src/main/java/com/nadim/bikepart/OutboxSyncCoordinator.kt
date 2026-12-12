@@ -14,7 +14,6 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -50,7 +49,6 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 } catch (_: Exception) {
                     null
                 }
-                val legacyWritersBlocked = marker?.legacyWritersBlocked == true
                 val enrolled = session.hasLiveProductEnrollment(shop, actor.uid)
                 val enrollment = shop.liveProductEnrollment(actor.uid)
                 val liveRemote = session.liveProductOutboxRemote()
@@ -76,8 +74,8 @@ internal class OutboxSyncCoordinator @Inject constructor(
                     liveRemote?.run(shop, LiveSyncSession(datasetId, enrolledNow.epoch, membership), ::current) == true
                 }
                 val stockRetry = stock != null && current() && retryable(::current) {
-                    StockOutboxDrain(stock, ::verify).run(shop, actor.uid, datasetId, membership,
-                        shop.observeCatalogReady().first(), ::current)
+                    val ready = membership != null && session.stockCatalogReady(shop, membership, ::current)
+                    StockOutboxDrain(stock, ::verify).run(shop, actor.uid, datasetId, membership, ready, ::current)
                 }
                 val photoAdmin = membership?.takeIf { it.role == ShopRole.Admin }
                 val photoRetry = if (photoPending && photoAdmin != null) retryable(::current) {

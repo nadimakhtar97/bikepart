@@ -52,6 +52,31 @@ internal class ActiveShopProtocol(
         return allowed && current()
     }
 
+    /** Read the public stock baseline under the exact active marker and membership. */
+    suspend fun stockBaseline(session: LiveSyncSession, sessionCurrent: () -> Boolean): Long? {
+        fun current() = sessionCurrent() && auth.currentUser?.uid == session.member.uid
+        if (!validSession(session) || !current()) return null
+        val baseline = remoteShop.firestore.runTransaction { transaction ->
+            val marker = transaction.get(remoteShop.collection("sync").document("live"))
+            val member = transaction.get(remoteShop.collection("members").document(session.member.uid))
+            val head = transaction.get(remoteShop.collection("liveGenerations").document(session.epoch)
+                .collection("head").document("public"))
+            if (!markerMatches(marker, session) || !membershipMatches(member, session)) {
+                return@runTransaction null
+            }
+            val revision = liveHeadRevision(head) ?: return@runTransaction null
+            // A missing revision counter is valid for a verified migration that seeded
+            // accepted catalog records without publishing any edit commits.
+            if (revision == 0L && !(marker.getString("activationId")?.isNotBlank() == true &&
+                    marker.getString("seedDigest") != null && marker.getString("parityDigest") != null &&
+                    marker.getString("legacyWriters") == "blocked")) {
+                return@runTransaction null
+            }
+            revision
+        }.awaitResult()
+        return baseline.takeIf { current() }
+    }
+
     internal fun markerMatches(document: DocumentSnapshot, session: LiveSyncSession): Boolean {
         if (!document.liveServerConfirmed()) return false
         val fields = document.data ?: return false
@@ -90,3 +115,12 @@ internal fun memberGrants(permissions: List<*>): Set<ShopPermission>? {
 }
 
 internal fun DocumentSnapshot.liveServerConfirmed() = exists() && !metadata.isFromCache && !metadata.hasPendingWrites()
+
+
+internal fun liveHeadRevision(document: DocumentSnapshot): Long? {
+    if (document.metadata.isFromCache || document.metadata.hasPendingWrites()) return null
+    if (!document.exists()) return 0L
+    val value = document.get("revision")
+    require(value is Long && value in 1..9_007_199_254_740_991L) { "invalid-live-head" }
+    return value
+}

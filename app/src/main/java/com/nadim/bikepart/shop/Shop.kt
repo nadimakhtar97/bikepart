@@ -441,7 +441,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         visibleChanged
     }
 
-    internal fun observeCatalogReady() = dao.observeCatalogReady()
+    internal fun observePublicCatalogProgress() = dao.observePublicCatalogProgress()
+
+    internal suspend fun hasAppliedPublicStockBaseline(session: com.nadim.bikepart.sync.LiveSyncSession,
+        serverRevision: Long?): Boolean {
+        if (serverRevision == null || serverRevision < 0L) return false
+        val localRevision = liveSyncAppliedRevision(session, "public") ?: return false
+        return if (serverRevision == 0L) localRevision == 0L else localRevision >= serverRevision
+    }
 
     /** Add a visibly labeled demo batch through the normal stock and checkout paths. */
     internal suspend fun addDummyData(): Unit = activeTransaction {

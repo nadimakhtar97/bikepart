@@ -65,9 +65,7 @@ class LiveSyncHistoryTest {
                         val target = first.createProduct("History target", category, "", "10", "100")
                         val sentinel = first.createProduct("Snapshot barrier", category, "", "10", "100")
                         val snapshot = first.snapshot()
-                        seedLiveBaseline(context, names[0], snapshot.datasetId)
                         seedCatalog(context, names[1], snapshot, productIds = setOf(sentinel))
-                        seedLiveBaseline(context, names[1], snapshot.datasetId)
                         seed("$root/roomCatalog/active", mapOf("datasetId" to snapshot.datasetId, "generation" to fixture))
                         for (id in listOf(target, sentinel)) seed("$root/stockBalances/$id", mapOf(
                             "datasetId" to snapshot.datasetId, "onHand" to 10L, "revision" to 0L,
@@ -86,6 +84,15 @@ class LiveSyncHistoryTest {
                         val cart = first.createCart()
                         first.saveCart(cart, 0, "Synthetic customer", mapOf(target to "1"))
                         val sale = syncs[0].checkoutOnline(first, cart, 1, "100", actor) { true }
+                        val epoch = UUID.randomUUID().toString()
+                        seed("$root/sync/live", mapOf(
+                            "state" to "active", "schemaVersion" to 2L, "minimumClientProtocol" to 2L,
+                            "datasetId" to snapshot.datasetId, "epoch" to epoch, "activationId" to fixture,
+                            "seedDigest" to "a".repeat(64), "parityDigest" to "b".repeat(64),
+                            "legacyWriters" to "blocked"))
+                        // No public revision document, no public commits, and no Room v2
+                        // checkpoint. The seeded activation must allow real receipt/stock reads.
+                        assertTrue(syncs[1].catalogReadyForStock(second, members[1]) { true })
                         val listener = launch { syncs[1].listen(second, members[1]) { true } }
                         try {
                             // Firestore orders this snapshot by document ID. The z-event proves

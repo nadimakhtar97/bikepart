@@ -110,7 +110,7 @@ internal class ShopSyncCoordinator @Inject constructor(
                 if (account.uid != null) launch {
                     observeSync("Outbox") {
                         combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
-                            shop.observeCatalogReady().distinctUntilChanged(),
+                            shop.observePublicCatalogProgress().distinctUntilChanged(),
                             shop.observeLiveProductOutbox()) { _, _, _ -> Unit }
                             .conflate().collect {
                                 if (active()) outbox.drain(shop) { active() && session.outboxActor()?.uid == account.uid }

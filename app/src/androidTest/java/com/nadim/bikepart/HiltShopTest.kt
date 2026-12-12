@@ -73,6 +73,9 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     }
 
     override fun stockOutboxRemote() = stockOutboxRemote
+    override suspend fun stockCatalogReady(shop: com.nadim.bikepart.shop.Shop, member: ShopMembership,
+        current: () -> Boolean) = current()
+
     override val outboxActorChanges = outboxAccount.map { it?.uid }
     override fun outboxActor(): OutboxActor? {
         val actor = outboxAccount.value ?: return null

@@ -154,12 +154,8 @@ internal class LiveProductOutboxDrain(private val remoteShop: DocumentReference,
         val protocol = ActiveShopProtocol(remoteShop, auth)
         val base = remoteShop.collection("liveGenerations").document(session.epoch)
         val head = base.collection("head").document(audience).get(Source.SERVER).awaitResult()
-        if (head.metadata.isFromCache || head.metadata.hasPendingWrites() || !current()) return false
-        val target = if (head.exists()) {
-            val raw = head.get("revision")
-            require(raw is Long && raw in 1..9_007_199_254_740_991L) { "invalid-live-head" }
-            raw
-        } else 0L
+        if (!current()) return false
+        val target = liveHeadRevision(head) ?: return false
         if (target < minimum) return false
         var cursor = shop.liveSyncAppliedRevision(session, audience) ?: return false
         while (cursor < target && current()) {
