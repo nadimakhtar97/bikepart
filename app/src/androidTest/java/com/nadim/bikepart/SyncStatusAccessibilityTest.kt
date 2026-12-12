@@ -47,7 +47,7 @@ class SyncStatusAccessibilityTest(
 ) {
     companion object {
         private const val AUTOMATIC_HELP =
-            "Sync runs automatically for every save. You never need this screen to keep working."
+            "BikePart saves on this phone first. Sync runs automatically when the phone can connect to the shop."
         private const val MORE_SUPPORTING = "Automatic; open only to check progress"
         private const val INSUFFICIENT_STOCK_REASON = "Not enough stock on the other phone"
 
@@ -229,9 +229,12 @@ class SyncStatusAccessibilityTest(
         render(scrollable = false) { SyncStatus() }
         val resources = context.resources
         compose.onNodeWithText(resources.getString(R.string.sync_status)).assertIsDisplayed()
-        compose.onNodeWithText(
-            resources.getQuantityString(R.plurals.live_sync_held_intents, 3, 3)
-        ).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("This phone has not confirmed live sync for the shop.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("This phone is not set up to send product edits yet.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("3 product edits saved on this phone, waiting for setup")
+            .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("${product.title}:", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
