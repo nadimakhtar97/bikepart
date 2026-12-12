@@ -115,13 +115,16 @@ internal fun ShopListRow(
     position: ShopListPosition = ShopListPosition.Single,
     selected: Boolean? = null,
     role: Role? = null,
+    // Two-line list row minimum (Expressive list specs); rows grow with content.
     minHeight: Dp = 64.dp,
 ) {
     val metaStyle = MaterialTheme.typography.titleMedium
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val metaMax = (maxWidth - 96.dp).coerceAtLeast(48.dp) * 0.45f
+        // Trailing meta keeps at most 45% of the row (ui-guidelines); the
+        // 96dp reserves leading+padding space before that budget is measured.
+        val metaMax = (maxWidth - ShopSpacing.touchTarget * 2).coerceAtLeast(ShopSpacing.touchTarget) * 0.45f
         val stackedMeta = meta != null && (density.fontScale >= 1.5f ||
                 measurer.measure(meta, metaStyle, maxLines = 1, softWrap = false).size.width > with(
             density
@@ -133,12 +136,12 @@ internal fun ShopListRow(
                 {
                     Column(
                         Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)
                     ) {
                         bottomStatus?.let { slot ->
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(ShopSpacing.tiny),
+                                verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)
                             ) { slot() }
                         }
                         bottomMeta?.let {
@@ -158,7 +161,7 @@ internal fun ShopListRow(
                 {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)
                     ) {
                         trailingMeta?.let {
                             Text(
@@ -196,7 +199,7 @@ internal fun ShopListRow(
         val supportingContent: (@Composable () -> Unit)? =
             if (supporting != null || bottomContent != null) {
                 {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
                         if (supporting != null) Text(supporting, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         bottomContent?.invoke()
                     }
