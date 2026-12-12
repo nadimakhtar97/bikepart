@@ -14,7 +14,6 @@ internal data class LiveCheckoutFence(val epoch: String, val revision: Long) {
 internal data class LiveMarker(
     val epoch: String,
     val checkoutRevision: Long,
-    val legacyWritersBlocked: Boolean,
 )
 
 internal class LiveMarkerReader(
@@ -31,13 +30,14 @@ internal class LiveMarkerReader(
 
 internal fun readLiveMarker(marker: Map<String, Any>?, datasetId: String): LiveMarker? {
     val fence = readLiveCheckoutFence(marker, datasetId) ?: return null
-    return LiveMarker(fence.epoch, fence.revision, legacyWritersBlocked = true)
+    return LiveMarker(fence.epoch, fence.revision)
 }
 
 internal fun readLiveCheckoutFence(marker: Map<String, Any>?, datasetId: String): LiveCheckoutFence? {
     if (marker == null || marker["state"] != "active" || marker["datasetId"] != datasetId) return null
     require(marker["schemaVersion"] == 2L && marker["minimumClientProtocol"] == 2L) { "unsupported-live-checkout-protocol" }
     val required = setOf("schemaVersion", "minimumClientProtocol", "datasetId", "epoch", "state")
+    // tolerated until the live marker is rewritten (erasure Task 8)
     val activation = setOf(
         "activationId", "seedDigest", "convertedDigest", "parityDigest",
         "legacyWriters", "legacyCollections", "counts",
@@ -53,8 +53,6 @@ internal fun readLiveCheckoutFence(marker: Map<String, Any>?, datasetId: String)
             require(digest is String && digest.matches(Regex("[0-9a-f]{64}"))) { "invalid-live-digest" }
         }
     }
-    marker["legacyWriters"]?.let { require(it == "blocked") { "unsupported-live-legacy-writers" } }
-    marker["legacyCollections"]?.let { require(it == "read-only") { "unsupported-live-legacy-collections" } }
     marker["counts"]?.let { counts ->
         require(counts is Map<*, *> && counts.keys.all { it is String }) { "invalid-live-counts" }
         require(counts.values.all { value ->

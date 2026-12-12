@@ -49,10 +49,9 @@ internal fun SyncStatusRoute(
                     Text(photoStatusText(photoStatus))
                     Text(stringResource(if (liveSync.active) R.string.live_sync_active else R.string.live_sync_inactive))
                     Text(stringResource(if (liveSync.enrolled) R.string.live_sync_enrolled else R.string.live_sync_not_enrolled))
-                    if (liveSync.heldIntents > 0 || liveSync.legacyWritersBlocked) {
+                    if (liveSync.heldIntents > 0) {
                         Text(pluralStringResource(R.plurals.live_sync_held_intents,
                             liveSync.heldIntents, liveSync.heldIntents))
-                        if (liveSync.legacyWritersBlocked) Text(stringResource(R.string.live_sync_legacy_writers_blocked))
                     }
                 }
             }
