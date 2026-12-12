@@ -1368,4 +1368,6 @@
     <string name="catalog_value_empty">None</string>
     <string name="catalog_value_yes">Yes</string>
     <string name="catalog_value_no">No</string>
+    <string name="member_alert_title">New member awaiting approval</string>
+    <string name="member_alert_body_default">Someone requested access. Review and assign their shop role.</string>
 </resources>

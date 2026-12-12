@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -59,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
+import com.nadim.bikepart.notifications.FcmTokenRegistrar
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.CatalogDraft
@@ -154,7 +158,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     },
     updater: @Composable () -> AppUpdater = { viewModel<UpdateViewModel>().updater },
     reminders: @Composable () -> UpdateReminders = { viewModel<UpdateViewModel>().reminders },
-    installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer }) {
+    installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer },
+    openMemberReview: Boolean = false, onMemberReviewHandled: () -> Unit = {}) {
     val access by model.access.collectAsStateWithLifecycle()
     val membership = access.membership
     val ownProfileRow by model.ownMemberProfile.collectAsStateWithLifecycle()
@@ -162,12 +167,24 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     val ownRole = ownProfile?.let { row ->
         ShopRole.entries.firstOrNull { it.wireName == row.role }
     }
+    val context = LocalContext.current
+    LaunchedEffect(access.uid) {
+        if (access.uid != null) FcmTokenRegistrar.register(context)
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(membership?.role) {
+        if (membership?.role == ShopRole.Admin &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     key(access.uid, membership) {
         when (onboardingGate(access, ownRole)) {
             OnboardingGate.Authorized -> {
                 val authorized = membership!!
                 CompositionLocalProvider(LocalShopMembership provides authorized) {
-                    AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer)
+                    AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled)
                 }
             }
             OnboardingGate.PendingApproval -> BikepartTheme {
@@ -192,6 +209,8 @@ private fun AuthorizedShopApp(
     updater: @Composable () -> AppUpdater,
     reminders: @Composable () -> UpdateReminders,
     installer: @Composable () -> AppInstaller,
+    openMemberReview: Boolean,
+    onMemberReviewHandled: () -> Unit,
 ) {
     val availableDestinations = destinations.filter { membership.allows(it.screen) }
     val updateService = updater()
@@ -272,6 +291,12 @@ private fun AuthorizedShopApp(
         if (backStack.lastOrNull() != targetRoute) {
             backStack.add(targetRoute)
         }
+    }
+    LaunchedEffect(openMemberReview, membership.role) {
+        if (openMemberReview && membership.role == ShopRole.Admin) {
+            navigateTo(Screen.GoogleAccount)
+        }
+        if (openMemberReview) onMemberReviewHandled()
     }
     val currentRoute by rememberUpdatedState(route)
     val currentDestination by rememberUpdatedState(destination)
