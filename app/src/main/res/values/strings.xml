@@ -1235,6 +1235,7 @@
     <string name="shop_member_edit">Permissions for %1$s</string>
     <string name="shop_member_active">Active membership</string>
     <string name="shop_member_save">Save permissions</string>
+    <string name="shop_member_choose_role">Shop role</string>
     <string name="shop_grant_edit_products">Edit products</string>
     <string name="shop_grant_receive_stock">Receive stock</string>
     <string name="shop_grant_correct_stock">Correct stock</string>
