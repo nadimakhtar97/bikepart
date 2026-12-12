@@ -24,6 +24,7 @@ class LegacySurfaceAllowlistTest {
     private val FORBIDDEN_TABLES = listOf(
         "catalog_sync_outbox", "catalog_confirmed_prices",
         "catalog_confirmed_aliases", "catalog_mutations",
+        "catalog_receive_checkpoint", "catalog_stock_confirmations",
     )
 
     @Test fun noLegacySymbolsInMainSources() {
@@ -42,68 +43,45 @@ class LegacySurfaceAllowlistTest {
 
     @Test fun noLegacyRulePaths() {
         val rules = File(repoRoot, "firestore.rules").readText()
-        // Client-facing legacy write collections must stay gone. The exact whole-collection
-        // block is checked (not the bare path prefix) because L5 deliberately retained the
-        // read-only records sub-collection as seed evidence for the stock-head initialiser.
         listOf(
             "match /catalog/{productId}",
             "match /priceEdits/{operationId}",
             "match /imports/initialCatalog",
             "match /sync/sellingPrices",
             "match /roomCatalogEdits/{generation} {",
+            "match /roomCatalogEdits/{generation}/records/{key}",
+            "match /roomCatalog/cutover",
+            "match /roomCatalog/active",
+            "match /roomCatalogGenerations/{generation}/pages/{page}",
         ).forEach { assertFalse("$it still matched", rules.contains(it)) }
-        assertTrue(rules.contains("match /roomCatalog/active"))
         assertTrue(rules.contains("match /photoSync/{datasetId}"))
-        // Read-only seed evidence that surviving production code still reads.
-        assertTrue(rules.contains("match /roomCatalogEdits/{generation}/records/{key}"))
-    }
-
-    @Test fun retainedCatalogEditSeedEvidenceIsReadOnly() {
-        val rules = File(repoRoot, "firestore.rules").readText()
-        val marker = "match /roomCatalogEdits/{generation}/records/{key}"
-        val start = rules.indexOf(marker)
-        assertTrue("$marker missing", start >= 0)
-        val open = rules.indexOf('{', start + marker.length)
-        var depth = 0
-        var end = -1
-        for (i in open until rules.length) {
-            when (rules[i]) {
-                '{' -> depth++
-                '}' -> {
-                    depth--
-                    if (depth == 0) {
-                        end = i
-                        break
-                    }
-                }
-            }
-        }
-        assertTrue("unbalanced $marker", end > open)
-        val block = rules.substring(open + 1, end)
-        assertFalse("catalog edit seed evidence must be read-only: $block", block.contains("allow write"))
-        listOf("create", "update", "delete").forEach { verb ->
-            assertFalse("catalog edit seed evidence must not allow $verb: $block", block.contains("allow $verb"))
-        }
-        assertTrue("catalog edit seed evidence must stay readable", block.contains("allow read"))
+        assertTrue(rules.contains("match /sync/live"))
     }
 
     @Test fun noLegacyTooling() {
         assertFalse(File(repoRoot, "tools/firestore/catalog-cutover.mjs").exists())
         val migrate = File(repoRoot, "tools/firestore/live-sync-migrate.mjs").readText()
         assertFalse(migrate.contains("--legacy-intents"))
+        assertFalse(migrate.contains("legacyQueues"))
+        assertFalse(migrate.contains("legacyWriters"))
+        assertFalse(migrate.contains("legacyCollections"))
+        assertFalse(migrate.contains("convertedDigest"))
     }
 
-    @Test fun schemaIs24() {
+    @Test fun schemaIs25() {
         assertTrue(File(repoRoot,
-            "app/schemas/com.nadim.bikepart.shop.ShopDatabase/24.json").exists())
+            "app/schemas/com.nadim.bikepart.shop.ShopDatabase/25.json").exists())
         val database = File(repoRoot,
             "app/src/main/java/com/nadim/bikepart/shop/ShopDatabase.kt").readText()
-        assertTrue(database.contains("SHOP_SCHEMA_VERSION = 24"))
+        assertTrue(database.contains("SHOP_SCHEMA_VERSION = 25"))
     }
 
     private val STALE_DOC_TERMS = listOf(
-        "catalog-cutover.mjs", "--legacy-intents", "roomCatalogEdits/{generation}",
-        "live-sync-migrate.mjs --legacy-intents",
+        "catalog-cutover.mjs", "--legacy-intents",
+        "roomCatalogEdits/{generation}", "roomCatalog/active",
+        "roomCatalogGenerations", "catalog_receive_checkpoint",
+        "catalog_stock_confirmations", "catalog_sync_outbox",
+        "catalog_mutations", "legacyWriters", "legacyCollections",
     )
 
     @Test fun noLegacyProcedureDocs() {
