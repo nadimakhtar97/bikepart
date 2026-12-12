@@ -1303,6 +1303,8 @@
     <string name="stock_sync_sale">Sale</string>
     <string name="offline_stock_allocation_title">Offline checkout stock</string>
     <string name="offline_stock_allocation_help">Reserve specific quantities for one phone. Other phones can sell only stock outside this reservation while they are online.</string>
+    <string name="offline_stock_edit_allocation">Edit offline checkout allocation</string>
+    <string name="offline_stock_hide_allocation">Hide allocation settings</string>
     <string name="offline_stock_this_phone">This phone code: %1$s</string>
     <string name="offline_stock_copy_phone_code">Copy phone code</string>
     <string name="offline_stock_use_this_phone">Assign this phone</string>
