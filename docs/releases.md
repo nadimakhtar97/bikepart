@@ -43,18 +43,53 @@ the key into runner temporary storage and removes it even when the build fails.
 Gradle configuration caching is disabled for release builds to avoid caching
 signing credentials. Missing secrets stop the workflow before building.
 
+## Check the exact candidate before tagging
+
+A green pull request only tells you about the commit that it tested. A fix merged
+into `develop` after the update to `main` is not automatically in the release.
+
+1. Fetch the current branches and look for changes that have not reached `main`:
+
+   ```sh
+   git fetch origin main develop
+   git log --oneline origin/main..origin/develop
+   ```
+
+2. For each must-have fix, open its merged pull request and copy its commit SHA.
+   Replace `FIX_SHA` below with that SHA:
+
+   ```sh
+   git merge-base --is-ancestor FIX_SHA origin/main
+   ```
+
+   Exit code 0 means the commit is in the history of `main`. If it was
+   squash-merged or cherry-picked, the SHA may have changed. Check the actual
+   file change on `main` instead of relying on the old SHA. A reverted fix
+   also needs a source check. If a required fix is missing, update `main`
+   through a pull request and run the checks on the new candidate.
+3. Run **Actions → App release → Run workflow** on `main`, without pushing a
+   tag. Record the run's commit SHA, download its signed artifact, and use that
+   build for the [sample-shop pilot checks](reviews/single-phone-pilot-check.md).
+   If `main` moves, confirm or retest the exact commit you intend to tag.
+
+A manual run creates artifacts but does not publish a GitHub release.
+The [Git ancestry check](https://git-scm.com/docs/git-merge-base) and the
+[workflow definition](../.github/workflows/release.yml) explain the two checks.
+
 ## Publish a version
 
 1. Increase `versionCode` and set `versionName` in `app/build.gradle.kts`.
    Every distributed update must use a larger version code.
 2. Commit and push the version change to `main`.
-3. Tag that commit using the app version, then push the tag:
+3. Complete the [candidate checks](#check-the-exact-candidate-before-tagging),
+   then tag the tested commit using the app version and push the tag:
 
 ```powershell
-git tag v1.0
+git tag v1.0 TESTED_COMMIT_SHA
 git push origin v1.0
 ```
 
+Replace `TESTED_COMMIT_SHA` with the SHA from the signed rehearsal run.
 For later releases, replace `v1.0` with the new version. The tag labels the release;
 the APK's version comes from the Gradle configuration and is not changed by the tag.
 Successful tag builds publish `bikepart.apk`, `bikepart.aab`, `SHA256SUMS.txt` and `update.json`.
