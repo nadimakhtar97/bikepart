@@ -75,3 +75,10 @@ internal val SHOP_SCHEMA_23_24 = object : Migration(23, 24) {
             .forEach { db.execSQL("DROP TABLE IF EXISTS `$it`") }
     }
 }
+
+internal val SHOP_SCHEMA_24_25 = object : Migration(24, 25) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS `catalog_receive_checkpoint`")
+        db.execSQL("DROP TABLE IF EXISTS `catalog_stock_confirmations`")
+    }
+}

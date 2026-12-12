@@ -66,7 +66,7 @@ internal object RestoreValidation {
             val entities = trusted.getJSONArray("entities")
             // Device-local authority (including enrollment) is never accepted from an archive.
             val expectedNames = (0 until entities.length()).map { entities.getJSONObject(it).getString("tableName") }.toSet() - LocalBackup.deviceTables
-            require(contents.tables.keys == expectedNames) { context.getString(R.string.missing_or_unexpected_shop_tables) }
+            require(contents.tables.keys == expectedNames || contents.tables.keys == expectedNames - "catalog_receive_checkpoint") { context.getString(R.string.missing_or_unexpected_shop_tables) }
             val path = File(directory, "shop.db")
             SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
                 // Foreign keys are checked after all rows, allowing arbitrary table order.
@@ -82,7 +82,7 @@ internal object RestoreValidation {
                     for (i in 0 until entities.length()) {
                         val entity = entities.getJSONObject(i)
                         val name = entity.getString("tableName")
-                        if (name in LocalBackup.deviceTables) continue
+                        if (name in LocalBackup.deviceTables || !contents.tables.containsKey(name)) continue
                         val table = contents.tables.getValue(name)
                         val fields = entity.getJSONArray("fields")
                         val columns = (0 until fields.length()).associate { j -> fields.getJSONObject(j).let { it.getString("columnName") to it } }

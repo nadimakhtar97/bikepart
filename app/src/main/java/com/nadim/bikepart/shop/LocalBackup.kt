@@ -36,12 +36,12 @@ object LocalBackup {
         }
     }
     // Explicit coverage: a future entity must be classified before this codec can capture it.
-    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "catalog_receive_checkpoint", "product_photo_sync", "stock_sync_outbox", "stock_sync_heads", "online_checkout_receipts", "live_sync_outbox", "live_sync_inbox", "live_sync_checkpoints", "live_sync_clock", "live_sync_errors", "live_sync_enrollments")
+    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "product_photo_sync", "stock_sync_outbox", "stock_sync_heads", "online_checkout_receipts", "live_sync_outbox", "live_sync_inbox", "live_sync_checkpoints", "live_sync_clock", "live_sync_errors", "live_sync_enrollments")
     internal val businessTables = setOf("categories", "products", "balances", "opening_stock", "shop_state",
         "category_attributes", "attribute_options", "attribute_values", "motorcycle_makes", "motorcycle_models",
         "storage_locations", "product_fitments", "product_locations", "product_photos", "product_templates",
         "stock_corrections", "carts", "cart_lines", "cart_sequence", "sales", "sale_lines", "stock_arrivals",
-        "barcode_aliases", "barcode_assignments", "catalog_stock_confirmations", "live_record_versions")
+        "barcode_aliases", "barcode_assignments", "live_record_versions")
 
     fun read(context: android.content.Context, file: File): BackupContents = readContents(context, file, includeBlobs = true)
 
@@ -107,7 +107,7 @@ object LocalBackup {
         val sourceEntities = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/$sourceVersion.json")
             .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database").getJSONArray("entities") }
         val expectedTables = (0 until sourceEntities.length()).map { sourceEntities.getJSONObject(it).getString("tableName") }.toSet() - deviceTables
-        require(tables.keys == expectedTables)
+        require(tables.keys == expectedTables || tables.keys == expectedTables - "catalog_receive_checkpoint")
         require(verified.keys == tables.keys.map { "tables/$it.csv" }.toSet() + "schema.json" + verified.keys.filter { it.startsWith("blobs/") }) { context.getString(R.string.unexpected_files_outside_the_declared_schema) }
         val state = tables.getValue("shop_state").records.single()
         require(state["datasetId"] == manifest.getString("datasetId") && state["revision"] == manifest.getString("revision"))
