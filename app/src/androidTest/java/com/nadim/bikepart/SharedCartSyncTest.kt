@@ -445,8 +445,8 @@ class SharedCartSyncTest {
                     shop = shop,
                     busy = false,
                     onOpen = { opened = it },
-                    onDelete = {},
-                    onSelectionModeChanged = {},
+                    selection = null,
+                    onSelect = {},
                 )
             }
         }

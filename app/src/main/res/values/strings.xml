@@ -245,16 +245,27 @@
   <string name="cart_list_header">Carts</string>
   <string name="cart_list_subtitle">Carts do not reserve stock. Product price changes update matching lines in every cart.</string>
   <string name="cart_no_carts_title">No carts</string>
-    <string name="cart_select_carts">Select</string>
+    <string name="cart_select_row">Select cart</string>
     <string name="cart_select_all">Select all</string>
     <string name="cart_deselect_all">Deselect all</string>
     <string name="cart_selection_cancel">Cancel</string>
-    <plurals name="cart_unfinished_count">
-        <item quantity="one">%1$d unfinished cart</item>
-        <item quantity="other">%1$d unfinished carts</item>
+    <string name="cart_contents">%1$s · %2$s</string>
+    <string name="cart_list_total">Cart total\n₹%1$s</string>
+    <plurals name="cart_products">
+        <item quantity="one">%1$d product</item>
+        <item quantity="other">%1$d products</item>
     </plurals>
-    <string name="cart_delete_selected">Delete selected (%1$d)</string>
-    <string name="cart_delete_selected_title">Delete %1$d carts?</string>
+    <plurals name="cart_pieces">
+        <item quantity="one">%1$d piece</item>
+        <item quantity="other">%1$d pieces</item>
+    </plurals>
+    <string name="cart_selected_count">%1$d selected</string>
+    <string name="cart_delete_selected">Delete selected</string>
+    <plurals name="cart_delete_drafts">
+        <item quantity="one">Delete %1$d draft cart?</item>
+        <item quantity="other">Delete %1$d draft carts?</item>
+    </plurals>
+    <string name="cart_delete_note">This cannot be undone. Stock stays unchanged.</string>
     <string name="cart_delete">Delete</string>
     <string name="cart_remove_line">Remove line</string>
     <string name="cart_no_carts_desc">Start a sale to create an automatically saved customer bill.</string>
@@ -580,7 +591,6 @@
     <string name="shared_close">Close</string>
     <string name="shared_save">Save %s</string>
     <string name="shared_paid">Paid</string>
-    <string name="shared_unfinished">Unfinished</string>
     <string name="shared_archived">Archived</string>
     <string name="shared_catalog_incomplete">Catalog incomplete</string>
     <string name="shared_low_stock_alert_set">Threshold: %s pieces</string>

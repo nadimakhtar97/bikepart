@@ -349,6 +349,23 @@ visible in each group.
 [Guidelines](https://m3.material.io/components/lists/guidelines) ·
 [Specs](https://m3.material.io/components/lists/specs)
 
+### Carts tab
+
+- Lead with the customer name and put the cart number underneath. For unnamed
+  carts use the number as the title. Keep the origin visible for other phones.
+  Use neutral supporting text for distinct products and total pieces, with
+  localized units. Omit individual quantities and repeated unfinished labels.
+- Label the saved amount **Cart total** above the shared Indian-formatted rupee
+  value. Align it right and let it stack below the summary when space is tight.
+  Reserve stronger emphasis for the amount payable at checkout.
+- Tap to open. Long-press or use the labelled **Select cart** accessibility
+  action to select that row. Taps then toggle selection. Keep the count,
+  **Cancel** and **Delete selected** outside the scrolling list and allow them
+  to wrap. Show **New sale** only in normal mode.
+- Use the Material error role for destructive actions, including the final
+  **Delete**. Confirm the number of drafts and explain that stock is unchanged.
+  Cancel and Back dismiss the current step without deleting anything.
+
 ## Shop component and screen patterns
 
 - Use centered 22/28 bold app titles. Preserve labelled Home, Stock, Carts and
