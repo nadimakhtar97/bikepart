@@ -200,6 +200,16 @@ a reservation, and shared offline checkout still needs allocated stock on the
 designated phone. For a device replacement, follow the
 [backup and restore guide](../restore-preview.md), not the live sync counters.
 
+### Fresh or reset phone
+
+A new phone (or one whose app data was cleared) shows **Set up this phone**
+after sign-in: it loads the existing shop, never a second one. Setup restores
+catalog, stock and permitted receipts — **not** unfinished carts — and ends
+with “Shop ready. Unfinished carts were not restored.” A phone holding a
+different copy with unsynced local work shows **This phone has unsynced
+changes** and nothing is replaced silently. See
+[fresh-phone setup](fresh-phone-setup.md).
+
 ## What to improve before widening the rollout
 
 1. **Prove that the first edit works after activation.** The

@@ -165,11 +165,14 @@ internal class PhoneSetupDownloader(
             }
             if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-catalog")
 
-            val updates = balances.values.toList()
-            staged.applyConfirmedStockUpdates(updates, { ok() }, atomic = true)
-
             // STOP rule: every catalog product must have a balance head or an
             // opening initialization. Missing data is never invented as zero.
+            // (Checked against the fetched feed here; balances are APPLIED last,
+            // after sales/operations, because applyConfirmedSale/Operation each
+            // snapshot-and-restore the current balance while recording history —
+            // applying heads first would leave history revisions out of order
+            // and restore validation's balance walk would end mid-history.)
+            val updates = balances.values.toList()
             val snapshot = staged.snapshot()
             val missing = snapshot.products.filter { p ->
                 !p.deleted && updates.none { it.productId == p.id } && p.id !in snapshot.openings
@@ -178,22 +181,38 @@ internal class PhoneSetupDownloader(
                 return SetupResult.Failed(SetupFailure.LoadFailed, "missing-balance:${missing.size}")
             }
 
-            for (sale in sales) {
-                if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-sales")
-                staged.applyConfirmedSale(
-                    verified.datasetId, sale.payload, sale.stockLines, { ok() },
-                    settleStock = sale.stockLines.values.all { it.containsKey("allocationDesignationAfter") },
-                    acknowledgeQueuedSale = false, confirmedActorUid = sale.actorUid,
-                )
+            // Apply confirmed history in recorded-time order so staged event
+            // revisions ascend chronologically (restore validation walks by
+            // revision and adopts each event's `before`).
+            val historyEvents: List<Triple<Long, Int, Pair<SetupRemoteSale?, Pair<String, SetupRemoteOperation>?>>> = (
+                sales.map { sale ->
+                    Triple(
+                        runCatching { JSONObject(sale.payload).getLong("recordedAt") }.getOrDefault(0L),
+                        0, sale to null as Pair<String, SetupRemoteOperation>?)
+                } +
+                operations.entries.map { (id, op) ->
+                    Triple(
+                        runCatching { JSONObject(op.payloadJson).getLong("recordedAt") }.getOrDefault(0L),
+                        1, null as SetupRemoteSale? to (id to op))
+                }
+            ).sortedWith(compareBy({ it.first }, { it.second }))
+            for ((_, _, pair) in historyEvents) {
+                if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-history")
+                pair.first?.let { sale ->
+                    staged.applyConfirmedSale(
+                        verified.datasetId, sale.payload, sale.stockLines, { ok() },
+                        settleStock = sale.stockLines.values.all { it.containsKey("allocationDesignationAfter") },
+                        acknowledgeQueuedSale = false, confirmedActorUid = sale.actorUid,
+                    )
+                }
+                pair.second?.let { (id, op) ->
+                    staged.applyConfirmedStockOperation(
+                        verified.datasetId, id, op.actorUid, op.kind, op.productId,
+                        op.payloadJson, op.beforeBalance, op.resultBalance, { ok() },
+                    )
+                }
             }
-            for ((id, op) in operations) {
-                if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-operations")
-                staged.applyConfirmedStockOperation(
-                    verified.datasetId, id, op.actorUid, op.kind, op.productId,
-                    op.payloadJson, op.beforeBalance, op.resultBalance, { ok() },
-                )
-            }
-            // Re-assert every fetched balance as the final word (sales/ops settles).
+            // Balance heads are the final word on current stock.
             staged.applyConfirmedStockUpdates(updates, { ok() }, atomic = true)
 
             // Restore-validation fixups on the staged DB only:
@@ -202,7 +221,11 @@ internal class PhoneSetupDownloader(
             //   and cartSequence must cover numbers minted on this (staged) device.
             fixupStagedSaleOrigins(staged, sales)
 
-            // (c) Recheck access + dataset + epoch immediately before activation.
+            // (c) Recheck access + dataset + epoch after staging, then hand off to
+            // validateAndActivate, which captures and validates the staged shop.
+            // The downloader cannot recheck inside the caller's activation closure,
+            // so validateAndActivate MUST re-verify immediately before flipping
+            // (see ShopViewModel.runPhoneSetup / productionValidateAndActivate).
             val rechecked = try {
                 reader.verifiedShop(member) { ok() }
             } catch (e: FirebaseFirestoreException) {

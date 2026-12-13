@@ -381,6 +381,13 @@ class ShopViewModel @Inject internal constructor(
                     validateAndActivate = { staged, verified ->
                         val capture = staged.captureLocalBackup()
                         staged.validateLocalRestore(capture.file).use { validated ->
+                            // Activation-boundary recheck (#156): access/dataset/epoch
+                            // must still be exactly the verified shop, and the session
+                            // must still be current, immediately before the flip.
+                            val rechecked = shopSession.verifiedShop(member) { active() }
+                                ?: throw IllegalStateException("setup-session-changed")
+                            check(rechecked == verified) { "setup-session-changed" }
+                            check(active()) { "setup-session-changed" }
                             current.activateStagedRestore(
                                 validated, confirmed = true,
                                 expectedDatasetId = verified.datasetId)

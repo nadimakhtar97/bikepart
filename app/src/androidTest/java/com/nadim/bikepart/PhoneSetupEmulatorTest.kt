@@ -1,0 +1,362 @@
+package com.nadim.bikepart
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
+import com.nadim.bikepart.shop.LocalBackup
+import com.nadim.bikepart.shop.Product
+import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.canonicalLiveJson
+import com.nadim.bikepart.sync.LiveRecordWire
+import com.nadim.bikepart.sync.LiveSyncSession
+import com.nadim.bikepart.sync.PhoneSetupDownloader
+import com.nadim.bikepart.sync.SetupFailure
+import com.nadim.bikepart.sync.SetupResult
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.awaitResult
+import java.net.HttpURLConnection
+import java.net.URI
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * #156 Task 8: fresh-phone setup against Firestore+Auth emulators.
+ *
+ * Seeds a migrated-style shop (publicHeads + head revision 0 with activation
+ * evidence, stockBalances, one confirmed sale, one confirmed arrival) the way
+ * `live-sync-migrate.mjs` writes it, then proves:
+ * 1. a reset phone restores the known product/title/stock and the permitted receipt;
+ * 2. interruption (session drop mid-apply) leaves the placeholder active and a
+ *    retry then succeeds exactly once (idempotent, no duplicates);
+ * 3. an epoch change before activation aborts with SessionChanged, nothing flipped;
+ * 4. an already-set-up phone starts offline (classifier Ready, no download) — the
+ *    offline half is asserted at the classifier level in PhoneSetupTest; here we
+ *    prove the downloader refuses to run without a verified (online) session.
+ *
+ * Requires instrumentation args liveAuthPort + liveFirestorePort. Missing args
+ * fail loudly (requireNotNull) — a skip is never reported as a pass.
+ */
+class PhoneSetupEmulatorTest {
+
+    private class Fixture(
+        val context: Context,
+        val app: FirebaseApp,
+        val store: FirebaseFirestore,
+        val auth: FirebaseAuth,
+        val remote: com.google.firebase.firestore.DocumentReference,
+        val root: String,
+        /** Target placeholder DB (the reset phone). Source DB is separate. */
+        val shopName: String,
+        val session: LiveSyncSession,
+        val product: Product,
+        val saleId: String,
+        val cartId: String,
+    )
+
+    private fun ports(): Pair<Int, Int> {
+        val arguments = InstrumentationRegistry.getArguments()
+        fun port(name: String): Int = requireNotNull(
+            arguments.getString(name)?.toIntOrNull()?.takeIf { it in 1..65535 }
+        ) { "Required emulator instrumentation argument: $name" }
+        return port("liveAuthPort") to port("liveFirestorePort")
+    }
+
+    private suspend fun withFixture(action: suspend Fixture.() -> Unit) {
+        val (authPort, firestorePort) = ports()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val id = UUID.randomUUID().toString()
+        val shopName = "phone-setup-target-$id.db"
+        val sourceName = "phone-setup-source-$id.db"
+        val app = FirebaseApp.initializeApp(
+            context,
+            FirebaseOptions.Builder().setApiKey("local-emulator-api-key")
+                .setProjectId("demo-bikepart-permissions")
+                .setApplicationId("1:123456789:android:123456789").build(),
+            "phone-setup-$id",
+        )
+        val store = FirebaseFirestore.getInstance(app).apply { useEmulator("127.0.0.1", firestorePort) }
+        try {
+            withTimeout(90_000) {
+                val auth = FirebaseAuth.getInstance(app).apply { useEmulator("127.0.0.1", authPort) }
+                val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
+                val remote = store.collection("shops").document(id)
+                val root = "http://127.0.0.1:$firestorePort/v1/projects/demo-bikepart-permissions/databases/(default)/documents/shops/$id"
+                val member = ShopMembership(uid, ShopRole.Admin, emptySet())
+
+                // Source shop in Room (SEPARATE database), used only to harvest
+                // stable identities. The target placeholder is a different DB.
+                val product: Product
+                val categoryId: String
+                val categoryName: String
+                val datasetId = UUID.randomUUID().toString()
+                val epoch = UUID.randomUUID().toString()
+                Shop.open(context, sourceName).use { source ->
+                    val cat = source.snapshot().categories.first()
+                    categoryId = cat.id
+                    categoryName = cat.name
+                    val pid = source.createProduct("Known setup pad", categoryId, "Seeded description", "10", "150")
+                    product = source.snapshot().products.single { it.id == pid }
+                }
+                context.deleteDatabase(sourceName)
+                val session = LiveSyncSession(datasetId, epoch, member)
+                val saleId = UUID.randomUUID().toString()
+                val cartId = UUID.randomUUID().toString()
+                val originDevice = UUID.randomUUID().toString()
+                val arrivalOp = UUID.randomUUID().toString()
+
+                // --- Seed migrated-style server state (REST Admin, bypasses rules) ---
+                seed("$root/members/$uid", JSONObject().put("active", true).put("role", "admin")
+                    .put("permissions", JSONArray()))
+                seed("$root/sync/live", JSONObject()
+                    .put("schemaVersion", 2).put("minimumClientProtocol", 2)
+                    .put("datasetId", datasetId).put("epoch", epoch).put("state", "active")
+                    .put("activationId", UUID.randomUUID().toString())
+                    .put("seedDigest", "a".repeat(64)).put("parityDigest", "b".repeat(64)))
+                // Seeded shop: NO head/public document at all. liveHeadRevision
+                // returns 0 for an absent doc and throws for a doc without a
+                // valid Long revision in 1..MAX — a seeded {"revision":0} doc
+                // would fail closed here. stockBaseline accepts 0 only with the
+                // marker's activation evidence (seeded just above).
+                seed("$root/liveGenerations/$epoch/publicHeads/categories-$categoryId",
+                    head("categories-$categoryId", categoryFields(categoryName)))
+                seed("$root/liveGenerations/$epoch/publicHeads/products-${product.id}",
+                    head("products-${product.id}", productFields(product), listOf("categories-$categoryId")))
+                // Final stock: opening 10, arrival +2 => 12, sale -3 => 9.
+                seed("$root/stockBalances/${product.id}", JSONObject()
+                    .put("datasetId", datasetId).put("onHand", 9).put("revision", 2)
+                    .put("operationId", saleId).put("allocationDesignationId", "")
+                    .put("allocatedQuantity", 0))
+                seed("$root/stockOperations/$arrivalOp", JSONObject()
+                    .put("actorUid", uid).put("datasetId", datasetId).put("productId", product.id)
+                    .put("kind", "arrival").put("operationId", arrivalOp)
+                    .put("payloadJson", JSONObject().put("quantity", 2).put("before", 10).put("after", 12)
+                        .put("recordedAt", 1000).toString())
+                    .put("quantity", 2).put("expectedBefore", 10).put("beforeBalance", 10)
+                    .put("correctionKind", "").put("reason", "").put("saleId", "")
+                    .put("designationId", "").put("outcome", "confirmed").put("conflict", "")
+                    .put("resultBalance", 12).put("resultRevision", 1))
+                val salePayload = JSONObject().put("saleId", saleId).put("cartId", cartId)
+                    .put("cartNumber", 1).put("customer", "Setup customer").put("recordedAt", 2000)
+                    .put("totalRupees", 450).put("cashRupees", 500).put("changeRupees", 50)
+                    .put("originDeviceId", originDevice)
+                    .put("lines", JSONArray(listOf(JSONObject()
+                        .put("productId", product.id).put("sku", product.sku)
+                        .put("title", product.title).put("category", "Seeded").put("description", "")
+                        .put("fitment", "").put("quantity", 3).put("quotedPriceRupees", 150)
+                        .put("previousBalance", 12).put("resultingBalance", 9).put("movement", -3))))
+                seed("$root/sales/$saleId", JSONObject()
+                    .put("saleId", saleId).put("actorUid", uid).put("datasetId", datasetId)
+                    .put("operationId", saleId).put("outcome", "confirmed")
+                    .put("payloadJson", salePayload.toString())
+                    .put("stockLines", JSONObject().put(product.id, JSONObject()
+                        .put("quantity", 3).put("beforeBalance", 12).put("resultBalance", 9)
+                        .put("resultRevision", 2)))
+                    .put("cartNumber", 1).put("totalRupees", 450))
+
+                Fixture(context, app, store, auth, remote, root, shopName, session, product, saleId, cartId).action()
+            }
+        } finally {
+            try { store.terminate().awaitResult() } finally {
+                app.delete()
+                context.deleteDatabase(shopName)
+                context.deleteDatabase(sourceName)
+            }
+        }
+    }
+
+    private fun categoryFields(categoryName: String): JSONObject =
+        // Valid categories wire shape: `name` required, `position` optional;
+        // deletions travel as tombstones (deleted=true), never a `deleted` field.
+        JSONObject().put("name", categoryName).put("position", "0")
+
+    private fun productFields(p: Product): JSONObject = JSONObject()
+        .put("sku", p.sku).put("title", p.title).put("description", p.description)
+        .put("priceRupees", p.priceRupees.toString())
+        .put("threshold", JSONObject.NULL).put("archived", false)
+        .put("categoryAttributes", JSONObject().put("categoryId", p.categoryId).put("attributes", JSONObject()))
+
+    private fun head(recordKey: String, fields: JSONObject, deps: List<String> = emptyList()): JSONObject {
+        val stamps = JSONObject()
+        fields.keys().forEach { field ->
+            stamps.put(field, JSONObject().put("editedAtMillis", "1000").put("counter", "0")
+                .put("actorId", "migration").put("operationId", UUID.randomUUID().toString()))
+        }
+        return JSONObject().put("recordKey", recordKey).put("fields", fields).put("stamps", stamps)
+            .put("deleted", false).put("dependencies", JSONArray(deps))
+    }
+
+    private suspend fun Fixture.runSetup(
+        sessionCurrent: () -> Boolean = { true },
+        onStaged: (suspend (Shop) -> Unit)? = null,
+        onBeforeActivate: (suspend () -> Unit)? = null,
+    ): SetupResult {
+        val downloader = PhoneSetupDownloader(context, remote, auth)
+        // The placeholder shop (fresh-install seed) we activate over.
+        val target = Shop.open(context, shopName)
+        return try {
+            downloader.setup(
+                target = target, member = session.member, sessionCurrent = sessionCurrent,
+                stagedShopFactory = { datasetId -> downloader.productionStagedShop(datasetId) },
+                validateAndActivate = { staged, verified ->
+                    // Same closure shape as ShopViewModel.runPhoneSetup, including
+                    // the activation-boundary recheck immediately before the flip.
+                    onStaged?.invoke(staged)
+                    val capture = staged.captureLocalBackup()
+                    staged.validateLocalRestore(capture.file).use { validated ->
+                        onBeforeActivate?.invoke()
+                        val reader = com.nadim.bikepart.sync.VerifiedShopReader(remote, auth)
+                        val rechecked = reader.verifiedShop(session.member, sessionCurrent)
+                        check(rechecked == verified) { "setup-session-changed" }
+                        check(sessionCurrent()) { "setup-session-changed" }
+                        target.activateStagedRestore(validated, confirmed = true,
+                            expectedDatasetId = verified.datasetId)
+                    }
+                },
+            )
+        } finally {
+            target.close()
+        }
+    }
+
+    @Test fun resetPhoneRestoresKnownProductStockAndReceipt() = runBlocking {
+        withFixture {
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+            val result = runSetup()
+            assertEquals(SetupResult.Ready, result)
+            Shop.open(context, shopName).use { reopened ->
+                assertEquals(session.datasetId, reopened.datasetId())
+                val snap = reopened.snapshot()
+                assertEquals(1, snap.products.size)
+                val restored = snap.products.single()
+                assertEquals(product.id, restored.id)
+                assertEquals("Known setup pad", restored.title)
+                assertEquals(9L, restored.quantity)
+                assertTrue(snap.carts.isEmpty())
+                val receipt = reopened.receipt(cartId)
+                assertNotNull("permitted receipt must be readable after setup", receipt)
+                assertEquals(450L, receipt!!.totalRupees)
+            }
+        }
+    }
+
+    @Test fun interruptionLeavesSeedActiveAndRetrySucceedsOnce() = runBlocking {
+        withFixture {
+            val before = Shop.open(context, shopName).use { it.snapshot() }
+            val allowed = AtomicBoolean(true)
+            var calls = 0
+            val interrupted = runSetup(sessionCurrent = {
+                calls++
+                if (calls > 6) allowed.set(false)
+                allowed.get()
+            })
+            assertTrue(
+                "interrupted setup must fail closed, was $interrupted",
+                interrupted is SetupResult.Failed,
+            )
+            Shop.open(context, shopName).use { after ->
+                assertTrue("placeholder must remain the unset seed", after.isUnsetLocalSeed())
+                assertEquals(before.datasetId, after.snapshot().datasetId)
+            }
+            val retried = runSetup()
+            assertEquals(SetupResult.Ready, retried)
+            Shop.open(context, shopName).use { reopened ->
+                assertEquals(session.datasetId, reopened.datasetId())
+                assertEquals(1, reopened.snapshot().products.size)
+                assertEquals(9L, reopened.snapshot().products.single().quantity)
+            }
+        }
+    }
+
+    @Test fun epochChangeBeforeActivationAbortsWithoutFlipping() = runBlocking {
+        withFixture {
+            val before = Shop.open(context, shopName).use { it.snapshot() }
+            // The epoch moves AFTER the downloader's staged recheck but BEFORE the
+            // activation-boundary recheck inside validateAndActivate: the flip must
+            // be refused and the placeholder must remain the unset seed.
+            val result = runSetup(onBeforeActivate = {
+                seed("$root/sync/live", JSONObject().put("schemaVersion", 2)
+                    .put("minimumClientProtocol", 2).put("datasetId", session.datasetId)
+                    .put("epoch", UUID.randomUUID().toString()).put("state", "active")
+                    .put("activationId", UUID.randomUUID().toString())
+                    .put("seedDigest", "a".repeat(64)).put("parityDigest", "b".repeat(64)))
+                Unit
+            })
+            assertTrue(
+                "epoch change at the boundary must abort, was $result",
+                result is SetupResult.Failed,
+            )
+            val failed = result as SetupResult.Failed
+            assertEquals(SetupFailure.LoadFailed, failed.failure)
+            assertEquals("setup-session-changed", failed.detail)
+            Shop.open(context, shopName).use { after ->
+                assertTrue(after.isUnsetLocalSeed())
+                assertEquals(before.datasetId, after.snapshot().datasetId)
+            }
+        }
+    }
+
+    @Test fun downloaderRefusesWithoutVerifiedOnlineSession() = runBlocking {
+        withFixture {
+            // Offline digit: sessionCurrent false from the start must fail closed
+            // before any fetch/activation (the already-set-up offline Ready path
+            // is the classifier's, covered by PhoneSetupTest).
+            val result = runSetup(sessionCurrent = { false })
+            assertTrue(result is SetupResult.Failed)
+            // No verified grant is establishable without a live session:
+            // VerifiedShopReader returns null -> NoShopAccess, before any fetch.
+            assertEquals(SetupFailure.NoShopAccess, (result as SetupResult.Failed).failure)
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+        }
+    }
+
+    private suspend fun seed(url: String, document: JSONObject) = withContext(Dispatchers.IO) {
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "PATCH"
+            connection.setRequestProperty("Authorization", "Bearer owner")
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 5_000
+            connection.doOutput = true
+            val fields = JSONObject()
+            document.keys().forEach { key -> fields.put(key, firestoreValue(document.get(key))) }
+            val body = JSONObject().put("fields", fields).toString().toByteArray(Charsets.UTF_8)
+            connection.outputStream.use { it.write(body) }
+            assertEquals("Emulator Admin seed failed", 200, connection.responseCode)
+        } finally { connection.disconnect() }
+    }
+
+    private fun firestoreValue(value: Any): JSONObject = when (value) {
+        JSONObject.NULL -> JSONObject().put("nullValue", JSONObject.NULL)
+        is String -> JSONObject().put("stringValue", value)
+        is Boolean -> JSONObject().put("booleanValue", value)
+        is Int, is Long -> JSONObject().put("integerValue", value.toString())
+        is Double -> JSONObject().put("doubleValue", value)
+        is JSONArray -> JSONObject().put("arrayValue", JSONObject().put("values",
+            JSONArray((0 until value.length()).map { firestoreValue(value.get(it)) })))
+        is JSONObject -> {
+            val fields = JSONObject()
+            value.keys().forEach { key -> fields.put(key, firestoreValue(value.get(key))) }
+            JSONObject().put("mapValue", JSONObject().put("fields", fields))
+        }
+        else -> error("Unsupported synthetic Firestore value")
+    }
+}

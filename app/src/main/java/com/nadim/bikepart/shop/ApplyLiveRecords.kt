@@ -170,6 +170,13 @@ internal suspend fun ShopDao.reprojectLiveProducts(keys: Set<String>, session: L
     return projectLiveRecords(records, session)
 }
 
+/** Applies a seeded head as authoritative creation evidence (#156). */
+internal suspend fun ShopDao.applyAcceptedHeadRecords(
+    records: List<Pair<Long, LiveRecord>>,
+    session: LiveSyncSession,
+    newProducts: Set<String>,
+): Boolean = projectLiveRecords(records, session, newProducts)
+
 private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveRecord>>, session: LiveSyncSession,
     newProducts: Set<String> = emptySet()): Boolean {
     val accepted = mutableListOf<Pair<Long, LiveRecord>>()

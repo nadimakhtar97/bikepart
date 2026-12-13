@@ -19,6 +19,12 @@ Confirm the account, folder and capture date and keep any original backup
 copies. A missing entry does not prove the backup was deleted: points with
 files that cannot be read or verified are left out.
 
+Setup on a fresh/reset phone (`Set up this phone`) is a separate path from
+this restore preview: it loads the verified live shop, never restores
+unfinished carts, and never makes the phone the active backup phone. If setup
+cannot load complete data, use a verified restore point here instead. See
+[fresh-phone setup](sync/fresh-phone-setup.md).
+
 ## Which backup to test
 
 The backup file format is version 1. The Room schema version is a separate

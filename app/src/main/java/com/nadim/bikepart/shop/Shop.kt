@@ -1422,12 +1422,17 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     /**
      * Setup staging only (#156): swaps the auto-minted placeholder datasetId for
      * the server-verified one on a freshly opened staging DB (revision 0, seed
-     * only). Refuses any non-seed shop so it can never relabel real work.
+     * only), and clears the install-seed categories/attributes/options so seeded
+     * server heads cannot collide on normalizedName uniqueness. Refuses any
+     * non-seed shop so it can never relabel real work.
      */
     internal suspend fun retargetDatasetForSetup(datasetId: String) {
         requireStableId(datasetId)
         activeTransaction {
             check(isUnsetLocalSeed()) { "setup-target-not-seed" }
+            dao.deletePristineOptions()
+            dao.deletePristineAttributes()
+            dao.deletePristineCategories()
             val state = requireNotNull(dao.state())
             dao.putState(state.copy(datasetId = datasetId))
         }
@@ -1442,7 +1447,16 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (commit.audience == "private" && session.member.role != com.nadim.bikepart.sync.ShopRole.Admin) {
             return@activeTransaction false
         }
-        val changed = dao.applyLiveRecords(commit, session) { reference -> photos.read(reference) != null }
+        // Seeded heads are the authoritative creation evidence (migration wrote
+        // them without commits), so their products are "new" for the baseline
+        // gate in projectLiveRecords. Without this the gate defers forever with
+        // waiting-stock-baseline on an empty staged DB.
+        val newProducts = commit.records
+            .filter { it.recordKey.startsWith("products-") && !it.deleted }
+            .map { it.recordKey.removePrefix("products-") }
+            .toSet()
+        val changed = dao.applyAcceptedHeadRecords(
+            commit.records.map { commit.revision to it }, session, newProducts)
         if (changed) advanceRevision()
         changed
     }
