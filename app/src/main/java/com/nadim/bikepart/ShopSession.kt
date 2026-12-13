@@ -19,6 +19,8 @@ import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessObserver
 import com.nadim.bikepart.sync.ShopAccessSubscription
 import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.VerifiedShop
+import com.nadim.bikepart.sync.VerifiedShopReader
 import com.nadim.bikepart.sync.StockOutboxRemote
 import com.nadim.bikepart.sync.StockSync
 import com.nadim.bikepart.sync.awaitResult
@@ -56,6 +58,8 @@ internal interface ShopSession {
     fun liveProductOutboxRemote(): LiveProductOutboxDrain? = null
     fun liveShopSync(): LiveShopSync? = null
     suspend fun liveMarker(datasetId: String): LiveMarker? = null
+    /** Server-verified configured shop for setup gating (#156); null = unverifiable. */
+    suspend fun verifiedShop(member: ShopMembership, current: () -> Boolean): VerifiedShop? = null
     suspend fun hasLiveProductEnrollment(shop: Shop, actorUid: String): Boolean =
         shop.liveProductEnrollment(actorUid) != null
     val outboxActorChanges: Flow<String?> get() = emptyFlow()
@@ -90,6 +94,9 @@ internal class DefaultShopSession @Inject constructor(
 
     override suspend fun liveMarker(datasetId: String): LiveMarker? =
         LiveMarkerReader(sharedShop.shop(), auth).read(datasetId)
+
+    override suspend fun verifiedShop(member: ShopMembership, current: () -> Boolean): VerifiedShop? =
+        VerifiedShopReader(sharedShop.shop(), auth).verifiedShop(member, current)
 
     override val outboxActorChanges: Flow<String?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { source -> trySend(source.currentUser?.uid) }

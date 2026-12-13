@@ -4,6 +4,8 @@ import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopMember
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.PhoneSetup
+import com.nadim.bikepart.sync.SetupFailure
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -28,7 +30,6 @@ class OnboardingGateTest {
     }
 
     @Test fun gateMissingStatusMeansOnboardingForSignedInUser() {
-        // Task 2 observer emits Missing (never Verified) for an absent member doc.
         assertEquals(OnboardingGate.Onboarding,
             onboardingGate(ShopAccess("u", null, ShopAccess.Status.Missing), null))
         // Server-verified absence beats a stale Room pending mirror.
@@ -39,5 +40,13 @@ class OnboardingGateTest {
             onboardingGate(ShopAccess(null, null, ShopAccess.Status.Missing), null))
         assertEquals(OnboardingGate.SignIn,
             onboardingGate(ShopAccess(null, null, ShopAccess.Status.Missing), ShopRole.PendingApproval))
+    }
+
+    @Test fun setupGateMirrorsPhoneSetup() {
+        assertEquals(SetupGate.Ready, setupGate(PhoneSetup.Ready, null))
+        assertEquals(SetupGate.NeedsSetup, setupGate(PhoneSetup.NeedsSetup, null))
+        assertEquals(SetupGate.SetupFailed, setupGate(PhoneSetup.NeedsSetup, SetupFailure.LoadFailed))
+        assertEquals(SetupGate.SetupFailed, setupGate(PhoneSetup.NeedsSetup, SetupFailure.Offline))
+        assertEquals(SetupGate.BlockedDifferentDataset, setupGate(PhoneSetup.BlockedDifferentDataset, null))
     }
 }

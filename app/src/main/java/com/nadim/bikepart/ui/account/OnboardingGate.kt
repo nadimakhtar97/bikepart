@@ -5,6 +5,15 @@ import com.nadim.bikepart.sync.ShopRole
 
 internal enum class OnboardingGate { SignIn, Checking, Onboarding, PendingApproval, Authorized }
 
+/** Shown inside Authorized instead of the shop until the phone is set up (#156). */
+internal enum class SetupGate { Ready, NeedsSetup, BlockedDifferentDataset, SetupFailed }
+
+internal fun setupGate(setup: com.nadim.bikepart.sync.PhoneSetup, failure: com.nadim.bikepart.sync.SetupFailure?): SetupGate = when (setup) {
+    com.nadim.bikepart.sync.PhoneSetup.Ready -> SetupGate.Ready
+    com.nadim.bikepart.sync.PhoneSetup.NeedsSetup -> if (failure == null) SetupGate.NeedsSetup else SetupGate.SetupFailed
+    com.nadim.bikepart.sync.PhoneSetup.BlockedDifferentDataset -> SetupGate.BlockedDifferentDataset
+}
+
 internal fun onboardingGate(access: ShopAccess, ownProfileRole: ShopRole?): OnboardingGate = when {
     access.membership != null -> OnboardingGate.Authorized
     access.pendingMember != null -> OnboardingGate.PendingApproval

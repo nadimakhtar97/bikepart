@@ -75,9 +75,11 @@ internal class ShopSyncCoordinator @Inject constructor(
         _liveSync.value = LiveSyncOverview()
     }
 
-    suspend fun observe(readyShop: StateFlow<Shop?>, access: StateFlow<ShopAccess>, accessRevision: () -> Long) {
-        combine(readyShop, access) { shop, account -> shop to account }.collectLatest { (shop, account) ->
-            if (shop == null) return@collectLatest
+    suspend fun observe(readyShop: StateFlow<Shop?>, access: StateFlow<ShopAccess>, accessRevision: () -> Long,
+        setup: StateFlow<com.nadim.bikepart.sync.PhoneSetup?> = kotlinx.coroutines.flow.MutableStateFlow(com.nadim.bikepart.sync.PhoneSetup.Ready)) {
+        combine(readyShop, access, setup) { shop, account, phoneSetup -> Triple(shop, account, phoneSetup) }
+            .collectLatest { (shop, account, phoneSetup) ->
+            if (shop == null || phoneSetup != com.nadim.bikepart.sync.PhoneSetup.Ready) return@collectLatest // #156: no sync before setup Ready
             val revision = accessRevision()
             fun active() = repository.isCurrent(shop) && readyShop.value === shop &&
                 access.value == account && accessRevision() == revision
