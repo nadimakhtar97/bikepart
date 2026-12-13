@@ -10,6 +10,7 @@ import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -77,6 +78,18 @@ class ShopPermissionsTest {
         assertTrue(granted.allows(Screen.Reports))
         assertFalse(plainStaff.allows(Screen.Reports))
         assertFalse(pending.allows(Screen.Reports))
+    }
+
+    @Test fun reportsDrillDownHasItsOwnRestorableRouteWithTheSamePermissionAsSales() {
+        val reader = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.ReadSales))
+        val cashier = ShopMembership("owner", ShopRole.Owner, emptySet())
+        val date = "2026-12-12"
+        val drillDown = Screen.SalesForRange(date, date)
+
+        assertNotEquals(Screen.Sales, drillDown)
+        assertEquals(drillDown, Json.decodeFromString(Screen.serializer(), Json.encodeToString(Screen.serializer(), drillDown)))
+        assertTrue(reader.allows(drillDown))
+        assertFalse(cashier.allows(drillDown))
     }
 
     @Test fun shopMemberProfileFieldsDefaultToNullForLegacyMembers() {

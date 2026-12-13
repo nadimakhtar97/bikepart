@@ -271,8 +271,6 @@ private fun AuthorizedShopApp(
     var destination by rememberSaveable(stateSaver = screenSaver) { mutableStateOf<Screen>(Screen.Home) }
     var route by rememberSaveable(stateSaver = screenSaver) { mutableStateOf<Screen>(Screen.Home) }
     var selectedId by rememberSaveable { mutableStateOf("") }
-    var salesInitialFrom by rememberSaveable { mutableStateOf<String?>(null) }
-    var salesInitialUntil by rememberSaveable { mutableStateOf<String?>(null) }
     val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
     val salesSession = readSession?.takeIf { it.member == membership }
@@ -980,11 +978,12 @@ private fun AuthorizedShopApp(
                                                 },
                                             )
                                         }
-                                        is Screen.Sales -> {
+                                        Screen.Sales, is Screen.SalesForRange -> {
+                                            val range = key as? Screen.SalesForRange
                                             SalesRoute(
                                                 session = salesSession,
-                                                initialFrom = salesInitialFrom?.let(java.time.LocalDate::parse),
-                                                initialUntil = salesInitialUntil?.let(java.time.LocalDate::parse),
+                                                initialFrom = range?.from?.let(java.time.LocalDate::parse),
+                                                initialUntil = range?.until?.let(java.time.LocalDate::parse),
                                             ) {
                                                 selectedId = it
                                                 model.error.value = null
@@ -995,9 +994,7 @@ private fun AuthorizedShopApp(
                                             ReportsRoute(
                                                 session = salesSession,
                                                 onOpenReceiptDay = { fromDay, untilDay ->
-                                                    salesInitialFrom = fromDay.toString()
-                                                    salesInitialUntil = untilDay.toString()
-                                                    navigateTo(Screen.Sales)
+                                                    navigateTo(Screen.SalesForRange(fromDay.toString(), untilDay.toString()))
                                                 },
                                                 onOpenProduct = {
                                                     selectedId = it
