@@ -1411,10 +1411,18 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val epoch = dao.liveSyncEnrollmentsForDataset(dataset).firstOrNull()?.epoch
         if (epoch != null) {
             dao.liveSyncCheckpoint(epoch, "public") != null || dao.liveSyncCheckpoint(epoch, "private") != null
+        } else if (dao.observePublicCatalogProgress().first().isNotEmpty()) {
+            // A public checkpoint proves prior setup applied commits (checkpoint
+            // rows are only written by verified apply paths).
+            true
         } else {
-            // No enrollment row: a public checkpoint alone proves prior setup applied
-            // commits (checkpoint rows are only written by verified apply paths).
-            dao.observePublicCatalogProgress().first().isNotEmpty()
+            // Portable proof (#156): checkpoints/enrollments are device tables
+            // and do not survive capture->activate. A shop that came through
+            // setup carries accepted live record versions (a business table)
+            // for its catalog. A fresh-install seed has none, and a shop with
+            // only local (never-synced) work has none either — so this never
+            // blesses an unsetup phone, while a setup phone stays Ready offline.
+            dao.liveRecordVersions().any { it.audience == "public" }
         }
     }
     internal suspend fun acknowledgeStockSync(operationId: String) = activeTransaction { dao.acknowledgeStockSync(operationId) }
@@ -1457,6 +1465,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             .toSet()
         val changed = dao.applyAcceptedHeadRecords(
             commit.records.map { commit.revision to it }, session, newProducts)
+        // Seeded setup completes with head revision 0 on the server, so record
+        // the applied checkpoint explicitly: wasPreviouslySetUp() (oldest-proof
+        // branch: no enrollment yet, observePublicCatalogProgress) must see this
+        // phone as set up, or an offline restart would classify it Blocked.
+        dao.putLiveSyncCheckpoint(
+            com.nadim.bikepart.shop.LiveSyncCheckpointRow(commit.epoch, commit.audience, commit.revision))
         if (changed) advanceRevision()
         changed
     }

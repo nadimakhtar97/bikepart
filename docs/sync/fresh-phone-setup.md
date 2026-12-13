@@ -42,6 +42,25 @@ separate steps (see [restore preview](restore-preview.md) and
 backup: keep automatic backups on, and use a verified Drive restore point if
 setup cannot load complete data.
 
+## Staff accounts and “Ask your shop admin to finish setup”
+
+Staff setup works when the account’s own readable records prove the shop:
+the catalog and stock balances every active member may read, plus receipts
+the account may read (for example with the *read sales* permission, or its
+own checkout receipts). Setup checks that every stock balance is accounted
+for by a record this account may read, and the normal restore validation
+re-proves the full stock walk before anything opens.
+
+Some history stays Admin-only by design (the full stock-operation list).
+If your account cannot read every movement behind a balance — for example a
+sale rung up by someone else, without *read sales* — setup stops at
+**“Ask your shop admin to finish setup”**. Nothing was changed and no
+partial shop was opened; this is not a completed setup. What is missing in
+that case is specific: the unreadable stock movements (arrivals,
+corrections, or another person’s sales) behind the current balances. The
+admin finishes setup on this phone (or grants *read sales*), then you retry.
+Unreadable history is never treated as empty, and stock is never invented.
+
 ## If setup keeps failing
 
 1. Confirm you signed in with the shop’s Google account (the Admin can check

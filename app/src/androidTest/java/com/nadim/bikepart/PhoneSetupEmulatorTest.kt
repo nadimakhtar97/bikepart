@@ -19,6 +19,7 @@ import com.nadim.bikepart.sync.PhoneSetupDownloader
 import com.nadim.bikepart.sync.SetupFailure
 import com.nadim.bikepart.sync.SetupResult
 import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.awaitResult
 import java.net.HttpURLConnection
@@ -79,7 +80,12 @@ class PhoneSetupEmulatorTest {
         return port("liveAuthPort") to port("liveFirestorePort")
     }
 
-    private suspend fun withFixture(action: suspend Fixture.() -> Unit) {
+    private suspend fun withFixture(
+        role: ShopRole = ShopRole.Admin,
+        permissions: Set<ShopPermission> = emptySet(),
+        deleteBalance: Boolean = false,
+        action: suspend Fixture.() -> Unit,
+    ) {
         val (authPort, firestorePort) = ports()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val id = UUID.randomUUID().toString()
@@ -99,7 +105,7 @@ class PhoneSetupEmulatorTest {
                 val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
                 val remote = store.collection("shops").document(id)
                 val root = "http://127.0.0.1:$firestorePort/v1/projects/demo-bikepart-permissions/databases/(default)/documents/shops/$id"
-                val member = ShopMembership(uid, ShopRole.Admin, emptySet())
+                val member = ShopMembership(uid, role, permissions)
 
                 // Source shop in Room (SEPARATE database), used only to harvest
                 // stable identities. The target placeholder is a different DB.
@@ -123,8 +129,13 @@ class PhoneSetupEmulatorTest {
                 val arrivalOp = UUID.randomUUID().toString()
 
                 // --- Seed migrated-style server state (REST Admin, bypasses rules) ---
-                seed("$root/members/$uid", JSONObject().put("active", true).put("role", "admin")
-                    .put("permissions", JSONArray()))
+                // Actor for sale/arrival receipts: for Admin fixtures this is the
+                // signed-in uid; for Staff fixtures the receipts belong to a
+                // DIFFERENT actor so permission-limited visibility is real.
+                val actorUid = if (role == ShopRole.Admin) uid else UUID.randomUUID().toString()
+                seed("$root/members/$uid", JSONObject().put("active", true)
+                    .put("role", role.wireName)
+                    .put("permissions", JSONArray(permissions.map { it.wireName })))
                 seed("$root/sync/live", JSONObject()
                     .put("schemaVersion", 2).put("minimumClientProtocol", 2)
                     .put("datasetId", datasetId).put("epoch", epoch).put("state", "active")
@@ -140,12 +151,14 @@ class PhoneSetupEmulatorTest {
                 seed("$root/liveGenerations/$epoch/publicHeads/products-${product.id}",
                     head("products-${product.id}", productFields(product), listOf("categories-$categoryId")))
                 // Final stock: opening 10, arrival +2 => 12, sale -3 => 9.
-                seed("$root/stockBalances/${product.id}", JSONObject()
-                    .put("datasetId", datasetId).put("onHand", 9).put("revision", 2)
-                    .put("operationId", saleId).put("allocationDesignationId", "")
-                    .put("allocatedQuantity", 0))
+                if (!deleteBalance) {
+                    seed("$root/stockBalances/${product.id}", JSONObject()
+                        .put("datasetId", datasetId).put("onHand", 9).put("revision", 2)
+                        .put("operationId", saleId).put("allocationDesignationId", "")
+                        .put("allocatedQuantity", 0))
+                }
                 seed("$root/stockOperations/$arrivalOp", JSONObject()
-                    .put("actorUid", uid).put("datasetId", datasetId).put("productId", product.id)
+                    .put("actorUid", actorUid).put("datasetId", datasetId).put("productId", product.id)
                     .put("kind", "arrival").put("operationId", arrivalOp)
                     .put("payloadJson", JSONObject().put("quantity", 2).put("before", 10).put("after", 12)
                         .put("recordedAt", 1000).toString())
@@ -163,7 +176,7 @@ class PhoneSetupEmulatorTest {
                         .put("fitment", "").put("quantity", 3).put("quotedPriceRupees", 150)
                         .put("previousBalance", 12).put("resultingBalance", 9).put("movement", -3))))
                 seed("$root/sales/$saleId", JSONObject()
-                    .put("saleId", saleId).put("actorUid", uid).put("datasetId", datasetId)
+                    .put("saleId", saleId).put("actorUid", actorUid).put("datasetId", datasetId)
                     .put("operationId", saleId).put("outcome", "confirmed")
                     .put("payloadJson", salePayload.toString())
                     .put("stockLines", JSONObject().put(product.id, JSONObject()
@@ -309,6 +322,89 @@ class PhoneSetupEmulatorTest {
             Shop.open(context, shopName).use { after ->
                 assertTrue(after.isUnsetLocalSeed())
                 assertEquals(before.datasetId, after.snapshot().datasetId)
+            }
+        }
+    }
+
+    @Test fun approvedStaffWithReadSalesCompletesSetup() = runBlocking {
+        withFixture(role = ShopRole.Staff, permissions = setOf(ShopPermission.ReadSales)) {
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+            val result = runSetup()
+            assertEquals(SetupResult.Ready, result)
+            Shop.open(context, shopName).use { reopened ->
+                assertEquals(session.datasetId, reopened.datasetId())
+                val snap = reopened.snapshot()
+                assertEquals(1, snap.products.size)
+                assertEquals("Known setup pad", snap.products.single().title)
+                assertEquals(9L, snap.products.single().quantity)
+                assertTrue("no unfinished carts restored", snap.carts.isEmpty())
+                val receipt = reopened.receipt(cartId)
+                assertNotNull("readSales receipt must be visible", receipt)
+                assertEquals(450L, receipt!!.totalRupees)
+            }
+        }
+    }
+
+    @Test fun staffWithoutReadableHistoryStopsAtAdminRequired() = runBlocking {
+        withFixture(role = ShopRole.Staff, permissions = emptySet()) {
+            // Sale was recorded by the Admin actor and this Staff account has
+            // neither readSales nor its own checkout receipt to account for the
+            // balance head: setup must stop honestly, not guess, not open.
+            val result = runSetup()
+            assertTrue(result is SetupResult.Failed)
+            val failed = result as SetupResult.Failed
+            assertEquals(SetupFailure.AdminRequired, failed.failure)
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+        }
+    }
+
+    @Test fun revokedAccessBeforeActivationAbortsWithoutFlipping() = runBlocking {
+        withFixture {
+            val before = Shop.open(context, shopName).use { it.snapshot() }
+            val result = runSetup(onBeforeActivate = {
+                // Revoke the member (active=false) after staging, before the flip.
+                seed("$root/members/${session.member.uid}", JSONObject()
+                    .put("active", false).put("role", "admin").put("permissions", JSONArray()))
+                Unit
+            })
+            assertTrue(result is SetupResult.Failed)
+            assertEquals(SetupFailure.LoadFailed, (result as SetupResult.Failed).failure)
+            assertEquals("setup-session-changed", result.detail)
+            Shop.open(context, shopName).use { after ->
+                assertTrue(after.isUnsetLocalSeed())
+                assertEquals(before.datasetId, after.snapshot().datasetId)
+            }
+        }
+    }
+
+    @Test fun missingBalanceHeadFailsClosedWithoutActivation() = runBlocking {
+        withFixture(deleteBalance = true) {
+            val result = runSetup()
+            assertTrue(
+                "missing balance must fail closed, was $result",
+                result is SetupResult.Failed,
+            )
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+        }
+    }
+
+    @Test fun alreadySetUpPhoneOpensOfflineWithoutDownload() = runBlocking {
+        withFixture {
+            assertEquals(SetupResult.Ready, runSetup())
+            // Classifier-level offline proof: matching dataset + prior setup =>
+            // Ready with no verified (online) shop and no download.
+            Shop.open(context, shopName).use { reopened ->
+                val setup = com.nadim.bikepart.sync.classifyPhoneSetup(
+                    localDatasetId = reopened.datasetId(),
+                    hasLocalWork = !reopened.isUnsetLocalSeed(),
+                    previouslySetUp = reopened.wasPreviouslySetUp(),
+                    verified = null,
+                )
+                assertEquals(com.nadim.bikepart.sync.PhoneSetup.Ready, setup)
+                // And the downloader must refuse to run a second setup over it.
+                val second = runSetup()
+                assertTrue(second is SetupResult.Failed)
+                assertEquals(session.datasetId, reopened.datasetId())
             }
         }
     }

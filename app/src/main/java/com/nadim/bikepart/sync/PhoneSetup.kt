@@ -20,6 +20,12 @@ internal sealed interface SetupFailure {
     data object Offline : SetupFailure
     data object LoadFailed : SetupFailure
     data object SessionChanged : SetupFailure
+    /**
+     * Staff-visible data cannot prove a complete baseline under unchanged rules
+     * (e.g. stock-operation history is Admin-list-only). Actionable fallback:
+     * ask the shop admin to finish setup. Never counts as completed setup.
+     */
+    data object AdminRequired : SetupFailure
 }
 
 /**

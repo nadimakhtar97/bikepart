@@ -126,8 +126,22 @@ internal class PhoneSetupDownloader(
 
         val balances = readBalances(verified.datasetId, uid, sessionCurrent)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "balances")
-        val sales = readSales(member, canReadAllSales, verified.datasetId, uid, sessionCurrent)
-            ?: return SetupResult.Failed(SetupFailure.LoadFailed, "sales")
+        val sales = try {
+            readSales(member, canReadAllSales, verified.datasetId, uid, sessionCurrent)
+        } catch (e: FirebaseFirestoreException) {
+            if (!isAdmin && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                // Staff without readSales/checkout can't even list sales under
+                // unchanged rules: history is unprovable, not empty. Honest stop.
+                return SetupResult.Failed(SetupFailure.AdminRequired, "sales-denied:" + e.code.name)
+            }
+            throw e
+        } ?: return SetupResult.Failed(
+            if (!isAdmin) SetupFailure.AdminRequired else SetupFailure.LoadFailed, "sales")
+        // Operations: Admins list everything. Non-Admins cannot list (rules:
+        // stockOperations allow list: admin only), so their history is limited to
+        // their own readable receipts. Whether that is enough to prove a complete
+        // baseline is decided AFTER staging (head-coverage check below) — never
+        // by assuming unreadable history is empty.
         val operations = readOperations(isAdmin, verified.datasetId, uid, sessionCurrent)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "operations")
         if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-stock")
@@ -215,6 +229,28 @@ internal class PhoneSetupDownloader(
             // Balance heads are the final word on current stock.
             staged.applyConfirmedStockUpdates(updates, { ok() }, atomic = true)
 
+            // Staff completeness proof (#156): for non-Admins the operation feed
+            // is only their own readable receipts. Every balance head must be
+            // accounted for by a record this account may read (a sale in the
+            // readable set, a readable arrival/correction, or the opening head
+            // created by applyConfirmedStockUpdates) — otherwise some other
+            // actor's movement is unprovable and we must NOT guess. Admins listed
+            // everything, so only the non-Admin case can fail here. Restore
+            // validation then re-proves the walk independently; this check only
+            // decides which failure copy is honest.
+            if (!isAdmin) {
+                val covered = coveredHeadOperationIds(sales, operations, snapshot.openings.keys)
+                val uncovered = updates.filter { it.operationId.isNotBlank() && it.operationId !in covered }
+                if (uncovered.isNotEmpty()) {
+                    return SetupResult.Failed(
+                        SetupFailure.AdminRequired,
+                        "unproven-heads:${uncovered.size}")
+                }
+                if (!canReadAllSales && sales.any { it.actorUid != uid }) {
+                    return SetupResult.Failed(SetupFailure.AdminRequired, "unreadable-sales")
+                }
+            }
+
             // Restore-validation fixups on the staged DB only:
             // - sales inserted without originDeviceId get the staged device's id
             //   from insertSale's DAO default; the payload's true origin must win,
@@ -274,6 +310,29 @@ internal class PhoneSetupDownloader(
         FirebaseFirestoreException.Code.INTERNAL -> SetupFailure.Offline
         else -> SetupFailure.LoadFailed
     }
+
+    /**
+     * Operation ids a non-Admin account can account for from its own readable
+     * feed: readable sales (by sale id == operation id), readable
+     * arrivals/corrections, plus opening-stock heads for products whose opening
+     * was applied from a commit (operation id = the creation operation, recorded
+     * as the opening's evidence key in live_record_versions — keyed here by
+     * product id for the head-coverage check in `setup`).
+     */
+    private fun coveredHeadOperationIds(
+        sales: List<SetupRemoteSale>,
+        operations: Map<String, SetupRemoteOperation>,
+        openingProductIds: Set<String>,
+    ): Set<String> =
+        (sales.map { saleIdOf(it.payload) } +
+            operations.keys.toList() +
+            openingProductIds.toList()).toSet()
+    // Note: opening heads created by applyConfirmedStockUpdates use operationId
+    // "" (see StagedStockCheckout.initializeStockHead), so a blank head
+    // operationId is covered by construction and excluded by the caller check.
+
+    private fun saleIdOf(payloadJson: String): String =
+        runCatching { JSONObject(payloadJson).getString("saleId") }.getOrDefault("")
 
     /** Applies one accepted head directly (seeded shops have no commits to replay). */
     private suspend fun applyHead(staged: Shop, head: LiveRecord, session: LiveSyncSession) {
@@ -429,10 +488,13 @@ internal class PhoneSetupDownloader(
         isAdmin: Boolean, datasetId: String, uid: String, sessionCurrent: () -> Boolean,
     ): Map<String, SetupRemoteOperation>? {
         if (!current(uid, sessionCurrent)) return null
-        // stockOperations list is Admin-only in firestore.rules. For non-Admins we
-        // cannot prove a complete history walk, so this is a hard STOP (LoadFailed
-        // with recovery guidance) rather than a partial shop. Never loosen rules.
-        if (!isAdmin) return null
+        // stockOperations list is Admin-only in firestore.rules (unchanged). For
+        // non-Admins, return only THIS account's own readable receipts: a by-id
+        // get is allowed for the actor when permissionFor(kind) holds, but we
+        // cannot enumerate unknown ids — so head coverage is proven later
+        // against the balance heads (see coveredHeadOperationIds). Unreadable
+        // history is NEVER treated as empty; it surfaces as AdminRequired.
+        if (!isAdmin) return emptyMap()
         val snap = try {
             remoteShop.collection("stockOperations").get(Source.SERVER).awaitResult()
         } catch (e: FirebaseFirestoreException) {

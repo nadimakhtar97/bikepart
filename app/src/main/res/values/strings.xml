@@ -1421,4 +1421,6 @@
     <string name="phone_setup_load_failed_body">The shop data could not be loaded completely, so this phone was not set up. Ask the shop owner for help, then retry. Nothing local was changed.</string>
     <string name="phone_setup_checking">Checking this phone…</string>
     <string name="phone_setup_ready">Shop ready. Unfinished carts were not restored.</string>
+    <string name="phone_setup_admin_required_title">Ask your shop admin to finish setup</string>
+    <string name="phone_setup_admin_required_body">This account can\'t read the full stock history needed to prove this phone matches the shop, so setup stopped here. Nothing was changed and no partial shop was opened. Ask the shop admin to finish setup on this phone, then retry.</string>
 </resources>

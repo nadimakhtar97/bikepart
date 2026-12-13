@@ -89,6 +89,7 @@ internal fun PhoneSetupRoute(model: ShopViewModel) {
                         SetupFailure.NoShopAccess -> R.string.phone_setup_no_access_title
                         SetupFailure.NotReady -> R.string.phone_setup_not_ready_title
                         SetupFailure.LoadFailed, SetupFailure.SessionChanged -> R.string.phone_setup_load_failed_title
+                        SetupFailure.AdminRequired -> R.string.phone_setup_admin_required_title
                         SetupFailure.Offline, null -> R.string.phone_setup_title
                     }
                     Text(
@@ -97,8 +98,11 @@ internal fun PhoneSetupRoute(model: ShopViewModel) {
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     Text(
-                        if (failed == SetupFailure.LoadFailed) stringResource(R.string.phone_setup_load_failed_body)
-                        else stringResource(R.string.phone_setup_body),
+                        when (failed) {
+                            SetupFailure.LoadFailed -> stringResource(R.string.phone_setup_load_failed_body)
+                            SetupFailure.AdminRequired -> stringResource(R.string.phone_setup_admin_required_body)
+                            else -> stringResource(R.string.phone_setup_body)
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (failed == SetupFailure.Offline) {
