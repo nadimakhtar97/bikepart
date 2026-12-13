@@ -1420,4 +1420,5 @@
     <string name="phone_setup_retry">Retry setup</string>
     <string name="phone_setup_load_failed_body">The shop data could not be loaded completely, so this phone was not set up. Ask the shop owner for help, then retry. Nothing local was changed.</string>
     <string name="phone_setup_checking">Checking this phone…</string>
+    <string name="phone_setup_ready">Shop ready. Unfinished carts were not restored.</string>
 </resources>

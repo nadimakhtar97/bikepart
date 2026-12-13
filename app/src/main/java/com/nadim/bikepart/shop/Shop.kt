@@ -1418,6 +1418,46 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
     internal suspend fun acknowledgeStockSync(operationId: String) = activeTransaction { dao.acknowledgeStockSync(operationId) }
+
+    /**
+     * Setup staging only (#156): swaps the auto-minted placeholder datasetId for
+     * the server-verified one on a freshly opened staging DB (revision 0, seed
+     * only). Refuses any non-seed shop so it can never relabel real work.
+     */
+    internal suspend fun retargetDatasetForSetup(datasetId: String) {
+        requireStableId(datasetId)
+        activeTransaction {
+            check(isUnsetLocalSeed()) { "setup-target-not-seed" }
+            val state = requireNotNull(dao.state())
+            dao.putState(state.copy(datasetId = datasetId))
+        }
+    }
+
+    /** Applies one accepted head to this (staging) shop (#156 seeded shops). */
+    internal suspend fun applyAcceptedHead(
+        commit: com.nadim.bikepart.sync.LiveCommit,
+        session: com.nadim.bikepart.sync.LiveSyncSession,
+    ): Boolean = activeTransaction {
+        if (dao.datasetId() != session.datasetId) return@activeTransaction false
+        if (commit.audience == "private" && session.member.role != com.nadim.bikepart.sync.ShopRole.Admin) {
+            return@activeTransaction false
+        }
+        val changed = dao.applyLiveRecords(commit, session) { reference -> photos.read(reference) != null }
+        if (changed) advanceRevision()
+        changed
+    }
+
+    /** Patches a staged sale's numbering origin from its verified payload (#156). */
+    internal suspend fun retargetSaleOrigin(saleId: String, originDeviceId: String) {
+        require(originDeviceId.isNotBlank())
+        activeTransaction { dao.retargetSaleOrigin(saleId, originDeviceId) }
+    }
+
+    /** Raises the staged cart-number high-water mark (#156). */
+    internal suspend fun raiseCartSequence(minimum: Long) = activeTransaction {
+        val current = dao.cartSequence()?.lastNumber ?: 0L
+        if (minimum > current) dao.putCartSequence(CartSequenceRow(id = 1, lastNumber = minimum))
+    }
     internal suspend fun markStockSyncConflict(
         operationId: String,
         conflict: String,

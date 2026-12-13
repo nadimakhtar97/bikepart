@@ -63,11 +63,15 @@ internal fun PhoneSetupRoute(model: ShopViewModel) {
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             when (setupGate(setup ?: PhoneSetup.NeedsSetup, failure)) {
-                SetupGate.Ready -> Text(
-                    stringResource(R.string.phone_setup_checking),
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
+                SetupGate.Ready -> {
+                    // Shown only transiently before ShopApp swaps to the shop; the
+                    // carts sentence is the required success disclosure (#156).
+                    Text(
+                        stringResource(R.string.phone_setup_ready),
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
                 SetupGate.BlockedDifferentDataset -> {
                     Text(
                         stringResource(R.string.phone_setup_blocked_title),
