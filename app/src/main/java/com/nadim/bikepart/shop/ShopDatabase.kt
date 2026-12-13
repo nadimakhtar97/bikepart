@@ -121,6 +121,8 @@ internal interface ShopDao {
     suspend fun liveSyncEnrollment(datasetId: String, actorUid: String): LiveSyncEnrollmentRow?
     @Query("SELECT EXISTS (SELECT 1 FROM live_sync_enrollments WHERE datasetId = :datasetId)")
     suspend fun hasLiveSyncEnrollment(datasetId: String): Boolean
+    @Query("SELECT * FROM live_sync_enrollments WHERE datasetId = :datasetId")
+    suspend fun liveSyncEnrollmentsForDataset(datasetId: String): List<LiveSyncEnrollmentRow>
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertLiveSyncEnrollment(row: LiveSyncEnrollmentRow)
     @Query("SELECT * FROM live_sync_outbox WHERE operationId = :operationId")

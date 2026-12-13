@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -1354,6 +1355,44 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun observeStockSyncOutbox() = dao.observeStockSyncOutbox()
     internal suspend fun datasetId() = activeTransaction { requireNotNull(dao.datasetId()) }
     internal suspend fun stockSyncOutbox() = activeTransaction { dao.stockSyncOutbox() }
+
+    /**
+     * True only for the untouched fresh-install seed written by `initialize()`:
+     * revision 0, no products/carts/sales/stock history/barcode history, and no
+     * queued work of any kind. Anything else is real local work that phone setup
+     * must never replace silently (#156). `ShopSnapshot` has no `sales` field
+     * (receipts live in `sales`/`sale_lines` only), so history is checked via DAO.
+     */
+    internal suspend fun isUnsetLocalSeed(): Boolean = activeTransaction {
+        val state = dao.state() ?: return@activeTransaction true
+        val queued = dao.stockSyncOutbox().isNotEmpty() ||
+            dao.liveSyncOutbox().any { it.state in setOf("pending", "awaiting-result", "awaiting-enrollment") }
+        val snapshot = snapshot()
+        state.revision == 0L && !queued &&
+            snapshot.products.isEmpty() && snapshot.carts.isEmpty() && snapshot.openings.isEmpty() &&
+            dao.sales().isEmpty() &&
+            dao.arrivals().isEmpty() && dao.corrections().isEmpty() &&
+            dao.barcodeAssignments().isEmpty() && dao.offlineAllocations().isEmpty()
+    }
+
+    /**
+     * True when this phone previously completed setup: an enrollment row for the
+     * local dataset, or an applied public live checkpoint (keyed by epoch, so
+     * matched against the enrollment's epoch when present; any public checkpoint
+     * proves a prior verified apply on this device). Read-only (#156).
+     */
+    internal suspend fun wasPreviouslySetUp(): Boolean = activeTransaction {
+        val dataset = dao.datasetId() ?: return@activeTransaction false
+        if (dao.hasLiveSyncEnrollment(dataset)) return@activeTransaction true
+        val epoch = dao.liveSyncEnrollmentsForDataset(dataset).firstOrNull()?.epoch
+        if (epoch != null) {
+            dao.liveSyncCheckpoint(epoch, "public") != null || dao.liveSyncCheckpoint(epoch, "private") != null
+        } else {
+            // No enrollment row: a public checkpoint alone proves prior setup applied
+            // commits (checkpoint rows are only written by verified apply paths).
+            dao.observePublicCatalogProgress().first().isNotEmpty()
+        }
+    }
     internal suspend fun acknowledgeStockSync(operationId: String) = activeTransaction { dao.acknowledgeStockSync(operationId) }
     internal suspend fun markStockSyncConflict(
         operationId: String,
