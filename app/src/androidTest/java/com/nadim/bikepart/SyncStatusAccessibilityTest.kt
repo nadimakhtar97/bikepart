@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -253,10 +254,18 @@ class SyncStatusAccessibilityTest(
             resources.getString(R.string.stock_sync_offline_review_receipt, "receipt-sentinel-1"),
             substring = true,
         ).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(
-            resources.getString(R.string.offline_stock_this_phone, "phone-code-sentinel"),
-            substring = true,
-        ).performScrollTo().assertIsDisplayed()
+        val phoneLabel = resources.getString(R.string.offline_stock_this_phone, "phone-code-sentinel")
+        val saveLabel = resources.getString(R.string.offline_stock_save_allocation)
+        compose.onAllNodesWithText(phoneLabel).assertCountEquals(0)
+        compose.onAllNodesWithText(saveLabel).assertCountEquals(0)
+        compose.onNodeWithText(resources.getString(R.string.offline_stock_edit_allocation))
+            .performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText(phoneLabel).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(saveLabel).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(resources.getString(R.string.offline_stock_hide_allocation))
+            .performScrollTo().assertIsDisplayed().performClick()
+        compose.onAllNodesWithText(phoneLabel).assertCountEquals(0)
+        compose.onAllNodesWithText(saveLabel).assertCountEquals(0)
         assertNoManualSyncControls()
     }
 
