@@ -5,14 +5,14 @@
 1. Open **Stock**. Start with **All stock** and type a part name, SKU, bike model
    or shelf name in **Search products**. You can combine terms, for example
    `brake shoe Activa B2` if the part’s fitment and shelf were recorded.
-2. Compare the fitment, shelf and on-hand quantity on the matching rows. If the
-   result says the fitment is unknown or has no location, confirm the part and
-   physical shelf instead of assuming a match. Open the row for its full details.
-3. Use **More filters** to narrow by make, model or location, then tap
-   **Show results**. The filters also apply to your typed search. Use **Clear
-   filters** inside the panel to keep the text, or **Clear search and filters**
-   on the Stock screen to start over. If more matches are available, use
-   **Show more products**.
+2. Compare the on-hand quantity, shelf and fitment on the matching rows. The
+   list leaves shelf and fitment blank when they haven’t been recorded. Open the
+   product for details and confirm the part and shelf before handing it over.
+3. Tap **Filters** to narrow by category, make, model or location, then tap
+   **Show results**. The filters apply to your typed search, and the selected
+   category appears under the filter buttons. Use **Clear filters** inside the
+   panel to keep your search text, or **Clear search and filters** on the Stock
+   screen to start over. If more matches are available, use **Show more products**.
 
 ### Which stock filter should I use?
 
