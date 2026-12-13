@@ -245,6 +245,7 @@ class ShopViewModel @Inject internal constructor(
     /** Phone-setup gate (#156): null until first classified; shop UI/sync wait for Ready. */
     internal val phoneSetup = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PhoneSetup?>(null)
     internal val setupFailure = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.SetupFailure?>(null)
+    internal val setupBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
     private var setupJob: Job? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -347,6 +348,13 @@ class ShopViewModel @Inject internal constructor(
 
     internal fun retryPhoneSetup() {
         setupFailure.value = null
+        refreshPhoneSetup()
+    }
+
+    /** Runs verified download + staged activation (#156 Task 8). Wired in Task 8. */
+    internal fun runPhoneSetup() {
+        setupFailure.value = null
+        setupBusy.value = false
         refreshPhoneSetup()
     }
 

@@ -80,7 +80,9 @@ import com.nadim.bikepart.ui.account.GoogleAccountRoute
 import com.nadim.bikepart.ui.account.OnboardingGate
 import com.nadim.bikepart.ui.account.OnboardingRoute
 import com.nadim.bikepart.ui.account.PendingApprovalRoute
+import com.nadim.bikepart.ui.account.PhoneSetupRoute
 import com.nadim.bikepart.ui.account.onboardingGate
+import com.nadim.bikepart.ui.account.setupGate
 import com.nadim.bikepart.ui.backups.BackupsRoute
 import com.nadim.bikepart.ui.carts.CartProductsRoute
 import com.nadim.bikepart.ui.carts.CartRoute
@@ -184,8 +186,15 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
         when (onboardingGate(access, ownRole)) {
             OnboardingGate.Authorized -> {
                 val authorized = membership!!
+                val phoneSetup by model.phoneSetup.collectAsStateWithLifecycle()
+                val setupFailure by model.setupFailure.collectAsStateWithLifecycle()
                 CompositionLocalProvider(LocalShopMembership provides authorized) {
-                    AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled)
+                    if (setupGate(phoneSetup ?: com.nadim.bikepart.sync.PhoneSetup.NeedsSetup, setupFailure) ==
+                        com.nadim.bikepart.ui.account.SetupGate.Ready) {
+                        AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled)
+                    } else {
+                        BikepartTheme { PhoneSetupRoute(model) }
+                    }
                 }
             }
             OnboardingGate.PendingApproval -> BikepartTheme {
