@@ -88,6 +88,26 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
+    /**
+     * Setup activation (#156): same journal flip as restore, but no safety copy —
+     * the target must still be the untouched placeholder (`setup-target-changed`
+     * otherwise) and the staged dataset must equal [expectedDatasetId]
+     * (`setup-dataset-mismatch` otherwise). Callers reopen after success.
+     */
+    suspend fun activateStagedRestore(staged: ValidatedRestore, confirmed: Boolean,
+        expectedDatasetId: String,
+        boundary: suspend (RestoreBoundary) -> Unit = {}): LocalCapture? {
+        require(confirmed) { context.getString(R.string.confirm_replacement_local_changes_absent_from) }
+        val activeStorage = requireNotNull(storage) { context.getString(R.string.cannot_activate_an_isolated_preview) }
+        return activeStorage.pauseRemoteSubmissions {
+            driveBackup.exclusiveActivation {
+                activeStorage.activateStaged(this, staged, generation,
+                    captureSafetyCopy = false, boundary = boundary,
+                    expectedDatasetId = expectedDatasetId, requireUnsetSeed = true)
+            }
+        }
+    }
+
     internal suspend fun <T> withRemoteSubmissions(
         checkCurrent: () -> Unit = {},
         block: suspend () -> T,
