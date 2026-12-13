@@ -37,8 +37,8 @@ jobs:
       - name: Install synthetic debug Firebase configuration
         run: install -D -m 600 tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
 
-      - name: Run JVM tests, lint, and assemble debug APK
-        run: bash ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Run JVM tests, lint, and assemble debug and device-test APKs
+        run: bash ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 
       - name: Refuse staging without its own synthetic Firebase configuration
         run: |
