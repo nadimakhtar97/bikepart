@@ -142,6 +142,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 BarcodeHistoryPage(page.map(BarcodeAssignmentRow::toAssignment), next)
             }
 
+    // NOTE (#156): the dataset minted here is an UNVERIFIED local placeholder.
+    // It is never the configured shop's identity until phone setup (PhoneSetup)
+    // has verified and activated the server dataset. Do not sync, enroll, or
+    // present this shop as ready while `isUnsetLocalSeed()` is true.
     private suspend fun initialize() = activeTransaction {
         require(dao.state()?.normalizerVersion?.let { it == LookupNames.VERSION } != false) { context.getString(R.string.unsupported_lookup_normalizer_version) }
         if (dao.state() == null) {
