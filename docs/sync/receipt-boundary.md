@@ -2,6 +2,12 @@
 
 There is exactly one authoritative local receipt engine (Room) and one immutable remote commit marker; there is no second, legacy receipt engine to replace.
 
+> **Do not use the Firestore console to cancel a sale.** The app imports
+> confirmed sales but does not undo local receipts or stock deductions when
+> a sale document disappears. A phone that has not imported the sale can miss
+> the receipt. The [catalog delete path](console-editing.md) is different and
+> must not be used to change receipts.
+
 ## What v2 adds: the remote commit marker
 
 For an online checkout under an active `sync/live` marker, v2 publishes the sale as

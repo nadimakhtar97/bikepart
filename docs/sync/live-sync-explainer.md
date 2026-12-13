@@ -141,7 +141,7 @@ and [Room apply and checkpoint](../../app/src/main/java/com/nadim/bikepart/shop/
 | An old offline edit arrives after a delete | The tombstone wins; stale drafts cannot resurrect it. |
 | Stock, sales, allocations, receipts | Never LWW. Only the transactional stock engine, with holds and immutable receipts. |
 | Two phones check out the same cart | Only the origin phone may complete it; the server re-checks cart version and origin. |
-| A console document is hard-deleted | Normalized to a tombstone using the source event's time, not function run time. |
+| A supported catalog document is deleted from the live generation's `publicRecords` | The console bridge records a deletion marker using the event's time. This does not apply to sales or stock records. |
 | A product in an unfinished cart is deleted | Checkout is blocked until the line is removed; the line stays visible and explainable. |
 
 Category attributes, ordered photos, fitment/location sets and complete cart lines
