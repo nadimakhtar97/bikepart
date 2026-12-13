@@ -23,6 +23,8 @@ internal data class SetupRemoteSale(
 internal data class SetupRemoteOperation(
     val datasetId: String, val actorUid: String, val kind: String,
     val productId: String, val payloadJson: String, val beforeBalance: Long, val resultBalance: Long,
+    /** Remote stock revision this receipt produced (`resultRevision`; null when the doc predates it). */
+    val resultRevision: Long? = null,
 )
 
 /** Outcome of a setup attempt. Failure never activates anything. */
@@ -138,12 +140,21 @@ internal class PhoneSetupDownloader(
         } ?: return SetupResult.Failed(
             if (!isAdmin) SetupFailure.AdminRequired else SetupFailure.LoadFailed, "sales")
         // Operations: Admins list everything. Non-Admins cannot list (rules:
-        // stockOperations allow list: admin only), so their history is limited to
-        // their own readable receipts. Whether that is enough to prove a complete
-        // baseline is decided AFTER staging (head-coverage check below) — never
-        // by assuming unreadable history is empty.
-        val operations = readOperations(isAdmin, verified.datasetId, uid, sessionCurrent)
-            ?: return SetupResult.Failed(SetupFailure.LoadFailed, "operations")
+        // stockOperations allow list: admin only), so their history comes from
+        // fetching each balance head's latest operation by ID — the rules allow
+        // that get for the actor holding the relevant stock permission — and
+        // verifying it against the head (see readOwnHeadOperations). Whether
+        // that proves a complete baseline is decided AFTER staging
+        // (head-coverage check below) — never by assuming unreadable history
+        // is empty.
+        val operations = if (isAdmin) {
+            readOperations(verified.datasetId, uid, sessionCurrent)
+                ?: return SetupResult.Failed(SetupFailure.LoadFailed, "operations")
+        } else when (val own = readOwnHeadOperations(member, balances.values, sales, verified.datasetId, uid, sessionCurrent)) {
+            is OwnHeadOperations.Verified -> own.operations
+            is OwnHeadOperations.Unavailable -> return SetupResult.Failed(
+                own.failure, "own-head-operations:${own.detail}")
+        }
         if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-stock")
 
         // Seeded shop (head 0): commits are empty by definition, heads are the
@@ -230,16 +241,17 @@ internal class PhoneSetupDownloader(
             staged.applyConfirmedStockUpdates(updates, { ok() }, atomic = true)
 
             // Staff completeness proof (#156): for non-Admins the operation feed
-            // is only their own readable receipts. Every balance head must be
-            // accounted for by a record this account may read (a sale in the
-            // readable set, a readable arrival/correction, or the opening head
-            // created by applyConfirmedStockUpdates) — otherwise some other
-            // actor's movement is unprovable and we must NOT guess. Admins listed
-            // everything, so only the non-Admin case can fail here. Restore
-            // validation then re-proves the walk independently; this check only
-            // decides which failure copy is honest.
+            // is only their own verified head receipts (by-ID gets; see
+            // readOwnHeadOperations). Every balance head must be accounted for
+            // by a record this account may read (a sale in the readable set, a
+            // verified own arrival/correction, or a product covered by an
+            // opening initialization in the replayed commits) — otherwise some
+            // other actor's movement is unprovable and we must NOT guess.
+            // Admins listed everything, so only the non-Admin case can fail
+            // here. Restore validation then re-proves the walk independently;
+            // this check only decides which failure copy is honest.
             if (!isAdmin) {
-                val covered = coveredHeadOperationIds(sales, operations, snapshot.openings.keys)
+                val covered = coveredHeadOperationIds(sales, operations, snapshot.openings.keys, updates)
                 val uncovered = updates.filter { it.operationId.isNotBlank() && it.operationId !in covered }
                 if (uncovered.isNotEmpty()) {
                     return SetupResult.Failed(
@@ -312,21 +324,22 @@ internal class PhoneSetupDownloader(
     }
 
     /**
-     * Operation ids a non-Admin account can account for from its own readable
-     * feed: readable sales (by sale id == operation id), readable
-     * arrivals/corrections, plus opening-stock heads for products whose opening
-     * was applied from a commit (operation id = the creation operation, recorded
-     * as the opening's evidence key in live_record_versions — keyed here by
-     * product id for the head-coverage check in `setup`).
+     * Operation ids a non-Admin account can account for from evidence it may
+     * read: readable sales (by sale id == operation id), verified own
+     * arrivals/corrections, plus the balance-head operation ids of products
+     * covered by an opening initialization in the replayed commits (the head
+     * carries the creation operation id that the commit replay already proved
+     * and applied; see applyLiveStockInitializations).
      */
     private fun coveredHeadOperationIds(
         sales: List<SetupRemoteSale>,
         operations: Map<String, SetupRemoteOperation>,
         openingProductIds: Set<String>,
+        updates: List<ConfirmedStockUpdate>,
     ): Set<String> =
         (sales.map { saleIdOf(it.payload) } +
             operations.keys.toList() +
-            openingProductIds.toList()).toSet()
+            updates.filter { it.productId in openingProductIds }.map { it.operationId }).toSet()
     // Note: opening heads created by applyConfirmedStockUpdates use operationId
     // "" (see StagedStockCheckout.initializeStockHead), so a blank head
     // operationId is covered by construction and excluded by the caller check.
@@ -485,16 +498,11 @@ internal class PhoneSetupDownloader(
     }
 
     private suspend fun readOperations(
-        isAdmin: Boolean, datasetId: String, uid: String, sessionCurrent: () -> Boolean,
+        datasetId: String, uid: String, sessionCurrent: () -> Boolean,
     ): Map<String, SetupRemoteOperation>? {
         if (!current(uid, sessionCurrent)) return null
-        // stockOperations list is Admin-only in firestore.rules (unchanged). For
-        // non-Admins, return only THIS account's own readable receipts: a by-id
-        // get is allowed for the actor when permissionFor(kind) holds, but we
-        // cannot enumerate unknown ids — so head coverage is proven later
-        // against the balance heads (see coveredHeadOperationIds). Unreadable
-        // history is NEVER treated as empty; it surfaces as AdminRequired.
-        if (!isAdmin) return emptyMap()
+        // stockOperations list is Admin-only in firestore.rules (unchanged);
+        // this path is only ever used by Admins.
         val snap = try {
             remoteShop.collection("stockOperations").get(Source.SERVER).awaitResult()
         } catch (e: FirebaseFirestoreException) {
@@ -510,6 +518,88 @@ internal class PhoneSetupDownloader(
             out[doc.id] = op
         }
         return out
+    }
+
+    /** Outcome of the non-Admin by-ID head-operation fetch. */
+    private sealed interface OwnHeadOperations {
+        data class Verified(val operations: Map<String, SetupRemoteOperation>) : OwnHeadOperations
+        data class Unavailable(val failure: SetupFailure, val detail: String) : OwnHeadOperations
+    }
+
+    /**
+     * Non-Admin head evidence (#156 follow-up): for every balance whose latest
+     * operation is not already accounted for by a readable sale, fetch that
+     * exact `stockOperations/{operationId}` with the signed-in session. The
+     * rules already permit that get for the actor holding the relevant stock
+     * permission (receiveStock for arrivals, correctStock for corrections);
+     * listing stays Admin-only and unchanged.
+     *
+     * A receipt joins the normal staging feed only when it verifies against
+     * its head: confirmed arrival/correction, signed-in actor, verified
+     * dataset, product, operation id, and the balance's revision and quantity
+     * (resultRevision/resultBalance). This proves THIS head, not unreadable
+     * earlier history — the coverage check after staging still decides
+     * whether the baseline is provable.
+     *
+     * Denied/absent/unverifiable evidence fails closed with AdminRequired
+     * (nothing is activated on a guess); retryable network failures surface
+     * as Offline so the Admin-help path is not shown for a transient outage.
+     */
+    private suspend fun readOwnHeadOperations(
+        member: ShopMembership,
+        heads: Collection<ConfirmedStockUpdate>,
+        sales: List<SetupRemoteSale>,
+        datasetId: String,
+        uid: String,
+        sessionCurrent: () -> Boolean,
+    ): OwnHeadOperations {
+        // Heads already accounted for by a readable sale never reach the
+        // operations collection (a sale's own receipt lives in `sales`, and
+        // the coverage check accounts for it from the sales feed). Remaining
+        // heads are fetched by operation ID below.
+        val saleOperationIds = sales.map { saleIdOf(it.payload) }.toSet()
+        val pending = heads
+            .filter { it.operationId.isNotBlank() && it.operationId !in saleOperationIds }
+            .distinctBy { it.operationId }
+        if (pending.isEmpty()) return OwnHeadOperations.Verified(emptyMap())
+        val operations = remoteShop.collection("stockOperations")
+        val out = mutableMapOf<String, SetupRemoteOperation>()
+        for (head in pending) {
+            if (!current(uid, sessionCurrent)) {
+                return OwnHeadOperations.Unavailable(SetupFailure.SessionChanged, "session")
+            }
+            val operationId = head.operationId
+            val document = try {
+                operations.document(operationId).get(Source.SERVER).awaitResult()
+            } catch (e: FirebaseFirestoreException) {
+                return when {
+                    e.isRetryableOutboxError() ->
+                        OwnHeadOperations.Unavailable(SetupFailure.Offline, e.code.name)
+                    e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        e.code == FirebaseFirestoreException.Code.NOT_FOUND ->
+                        OwnHeadOperations.Unavailable(SetupFailure.AdminRequired, "denied:$operationId")
+                    else -> OwnHeadOperations.Unavailable(
+                        SetupFailure.LoadFailed, "fetch:$operationId:${e.code.name}")
+                }
+            }
+            if (!document.exists() || document.metadata.isFromCache ||
+                document.metadata.hasPendingWrites()) {
+                return OwnHeadOperations.Unavailable(SetupFailure.AdminRequired, "absent:$operationId")
+            }
+            val op = readOperationDoc(document)
+            val verified = op != null && op.datasetId == datasetId && op.actorUid == uid &&
+                op.productId == head.productId &&
+                document.getString("operationId") == operationId &&
+                op.resultRevision == head.revision && op.resultBalance == head.quantity &&
+                member.allows(
+                    if (op.kind == "arrival") ShopPermission.ReceiveStock
+                    else ShopPermission.CorrectStock)
+            if (!verified) {
+                return OwnHeadOperations.Unavailable(SetupFailure.AdminRequired, "unverified:$operationId")
+            }
+            out[operationId] = requireNotNull(op)
+        }
+        return OwnHeadOperations.Verified(out)
     }
 
     /**
@@ -560,7 +650,8 @@ internal class PhoneSetupDownloader(
         val datasetId = document.getString("datasetId") ?: return null
         val before = document.getLong("beforeBalance")?.takeIf { it >= 0 } ?: return null
         val after = document.getLong("resultBalance")?.takeIf { it >= 0 } ?: return null
-        return SetupRemoteOperation(datasetId, actorUid, kind, productId, payload, before, after)
+        val resultRevision = document.getLong("resultRevision")?.takeIf { it >= 0 }
+        return SetupRemoteOperation(datasetId, actorUid, kind, productId, payload, before, after, resultRevision)
     }
 
     private fun readStockLinesDoc(value: Any?): Map<String, Map<String, Any>> {

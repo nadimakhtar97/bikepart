@@ -27,6 +27,7 @@ import java.net.URI
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -80,10 +81,20 @@ class PhoneSetupEmulatorTest {
         return port("liveAuthPort") to port("liveFirestorePort")
     }
 
+    /**
+     * Which movement is the latest stock operation for the seeded product.
+     * ARRIVAL/CORRECTION move the balance head to that operation; SALE keeps
+     * the default sale-headed balance. [LatestOperation.OWN] receipts belong
+     * to the signed-in account (staff-readable by ID under firestore.rules);
+     * [LatestOperation.OTHER] receipts belong to a different actor.
+     */
+    private enum class LatestOperation { SALE, ARRIVAL_OWN, ARRIVAL_OTHER, CORRECTION_OWN, CORRECTION_OTHER }
+
     private suspend fun withFixture(
         role: ShopRole = ShopRole.Admin,
         permissions: Set<ShopPermission> = emptySet(),
         deleteBalance: Boolean = false,
+        latest: LatestOperation = LatestOperation.SALE,
         action: suspend Fixture.() -> Unit,
     ) {
         val (authPort, firestorePort) = ports()
@@ -127,6 +138,15 @@ class PhoneSetupEmulatorTest {
                 val cartId = UUID.randomUUID().toString()
                 val originDevice = UUID.randomUUID().toString()
                 val arrivalOp = UUID.randomUUID().toString()
+                //_latest movement under test: its receipt also decides the
+                // balance head (see the seed block below).
+                val latestOp = UUID.randomUUID().toString()
+                val latestActor = when (latest) {
+                    LatestOperation.ARRIVAL_OWN, LatestOperation.CORRECTION_OWN -> uid
+                    LatestOperation.ARRIVAL_OTHER, LatestOperation.CORRECTION_OTHER ->
+                        UUID.randomUUID().toString()
+                    LatestOperation.SALE -> uid
+                }
 
                 // --- Seed migrated-style server state (REST Admin, bypasses rules) ---
                 // Actor for sale/arrival receipts: for Admin fixtures this is the
@@ -150,11 +170,23 @@ class PhoneSetupEmulatorTest {
                     head("categories-$categoryId", categoryFields(categoryName)))
                 seed("$root/liveGenerations/$epoch/publicHeads/products-${product.id}",
                     head("products-${product.id}", productFields(product), listOf("categories-$categoryId")))
-                // Final stock: opening 10, arrival +2 => 12, sale -3 => 9.
+                // Final stock by default: opening 10, arrival +2 => 12, sale -3 => 9.
+                // (#156 follow-up fixtures instead end on the staff member's own
+                // arrival/correction: arrival +2 => 12 at revision 1, or a
+                // PhysicalCount correction to 9 at revision 1 after the sale.
+                // The earlier arrival/sale stay in the server history; only the
+                // head — hence which receipt must be fetched by ID — moves.)
+                val (headQuantity, headRevision, headOperation, headLabel) = when (latest) {
+                    LatestOperation.SALE -> listOf(9L, 2L, saleId, "sale")
+                    LatestOperation.ARRIVAL_OWN, LatestOperation.ARRIVAL_OTHER ->
+                        listOf(12L, 1L, latestOp, "arrival")
+                    LatestOperation.CORRECTION_OWN, LatestOperation.CORRECTION_OTHER ->
+                        listOf(9L, 3L, latestOp, "correction")
+                }
                 if (!deleteBalance) {
                     seed("$root/stockBalances/${product.id}", JSONObject()
-                        .put("datasetId", datasetId).put("onHand", 9).put("revision", 2)
-                        .put("operationId", saleId).put("allocationDesignationId", "")
+                        .put("datasetId", datasetId).put("onHand", headQuantity).put("revision", headRevision)
+                        .put("operationId", headOperation).put("allocationDesignationId", "")
                         .put("allocatedQuantity", 0))
                 }
                 seed("$root/stockOperations/$arrivalOp", JSONObject()
@@ -183,6 +215,37 @@ class PhoneSetupEmulatorTest {
                         .put("quantity", 3).put("beforeBalance", 12).put("resultBalance", 9)
                         .put("resultRevision", 2)))
                     .put("cartNumber", 1).put("totalRupees", 450))
+                // Latest-movement receipt for the ARRIVAL_*/CORRECTION_*
+                // fixtures. The correction payload/correctionKind follow the
+                // real wire shapes (Shop.kt correctStock): kind PhysicalCount
+                // means `quantity` is the counted on-hand; before/after mirror
+                // the sale-ended balance 9 -> 9 (recorded 3000, after the sale).
+                if (latest != LatestOperation.SALE) {
+                    val isArrival = latest == LatestOperation.ARRIVAL_OWN ||
+                        latest == LatestOperation.ARRIVAL_OTHER
+                    val latestPayload = if (isArrival) {
+                        JSONObject().put("quantity", 2).put("before", 10).put("after", 12)
+                            .put("recordedAt", 3000).toString()
+                    } else {
+                        JSONObject().put("kind", "PhysicalCount").put("quantity", 9)
+                            .put("reason", "Physical count during setup test")
+                            .put("before", 9).put("after", 9).put("recordedAt", 3000).toString()
+                    }
+                    seed("$root/stockOperations/$latestOp", JSONObject()
+                        .put("actorUid", latestActor).put("datasetId", datasetId)
+                        .put("productId", product.id)
+                        .put("kind", if (isArrival) "arrival" else "correction")
+                        .put("operationId", latestOp)
+                        .put("payloadJson", latestPayload)
+                        .put("quantity", if (isArrival) 2 else 9)
+                        .put("expectedBefore", if (isArrival) 10 else 9)
+                        .put("beforeBalance", if (isArrival) 10 else 9)
+                        .put("correctionKind", if (isArrival) "" else "PhysicalCount")
+                        .put("reason", if (isArrival) "" else "Physical count during setup test")
+                        .put("saleId", "").put("designationId", "")
+                        .put("outcome", "confirmed").put("conflict", "")
+                        .put("resultBalance", headQuantity).put("resultRevision", headRevision))
+                }
 
                 Fixture(context, app, store, auth, remote, root, shopName, session, product, saleId, cartId).action()
             }
@@ -350,6 +413,86 @@ class PhoneSetupEmulatorTest {
             // Sale was recorded by the Admin actor and this Staff account has
             // neither readSales nor its own checkout receipt to account for the
             // balance head: setup must stop honestly, not guess, not open.
+            val result = runSetup()
+            assertTrue(result is SetupResult.Failed)
+            val failed = result as SetupResult.Failed
+            assertEquals(SetupFailure.AdminRequired, failed.failure)
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+        }
+    }
+
+    // #156 follow-up: the default fixture ends on a sale, which a readSales
+    // staff member can account for from the sales feed. These fixtures end on
+    // the staff member's OWN arrival/correction instead, so the head can only
+    // be proven by fetching that exact receipt by ID (rules 626-629 already
+    // allow the actor's own get; listing stays Admin-only).
+
+    @Test fun staffOwnLatestArrivalActivatesSetup() = runBlocking {
+        withFixture(
+            role = ShopRole.Staff,
+            permissions = setOf(ShopPermission.ReceiveStock, ShopPermission.ReadSales),
+            latest = LatestOperation.ARRIVAL_OWN,
+        ) {
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+            val result = runSetup()
+            assertEquals(SetupResult.Ready, result)
+            Shop.open(context, shopName).use { reopened ->
+                assertEquals(session.datasetId, reopened.datasetId())
+                val snap = reopened.snapshot()
+                assertEquals(1, snap.products.size)
+                assertEquals("Known setup pad", snap.products.single().title)
+                // Verified against the balance head: opening 10 + arrival 2.
+                assertEquals(12L, snap.products.single().quantity)
+                assertTrue("no unfinished carts restored", snap.carts.isEmpty())
+                val receipt = reopened.receipt(cartId)
+                assertNotNull("readSales receipt must be visible", receipt)
+                assertEquals(450L, receipt!!.totalRupees)
+                // The verified own arrival was staged through the normal path.
+                assertEquals(
+                    1,
+                    reopened.observeArrivalHistory(product.id)
+                        .first().rows.size)
+            }
+        }
+    }
+
+    @Test fun staffOwnLatestCorrectionActivatesSetup() = runBlocking {
+        withFixture(
+            role = ShopRole.Staff,
+            permissions = setOf(ShopPermission.CorrectStock, ShopPermission.ReadSales),
+            latest = LatestOperation.CORRECTION_OWN,
+        ) {
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+            val result = runSetup()
+            assertEquals(SetupResult.Ready, result)
+            Shop.open(context, shopName).use { reopened ->
+                assertEquals(session.datasetId, reopened.datasetId())
+                val snap = reopened.snapshot()
+                assertEquals(1, snap.products.size)
+                assertEquals("Known setup pad", snap.products.single().title)
+                // Verified against the balance head: PhysicalCount correction => 9.
+                assertEquals(9L, snap.products.single().quantity)
+                assertTrue("no unfinished carts restored", snap.carts.isEmpty())
+                val receipt = reopened.receipt(cartId)
+                assertNotNull("readSales receipt must be visible", receipt)
+                assertEquals(450L, receipt!!.totalRupees)
+                // The verified own correction was staged through the normal path.
+                assertEquals(1, reopened.correctionHistory(product.id).size)
+            }
+        }
+    }
+
+    @Test fun staffOthersLatestMovementDoesNotActivatePartialShop() = runBlocking {
+        withFixture(
+            role = ShopRole.Staff,
+            permissions = setOf(
+                ShopPermission.ReceiveStock, ShopPermission.CorrectStock,
+                ShopPermission.ReadSales),
+            latest = LatestOperation.ARRIVAL_OTHER,
+        ) {
+            // The latest arrival belongs to another actor: the by-ID get is
+            // denied under the existing rules, so the head is unprovable and
+            // setup must stop at AdminRequired — never a partial shop.
             val result = runSetup()
             assertTrue(result is SetupResult.Failed)
             val failed = result as SetupResult.Failed
