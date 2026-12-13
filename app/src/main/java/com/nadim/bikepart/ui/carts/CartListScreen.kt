@@ -103,7 +103,7 @@ internal fun CartSelectionActions(
         itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         Text(
-            stringResource(R.string.cart_selected_count, selected.size),
+            pluralStringResource(R.plurals.cart_selected_count, selected.size, selected.size),
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )

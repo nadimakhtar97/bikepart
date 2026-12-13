@@ -259,7 +259,10 @@
         <item quantity="one">%1$d piece</item>
         <item quantity="other">%1$d pieces</item>
     </plurals>
-    <string name="cart_selected_count">%1$d selected</string>
+    <plurals name="cart_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
     <string name="cart_delete_selected">Delete selected</string>
     <plurals name="cart_delete_drafts">
         <item quantity="one">Delete %1$d draft cart?</item>
