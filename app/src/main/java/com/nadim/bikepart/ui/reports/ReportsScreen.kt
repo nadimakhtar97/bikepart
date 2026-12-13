@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DisplayMode
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -244,16 +243,12 @@ internal fun ReportsScreen(
                 }
             }
         } else {
-            item(key = "daily") {
-                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                    ShopSectionHeader(stringResource(R.string.report_daily_totals))
-                    ShopListGroup {
-                        report.sales.days.forEachIndexed { index, dayTotal ->
-                            DayRow(dayTotal, today, dayFormat, report.sales.days.size, index) {
-                                onOpenReceiptDay(dayTotal.date, dayTotal.date)
-                            }
-                        }
-                    }
+            item(key = "daily-header") {
+                ShopSectionHeader(stringResource(R.string.report_daily_totals))
+            }
+            items(report.sales.days, key = { "daily:${it.date}" }) { dayTotal ->
+                DayRow(dayTotal, today, dayFormat) {
+                    onOpenReceiptDay(dayTotal.date, dayTotal.date)
                 }
             }
 
@@ -421,8 +416,6 @@ private fun DayRow(
     day: DayTotal,
     today: LocalDate,
     dayFormat: DateTimeFormatter,
-    count: Int,
-    index: Int,
     onClick: () -> Unit,
 ) {
     val heading = when (day.date) {
@@ -439,7 +432,6 @@ private fun DayRow(
             groupedRupees(day.totalRupees),
         ) + " · " + stringResource(R.string.pieces, groupedRupees(day.unitsSold)),
         meta = rupees(day.totalRupees),
-        position = ShopListPosition(index, count),
         actionLabel = stringResource(R.string.report_view_receipts),
         onClick = onClick,
     )

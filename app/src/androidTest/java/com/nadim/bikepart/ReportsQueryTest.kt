@@ -1,9 +1,11 @@
 package com.nadim.bikepart
 
 import android.content.Context
+import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.ArrivalRow
@@ -221,7 +223,9 @@ class ReportsQueryTest {
         }
     }
 
-    @Test fun reportsRouteShowsSalesAmountTileForSeededSales() {
+    @Test fun reportsRouteShowsSalesAmountAndExposesAnIndividualDayAsAListItem() {
+        val now = Instant.now()
+        val today = now.atZone(ZoneId.systemDefault()).toLocalDate()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
         val session = runBlocking {
@@ -230,8 +234,7 @@ class ReportsQueryTest {
             dao.insertCategory(CategoryRow("cat", "Brakes", "brakes", 0))
             product(dao, "p1", "Brake pads", 100, threshold = 5, qty = 2)
             // Sales at "now" so the default Today preset includes them.
-            val now = System.currentTimeMillis()
-            sale(dao, "s1", now, 200); line(dao, "s1", "p1", "Brake pads", "Brakes", 2, 100)
+            sale(dao, "s1", now.toEpochMilli(), 200); line(dao, "s1", "p1", "Brake pads", "Brakes", 2, 100)
             SalesReadSession(shop, reader)
         }
         compose.setContent {
@@ -244,6 +247,7 @@ class ReportsQueryTest {
         compose.onNodeWithText(context.getString(R.string.report_sales_amount)).assertExists()
         // ₹200 appears on both the amount tile and the daily row; at least one is enough.
         compose.onAllNodesWithText("₹200").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("daily:$today")
         database.close()
     }
 
