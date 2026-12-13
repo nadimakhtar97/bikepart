@@ -306,7 +306,12 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (compact) {
                     Text(
-                        stringResource(R.string.pieces_3, indianNumber(product.quantity), indianNumber(product.priceRupees)),
+                        pluralStringResource(
+                            R.plurals.stock_row_quantity_price,
+                            product.quantity.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                            indianNumber(product.quantity),
+                            indianNumber(product.priceRupees),
+                        ),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     StockFindingText(category)
