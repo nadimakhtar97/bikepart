@@ -729,8 +729,8 @@ model.
   state. Primary Save and Checkout actions remain visible.
 - Stock rows open details on tap. Their labelled three-dot menu offers edit,
   receiving, copying and label shortcuts without removing full detail actions.
-- Stock-health/category chips expose common selections; advanced filters use a
-  scrollable sheet. Retain every existing lookup/decimal filter, active selection
+- Stock-health chips wrap to fit the available width. Filters opens a scrollable
+  sheet with Category first. Retain every lookup/decimal filter, active selection
   summaries, validation and explicit clearing.
 - The open Cart groups product lines and Add products on one surface. The
   pinned footer shows the saved cart total and Checkout, stacking at narrow

@@ -36,7 +36,11 @@ class UiRefinementWorkflowTest : HiltShopTest() {
     }
 
     @Test fun stockMenusScanAndDateLogRemainUsableAcrossAppearancesAndLargeText() {
+        grantNotificationPermission()
         val context = ApplicationProvider.getApplicationContext<Context>()
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            context.packageName, android.Manifest.permission.CAMERA,
+        )
         val originalScale = Settings.System.getFloat(context.contentResolver, Settings.System.FONT_SCALE, 1f)
         val token = System.nanoTime().toString()
         val title = "Workshop brake assembly $token"
@@ -60,23 +64,21 @@ class UiRefinementWorkflowTest : HiltShopTest() {
                     compose.onNodeWithText("Add product").assertHeightIsAtLeast(48.dp).assertIsDisplayed()
                     compose.onNodeWithContentDescription("Search products").performTextInput(token)
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
-                    await("1 matching products")
+                    await("1 matching product")
                     capture("stock-${mode.name}-$scale")
                     compose.onNodeWithContentDescription("Actions for $title").performScrollTo().performClick()
                     await("Edit details")
                     capture("menu-${mode.name}-$scale")
                     compose.onNodeWithText("Edit details").performClick()
                     await("Title (required)")
-                    compose.onNodeWithText("Back").performClick()
-                    await("Product details")
-                    compose.onNodeWithText("Back").performClick()
+                    compose.onNodeWithContentDescription("Back").performClick()
                     awaitSearch("Search products")
-                    click("More filters"); await("Catalog filters")
+                    click("Filters"); await("Catalog filters")
                     capture("filters-${mode.name}-$scale")
                     click("Show results"); awaitSearch("Search products")
                     compose.onNodeWithContentDescription("Scan stock").performScrollTo().performClick()
-                    await("Scan shared label")
-                    compose.onNodeWithText("Back").performClick()
+                    await("Scan Barcode")
+                    compose.onNodeWithContentDescription("Back").performClick()
                     awaitSearch("Search products")
                     compose.onNodeWithContentDescription("Search products").assertTextContains(token)
                     compose.onNodeWithText("Home").performClick()
@@ -90,7 +92,11 @@ class UiRefinementWorkflowTest : HiltShopTest() {
                     compose.onNodeWithText("Cancel").performClick()
                     scenario.recreate(); awaitSearch("Search receipts or customer")
                     compose.onNodeWithContentDescription("Search receipts or customer").assertTextContains(sale.id)
-                    click("Open receipt · Cart ${sale.cartNumber}"); await("Sale saved on this phone")
+                    await("1 completed cash sale")
+                    val receipt = hasText("Cart ${sale.cartNumber}") and hasClickAction()
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(receipt)
+                    compose.onNode(receipt).performClick()
+                    await("Sale saved on this phone")
                     runBlocking { Shop.open(context).use { shop ->
                         assertEquals(sale, shop.receipt(sale.cartId))
                         assertEquals(4L, shop.snapshot().products.single { it.id == productId }.quantity)

@@ -30,6 +30,15 @@ abstract class HiltShopTest {
 
     @Before fun injectShop() { hilt.inject() }
 
+    protected fun grantNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            instrumentation.uiAutomation.grantRuntimePermission(
+                instrumentation.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS,
+            )
+        }
+    }
+
     @After fun closeShop() = runBlocking {
         if (::repository.isInitialized) repository.close()
     }
