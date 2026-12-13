@@ -57,6 +57,7 @@ class SearchWorkflowTest : HiltShopTest() {
             }
             search.assertTextContains(token)
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("1 piece · ₹100", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
             search.performClick().assertIsFocused()
             compose.onNodeWithContentDescription("Finish editing search").performClick()

@@ -681,6 +681,10 @@
     <string name="exact_barcode">Exact barcode: %1$s</string>
     <string name="current_target">Current target: %1$s</string>
     <string name="pieces_3">%1$s pieces · ₹%2$s</string>
+    <plurals name="stock_row_quantity_price">
+        <item quantity="one">%1$s piece · ₹%2$s</item>
+        <item quantity="other">%1$s pieces · ₹%2$s</item>
+    </plurals>
     <string name="selected_target">Selected target: %1$s</string>
     <string name="current_folder_file_data_drive_revisions_and">Current folder file data: %1$s. Drive revisions and trash may use additional storage.</string>
     <string name="complete_restore_points_protected_eligible_older_points">%1$s complete restore points · %2$s protected · %3$s eligible older points</string>
