@@ -30,6 +30,34 @@ Sale confirmation describes local persistence independently of future backup
 and printing capabilities. The receipt is a cash-sale record; physical receipt
 printing and backup integration are separate tickets.
 
+## Take cash at the counter
+
+1. Open the saved cart and tap **Checkout**. Review the products, quantities
+   and cart total before accepting cash.
+2. Enter what the customer handed you in **Cash received (₹)**, using whole
+   rupees. If they paid exactly, tap **Exact amount** to fill the total.
+   For an ₹80 sale, entering ₹100 shows **Change: ₹20**. Entering ₹79 shows a
+   warning next to the cash field before you finish. Correct the amount or ask
+   for the rest.
+3. Tap **Complete cash sale** once. Look for the receipt or **Sale saved on this
+   phone**. Entering a number or seeing the change does not complete the sale.
+
+### If checkout stops
+
+- **Not enough stock:** follow the stock message, return to the cart and fix
+  the quantity or item. Review the new total before taking payment. An
+  unfinished cart does not hold stock.
+- **The screen closed or the result is unclear:** check **More → Sales history**
+  and [look up the existing receipt](sales-history.md). If you find it, don't
+  ring up the sale again. If you don't find it, reopen the original saved cart
+  if available. If you still can't tell whether the sale completed, reconcile
+  the payment before starting another cart. In a shared shop, a local receipt
+  may not be visible on another phone yet.
+
+[Shopify POS](https://help.shopify.com/en/manual/sell-in-person/shopify-pos/payment-management/cash-payments)
+also displays change from the cash entered. The steps here are for BikePart's
+phone and receipt workflow.
+
 ## Verification
 
 For a real-phone smoke test with sample data, use the
