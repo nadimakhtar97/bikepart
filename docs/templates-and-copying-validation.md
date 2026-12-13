@@ -1,5 +1,26 @@
 # Templates and catalog copying
 
+## Add a similar part without copying its stock
+
+- **Copy a part once:** Open an existing product from **Stock** and tap
+  **Copy catalog details**. This opens a new product form without changing the
+  original.
+- **Reuse the same details often:** Open **More → Product templates**, choose
+  an active template, and tap **Use template**. A template is a starting point,
+  not a stocked product.
+
+Review the suggested name, fitment, fields and any photo. Enter the new part's
+selling price and the actual number of pieces on hand, then choose its own shelf
+or bin if needed. The original product's price, stock count and storage locations
+aren't copied. **Save product** creates a separate product with its own SKU;
+leaving the form without saving doesn't create one.
+
+For example, if the old brake pad has 12 pieces but the similar pad has only
+3, enter **3** as opening stock. If you're receiving more of the *same* part,
+use **Receive stock** instead of making a copy.
+
+## Implementation and historical validation
+
 Ticket 06 adds a searchable local template browser under More and the new-product
 form. Staff create templates manually or from a product, edit catalog details and
 custom fields, prefill a new product, and retire templates while retaining a
@@ -15,9 +36,9 @@ their shared scope. Later source/template edits leave derived products unchanged
 The additive schema-6 migration and payload format are documented in
 [schema history](../app/schemas/README.md). Template payloads contain their own
 custom definitions rather than borrowing the product-only definition foreign key.
-Immutable photo blobs may be shared safely; published bytes are retained. There
-is no backup/restore or sale/arrival implementation yet. Templates are absent from
-the stocked-product collection and cannot be passed as product targets.
+Immutable photo blobs may be shared safely; published bytes are retained. Templates
+are absent from the stocked-product collection and cannot be passed as product
+targets for sales or receiving.
 
 The UI retains the approved Now in Android tokens, grouped form surfaces, labelled
 fields and shared primary buttons. No inherited palette, typography, navigation
