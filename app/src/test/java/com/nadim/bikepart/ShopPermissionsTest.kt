@@ -66,6 +66,19 @@ class ShopPermissionsTest {
         assertNull(forceActivated.membership())
     }
 
+    @Test fun reportsRouteFollowsReadSalesExactlyLikeSalesHistory() {
+        val admin = ShopMembership("admin", ShopRole.Admin, emptySet())
+        val owner = ShopMembership("owner", ShopRole.Owner, emptySet())
+        val granted = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.ReadSales))
+        val plainStaff = ShopMembership("staff2", ShopRole.Staff, emptySet())
+        val pending = ShopMembership("pending", ShopRole.PendingApproval, setOf(ShopPermission.ReadSales))
+        assertTrue(admin.allows(Screen.Reports))
+        assertFalse(owner.allows(Screen.Reports))   // Owner gets Checkout implicitly, not ReadSales
+        assertTrue(granted.allows(Screen.Reports))
+        assertFalse(plainStaff.allows(Screen.Reports))
+        assertFalse(pending.allows(Screen.Reports))
+    }
+
     @Test fun shopMemberProfileFieldsDefaultToNullForLegacyMembers() {
         val legacy = ShopMember("u1", active = true, role = ShopRole.Staff, permissions = emptySet())
         assertNull(legacy.displayName); assertNull(legacy.phone); assertNull(legacy.email)

@@ -61,11 +61,19 @@ import com.nadim.bikepart.ui.components.ShopSectionHeader
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SalesHistory(session: SalesReadSession, modifier: Modifier = Modifier, open: (String) -> Unit) {
+internal fun SalesHistory(
+    session: SalesReadSession,
+    modifier: Modifier = Modifier,
+    initialFrom: LocalDate? = null,
+    initialUntil: LocalDate? = null,
+    open: (String) -> Unit,
+) {
     var query by rememberSaveable { mutableStateOf("") }
-    var period by rememberSaveable { mutableStateOf("all") }
-    var startDay by rememberSaveable { mutableStateOf<String?>(null) }
-    var endDay by rememberSaveable { mutableStateOf<String?>(null) }
+    var period by rememberSaveable(initialFrom, initialUntil) {
+        mutableStateOf(if (initialFrom != null && initialUntil != null) "custom" else "all")
+    }
+    var startDay by rememberSaveable(initialFrom, initialUntil) { mutableStateOf(initialFrom?.toString()) }
+    var endDay by rememberSaveable(initialFrom, initialUntil) { mutableStateOf(initialUntil?.toString()) }
     var choosingDates by rememberSaveable { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)

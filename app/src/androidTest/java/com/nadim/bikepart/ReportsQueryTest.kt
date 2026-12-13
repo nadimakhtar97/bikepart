@@ -1,0 +1,275 @@
+package com.nadim.bikepart
+
+import android.content.Context
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.nadim.bikepart.shop.ArrivalRow
+import com.nadim.bikepart.shop.BalanceRow
+import com.nadim.bikepart.shop.CategoryRow
+import com.nadim.bikepart.shop.CorrectionRow
+import com.nadim.bikepart.shop.CartLineRow
+import com.nadim.bikepart.shop.CartRow
+import com.nadim.bikepart.shop.ProductRow
+import com.nadim.bikepart.shop.ReportRange
+import com.nadim.bikepart.shop.SaleLineRow
+import com.nadim.bikepart.shop.SaleRow
+import com.nadim.bikepart.shop.SalesFilter
+import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.ShopDao
+import com.nadim.bikepart.shop.ShopDatabase
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.ui.reports.ReportsRoute
+import com.nadim.bikepart.ui.theme.BikepartTheme
+import java.math.BigInteger
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class ReportsQueryTest {
+    @get:Rule val compose = createComposeRule()
+    private val zone = ZoneId.of("Asia/Kolkata")
+    private val reader = ShopMembership("reader", ShopRole.Staff, setOf(ShopPermission.ReadSales))
+    private val cashier = ShopMembership("cashier", ShopRole.Owner, emptySet())
+    private val day = LocalDate.parse("2026-11-14")
+    private val midnight = Instant.parse("2026-11-13T18:30:00Z").toEpochMilli()
+
+    @Test fun totalsReconcileWithSalesHistoryAndReceiptLines() = runBlocking {
+        staged { shop, dao ->
+            product(dao, "p1", "Brake pads", 100)
+            sale(dao, "s1", midnight + 1, 200); line(dao, "s1", "p1", "Brake pads", "Brakes", 2, 100)
+            sale(dao, "s2", midnight + 2, 250); line(dao, "s2", "p1", "Brake pads", "Brakes", 1, 250)
+            sale(dao, "s3", midnight + 3, 50); line(dao, "s3", "p1", "Brake pads", "Brakes", 1, 50)
+            sale(dao, "before", midnight - 1, 999)
+            sale(dao, "at-before", midnight + 86_400_000L, 999)
+
+            val report = shop.observeReports(reader, zone, ReportRange(day, day)).first()
+            assertEquals(BigInteger.valueOf(500), report.sales.totalRupees)
+            assertEquals(3L, report.sales.receiptCount)
+            assertEquals(BigInteger.valueOf(4), report.sales.unitsSold)
+            assertEquals(167L, report.sales.averageSaleValue)
+
+            val history = shop.observeSalesHistory(reader, SalesFilter(zone, day, day, "", "", "")).first()
+            assertEquals(1, history.days.size)
+            assertEquals(report.sales.totalRupees, history.days.single().totalRupees)
+            assertEquals(report.sales.receiptCount, history.days.single().count)
+        }
+    }
+
+    @Test fun bestSellersRankByUnitsAndByAmountIndependently() = runBlocking {
+        staged { shop, dao ->
+            product(dao, "a", "Cable", 50); product(dao, "b", "Lever", 300)
+            sale(dao, "s1", midnight + 1, 450); line(dao, "s1", "a", "Cable", "Controls", 9, 50)
+            sale(dao, "s2", midnight + 2, 300); line(dao, "s2", "b", "Lever", "Controls", 1, 300)
+            sale(dao, "s3", midnight + 3, 400); line(dao, "s3", "b", "Lever", "Controls", 1, 400)
+
+            val sales = shop.observeReports(reader, zone, ReportRange(day, day)).first().sales
+            assertEquals("a", sales.productsByUnits.first().productId)
+            assertEquals(BigInteger.valueOf(9), sales.productsByUnits.first().units)
+            assertEquals("b", sales.productsByAmount.first().productId)
+            assertEquals(BigInteger.valueOf(700), sales.productsByAmount.first().amountRupees)
+            assertEquals(BigInteger.valueOf(11), sales.unitsSold)
+        }
+    }
+
+    @Test fun catalogPriceChangeLeavesPriorReportUnchanged() = runBlocking {
+        staged { shop, dao ->
+            product(dao, "p1", "Brake pads", 100)
+            sale(dao, "s1", midnight + 1, 200); line(dao, "s1", "p1", "Brake pads", "Brakes", 2, 100)
+            val beforeEdit = shop.observeReports(reader, zone, ReportRange(day, day)).first().sales
+
+            dao.updateProduct(dao.product("p1")!!.copy(priceRupees = 999, title = "Renamed pads"))
+
+            val afterEdit = shop.observeReports(reader, zone, ReportRange(day, day)).first().sales
+            assertEquals(beforeEdit, afterEdit)
+            assertEquals(BigInteger.valueOf(200), afterEdit.totalRupees)
+            assertEquals("Brake pads", afterEdit.productsByUnits.single().title)
+        }
+    }
+
+    @Test fun emptyRangeShowsObservedZerosAndNoAverage() = runBlocking {
+        staged { shop, dao ->
+            sale(dao, "earlier", midnight - 86_400_000L, 10)
+            val sales = shop.observeReports(reader, zone, ReportRange(day, day.plusDays(1))).first().sales
+            assertEquals(BigInteger.ZERO, sales.totalRupees)
+            assertEquals(0L, sales.receiptCount)
+            assertEquals(BigInteger.ZERO, sales.unitsSold)
+            assertNull(sales.averageSaleValue)
+            assertEquals(listOf(day, day.plusDays(1)), sales.days.map { it.date })
+            assertTrue(sales.days.all { it.receiptCount == 0L && it.unitsSold == BigInteger.ZERO })
+            assertTrue(sales.productsByUnits.isEmpty() && sales.productsByAmount.isEmpty() && sales.categories.isEmpty())
+            assertEquals(midnight - 86_400_000L, sales.earliestSaleAt)
+        }
+    }
+
+    @Test fun midnightBoundariesAreStartInclusiveEndExclusive() = runBlocking {
+        staged { shop, dao ->
+            sale(dao, "before-from", midnight - 1, 1)
+            sale(dao, "at-from", midnight, 10)
+            sale(dao, "before-before", midnight + 86_400_000L - 1, 100)
+            sale(dao, "at-before", midnight + 86_400_000L, 1000)
+            val sales = shop.observeReports(reader, zone, ReportRange(day, day)).first().sales
+            assertEquals(BigInteger.valueOf(110), sales.totalRupees)
+            assertEquals(2L, sales.receiptCount)
+        }
+    }
+
+    @Test fun categoryBreakdownUsesSnapshotNamesAndBucketsBlank() = runBlocking {
+        staged { shop, dao ->
+            product(dao, "p1", "Pads", 100); product(dao, "p2", "Mystery", 60)
+            sale(dao, "s1", midnight + 1, 200); line(dao, "s1", "p1", "Pads", "Brakes", 2, 100)
+            sale(dao, "s2", midnight + 2, 300); line(dao, "s2", "p1", "Pads", "Brakes", 1, 300)
+            sale(dao, "s3", midnight + 3, 120); line(dao, "s3", "p2", "Mystery", "", 2, 60)
+            val categories = shop.observeReports(reader, zone, ReportRange(day, day)).first().sales.categories
+            assertEquals(listOf("Brakes", ""), categories.map { it.category })
+            assertEquals(BigInteger.valueOf(3), categories[0].units)
+            assertEquals(BigInteger.valueOf(500), categories[0].amountRupees)
+            assertEquals(BigInteger.valueOf(2), categories[1].units)
+            assertEquals(BigInteger.valueOf(120), categories[1].amountRupees)
+        }
+    }
+
+    @Test fun hugeTotalsDoNotOverflow() = runBlocking {
+        staged { shop, dao ->
+            repeat(55) { n ->
+                dao.insertSale(SaleRow("receipt-" + n.toString().padStart(2, '0'), "cart-$n", n.toLong() + 1,
+                    "", midnight, n.toLong() + 1, Long.MAX_VALUE, Long.MAX_VALUE, 0))
+            }
+            val sales = shop.observeReports(reader, zone, ReportRange(day, day)).first().sales
+            assertEquals(BigInteger("507285462027012669385"), sales.totalRupees)
+            assertEquals(55L, sales.receiptCount)
+        }
+    }
+
+    @Test fun readerWithoutReadSalesGetsEmptyReport() = runBlocking {
+        staged { shop, dao ->
+            sale(dao, "s1", midnight + 1, 500)
+            val report = shop.observeReports(cashier, zone, ReportRange(day, day)).first()
+            assertEquals(BigInteger.ZERO, report.sales.totalRupees)
+            assertEquals(0L, report.sales.receiptCount)
+            assertNull(report.sales.averageSaleValue)
+            assertTrue(report.inventory.lowStock.isEmpty() && report.inventory.outOfStock.isEmpty())
+        }
+    }
+
+    @Test fun restockListUsesNowStockThresholdsAndExcludesArchivedDeleted() = runBlocking {
+        staged { shop, dao ->
+            dao.insertCategory(CategoryRow("cat", "Brakes", "brakes", 0))
+            product(dao, "a", "A pads", 100, threshold = 5, qty = 5)
+            product(dao, "b", "B pads", 100, threshold = 5, qty = 6)
+            product(dao, "c", "C pads", 100, threshold = null, qty = 0)
+            product(dao, "d", "D pads", 100, threshold = null, qty = 2)
+            product(dao, "e", "E pads", 100, threshold = 3, qty = 0)
+            product(dao, "f", "F pads", 100, threshold = 1, qty = 1, archived = true)
+            product(dao, "g", "G pads", 100, threshold = null, qty = 0, deleted = true)
+            dao.insertCartRow(CartRow("cart-a", 1, "", 1))
+            dao.insertCartLines(listOf(CartLineRow("cart-a", "a", 5, 100)))
+
+            val inventory = shop.observeReports(reader, zone, ReportRange(day, day)).first().inventory
+            assertEquals(listOf("a"), inventory.lowStock.map { it.productId })
+            assertEquals(5L, inventory.lowStock.single().quantityNow) // cart line must not reserve stock
+            assertEquals(listOf("c", "e"), inventory.outOfStock.map { it.productId })
+        }
+    }
+
+    @Test fun movementsAreSoldArrivedCorrectionsSeparatelyInRange() = runBlocking {
+        staged { shop, dao ->
+            dao.insertCategory(CategoryRow("cat", "Brakes", "brakes", 0))
+            product(dao, "a", "A pads", 100, threshold = 5, qty = 5)
+            product(dao, "b", "B pads", 100, threshold = null, qty = 2)
+            sale(dao, "s1", midnight + 1, 400); line(dao, "s1", "a", "A pads", "Brakes", 4, 100)
+            sale(dao, "s2", midnight + 2, 300); line(dao, "s2", "a", "A pads", "Brakes", 3, 100)
+            dao.insertArrival(ArrivalRow("arr-in", "a", 20, 80, 0, 20, midnight + 3, 2))
+            dao.insertArrival(ArrivalRow("arr-before", "a", 5, 80, 0, 5, midnight - 10, 1))
+            dao.insertArrival(ArrivalRow("arr-b", "b", 7, 80, 0, 7, midnight + 4, 3))
+            dao.insertCorrection(CorrectionRow("cor-damage", "a", "Damage", 2, "torn", 10, 8, -2, midnight + 5, 4))
+            dao.insertCorrection(CorrectionRow("cor-count", "a", "PhysicalCount", 4, "recount", 9, 4, -5, midnight + 6, 5))
+            dao.insertCorrection(CorrectionRow("cor-none", "a", "PhysicalCount", 4, "verified", 4, 4, null, midnight + 7, 6))
+
+            val entry = shop.observeReports(reader, zone, ReportRange(day, day)).first()
+                .inventory.lowStock.single { it.productId == "a" }
+            assertEquals(7L, entry.soldPieces)
+            assertEquals(20L, entry.arrivedPieces)
+            assertEquals(-7L, entry.correctionNetPieces)
+            assertEquals(3L, entry.correctionEvents)
+        }
+    }
+
+    @Test fun nowStockDoesNotMoveWhenRangeChanges() = runBlocking {
+        staged { shop, dao ->
+            dao.insertCategory(CategoryRow("cat", "Brakes", "brakes", 0))
+            product(dao, "a", "A pads", 100, threshold = 5, qty = 3)
+            sale(dao, "s1", midnight + 1, 100); line(dao, "s1", "a", "A pads", "Brakes", 1, 100)
+
+            val today = shop.observeReports(reader, zone, ReportRange(day, day)).first()
+            val month = shop.observeReports(reader, zone, ReportRange(day.withDayOfMonth(1), day)).first()
+            assertEquals(today.inventory.lowStock.map { it.productId to it.quantityNow },
+                month.inventory.lowStock.map { it.productId to it.quantityNow })
+            assertEquals(1, today.sales.days.size)
+            assertEquals(day.dayOfMonth, month.sales.days.size)
+        }
+    }
+
+    @Test fun reportsRouteShowsSalesAmountTileForSeededSales() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
+        val session = runBlocking {
+            val shop = Shop.staged(context, database, context.cacheDir)
+            val dao = database.dao()
+            dao.insertCategory(CategoryRow("cat", "Brakes", "brakes", 0))
+            product(dao, "p1", "Brake pads", 100, threshold = 5, qty = 2)
+            // Sales at "now" so the default Today preset includes them.
+            val now = System.currentTimeMillis()
+            sale(dao, "s1", now, 200); line(dao, "s1", "p1", "Brake pads", "Brakes", 2, 100)
+            SalesReadSession(shop, reader)
+        }
+        compose.setContent {
+            BikepartTheme { ReportsRoute(session, onOpenReceiptDay = { _, _ -> }, onOpenProduct = {}, onOpenStockHealth = {}) }
+        }
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasText(context.getString(R.string.report_sales_amount)))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(context.getString(R.string.report_sales_amount)).assertExists()
+        // ₹200 appears on both the amount tile and the daily row; at least one is enough.
+        compose.onAllNodesWithText("₹200").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
+        database.close()
+    }
+
+    private fun staged(block: suspend (Shop, ShopDao) -> Unit) = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
+        Shop.staged(context, database, context.cacheDir).use { shop -> block(shop, database.dao()) }
+    }
+
+    private fun sale(dao: ShopDao, id: String, at: Long, total: Long) = runBlocking {
+        dao.insertSale(SaleRow(id, "cart-$id", 1, "", at, 1, total, total, 0))
+    }
+
+    private fun line(dao: ShopDao, saleId: String, productId: String, title: String,
+                     category: String, qty: Long, price: Long) {
+        runBlocking { dao.insertSaleLines(listOf(SaleLineRow(saleId, productId, "BP-$productId", title,
+            category, "", "Unknown fitment", qty, price, qty + 5, 5, -qty))) }
+    }
+
+    private fun product(dao: ShopDao, id: String, title: String, price: Long,
+                        threshold: Long? = null, qty: Long = 10, archived: Boolean = false,
+                        deleted: Boolean = false) = runBlocking {
+        if (dao.categories().none { it.id == "cat" }) {
+            dao.insertCategory(CategoryRow("cat", "Brakes", "brakes", 0))
+        }
+        dao.insertProduct(ProductRow(id, "BP-$id", title, "cat", "", price, threshold, archived, 0, deleted))
+        dao.insertBalance(BalanceRow(id, qty))
+    }
+}

@@ -166,6 +166,7 @@ class SyncStatusAccessibilityTest(
             onFindingLookups = {},
             onArchived = {},
             onSales = {},
+            onReports = {},
             onTemplates = {},
             onBackups = {},
             updates = {},

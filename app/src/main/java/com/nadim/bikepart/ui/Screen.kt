@@ -56,6 +56,8 @@ sealed class Screen : NavKey, java.io.Serializable {
     @Serializable
     data object Sales : Screen()
     @Serializable
+    data object Reports : Screen()
+    @Serializable
     data object Receipt : Screen()
     @Serializable
     data object CartProducts : Screen()
@@ -97,7 +99,7 @@ internal fun ShopMembership?.allows(screen: Screen): Boolean {
         Screen.Home, Screen.Stock, Screen.More, Screen.AppearanceSettings, Screen.Scan,
         Screen.CatalogSearch, Screen.Detail, Screen.ArchivedProducts -> true
         Screen.Carts, Screen.Cart, Screen.CartProducts, Screen.Checkout -> allows(ShopPermission.Checkout)
-        Screen.Sales, Screen.Receipt -> allows(ShopPermission.ReadSales)
+        Screen.Sales, Screen.Receipt, Screen.Reports -> allows(ShopPermission.ReadSales)
         Screen.ReceiveProducts, Screen.Arrival -> allows(ShopPermission.ReceiveStock)
         Screen.Correction -> allows(ShopPermission.CorrectStock)
         Screen.Create, Screen.Edit, Screen.Fields, Screen.Templates, Screen.TemplateDetail,
