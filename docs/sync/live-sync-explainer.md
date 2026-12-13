@@ -200,6 +200,30 @@ a reservation, and shared offline checkout still needs allocated stock on the
 designated phone. For a device replacement, follow the
 [backup and restore guide](../restore-preview.md), not the live sync counters.
 
+### If this phone can't confirm live sync
+
+An active Firestore switch doesn't mean every phone is ready. BikePart also
+checks that the cloud shop has the same dataset ID as the records on this phone.
+After clearing app data or reinstalling, the phone can have a different dataset
+even after signing in to the same account.
+
+1. On the phone, open **More → Google account** and confirm your shop account.
+   Tap **Refresh shop access** and reopen **Sync status**. If confirmation still
+   fails, ask the shop admin to check the configured Firebase project and shop.
+2. The admin can compare the `datasetId` in the phone's latest
+   [local backup ZIP](../local-backup.md#make-a-local-copy-you-can-find-again)
+   (inside `manifest.json`) with the one in `shops/{shopId}/sync/live`.
+   Compare privately; don't share the ZIP. This checks identity, not whether the
+   pending sync queue can be restored.
+3. If the IDs differ, stop there. Don't change either ID, clear app data, or
+   replace the shop while work is pending. Ask the admin to plan recovery.
+   If they match, continue checking account access, the connection and the
+   shop's live sync setup. A matching ID doesn't prove sync is working.
+
+**Edit offline checkout allocation** does not set up live sync, and a Drive
+photo warning is a separate check. The fresh-phone setup improvement is
+tracked in [issue #156](https://github.com/nadimakhtar97/bikepart/issues/156).
+
 ## What to improve before widening the rollout
 
 1. **Prove that the first edit works after activation.** The
