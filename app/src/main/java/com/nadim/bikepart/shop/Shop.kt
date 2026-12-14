@@ -808,6 +808,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (!row.retired) { dao.updateLocation(row.copy(retired = true)); advanceRevision() }
     }
 
+    /**
+     * Compare the draft with saved links so an unrelated edit can keep a retired model or
+     * location. Once removed and saved, that link counts as new and needs an active choice.
+     * A new model assignment also requires an active make.
+     */
     private suspend fun saveFindingDetails(id: String, modelIds: Set<String>, locationIds: Set<String>) {
         val previousModels = dao.fitments().filter { it.productId == id }.map { it.modelId }.toSet()
         val previousLocations = dao.productLocations().filter { it.productId == id }.map { it.locationId }.toSet()
