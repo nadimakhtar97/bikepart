@@ -1,0 +1,13 @@
+# Fresh-phone setup: existing shop to a new Android install
+
+**Status:** The setup downloader is proposed in [issue #156](https://github.com/nadimakhtar97/bikepart/issues/156) and [PR #160](https://github.com/nadimakhtar97/bikepart/pull/160). Do not describe the proposal as released or deployed. On the documented `develop` baseline, sign-in and membership are checked by [OnboardingGate](../../../app/src/main/java/com/nadim/bikepart/ui/account/OnboardingGate.kt); live sync uses [ShopSession](../../../app/src/main/java/com/nadim/bikepart/ShopSession.kt), [ShopSyncCoordinator](../../../app/src/main/java/com/nadim/bikepart/ShopSyncCoordinator.kt) and [LiveProductOutboxDrain](../../../app/src/main/java/com/nadim/bikepart/sync/LiveProductOutboxDrain.kt). Google Drive backup restore is a separate [recovery path](../../restore-preview.md).
+
+## Proposed flow in #160
+
+1. **Set up this phone:** Verify the signed-in member, the single configured shop, its active live marker, and its dataset and epoch. A Google sign-in alone is not proof that the phone has the right dataset.
+2. **Stage and verify:** Download the catalog, stock balances and the receipts this member can read into a separate Room database. An existing migrated catalog has seed records as well as later live edits: an edit to one product must not lose a second product that was never edited. Do not restore unfinished carts or broaden Firestore permissions.
+3. **Activate only on success:** Check the staged data and the current shop/account again before replacing an untouched local install. Incomplete or unverified data must not open as a partial shop. If there are unsynced local changes, stop without overwriting them. A fresh setup needs connectivity; an already-verified phone should still open offline.
+
+## First checks
+
+For the proposed flow, see [the downloader](https://github.com/nadimakhtar97/bikepart/blob/db3ef4526b1224e10c983eb742668099f297a4ed/app/src/main/java/com/nadim/bikepart/sync/PhoneSetupDownloader.kt) and [its emulator suite](https://github.com/nadimakhtar97/bikepart/blob/db3ef4526b1224e10c983eb742668099f297a4ed/app/src/androidTest/java/com/nadim/bikepart/PhoneSetupEmulatorTest.kt) at the reviewed PR commit. Test an Admin and approved Staff account on a synthetic shop with two seeded products: edit only one, set up a clean phone and verify both stock counts, permitted receipts and no carts. Also test missing data, access revoked before activation and an offline reopen. [RestoreActivationTest](../../../app/src/androidTest/java/com/nadim/bikepart/RestoreActivationTest.kt) covers the existing restore journal; passing it does not prove the new downloader flow.
