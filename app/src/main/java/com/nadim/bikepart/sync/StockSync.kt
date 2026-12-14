@@ -501,6 +501,11 @@ internal class StockSync(
         }.awaitResult()
     }
 
+    /**
+     * Read sales/{cartId} from the server first. If the reply was lost after commit, recover
+     * the original receipt for the same cashier and dataset regardless of the new cash input.
+     * Only a missing document permits a new attempt, since another deduction would sell the cart twice.
+     */
     suspend fun checkoutOnline(shop: Shop, cartId: String, expectedVersion: Long, cash: String,
         actorUid: String, sessionCurrent: () -> Boolean): Sale {
         check(authorized(actorUid, sessionCurrent))

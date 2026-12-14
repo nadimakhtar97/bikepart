@@ -1219,6 +1219,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val lines: List<CartLineRow>,
     )
 
+    /**
+     * Build receipt lines from the reviewed cart and its quoted prices. Recheck the version
+     * and origin before accepting cash. To keep two phones from selling the same pieces,
+     * offline sales use only this phone's allocation and other sales exclude reserved stock.
+     */
     private suspend fun prepareCheckout(cartId: String, expectedVersion: Long, cashReceived: String,
         saleId: String, offline: Pair<String, String>?): PreparedCheckout {
         val cart = requireCurrentCart(cartId, expectedVersion)
@@ -1269,6 +1274,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return PreparedCheckout(sale, snapshots, allocations, cart.originDeviceId, cart, lines)
     }
 
+    /**
+     * Save the attempt under the cart ID before uploading it. This lets the same
+     * cashier resume after a restart without treating an unanswered request as a completed sale.
+     */
     internal suspend fun prepareOnlineCheckout(cartId: String, expectedVersion: Long, cashReceived: String,
         actorUid: String): StockSyncOutboxRow = activeTransaction {
         val datasetId = requireNotNull(dao.state()).datasetId
@@ -1312,6 +1321,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
+    /**
+     * Commit the receipt and lines, stock deduction and cart completion together in Room.
+     * An offline sale must also consume its allocation and queue publication in that transaction.
+     * A pending online attempt blocks a new sale because the server may already have committed it.
+     */
     private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
         offline: Pair<String, String>?, includeExistingReceipt: Boolean = true, actorUid: String? = null): Sale = activeTransaction {
         if (includeExistingReceipt) {
@@ -1624,7 +1638,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
-    /** Add a receipt from another phone while preserving this Room file's valid stock history. */
+    /**
+     * Import a confirmed receipt and close its cart in one Room transaction. On replay, reuse
+     * the sale ID to skip insertion but still finish cart cleanup and any requested stock settlement.
+     * Settlement uses confirmed balances and revisions so a retry cannot subtract the quantity twice.
+     */
     internal suspend fun applyConfirmedSale(datasetId: String, payloadJson: String,
         remoteLines: Map<String, Map<String, Any>>, sessionCurrent: () -> Boolean = { true },
         settleStock: Boolean = false, acknowledgeQueuedSale: Boolean = false,

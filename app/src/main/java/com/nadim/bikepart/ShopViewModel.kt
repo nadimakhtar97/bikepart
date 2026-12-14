@@ -847,6 +847,11 @@ class ShopViewModel @Inject internal constructor(
     }
 
 
+    /**
+     * Submit the version the cashier reviewed so a later edit cannot change the sale under them.
+     * Watch for confirmation even if the reply is lost. Recheck cashier access on submission
+     * and show the result only if the same shop is still open.
+     */
     internal fun completeCheckout(cart: Cart, version: Long, cash: String, done: () -> Unit) {
         if (state.value?.carts?.none { it.id == cart.id } != false) return
         val checkoutShop = readyShop.value ?: return
