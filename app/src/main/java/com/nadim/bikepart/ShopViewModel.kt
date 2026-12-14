@@ -454,7 +454,11 @@ class ShopViewModel @Inject internal constructor(
         cartAutosave = viewModelScope.launch { delay(450); flushCart() }
     }
 
-    /** Navigation and checkout use this same save barrier; failed drafts stay visible. */
+    /**
+     * Hold navigation or checkout until the draft is saved, including edits typed during
+     * the write. Only carry those edits onto the version this save produced. On conflict
+     * or failure, keep the draft visible and drop the pending navigation.
+     */
     fun flushCart(done: (() -> Unit)? = null) {
         if (!can(ShopPermission.Checkout)) return
         if (done != null) afterCartSave = done
@@ -523,6 +527,10 @@ class ShopViewModel @Inject internal constructor(
         flushCart()
     }
 
+    /**
+     * Follow saved changes while the editor is clean. With unsaved input, flag a missing
+     * or changed cart as stale so a snapshot refresh cannot silently replace the draft.
+     */
     private fun refreshOpenCart(snapshot: ShopSnapshot) {
         val draft = cartDraft.value ?: return
         val saved = snapshot.carts.find { it.id == draft.cart.id }
