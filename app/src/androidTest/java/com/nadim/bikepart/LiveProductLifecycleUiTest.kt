@@ -135,11 +135,11 @@ class LiveProductLifecycleUiTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = { _, _, _ -> }, add = {}, dismissStockNotice = {}, retry = {}, reload = {},
+                edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {},
             )
         }
         compose.onNodeWithText(product.title).assertExists()
-        compose.onNodeWithContentDescription("Pieces · ${product.title}")
+        compose.onNodeWithContentDescription("Increase quantity of ${product.title}")
             .performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText(
             "This product was deleted. Remove it from this cart or replace it before checkout."
@@ -151,12 +151,11 @@ class LiveProductLifecycleUiTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = { _, _, _ -> }, add = {}, dismissStockNotice = {}, retry = {}, reload = {},
-                remove = { removed = it },
+                edit = {}, editPhone = {}, step = { id, delta -> if (delta == -1) removed = id }, add = {}, retry = {}, reload = {},
             )
         }
         compose.onNodeWithText(product.title).assertExists()
-        compose.onNodeWithContentDescription("Remove ${product.title}").performScrollTo()
+        compose.onNodeWithContentDescription("Decrease quantity of ${product.title}").performScrollTo()
             .assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(product.id, removed) }
     }

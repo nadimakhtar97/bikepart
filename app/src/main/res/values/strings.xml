@@ -146,7 +146,6 @@
     <string name="home_no_recent_sales">Completed cash sales will appear here.</string>
 
     <!-- Stock screen -->
-    <string name="stock_find_product">Find a product</string>
     <string name="stock_no_products_title">No products yet</string>
     <string name="stock_no_products_desc">Add a product to start tracking your stock.</string>
 
@@ -245,18 +244,31 @@
   <string name="cart_list_header">Carts</string>
   <string name="cart_list_subtitle">Carts do not reserve stock. Product price changes update matching lines in every cart.</string>
   <string name="cart_no_carts_title">No carts</string>
-    <string name="cart_select_carts">Select</string>
+    <string name="cart_select_row">Select cart</string>
     <string name="cart_select_all">Select all</string>
     <string name="cart_deselect_all">Deselect all</string>
     <string name="cart_selection_cancel">Cancel</string>
-    <plurals name="cart_unfinished_count">
-        <item quantity="one">%1$d unfinished cart</item>
-        <item quantity="other">%1$d unfinished carts</item>
+    <string name="cart_contents">%1$s · %2$s</string>
+    <string name="cart_list_total">Cart total\n₹%1$s</string>
+    <plurals name="cart_products">
+        <item quantity="one">%1$d product</item>
+        <item quantity="other">%1$d products</item>
     </plurals>
-    <string name="cart_delete_selected">Delete selected (%1$d)</string>
-    <string name="cart_delete_selected_title">Delete %1$d carts?</string>
+    <plurals name="cart_pieces">
+        <item quantity="one">%1$d piece</item>
+        <item quantity="other">%1$d pieces</item>
+    </plurals>
+    <plurals name="cart_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="cart_delete_selected">Delete selected</string>
+    <plurals name="cart_delete_drafts">
+        <item quantity="one">Delete %1$d draft cart?</item>
+        <item quantity="other">Delete %1$d draft carts?</item>
+    </plurals>
+    <string name="cart_delete_note">This cannot be undone. Stock stays unchanged.</string>
     <string name="cart_delete">Delete</string>
-    <string name="cart_remove_line">Remove line</string>
     <string name="cart_no_carts_desc">Start a sale to create an automatically saved customer bill.</string>
     <string name="cart_customer_label">Customer label (optional)</string>
     <string name="cart_saving">Saving cart…</string>
@@ -284,7 +296,10 @@
     <string name="cart_increase_quantity">Increase quantity of %1$s</string>
     <string name="cart_decrease_quantity">Decrease quantity of %1$s</string>
     <string name="cart_quantity_nonnegative">Cart quantity must be a nonnegative whole number within the supported limit</string>
-    <string name="cart_stock_maximum">Current stock allows up to %1$s pieces</string>
+    <plurals name="cart_stock_maximum">
+        <item quantity="one">Current stock allows up to %1$s piece</item>
+        <item quantity="other">Current stock allows up to %1$s pieces</item>
+    </plurals>
     <string name="cart_stock_remaining">You can add up to %1$s more pieces</string>
     <string name="cart_stock_reduced">%1$s reduced to %2$s pieces because stock changed</string>
     <string name="cart_stock_removed">%1$s removed because it went out of stock</string>
@@ -348,7 +363,7 @@
     <string name="search_clear">Clear search</string>
     <string name="search_scan_stock">Scan stock</string>
     <string name="search_all_stock">All stock</string>
-    <string name="search_more_filters">More filters</string>
+    <string name="search_filters">Filters</string>
     <string name="search_clear_and_filters">Clear search and filters</string>
     <string name="search_catalog_filters">Catalog filters</string>
     <string name="search_clear_filters">Clear filters</string>
@@ -359,7 +374,6 @@
     <string name="search_no_matching_title">No matching products</string>
     <string name="search_no_matching_desc">Try another description or clear the filters to browse all stock.</string>
     <string name="search_show_more">Show more products</string>
-    <string name="search_matching_count">%d matching products</string>
 
     <!-- Manual picker -->
     <string name="manual_search_products">Search products manually</string>
@@ -580,7 +594,6 @@
     <string name="shared_close">Close</string>
     <string name="shared_save">Save %s</string>
     <string name="shared_paid">Paid</string>
-    <string name="shared_unfinished">Unfinished</string>
     <string name="shared_archived">Archived</string>
     <string name="shared_catalog_incomplete">Catalog incomplete</string>
     <string name="shared_low_stock_alert_set">Threshold: %s pieces</string>
@@ -630,7 +643,10 @@
     <string name="formatted_text">%1$s: %2$s</string>
     <string name="find">Find %1$s</string>
     <string name="any">Any %1$s</string>
-    <string name="matching_products">%1$s matching products</string>
+    <plurals name="matching_products">
+        <item quantity="one">%1$d matching product</item>
+        <item quantity="other">%1$d matching products</item>
+    </plurals>
     <string name="load_and_calibrate_the_mm_roll_verify">Load and calibrate the %1$s × %2$s mm roll. Verify ribbon/material and printer settings before printing.</string>
     <string name="inspect_previous_output">Inspect previous output: %1$s</string>
     <string name="i_confirm_the_loaded_mm_roll_calibrated">I confirm the loaded %1$s × %2$s mm roll, calibrated TSPL profile and %3$s copies.</string>
@@ -667,6 +683,10 @@
     <string name="exact_barcode">Exact barcode: %1$s</string>
     <string name="current_target">Current target: %1$s</string>
     <string name="pieces_3">%1$s pieces · ₹%2$s</string>
+    <plurals name="stock_row_quantity_price">
+        <item quantity="one">%1$s piece · ₹%2$s</item>
+        <item quantity="other">%1$s pieces · ₹%2$s</item>
+    </plurals>
     <string name="selected_target">Selected target: %1$s</string>
     <string name="current_folder_file_data_drive_revisions_and">Current folder file data: %1$s. Drive revisions and trash may use additional storage.</string>
     <string name="complete_restore_points_protected_eligible_older_points">%1$s complete restore points · %2$s protected · %3$s eligible older points</string>
@@ -843,7 +863,6 @@
     <string name="photo_unavailable_choose_it_again_or">Photo unavailable. Choose it again or remove it.</string>
     <string name="back">Back</string>
     <string name="any_2">Any</string>
-    <string name="all_categories">All categories</string>
     <string name="category_2">Category</string>
     <string name="make">Make</string>
     <string name="model">Model</string>
@@ -1423,4 +1442,19 @@
     <string name="phone_setup_ready">Shop ready. Unfinished carts were not restored.</string>
     <string name="phone_setup_admin_required_title">Ask your shop admin to finish setup</string>
     <string name="phone_setup_admin_required_body">This account can\'t read the full stock history needed to prove this phone matches the shop, so setup stopped here. Nothing was changed and no partial shop was opened. Ask the shop admin to finish setup on this phone, then retry.</string>
+    <string name="cart_phone_error">Enter up to 40 characters using digits, spaces, parentheses, dots or hyphens, with an optional leading +.</string>
+    <string name="cart_phone">Customer phone (optional)</string>
+    <string name="receipt_phone">Customer phone: %1$s</string>
+    <string name="editor_price">₹%1$s per piece</string>
+    <string name="editor_product_total">Product total: ₹%1$s</string>
+    <string name="editor_saved_product_total">Saved product total: ₹%1$s</string>
+    <string name="editor_summary">%1$s · %2$s</string>
+    <plurals name="editor_products">
+        <item quantity="one">%1$d product</item>
+        <item quantity="other">%1$d products</item>
+    </plurals>
+    <plurals name="editor_pieces">
+        <item quantity="one">%1$s piece</item>
+        <item quantity="other">%1$s pieces</item>
+    </plurals>
 </resources>

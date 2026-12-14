@@ -72,7 +72,8 @@ internal data class CorrectionRow(@PrimaryKey val operationId: String, val produ
 internal data class CartRow(@PrimaryKey val id: String, val number: Long, val customer: String, val editVersion: Long,
     @ColumnInfo(defaultValue = "'{}'") val stockReductions: String = "{}",
     @ColumnInfo(defaultValue = "''") val originDeviceId: String = "",
-    @ColumnInfo(defaultValue = "''") val originLabel: String = "")
+    @ColumnInfo(defaultValue = "''") val originLabel: String = "",
+    @ColumnInfo(defaultValue = "''") val customerPhone: String = "")
 
 @Entity(tableName = "cart_lines", primaryKeys = ["cartId", "productId"], foreignKeys = [ForeignKey(entity = CartRow::class, parentColumns = ["id"], childColumns = ["cartId"], onDelete = ForeignKey.CASCADE), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class CartLineRow(val cartId: String, val productId: String, val quantity: Long, val quotedPriceRupees: Long)
@@ -86,7 +87,8 @@ internal data class SaleRow(@PrimaryKey val id: String, val cartId: String, val 
     val customer: String, val recordedAt: Long, val revision: Long, val totalRupees: Long,
     val cashRupees: Long, val changeRupees: Long,
     @ColumnInfo(defaultValue = "''") val originDeviceId: String = "",
-    @ColumnInfo(defaultValue = "''") val originLabel: String = "")
+    @ColumnInfo(defaultValue = "''") val originLabel: String = "",
+    @ColumnInfo(defaultValue = "''") val customerPhone: String = "")
 
 // Receipt snapshots and their stock movements have no update/delete API.
 @Entity(tableName = "sale_lines", primaryKeys = ["saleId", "productId"], foreignKeys = [ForeignKey(entity = SaleRow::class, parentColumns = ["id"], childColumns = ["saleId"], onDelete = ForeignKey.RESTRICT), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
@@ -485,7 +487,7 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
     updatedAtMillis = updatedAtMillis,
 )
 
-internal const val SHOP_SCHEMA_VERSION = 26
+internal const val SHOP_SCHEMA_VERSION = 27
 
 @Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }

@@ -43,6 +43,7 @@ import timber.log.Timber
 
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
     val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false,
+    val phone: String = cart.customerPhone, val touchedPhone: Boolean = false,
     val stale: Boolean = false, val touchedCustomer: Boolean = false, val touchedProducts: Set<String> = emptySet())
 
 private class CartWriteConflict(val cartId: String, cause: StaleCart) : Exception(cause.message, cause)
@@ -566,11 +567,18 @@ class ShopViewModel @Inject internal constructor(
         error.value = null
     }
 
-    fun editCart(customer: String? = null, productId: String? = null, quantity: String? = null) {
+    fun stepCart(productId: String, delta: Int) {
+        val current = cartDraft.value?.quantities?.get(productId)?.toLongOrNull() ?: return
+        if (current <= 0 || (delta != -1 && delta != 1) || (current == Long.MAX_VALUE && delta > 0)) return
+        editCart(productId = productId, quantity = (current + delta).toString())
+    }
+
+    fun editCart(customer: String? = null, productId: String? = null, quantity: String? = null, phone: String? = null) {
         if (!can(ShopPermission.Checkout)) return
         val draft = cartDraft.value ?: return
         val productEdit = productId != null && quantity != null
         cartDraft.value = draft.copy(customer = customer ?: draft.customer,
+            phone = phone ?: draft.phone, touchedPhone = draft.touchedPhone || phone != null,
             quantities = if (productEdit) draft.quantities + (productId to quantity) else draft.quantities,
             dirty = true, touchedCustomer = draft.touchedCustomer || customer != null,
             touchedProducts = if (productEdit) draft.touchedProducts + productId else draft.touchedProducts)
@@ -596,7 +604,7 @@ class ShopViewModel @Inject internal constructor(
         var committedVersion = draft.cart.editVersion
         write(ShopPermission.Checkout, {
             try {
-                committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities)
+                committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities, customerPhone = draft.phone)
             } catch (stale: StaleCart) {
                 throw CartWriteConflict(draft.cart.id, stale)
             }
@@ -612,11 +620,13 @@ class ShopViewModel @Inject internal constructor(
             val pendingCustomer = latest.customer != draft.customer
             val pendingProducts = (latest.quantities.keys + draft.quantities.keys)
                 .filterTo(mutableSetOf()) { latest.quantities[it] != draft.quantities[it] }
-            val pending = pendingCustomer || pendingProducts.isNotEmpty()
+            val pendingPhone = latest.phone != draft.phone
+            val pending = pendingPhone || pendingCustomer || pendingProducts.isNotEmpty()
             val quantities = latest.quantities.filter { (id, value) ->
                 committedNow.lines.any { it.productId == id } || id in pendingProducts
             }
             cartDraft.value = latest.copy(cart = committedNow, quantities = quantities, dirty = pending, stale = false,
+                touchedPhone = pendingPhone,
                 touchedCustomer = latest.touchedCustomer && pendingCustomer,
                 touchedProducts = latest.touchedProducts intersect pendingProducts)
             if (pending) {
@@ -640,7 +650,8 @@ class ShopViewModel @Inject internal constructor(
             val value = draft.quantities[id]
             if (value == null) quantities.remove(id) else quantities[id] = value
         }
-        cartDraft.value = draft.copy(cart = latest, customer = customer, quantities = quantities,
+        cartDraft.value = draft.copy(cart = latest, phone = if (draft.touchedPhone) draft.phone else latest.customerPhone,
+            customer = customer, quantities = quantities,
             stale = false, dirty = true)
         flushCart()
     }

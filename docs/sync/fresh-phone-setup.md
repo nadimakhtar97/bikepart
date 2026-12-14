@@ -42,6 +42,11 @@ separate steps (see [restore preview](restore-preview.md) and
 backup: keep automatic backups on, and use a verified Drive restore point if
 setup cannot load complete data.
 
+For a shop that was moved to live sync, setup loads both the original catalog
+and the edits made since that move. For example, editing one of two existing
+products does not remove the untouched product from a new phone. If the
+catalog changes during the download, retry setup; no partial catalog opens.
+
 ## Staff accounts and “Ask your shop admin to finish setup”
 
 Staff setup works when the account’s own readable records prove the shop:

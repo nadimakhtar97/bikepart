@@ -10,6 +10,7 @@ import com.nadim.bikepart.shop.CartSequenceRow
 import com.nadim.bikepart.shop.ConfirmedStockUpdate
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.StateRow
+import com.nadim.bikepart.shop.canonicalLiveJson
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
@@ -41,14 +42,10 @@ internal sealed interface SetupResult {
  * through the normal restore path, and only then activates it over the still
  * untouched placeholder through the existing journal flip.
  *
- * Two server shapes exist and both are handled:
- * - Seeded/migrated shops: catalog lives in `publicHeads`/`privateHeads` with
- *   `head/public` revision 0 (activation evidence on the marker). Heads are
- *   materialized onto the staged DB via the same `applyLiveRecords` path the
- *   listener uses, with a synthetic accepted revision of 1.
- * - Post-migration shops: `publicCommits`/`privateCommits` 1..head are replayed
- *   in order through `stageLiveCommit` (which also applies stock initializations
- *   and maintains checkpoints).
+ * A migration seeds catalog heads without publishing creation commits. Load
+ * that baseline first, then replay the verified live edits and any opening
+ * stock initializations in order. New products are created by their commits,
+ * not by preloading the latest head and replaying the creation a second time.
  *
  * Access, dataset and epoch are rechecked (a) before staging, (b) between fetch
  * batches, and (c) immediately before activation. Any mismatch, denial, missing
@@ -112,16 +109,20 @@ internal class PhoneSetupDownloader(
 
         // Fetch everything first (no staged writes until the feed is complete).
         val base = remoteShop.collection("liveGenerations").document(verified.epoch)
-        val publicHeads = readHeads(base, "public", verified, uid, sessionCurrent)
+        val privateTarget = if (isAdmin) {
+            readAudienceRevision(base, "private")
+                ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-revision")
+        } else 0L
+        val publicHeads = readHeads(base, "public", uid, sessionCurrent)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "public-heads")
         val privateHeads = if (isAdmin) {
-            readHeads(base, "private", verified, uid, sessionCurrent)
+            readHeads(base, "private", uid, sessionCurrent)
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-heads")
         } else emptyList()
         val publicCommits = readCommits(base, "public", publicTarget, verified, uid, sessionCurrent)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "public-commits")
         val privateCommits = if (isAdmin) {
-            readCommits(base, "private", Long.MAX_VALUE, verified, uid, sessionCurrent, untilEnd = true)
+            readCommits(base, "private", privateTarget, verified, uid, sessionCurrent)
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-commits")
         } else emptyList()
         if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-commits")
@@ -157,35 +158,26 @@ internal class PhoneSetupDownloader(
         }
         if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-stock")
 
-        // Seeded shop (head 0): commits are empty by definition, heads are the
-        // catalog. Edited shop (head > 0): commits replay on top of an empty
-        // staged DB; heads then reflect the same end state. Applying heads first
-        // and commits second would double-apply, so choose by head revision:
-        // head==0 -> heads only; head>0 -> commits only (heads fetched solely to
-        // prove readability/completeness of the alternative path is unnecessary;
-        // commits are authoritative and contiguous-checked in readCommits).
-        val useHeads = publicTarget == 0L
-
-        // (b) Stage separately and apply the verified feed.
+        // (b) Materialize seeded records before replay. Commits carry full
+        // accepted versions for changed records, but omit untouched seed data.
         val staged = stagedShopFactory(verified.datasetId)
         try {
-            if (useHeads) {
-                for (head in publicHeads) {
-                    if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-heads")
-                    applyHead(staged, head, session)
-                }
-                if (isAdmin) for (head in privateHeads) {
-                    if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-private-heads")
-                    applyHead(staged, head, session)
-                }
-            } else {
-                for (payload in publicCommits) {
-                    if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-public")
-                    staged.stageLiveCommit(payload, session) { ok() }
-                }
-                if (isAdmin) for (payload in privateCommits) {
+            staged.applySetupCatalogBaseline("public", catalogBaseline(publicHeads, publicCommits), session)
+            for (commit in publicCommits) {
+                if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-public")
+                staged.stageLiveCommit(commit.payloadJson, session) { ok() }
+            }
+            if (staged.liveSyncAppliedRevision(session) != publicTarget) {
+                return SetupResult.Failed(SetupFailure.LoadFailed, "public-apply-incomplete")
+            }
+            if (isAdmin) {
+                staged.applySetupCatalogBaseline("private", catalogBaseline(privateHeads, privateCommits), session)
+                for (commit in privateCommits) {
                     if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-private")
-                    staged.stageLiveCommit(payload, session) { ok() }
+                    staged.stageLiveCommit(commit.payloadJson, session) { ok() }
+                }
+                if (staged.liveSyncAppliedRevision(session, "private") != privateTarget) {
+                    return SetupResult.Failed(SetupFailure.LoadFailed, "private-apply-incomplete")
                 }
             }
             if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-catalog")
@@ -283,6 +275,11 @@ internal class PhoneSetupDownloader(
                 return SetupResult.Failed(SetupFailure.SessionChanged, "recheck-changed")
             }
             if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "before-activate")
+            if (protocol.stockBaseline(session) { ok() } != publicTarget ||
+                (isAdmin && readAudienceRevision(base, "private") != privateTarget)
+            ) {
+                return SetupResult.Failed(SetupFailure.LoadFailed, "catalog-changed-during-setup")
+            }
             if (!target.isUnsetLocalSeed()) {
                 return SetupResult.Failed(SetupFailure.SessionChanged, "target-changed")
             }
@@ -348,26 +345,46 @@ internal class PhoneSetupDownloader(
         runCatching { JSONObject(payloadJson).getString("saleId") }.getOrDefault("")
 
     /** Applies one accepted head directly (seeded shops have no commits to replay). */
-    private suspend fun applyHead(staged: Shop, head: LiveRecord, session: LiveSyncSession) {
-        // Heads carry their own fields/stamps/deleted/dependencies in the same
-        // shape as a commit change; applyLiveRecords projects them with a
-        // synthetic accepted revision. Private photo heads defer when the blob
-        // is absent, which stageLiveCommit would surface as waiting — here a
-        // deferred private head means the staged shop cannot be proven complete.
-        val commit = LiveCommit(
-            datasetId = session.datasetId, epoch = session.epoch,
-            audience = if (head.recordKey.startsWith("productCosts-") ||
-                head.recordKey.startsWith("productPhotos-")) "private" else "public",
-            revision = 1L, records = listOf(head), digest = "", payloadJson = "",
-        )
-        staged.applyAcceptedHead(commit, session)
+    private data class SetupCatalogHead(val record: LiveRecord, val seeded: Boolean)
+
+    private suspend fun readAudienceRevision(base: DocumentReference, audience: String): Long? =
+        try {
+            liveHeadRevision(base.collection("head").document(audience).get(Source.SERVER).awaitResult())
+        } catch (_: FirebaseFirestoreException) {
+            null
+        }
+
+    private fun catalogBaseline(heads: List<SetupCatalogHead>, commits: List<LiveCommit>): List<LiveRecord> {
+        val first = mutableMapOf<String, LiveRecord>()
+        val last = mutableMapOf<String, LiveRecord>()
+        for (commit in commits) for (record in commit.records) {
+            first.putIfAbsent(record.recordKey, record)
+            last[record.recordKey] = record
+        }
+        val opened = commits.flatMap { it.stockInitializations }.mapTo(mutableSetOf()) { "products-${it.productId}" }
+        val byKey = heads.associateBy { it.record.recordKey }
+        require(byKey.size == heads.size && last.keys.all { it in byKey }) { "missing-catalog-head" }
+        return heads.mapNotNull { (record, seeded) ->
+            val edited = last[record.recordKey]
+            if (edited != null) {
+                require(record.stamps == edited.stamps && record.deleted == edited.deleted &&
+                    record.dependencies == edited.dependencies &&
+                    canonicalLiveJson(record.fields) == canonicalLiveJson(edited.fields)) { "stale-catalog-head" }
+            }
+            // A seeded head keeps its migration metadata when edited. Its old
+            // fields are not in the feed, so use the first complete accepted
+            // version, not a future edit that may depend on a new identity.
+            require(!seeded || record.recordKey !in opened) { "conflicting-catalog-create-evidence" }
+            require(seeded || edited != null || commits.isEmpty()) { "catalog-head-without-commit" }
+            if (seeded || edited == null) first[record.recordKey] ?: record else null
+        }
     }
 
     /** Reads `${audience}Heads` (member-readable for public; Admin-only private). */
     private suspend fun readHeads(
-        base: DocumentReference, audience: String, verified: VerifiedShop,
+        base: DocumentReference, audience: String,
         uid: String, sessionCurrent: () -> Boolean,
-    ): List<LiveRecord>? {
+    ): List<SetupCatalogHead>? {
         if (!current(uid, sessionCurrent)) return null
         val snap = try {
             base.collection("${audience}Heads").get(Source.SERVER).awaitResult()
@@ -376,7 +393,7 @@ internal class PhoneSetupDownloader(
                 e.isRetryableOutboxError()) return null
             throw e
         }
-        val out = mutableListOf<LiveRecord>()
+        val out = mutableListOf<SetupCatalogHead>()
         for (doc in snap.documents) {
             if (!current(uid, sessionCurrent)) return null
             val record = try {
@@ -384,15 +401,19 @@ internal class PhoneSetupDownloader(
             } catch (_: Exception) {
                 return null
             } ?: return null
-            if (record.recordKey.substringBefore('-') == "carts") return null
-            out += record
+            val kind = record.recordKey.substringBefore('-')
+            val privateRecord = kind == "productCosts" || kind == "productPhotos"
+            if (kind == "carts" || privateRecord != (audience == "private")) return null
+            val seeded = doc.get("recordedAtMillis") is Long || doc.getBoolean("legacyUnversioned") == true
+            out += SetupCatalogHead(record, seeded)
         }
         return out
     }
 
     private fun readHeadRecord(document: DocumentSnapshot): LiveRecord? {
         if (!document.exists() || document.metadata.isFromCache || document.metadata.hasPendingWrites()) return null
-        val recordKey = document.getString("recordKey") ?: document.id
+        val recordKey = document.getString("recordKey") ?: return null
+        if (recordKey != document.id) return null
         val json = JSONObject(requireNotNull(document.data))
         val change = JSONObject()
             .put("recordKey", recordKey)
@@ -407,18 +428,18 @@ internal class PhoneSetupDownloader(
         }
     }
 
-    /** Reads `${audience}Commits` at revisions 1..target (or until end when [untilEnd]). */
+    /** Reads every commit through the pinned audience revision, without gaps. */
     private suspend fun readCommits(
         base: DocumentReference, audience: String, target: Long,
         verified: VerifiedShop, uid: String, sessionCurrent: () -> Boolean,
-        untilEnd: Boolean = false,
-    ): List<String>? {
+    ): List<LiveCommit>? {
         val col = base.collection("${audience}Commits")
-        val out = mutableListOf<String>()
+        val out = mutableListOf<LiveCommit>()
         var cursor = 0L
-        while (true) {
+        while (cursor < target) {
             if (!current(uid, sessionCurrent)) return null
-            val query = col.whereGreaterThan("revision", cursor).orderBy("revision").limit(50)
+            val query = col.whereGreaterThan("revision", cursor)
+                .whereLessThanOrEqualTo("revision", target).orderBy("revision").limit(50)
             val snap = try {
                 query.get(Source.SERVER).awaitResult()
             } catch (e: FirebaseFirestoreException) {
@@ -437,18 +458,13 @@ internal class PhoneSetupDownloader(
                 }
                 if (doc.id.toLongOrNull() != commit.revision || commit.audience != audience ||
                     commit.datasetId != verified.datasetId || commit.epoch != verified.epoch) return null
-                if (!untilEnd && commit.revision > target) return null
-                out += payload
+                if (commit.revision != cursor + 1 || commit.revision > target) return null
+                out += commit
                 cursor = commit.revision
             }
-            if (!untilEnd && cursor >= target) break
             if (snap.documents.size < 50) break
         }
-        if (!untilEnd) {
-            if (out.size.toLong() != target) return null
-            if (target > 0 && out.lastOrNull()?.let { LiveRecordWire.read(it).revision } != target) return null
-        }
-        return out
+        return out.takeIf { cursor == target }
     }
 
     private suspend fun readBalances(

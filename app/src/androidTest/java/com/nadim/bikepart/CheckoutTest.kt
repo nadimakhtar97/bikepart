@@ -11,17 +11,38 @@ import org.junit.Test
 import java.util.UUID
 
 class CheckoutTest {
+    @Test fun phoneEditsSurviveReopenAndBlankCheckout() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Bolt", shop.snapshot().categories.first().id, "", "5", "200")
+            val cart = shop.createCart()
+            val pieces = mapOf(product to "5")
+            shop.saveCart(cart, 0, "", pieces, customerPhone = " +1 202 555 0100 ")
+            Shop.open(context, name).use { reopened ->
+                assertEquals("+1 202 555 0100", reopened.snapshot().carts.single().customerPhone)
+                rejects { reopened.saveCart(cart, 1, "", pieces, customerPhone = "abc") }
+                reopened.saveCart(cart, 1, "", pieces, customerPhone = "202-555-0101")
+                assertEquals("202-555-0101", reopened.snapshot().carts.single().customerPhone)
+                reopened.saveCart(cart, 2, "", pieces, customerPhone = "   ")
+                val sale = reopened.checkout(cart, 3, "1000")
+                assertEquals("", sale.customerPhone)
+                assertEquals(1000L, sale.totalRupees)
+            }
+        }
+    }
+
     @Test fun offlineAllocationProtectsUnitsFromTheOtherPhoneAndTagsTheQueuedSale() = runBlocking {
         withShop { shop, _, _ ->
             val product = shop.createProduct("Offline brake pad", shop.snapshot().categories.first().id, "", "3", "80")
             val device = OfflineCheckoutDevice("b".repeat(64))
             shop.installOfflineAllocation(device.designationId, mapOf(product to 2L))
             val cart = shop.createCart()
-            shop.saveCart(cart, 0, "", mapOf(product to "2"))
+            shop.saveCart(cart, 0, "", mapOf(product to "2"), customerPhone = "+1 202 555 0100")
 
             rejects { shop.checkoutNew(cart, 1, "160", "phone-a-user") }
             val sale = shop.checkoutOffline(cart, 1, "160", device, "phone-b-user")
             val queued = shop.stockSyncOutbox().single { it.operationId == sale.id }
+            assertEquals("+1 202 555 0100", sale.customerPhone)
+            assertEquals(sale.customerPhone, org.json.JSONObject(queued.payload).getString("customerPhone"))
             assertEquals(device.designationId, org.json.JSONObject(queued.payload).getString("designationId"))
             assertEquals(1L, shop.snapshot().products.single { it.id == product }.quantity)
             assertEquals(0L, shop.snapshot().offlineStockAllocations.getValue(product).remaining)

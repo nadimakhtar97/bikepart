@@ -276,7 +276,7 @@ class PhoneSetupEmulatorTest {
                 .put("actorId", "migration").put("operationId", UUID.randomUUID().toString()))
         }
         return JSONObject().put("recordKey", recordKey).put("fields", fields).put("stamps", stamps)
-            .put("deleted", false).put("dependencies", JSONArray(deps))
+            .put("deleted", false).put("dependencies", JSONArray(deps)).put("recordedAtMillis", 1_000L)
     }
 
     private suspend fun Fixture.runSetup(
@@ -330,6 +330,67 @@ class PhoneSetupEmulatorTest {
                 assertNotNull("permitted receipt must be readable after setup", receipt)
                 assertEquals(450L, receipt!!.totalRupees)
             }
+        }
+    }
+
+    @Test fun editedMigratedShopRestoresUntouchedProductForAdmin() = runBlocking {
+        withFixture { verifyEditedMigratedCatalog() }
+    }
+
+    @Test fun editedMigratedShopRestoresUntouchedProductForApprovedStaff() = runBlocking {
+        withFixture(role = ShopRole.Staff, permissions = setOf(ShopPermission.ReadSales, ShopPermission.ReceiveStock)) {
+            verifyEditedMigratedCatalog()
+        }
+    }
+
+    private suspend fun Fixture.verifyEditedMigratedCatalog() {
+        val untouchedId = UUID.randomUUID().toString()
+        val untouched = product.copy(id = untouchedId, sku = "BP-${untouchedId.uppercase(java.util.Locale.ROOT)}",
+            title = "Untouched setup cable")
+        val base = "$root/liveGenerations/${session.epoch}"
+        val deps = listOf("categories-${product.categoryId}")
+        seed("$base/publicHeads/products-$untouchedId",
+            head("products-$untouchedId", productFields(untouched), deps))
+        val arrival = UUID.randomUUID().toString()
+        val actor = session.member.uid
+        seed("$root/stockBalances/$untouchedId", JSONObject().put("datasetId", session.datasetId)
+            .put("onHand", 4).put("revision", 1).put("operationId", arrival)
+            .put("allocationDesignationId", "").put("allocatedQuantity", 0))
+        seed("$root/stockOperations/$arrival", JSONObject().put("datasetId", session.datasetId)
+            .put("actorUid", actor).put("operationId", arrival).put("productId", untouchedId)
+            .put("kind", "arrival").put("quantity", 4).put("expectedBefore", 0).put("beforeBalance", 0)
+            .put("payloadJson", JSONObject().put("quantity", 4).put("before", 0).put("after", 4)
+                .put("recordedAt", 3_000).toString())
+            .put("correctionKind", "").put("reason", "").put("saleId", "").put("designationId", "")
+            .put("outcome", "confirmed").put("conflict", "").put("resultBalance", 4).put("resultRevision", 1))
+
+        val key = "products-${product.id}"
+        val oldHead = remote.collection("liveGenerations").document(session.epoch)
+            .collection("publicHeads").document(key).get(Source.SERVER).awaitResult()
+        val changed = JSONObject(requireNotNull(oldHead.data))
+        val op = UUID.randomUUID().toString()
+        changed.getJSONObject("fields").put("title", "Edited setup pad")
+        changed.getJSONObject("stamps").put("title", JSONObject().put("editedAtMillis", "4000")
+            .put("counter", "0").put("actorId", actor).put("operationId", op))
+        val commitRecord = JSONObject(changed.toString()).apply { remove("recordedAtMillis") }
+        val commit = JSONObject().put("schemaVersion", 2).put("datasetId", session.datasetId)
+            .put("epoch", session.epoch).put("audience", "public").put("revision", 1)
+            .put("operationId", op).put("complete", true).put("dependencies", JSONArray(deps))
+            .put("chunks", JSONArray(listOf(JSONObject().put("id", "0")
+                .put("changes", JSONArray(listOf(commitRecord))))))
+        commit.put("digest", LocalBackup.hash(canonicalLiveJson(commit).toByteArray(Charsets.UTF_8)))
+        seed("$base/publicHeads/$key", changed)
+        seed("$base/publicCommits/0000000000000001", commit)
+        seed("$base/head/public", JSONObject().put("revision", 1).put("operationId", op))
+
+        assertEquals(SetupResult.Ready, runSetup())
+        Shop.open(context, shopName).use { restored ->
+            val snapshot = restored.snapshot()
+            assertEquals(session.datasetId, restored.datasetId())
+            assertEquals(mapOf(product.id to ("Edited setup pad" to 9L), untouchedId to ("Untouched setup cable" to 4L)),
+                snapshot.products.associate { it.id to (it.title to it.quantity) })
+            assertEquals(450L, restored.receipt(cartId)?.totalRupees)
+            assertTrue(snapshot.carts.isEmpty())
         }
     }
 

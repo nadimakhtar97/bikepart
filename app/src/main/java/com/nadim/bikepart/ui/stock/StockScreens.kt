@@ -25,7 +25,6 @@ import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.ShopEmptyState
-import com.nadim.bikepart.ui.components.ShopPageHeader
 
 @Composable
 internal fun StockScreen(shop: ShopSnapshot, onAdd: () -> Unit, onOpen: (String) -> Unit, loadPhoto: PhotoLoader, initialHealth: String? = null, busy: Boolean = false,
@@ -34,7 +33,6 @@ internal fun StockScreen(shop: ShopSnapshot, onAdd: () -> Unit, onOpen: (String)
         if (shop.products.isEmpty()) ShopEmptyState(stringResource(R.string.stock_no_products_title), stringResource(R.string.stock_no_products_desc), R.drawable.ic_stock)
         else ShopEmptyState(stringResource(R.string.home_no_active_title), stringResource(R.string.product_lifecycle_no_active_desc), R.drawable.ic_stock)
     } else {
-        ShopPageHeader(stringResource(R.string.stock_find_product))
         StockSearch(shop, initialHealth, loadPhoto, onOpen, busy, onScan, onProductAction, initialQuery)
     }
 }

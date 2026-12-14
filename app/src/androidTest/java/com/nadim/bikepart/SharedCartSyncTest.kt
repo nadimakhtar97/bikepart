@@ -6,9 +6,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -223,8 +221,9 @@ class SharedCartSyncTest {
                 assertEquals(0, created.getJSONArray("lines").length())
                 assertEquals(false, created.getBoolean("terminal"))
 
-                shop.saveCart(cartId, 0, "Synthetic customer", mapOf(product to "2"), actorUid = "synthetic-member")
+                shop.saveCart(cartId, 0, "Synthetic customer", mapOf(product to "2"), actorUid = "synthetic-member", customerPhone = "+1 202 555 0100")
                 val saved = cartFields(outbox(name).last(), cartId)
+                assertFalse(outbox(name).any { it.contains("202 555 0100") || it.contains("customerPhone") })
                 assertEquals(cartId, saved.getString("cartId"))
                 assertEquals("Synthetic customer", saved.getString("customer"))
                 assertEquals(1, saved.getJSONArray("lines").length())
@@ -445,8 +444,8 @@ class SharedCartSyncTest {
                     shop = shop,
                     busy = false,
                     onOpen = { opened = it },
-                    onDelete = {},
-                    onSelectionModeChanged = {},
+                    selection = null,
+                    onSelect = {},
                 )
             }
         }
@@ -478,7 +477,7 @@ class SharedCartDraftTest : HiltShopTest() {
 
     private fun await(text: String) {
         compose.waitUntil(15_000) {
-            compose.onAllNodes(hasText(text) or hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText(text) or hasContentDescription(text)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
     }
 
@@ -508,8 +507,7 @@ class SharedCartDraftTest : HiltShopTest() {
             }
         }
         shopSession.databaseName = databaseName
-        val quantityMatcher = hasSetTextAction() and
-            hasContentDescription("${context.getString(R.string.cart_pieces_label)} · $title")
+        val quantityMatcher = hasContentDescription("Increase quantity of $title")
         val customerMatcher = hasSetTextAction() and hasContentDescription(context.getString(R.string.cart_customer_label))
         var model: ShopViewModel? = null
 
@@ -521,9 +519,9 @@ class SharedCartDraftTest : HiltShopTest() {
             click("Cart 1")
             compose.waitUntil(15_000) { compose.onAllNodes(quantityMatcher).fetchSemanticsNodes().isNotEmpty() }
 
-            compose.onNode(quantityMatcher).performScrollTo().performClick()
+            compose.onNode(quantityMatcher).performScrollTo().assertIsDisplayed()
             val viewModel = requireNotNull(model)
-            viewModel.editCart(productId = productId, quantity = "3")
+            compose.runOnIdle { repeat(2) { viewModel.stepCart(productId, 1) } }
             runBlocking {
                 repository.currentShop().saveCart(cartId, 1, "Remote customer", mapOf(productId to "1"))
             }
@@ -540,12 +538,12 @@ class SharedCartDraftTest : HiltShopTest() {
                     timeout,
                 )
             }
-            compose.onNode(quantityMatcher).assertTextContains("3")
+            compose.onNodeWithText("3").assertExists()
             compose.onNode(customerMatcher).assert(!hasText("Remote customer"))
-            compose.onNode(quantityMatcher).assertIsFocused()
+            compose.onNodeWithText("Saved cart total: ₹25").assertExists()
             assertEquals(1L, requireNotNull(viewModel.cartDraft.value).cart.editVersion)
 
-            compose.onNodeWithTag("cart-draft-retry").performClick()
+            compose.onNodeWithTag("cart-draft-retry").performScrollTo().performClick()
             try {
                 compose.waitUntil(15_000) {
                     runBlocking {

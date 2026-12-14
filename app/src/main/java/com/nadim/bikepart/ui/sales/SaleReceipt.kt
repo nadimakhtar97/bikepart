@@ -53,6 +53,7 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
             Text(stringResource(R.string.receipt, sale.id), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (sale.customer.isNotEmpty()) Text(sale.customer, style = MaterialTheme.typography.titleMedium)
+            if (sale.customerPhone.isNotBlank()) Text(stringResource(R.string.receipt_phone, sale.customerPhone))
             Text(stringResource(R.string.total, indianNumber(sale.totalRupees)), style = MaterialTheme.typography.headlineSmall)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(R.string.cash_received_2, indianNumber(sale.cashRupees)), style = MaterialTheme.typography.bodyMedium)

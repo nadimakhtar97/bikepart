@@ -197,7 +197,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.locations().map { StorageLocation(it.id, it.name, it.retired) },
             dao.templates().map { ProductTemplate(it.id, decodeCatalog(it.catalog), it.retired) }, dao.allOpenings().associate { it.productId to OpeningStock(it.quantity, it.recordedAt, it.buyingPriceRupees) },
             dao.carts().map { cart -> Cart(cart.id, cart.number, cart.customer, cart.editVersion, cartLines[cart.id].orEmpty().map { CartLine(it.productId, it.quantity, it.quotedPriceRupees) },
-                cart.readStockReductions(), cart.originDeviceId, cart.originLabel) },
+                cart.readStockReductions(), cart.originDeviceId, cart.originLabel, cart.customerPhone) },
             dao.barcodeAliases().map { it.toAlias() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies),
             dao.offlineAllocations().associate { it.productId to OfflineStockAllocation(it.designationId, it.remaining) },
             dao.liveSyncClock()?.deviceId.orEmpty())
@@ -1255,7 +1255,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val models = dao.models().associateBy { it.id }
         val fitments = dao.fitments().groupBy { it.productId }
         val sale = SaleRow(saleId, cartId, cart.number, cart.customer, System.currentTimeMillis(),
-            Math.addExact(requireNotNull(dao.state()).revision, 1), total, cash, Math.subtractExact(cash, total))
+            Math.addExact(requireNotNull(dao.state()).revision, 1), total, cash, Math.subtractExact(cash, total),
+            customerPhone = cart.customerPhone)
         val snapshots = lines.map { line ->
             val product = products.getValue(line.productId)
             val before = balances.getValue(product.id).quantity
@@ -1357,6 +1358,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             .put("totalRupees", sale.totalRupees).put("cashRupees", sale.cashRupees)
             .put("changeRupees", sale.changeRupees).put("originDeviceId", cartOriginDeviceId)
             .put("deviceId", dao.localOriginDeviceId())
+        if (sale.customerPhone.isNotBlank()) salePayload.put("customerPhone", sale.customerPhone)
         if (designationId != null) salePayload.put("designationId", designationId)
         val saleLines = org.json.JSONArray()
         snapshots.forEach { line -> saleLines.put(org.json.JSONObject().put("productId", line.productId)
@@ -1446,33 +1448,27 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
-    /** Applies one accepted head to this (staging) shop (#156 seeded shops). */
-    internal suspend fun applyAcceptedHead(
-        commit: com.nadim.bikepart.sync.LiveCommit,
+    /** Apply only the migration baseline, without advancing the live edit cursor. */
+    internal suspend fun applySetupCatalogBaseline(
+        audience: String,
+        records: List<com.nadim.bikepart.sync.LiveRecord>,
         session: com.nadim.bikepart.sync.LiveSyncSession,
-    ): Boolean = activeTransaction {
-        if (dao.datasetId() != session.datasetId) return@activeTransaction false
-        if (commit.audience == "private" && session.member.role != com.nadim.bikepart.sync.ShopRole.Admin) {
-            return@activeTransaction false
+    ): Unit = activeTransaction {
+        require(dao.datasetId() == session.datasetId)
+        require(audience in setOf("public", "private"))
+        require(audience != "private" || session.member.role == com.nadim.bikepart.sync.ShopRole.Admin)
+        require(dao.liveSyncCheckpoint(session.epoch, audience) == null) { "baseline-already-applied" }
+        val changed = if (audience == "public") {
+            val products = records.filter { it.recordKey.startsWith("products-") && it.fields.length() > 0 }
+                .map { it.recordKey.removePrefix("products-") }.toSet()
+            dao.applyAcceptedHeadRecords(records.map { 0L to it }, session, products)
+        } else {
+            val commit = com.nadim.bikepart.sync.LiveCommit(session.datasetId, session.epoch, audience,
+                0L, records, "", "")
+            dao.applyLiveRecords(commit, session) { reference -> photos.read(reference) != null }
         }
-        // Seeded heads are the authoritative creation evidence (migration wrote
-        // them without commits), so their products are "new" for the baseline
-        // gate in projectLiveRecords. Without this the gate defers forever with
-        // waiting-stock-baseline on an empty staged DB.
-        val newProducts = commit.records
-            .filter { it.recordKey.startsWith("products-") && !it.deleted }
-            .map { it.recordKey.removePrefix("products-") }
-            .toSet()
-        val changed = dao.applyAcceptedHeadRecords(
-            commit.records.map { commit.revision to it }, session, newProducts)
-        // Seeded setup completes with head revision 0 on the server, so record
-        // the applied checkpoint explicitly: wasPreviouslySetUp() (oldest-proof
-        // branch: no enrollment yet, observePublicCatalogProgress) must see this
-        // phone as set up, or an offline restart would classify it Blocked.
-        dao.putLiveSyncCheckpoint(
-            com.nadim.bikepart.shop.LiveSyncCheckpointRow(commit.epoch, commit.audience, commit.revision))
+        dao.putLiveSyncCheckpoint(LiveSyncCheckpointRow(session.epoch, audience, 0L))
         if (changed) advanceRevision()
-        changed
     }
 
     /** Patches a staged sale's numbering origin from its verified payload (#156). */
@@ -1708,7 +1704,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val saleRevision = Math.addExact(baselineRevision, 1)
         val sale = SaleRow(saleId, cartId, payload.getLong("cartNumber"),
             payload.getString("customer"), payload.getLong("recordedAt"), saleRevision,
-            payload.getLong("totalRupees"), payload.getLong("cashRupees"), payload.getLong("changeRupees"))
+            payload.getLong("totalRupees"), payload.getLong("cashRupees"), payload.getLong("changeRupees"),
+            customerPhone = payload.opt("customerPhone") as? String ?: "")
         dao.insertSale(sale)
         dao.insertSaleLines(saleLines)
         recordOnlineCheckout()
@@ -1790,7 +1787,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     /** Compare versions within the transaction; only new lines acquire current prices. */
     suspend fun saveCart(id: String, expectedVersion: Long, customer: String, quantities: Map<String, String>,
-        actorUid: String? = null): Long = activeTransaction {
+        actorUid: String? = null, customerPhone: String? = null): Long = activeTransaction {
         val cart = requireCurrentCart(id, expectedVersion)
         val old = dao.cartLines().filter { it.cartId == id }.associateBy { it.productId }
         val products = dao.products().associateBy { it.id }
@@ -1807,7 +1804,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             if (product.deleted && retained) return@mapNotNull old.getValue(productId)
             val available = balances.getValue(productId).quantity
             if (quantity > available) throw ShopValidation(ProductField.CartQuantity,
-                context.getString(R.string.cart_stock_maximum, indianNumber(available)), productId)
+                context.resources.getQuantityString(R.plurals.cart_stock_maximum, if (available == 1L) 1 else 2,
+                    indianNumber(available)), productId)
             CartLineRow(id, productId, quantity, old[productId]?.quotedPriceRupees ?: product.priceRupees)
         }
         try {
@@ -1816,16 +1814,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             throw ShopValidation(ProductField.CartQuantity, context.getString(R.string.cart_total_exceeds_the_supported_whole))
         }
         val label = customer.trim()
+        val phone = customerPhone?.trim() ?: cart.customerPhone
+        require(phone.isEmpty() || (phone.length <= 40 && phone.any(Char::isDigit) &&
+            phone.removePrefix("+").all { it.isDigit() || it in " ()-." })) {
+            context.getString(R.string.cart_phone_error)
+        }
         val customerChanged = cart.customer != label
         val linesChanged = old.values.toSet() != lines.toSet()
-        val changed = customerChanged || linesChanged
+        val changed = customerChanged || linesChanged || phone != cart.customerPhone
         val version = if (changed) Math.addExact(cart.editVersion, 1) else cart.editVersion
         if (changed) {
             dao.deleteCartLines(id)
             dao.insertCartLines(lines)
-            dao.updateCart(cart.copy(customer = label, editVersion = version))
+            dao.updateCart(cart.copy(customer = label, customerPhone = phone, editVersion = version))
             val actor = actorUid ?: cartActorUid
-            if (actor != null) dao.queueLiveCartEdit(id, cart.number, label, lines, cart.originDeviceId,
+            if (actor != null && (customerChanged || linesChanged)) dao.queueLiveCartEdit(id, cart.number, label, lines, cart.originDeviceId,
                 cart.originLabel, version, false, actor, UUID.randomUUID().toString(),
                 groups = buildSet { if (customerChanged) add("header"); if (linesChanged) add("lines") })
             advanceRevision()
@@ -2036,7 +2039,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
                 .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
                     CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION,
-                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20, LIVE_SYNC_MIGRATION_20_21, LIVE_SYNC_MIGRATION_21_22, LIVE_SYNC_MIGRATION_22_23, SHOP_SCHEMA_23_24, SHOP_SCHEMA_24_25, SHOP_SCHEMA_25_26)
+                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20, LIVE_SYNC_MIGRATION_20_21, LIVE_SYNC_MIGRATION_21_22, LIVE_SYNC_MIGRATION_22_23, SHOP_SCHEMA_23_24, SHOP_SCHEMA_24_25, SHOP_SCHEMA_25_26, SHOP_SCHEMA_26_27)
                 .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =

@@ -377,7 +377,7 @@ private fun AuthorizedShopApp(
         if (route is Screen.Cart) {
             val draft = cartDraft
             val isUntouchedNewCart = newCartId == selectedId && draft != null &&
-                draft.cart.editVersion == 0L && draft.customer.isBlank() && draft.quantities.isEmpty()
+                draft.cart.editVersion == 0L && draft.customer.isBlank() && draft.phone.isBlank() && draft.quantities.isEmpty()
             if (isUntouchedNewCart) {
                 model.write(ShopPermission.Checkout, { discardCart(draft.cart.id, draft.cart.editVersion) }, {
                     newCartId = ""; selectTab(Screen.Carts)
@@ -482,7 +482,8 @@ private fun AuthorizedShopApp(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         ErrorSnackbarHost(route) {
-                            val displayedError = shopOpenError ?: error
+                            // The editor keeps the error and recovery actions together above the products.
+                            val displayedError = shopOpenError ?: error.takeUnless { route == Screen.Cart && cartDraft != null }
                             ErrorSnackbar(displayedError?.message, blocking = state == null, attempt = displayedError)
                             val shop = state
                             if (shop == null) {
@@ -922,7 +923,9 @@ private fun AuthorizedShopApp(
                                                 draft = cartDraft,
                                                 busy = busy,
                                                 error = error,
-                                                edit = model::editCart,
+                                                edit = { model.editCart(customer = it) },
+                                                editPhone = { model.editCart(phone = it) },
+                                                step = model::stepCart,
                                                 pause = ::back,
                                                 addProduct = { navigateTo(Screen.CartProducts) },
                                                 retry = { model.retryCart() },
@@ -937,15 +940,6 @@ private fun AuthorizedShopApp(
                                                             model.error.value = null
                                                             navigateTo(Screen.Checkout)
                                                         }
-                                                    }
-                                                },
-                                                dismissStockNotice = {
-                                                    cartDraft?.let { draft ->
-                                                        model.write(
-                                                            ShopPermission.Checkout,
-                                                            { dismissCartStockNotice(draft.cart.id, draft.cart.editVersion) },
-                                                            { model.openCart(draft.cart.id) },
-                                                        )
                                                     }
                                                 },
                                                 discard = {
