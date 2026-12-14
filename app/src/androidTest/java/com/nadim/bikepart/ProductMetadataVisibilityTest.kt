@@ -226,7 +226,8 @@ class ProductMetadataVisibilityTest(
                 )
             )
         )
-        show { SaleReceipt(sale, history = {}) }
+        show { SaleReceipt(sale.copy(customerPhone = "+1 202 555 0100"), history = {}) }
+        compose.onNodeWithText("Customer phone: +1 202 555 0100").assertExists()
         compose.onNodeWithText("Original sale title").assertExists()
         compose.onNodeWithText("Original description", substring = true).assertExists()
         compose.onNodeWithText(sale.id, substring = true).assertExists()
@@ -258,10 +259,10 @@ class ProductMetadataVisibilityTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = { _, _, _ -> }, add = {}, dismissStockNotice = {}, retry = {}, reload = {})
+                edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {})
         }
         compose.onNodeWithText(product.title).assertExists()
-        compose.onNodeWithContentDescription("Pieces · ${product.title}").assertExists()
+        compose.onNodeWithContentDescription("Increase quantity of ${product.title}").assertExists()
         assertTrue(
             compose.onAllNodesWithText("₹250", substring = true).fetchSemanticsNodes().isNotEmpty()
         )

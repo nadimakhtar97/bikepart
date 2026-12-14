@@ -22,14 +22,17 @@ class CartWorkflowTest : HiltShopTest() {
     private fun await(text: String) {
         try {
             compose.waitUntil(15_000) {
-                compose.onAllNodes(hasText(text) or hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(hasText(text) or hasContentDescription(text)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
             }
         } catch (error: ComposeTimeoutException) {
             throw AssertionError("Waiting for $text\n${compose.onRoot().printToString()}", error)
         }
     }
     private fun click(text: String) {
-        val target = (hasText(text) or hasContentDescription(text)) and hasClickAction()
+        val target = if (text == "Carts") {
+            hasText(text) and SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)
+        } else (hasText(text) or hasContentDescription(text)) and hasClickAction()
         val node = compose.onNode(target)
         when (text) {
             "Save and return to carts", "Discard cart" -> {
@@ -63,6 +66,61 @@ class CartWorkflowTest : HiltShopTest() {
         await("Saved on this phone")
     }
 
+    private fun capture(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        compose.waitForIdle()
+        android.os.SystemClock.sleep(300)
+        instrumentation.waitForIdleSync()
+        val file = java.io.File(context.getExternalFilesDir(null), "$name.png")
+        instrumentation.uiAutomation.takeScreenshot().let { bitmap -> file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle() }
+        instrumentation.uiAutomation.executeShellCommand("cp ${file.absolutePath} /data/local/tmp/$name.png")
+            .use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
+    }
+
+    @Test fun rapidStepsRemoveOnlyTheSelectedProductAndKeepCheckoutReachable() {
+        val token = System.nanoTime()
+        val id = runBlocking {
+            Shop.open(context).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val pad = shop.createProduct("Brake pad $token", category, "", "5", "200")
+                val bolt = shop.createProduct("Mounting bolt $token", category, "", "2", "10")
+                val id = shop.createCart()
+                shop.saveCart(id, 0, "", mapOf(pad to "3", bolt to "1"))
+                id
+            }
+        }
+        fun cart() = snapshot().carts.single { it.id == id }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("Carts")
+                click("Carts")
+                click(cart().name)
+                await("Customer phone (optional)")
+                compose.onNodeWithContentDescription("Decrease quantity of Mounting bolt $token")
+                    .performScrollTo().performClick()
+                await("1 product · 3 pieces")
+                val increase = compose.onNodeWithContentDescription("Increase quantity of Brake pad $token")
+                increase.performScrollTo().performClick().performClick()
+                await("1 product · 5 pieces")
+                await("₹200 per piece")
+                await("Product total: ₹1,000")
+                await("Saved cart total: ₹1,000")
+                capture("cart-editor")
+                assertEquals(5L, cart().lines.single().quantity)
+                increase.performScrollTo().performClick()
+                await("Changes not saved")
+                await("Current stock allows up to 5 pieces")
+                await("Saved cart total: ₹1,000")
+                click("Reload saved cart")
+                await("Saved on this phone")
+                compose.onNodeWithText("Checkout").assertIsEnabled().performClick()
+                await("Cash received (₹)")
+            }
+        } finally {
+            runBlocking { Shop.open(context).use { it.discardCart(id, cart().editVersion) } }
+        }
+    }
+
     @Test fun cashierSwitchesAutosavedCartsRepricesLinesAndRecoversStaleEdits() {
         val token = System.nanoTime().toString()
         val title = "Counter bolt $token"
@@ -76,10 +134,13 @@ class CartWorkflowTest : HiltShopTest() {
             await("New sale"); click("New sale")
             await("Customer label (optional)"); label(customer)
             val first = snapshot().carts.single { it.customer == customer }; cartIds += first.id
+            val phone = compose.onNodeWithContentDescription("Customer phone (optional)")
+            phone.performScrollTo().performTextReplacement("+1 202 555 0100")
+            compose.waitUntil(15_000) { snapshot().carts.single { it.id == first.id }.customerPhone == "+1 202 555 0100" }
+            await("Saved on this phone")
             addProduct(title, "2", excess = "6")
-            click("Details")
-            compose.onNodeWithText("On hand: 5 pieces").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().performTextReplacement("3")
+            compose.onNodeWithText("On hand: 5 pieces").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo().performClick()
             await("Saved cart total: ₹240")
             compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo().performClick()
             await("Saved cart total: ₹320")
@@ -89,14 +150,16 @@ class CartWorkflowTest : HiltShopTest() {
             click("New sale"); await("Customer label (optional)"); label(secondCustomer)
             val second = snapshot().carts.single { it.customer == secondCustomer }; cartIds += second.id
             addProduct(title, "1")
-            click("Details")
-            compose.onNodeWithText("Other carts: 3 pieces").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Other carts: 3 pieces").assertDoesNotExist()
             click("Save and return to carts"); click(first.name)
+            phone.assertTextContains("+1 202 555 0100").performScrollTo().performTextClearance()
+            compose.waitUntil(15_000) { snapshot().carts.single { it.id == first.id }.customerPhone.isEmpty() }
+            await("Saved on this phone")
             runBlocking { Shop.open(context).use { it.setSellingPrice(product, "95") } }
-            compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().performTextReplacement("5")
+            repeat(2) { compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo().performClick() }
             await("This cart changed on another phone. Your typed changes are kept. Retry saving them over the saved cart, or reload the saved cart.")
             click("Reload saved cart"); await("Saved cart total: ₹285")
-            compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().performTextReplacement("5")
+            repeat(2) { compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo().performClick() }
             await("Saved cart total: ₹475")
             scenario.recreate(); await("Saved cart total: ₹475")
             scenario.close()
@@ -114,12 +177,12 @@ class CartWorkflowTest : HiltShopTest() {
             click("Reload saved cart"); await("Saved on this phone")
             compose.onNodeWithContentDescription("Customer label (optional)").assertTextContains("Changed elsewhere $token")
             compose.onNodeWithText("Remove line").assertDoesNotExist()
-            compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().performTextReplacement("1")
+            repeat(4) { compose.onNodeWithContentDescription("Decrease quantity of $title").performScrollTo().performClick() }
             await("Saved cart total: ₹95")
             compose.onNodeWithContentDescription("Decrease quantity of $title").performScrollTo().performClick()
             await("No products in this cart. Add a product to begin.")
             addProduct(title, "2"); await("Saved cart total: ₹190")
-            compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().performTextReplacement("0")
+            repeat(2) { compose.onNodeWithContentDescription("Decrease quantity of $title").performScrollTo().performClick() }
             await("No products in this cart. Add a product to begin.")
             assertEquals(0L, snapshot().carts.single { it.id == first.id }.totalRupees)
             await("Saved on this phone")
@@ -168,14 +231,6 @@ class CartWorkflowTest : HiltShopTest() {
             original
         } }
         fun shell(command: String) { instrumentation.uiAutomation.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() } }
-        fun capture(name: String) {
-            compose.waitForIdle()
-            android.os.SystemClock.sleep(300)
-            instrumentation.waitForIdleSync()
-            val file = java.io.File(context.getExternalFilesDir(null), "$name.png")
-            instrumentation.uiAutomation.takeScreenshot().let { bitmap -> file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle() }
-            shell("cp ${file.absolutePath} /data/local/tmp/$name.png")
-        }
         var scenario: ActivityScenario<MainActivity>? = null
         try {
             for (scale in listOf(1f, 2f)) for (mode in listOf(Appearance.Light, Appearance.Dark)) {
@@ -187,16 +242,25 @@ class CartWorkflowTest : HiltShopTest() {
                 capture("carts-list-${mode.name}-$scale")
                 click(cart.name); await("Customer label (optional)")
                 capture("carts-label-${mode.name}-$scale")
-                compose.onNodeWithContentDescription("Pieces · $title").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithContentDescription("Pieces · $title").performClick().performTextReplacement("2")
+                compose.onNodeWithContentDescription("Customer phone (optional)").performScrollTo().performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasText("Checkout") and hasAnyAncestor(hasScrollAction()))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("Add products").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Checkout").performScrollTo().assertIsDisplayed()
+                capture("cart-keyboard-${mode.name}-$scale")
+                compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo()
+                    .assertHeightIsAtLeast(48.dp).performClick()
                 await("Current stock allows up to 1 pieces")
-                compose.onNodeWithContentDescription("Pieces · $title").assertIsFocused()
+                await("Changes not saved")
                 capture("carts-error-keyboard-${mode.name}-$scale")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
                 click("Reload saved cart"); await("Saved on this phone")
                 val savedTotal = "Saved cart total: ₹92,23,37,20,36,85,47,75,807"
                 compose.onAllNodesWithText(savedTotal).assertCountEquals(1)
                 compose.onNodeWithText(savedTotal).assertIsDisplayed()
+                compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo()
                 capture("carts-total-${mode.name}-$scale")
                 click("Save and return to carts"); click(empty.name)
                 await("No products in this cart. Add a product to begin.")

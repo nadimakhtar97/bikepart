@@ -6,7 +6,7 @@ data class CartLine(val productId: String, val quantity: Long, val quotedPriceRu
     val totalRupees: Long get() = Math.multiplyExact(quantity, quotedPriceRupees)
 }
 
-data class Cart(val id: String, val number: Long, val customer: String, val editVersion: Long, val lines: List<CartLine>, val stockReductions: Map<String, Long> = emptyMap(), val originDeviceId: String = "", val originLabel: String = "") {
+data class Cart(val id: String, val number: Long, val customer: String, val editVersion: Long, val lines: List<CartLine>, val stockReductions: Map<String, Long> = emptyMap(), val originDeviceId: String = "", val originLabel: String = "", val customerPhone: String = "") {
     val name: String get() = "Cart $number"
     val totalRupees: Long get() = lines.fold(0L) { total, line -> Math.addExact(total, line.totalRupees) }
 }

@@ -1408,4 +1408,19 @@
     <string name="report_retry">Retry</string>
     <string name="last_7_days">Last 7 days</string>
     <string name="report_now_pieces">Now: %1$s pieces</string>
+    <string name="cart_phone_error">Enter up to 40 characters using digits, spaces, parentheses, dots or hyphens, with an optional leading +.</string>
+    <string name="cart_phone">Customer phone (optional)</string>
+    <string name="receipt_phone">Customer phone: %1$s</string>
+    <string name="editor_price">₹%1$s per piece</string>
+    <string name="editor_product_total">Product total: ₹%1$s</string>
+    <string name="editor_saved_product_total">Saved product total: ₹%1$s</string>
+    <string name="editor_summary">%1$s · %2$s</string>
+    <plurals name="editor_products">
+        <item quantity="one">%1$d product</item>
+        <item quantity="other">%1$d products</item>
+    </plurals>
+    <plurals name="editor_pieces">
+        <item quantity="one">%1$s piece</item>
+        <item quantity="other">%1$s pieces</item>
+    </plurals>
 </resources>

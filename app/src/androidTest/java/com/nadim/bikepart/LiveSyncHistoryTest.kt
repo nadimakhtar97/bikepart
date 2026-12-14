@@ -70,6 +70,14 @@ class LiveSyncHistoryTest {
                         for (id in listOf(target, sentinel)) seed("$root/stockBalances/$id", mapOf(
                             "datasetId" to snapshot.datasetId, "onHand" to 10L, "revision" to 0L,
                             "operationId" to "", "allocationDesignationId" to "", "allocatedQuantity" to 0L))
+                        val epoch = UUID.randomUUID().toString()
+                        seed("$root/sync/live", mapOf(
+                            "state" to "active", "schemaVersion" to 2L, "minimumClientProtocol" to 2L,
+                            "datasetId" to snapshot.datasetId, "epoch" to epoch, "activationId" to fixture,
+                            "seedDigest" to "a".repeat(64), "parityDigest" to "b".repeat(64),
+                            "legacyWriters" to "blocked"))
+                        for (id in listOf(target, sentinel)) seed(
+                            "$root/liveGenerations/$epoch/publicHeads/products-$id", mapOf("deleted" to false))
                         val actor = members[0].uid
                         val arrival = "a-${UUID.randomUUID()}"
                         val correction = "b-${UUID.randomUUID()}"
@@ -82,14 +90,10 @@ class LiveSyncHistoryTest {
                             first.acknowledgeStockSync(row.operationId)
                         }
                         val cart = first.createCart()
-                        first.saveCart(cart, 0, "Synthetic customer", mapOf(target to "1"))
+                        first.saveCart(cart, 0, "Synthetic customer", mapOf(target to "1"), customerPhone = "+1 202 555 0100")
                         val sale = syncs[0].checkoutOnline(first, cart, 1, "100", actor) { true }
-                        val epoch = UUID.randomUUID().toString()
-                        seed("$root/sync/live", mapOf(
-                            "state" to "active", "schemaVersion" to 2L, "minimumClientProtocol" to 2L,
-                            "datasetId" to snapshot.datasetId, "epoch" to epoch, "activationId" to fixture,
-                            "seedDigest" to "a".repeat(64), "parityDigest" to "b".repeat(64),
-                            "legacyWriters" to "blocked"))
+                        assertEquals("+1 202 555 0100", sale.customerPhone)
+
                         // No public revision document, no public commits, and no Room v2
                         // checkpoint. The seeded activation must allow real receipt/stock reads.
                         assertTrue(syncs[1].catalogReadyForStock(second, members[1]) { true })
@@ -100,6 +104,9 @@ class LiveSyncHistoryTest {
                             second.observeArrivalHistory(sentinel).first { it.rows.size == 1 }
                             assertTrue(second.snapshot().products.none { it.id == target })
                             seedCatalog(context, names[1], first.snapshot(), adoptDataset = false, productIds = setOf(target, sentinel))
+                            // The fixture writes through a different Room handle. Publish a local
+                            // revision as the real catalog importer would, without a Firestore write.
+                            second.createCart()
                             val caughtUp = withTimeoutOrNull(5_000) {
                                 second.observeArrivalHistory(target).first { it.rows.size == 1 }
                             }
@@ -108,6 +115,7 @@ class LiveSyncHistoryTest {
                             second.snapshots.first { second.receipt(cart)?.id == sale.id && it.products.single { p -> p.id == target }.quantity == 11L }
                             assertEquals(60L, second.observeArrivalHistory(target).first().rows.single().unitCostRupees)
                             assertEquals("Synthetic customer", second.receipt(cart)?.customer)
+                            assertEquals("+1 202 555 0100", second.receipt(cart)?.customerPhone)
                         } finally { listener.cancelAndJoin() }
                         // Lost acknowledgment and listener restart both replay immutable identities.
                         movements.forEach { assertTrue(syncs[0].uploadStockMovement(it) is MovementUploadResult.Confirmed) }
@@ -120,6 +128,23 @@ class LiveSyncHistoryTest {
                             assertEquals(2, remotes[0].collection("stockOperations").whereEqualTo("productId", target).get(Source.SERVER).awaitResult().size())
                             assertEquals(1, remotes[0].collection("sales").get(Source.SERVER).awaitResult().size())
                         } finally { replay.cancelAndJoin() }
+
+                        val device = com.nadim.bikepart.sync.OfflineCheckoutDevice("b".repeat(64))
+                        val offline = StockSync(remotes[0], auths[0], offlineDevice = device)
+                        val allocation = mapOf(sentinel to 1L)
+                        offline.assignOfflineAllocation(snapshot.datasetId, device.designationId, allocation)
+                        first.installOfflineAllocation(device.designationId, allocation)
+                        val offlineCart = first.createCart()
+                        val version = first.saveCart(offlineCart, 0, "", mapOf(sentinel to "1"),
+                            customerPhone = "+1 202 555 0101")
+                        val offlineSale = first.checkoutOffline(offlineCart, version, "100", device, actor)
+                        val queued = first.stockSyncOutbox().single { it.operationId == offlineSale.id }
+                        assertTrue(offline.uploadOfflineSale(queued) is SaleUploadResult.Confirmed)
+                        val reconnect = launch { syncs[1].listen(second, members[1]) { true } }
+                        try {
+                            second.snapshots.first { second.receipt(offlineCart) != null }
+                            assertEquals("+1 202 555 0101", second.receipt(offlineCart)?.customerPhone)
+                        } finally { reconnect.cancelAndJoin() }
                     }
                 }
                 Shop.open(context, names[1]).use { reopened ->

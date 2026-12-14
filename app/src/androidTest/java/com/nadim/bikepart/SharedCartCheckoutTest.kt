@@ -140,13 +140,12 @@ class SharedCartCheckoutTest {
                     draft = CartDraft(shop.carts.single()),
                     busy = false,
                     error = null,
-                    edit = { _, _, _ -> },
+                    edit = {}, editPhone = {}, step = { _, _ -> },
                     pause = {},
                     addProduct = {},
                     retry = {},
                     reload = {},
                     checkout = {},
-                    dismissStockNotice = {},
                     discard = {},
                 )
             }
