@@ -53,6 +53,11 @@ class CatalogSearch(snapshot: ShopSnapshot) {
         }
     }
 
+    /**
+     * All terms must match, but they can match different fields. Match numeric terms as
+     * whole tokens or exact decimal values so a search for 8 can find 8.00 in a decimal
+     * field without also finding 18.
+     */
     fun find(filter: ProductFilter = ProductFilter()): List<Product> {
         val terms = LookupNames.key(filter.query).split(' ').filter { it.isNotEmpty() }.map { term ->
             val number = runCatching { exactDecimal(term) }.getOrNull()

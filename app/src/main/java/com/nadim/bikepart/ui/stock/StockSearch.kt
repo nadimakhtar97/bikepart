@@ -143,6 +143,11 @@ private fun SearchFilter(label: String, choices: List<Pair<String, String>>, sel
     }, confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.shared_close)) } })
 }
 
+/**
+ * Keep filters with the screen while the ViewModel supplies fresh shop snapshots.
+ * Indexing and matching run in the background, so only show results for the current
+ * snapshot and filter. An older match could show a stale balance.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: PhotoLoader, onOpen: (String) -> Unit,
