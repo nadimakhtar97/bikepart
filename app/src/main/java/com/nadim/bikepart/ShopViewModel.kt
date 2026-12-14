@@ -957,14 +957,21 @@ class ShopViewModel @Inject internal constructor(
             catch (e: CancellationException) { throw e }
             catch (_: ShopReplaced) { /* The stale write belongs to the previous generation. */ }
             catch (e: SimilarProduct) { error.value = ShopError(requireNotNull(e.message), similar = true) }
-            catch (e: ShopValidation) { error.value = ShopError(requireNotNull(e.message), field = e.field, definitionId = e.definitionId) }
+            catch (e: ShopValidation) {
+                WriteFailure.Validation.report()
+                error.value = ShopError(requireNotNull(e.message), field = e.field, definitionId = e.definitionId)
+            }
             catch (e: CartWriteConflict) {
+                WriteFailure.CartConflict.report()
                 val draft = cartDraft.value
                 if (draft?.cart?.id == e.cartId && draft.dirty) cartDraft.value = draft.copy(stale = true)
             }
-            catch (e: IllegalArgumentException) { error.value = ShopError(e.message ?: context.getString(R.string.check_the_entered_values)) }
+            catch (e: IllegalArgumentException) {
+                if (e is StaleCart) WriteFailure.CartConflict.report() else WriteFailure.Validation.report()
+                error.value = ShopError(e.message ?: context.getString(R.string.check_the_entered_values))
+            }
             catch (e: Exception) {
-                Timber.e(e, "Shop write failed")
+                WriteFailure.Unknown.report()
                 error.value = ShopError(context.getString(R.string.could_not_save_try_again))
             }
             finally { busy.value = false; if (!successful && revision == accessRevision && shopRepository.isCurrent(current)) failed() }
@@ -1021,5 +1028,18 @@ class ShopViewModel @Inject internal constructor(
     override fun onCleared() {
         accessObserver.close()
         clearStagedRestore()
+    }
+}
+
+/** The write boundary owns the rejection. Validation messages may contain shop input. */
+internal enum class WriteFailure(private val reason: String) {
+    CartConflict("cart_conflict"), Validation("validation"), Unknown("unknown");
+
+    fun report() {
+        if (BuildConfig.BUILD_TYPE == "debug") {
+            val message = "at=ShopViewModel.writeAuthorized step=write outcome=failed reason=$reason"
+            if (this == Unknown) Timber.tag("BikePartShop").w(message)
+            else Timber.tag("BikePartShop").d(message)
+        }
     }
 }

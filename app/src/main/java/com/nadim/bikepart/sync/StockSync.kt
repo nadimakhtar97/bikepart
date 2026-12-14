@@ -1,5 +1,7 @@
 package com.nadim.bikepart.sync
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -520,6 +522,7 @@ internal class StockSync(
         check(!existingDocument.exists() || existing?.actorUid == actorUid)
         val datasetId = shop.snapshot().datasetId
         val remote = if (existing != null) {
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCheckout").d("at=StockSync.checkoutOnline step=remote outcome=recovered")
             existing
         } else {
             val draft = shop.prepareOnlineCheckout(cartId, expectedVersion, cash, actorUid)
@@ -527,10 +530,14 @@ internal class StockSync(
             val first = retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) }
             val result = if (first is SaleUploadResult.Conflict && first.reason == "missing-stock-head" &&
                 checkoutProductIds(JSONObject(draft.payload)).all { initializeStockHead(datasetId, it) }
-            ) retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) } else first
+            ) {
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCheckout").d("at=StockSync.checkoutOnline step=submit outcome=retry reason=missing_stock_head")
+                retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) }
+            } else first
             when (result) {
                 is SaleUploadResult.Confirmed -> RemoteSale(draft.datasetId, draft.actorUid, result.payload, result.saleLines)
                 is SaleUploadResult.Conflict -> {
+                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCheckout").w("at=StockSync.checkoutOnline step=submit outcome=conflict reason=stock_changed")
                     shop.acknowledgeStockSync(draft.operationId)
                     error("Stock changed before checkout. Review the cart and try again.")
                 }
@@ -549,6 +556,7 @@ internal class StockSync(
         } catch (error: FirebaseFirestoreException) {
             if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
             // Re-read the current stock and operation receipt after a competing commit.
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartStock").d("at=StockSync.retryAfterPermissionRace step=submit outcome=retry reason=denied")
             upload()
         }
     }

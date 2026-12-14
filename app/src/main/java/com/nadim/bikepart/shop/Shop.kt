@@ -1,5 +1,7 @@
 package com.nadim.bikepart.shop
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
@@ -1038,7 +1040,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val previous = dao.correction(operationId)
         if (previous != null) {
             require(previous.productId == productId && previous.kind == kind.name && previous.quantity == amount && previous.reason == explanation) { context.getString(R.string.this_operation_identity_already_belongs_to) }
-            return@activeTransaction
+            return@activeTransaction false
         }
         requireActiveProduct(productId)
         val balance = dao.balances().singleOrNull { it.productId == productId }
@@ -1057,6 +1059,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 .put("before", balance.quantity).put("after", result).put("recordedAt", recordedAt)) }
         if (result < balance.quantity) reduceOverstockedCarts(mapOf(productId to result))
         advanceRevision()
+        true
+    }.let { changed ->
+        StockWrite.Correction.report(changed)
     }
 
     /**
@@ -1074,7 +1079,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (previous != null) {
             require(previous.productId == productId && previous.quantity == quantity && previous.unitCostRupees == cost &&
                 previous.requestedSellingPriceRupees == requestedSellingPrice) { context.getString(R.string.this_operation_identity_already_belongs_to_2) }
-            return@activeTransaction
+            return@activeTransaction false
         }
         val product = requireActiveProduct(productId)
         val balance = dao.balances().single { it.productId == productId }
@@ -1099,6 +1104,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         liveBefore?.let { dao.queueLiveProductEdit(it, snapshot(), requireNotNull(actorUid), operationId, includePrivateCost = sharePrivateCost) }
         advanceRevision()
+        true
+    }.let { changed ->
+        StockWrite.Arrival.report(changed)
     }
 
     internal suspend fun receipt(cartId: String): Sale? = activeTransaction {
@@ -1837,6 +1845,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             0, false, actor, UUID.randomUUID().toString())
         advanceRevision()
         id
+    }.also {
+        if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCart").d("at=Shop.createCart step=create outcome=accepted")
     }
 
     /** Compare versions within the transaction; only new lines acquire current prices. */
@@ -1888,6 +1898,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             advanceRevision()
         }
         version
+    }.also {
+        if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCart").d("at=Shop.saveCart step=save outcome=accepted")
     }
 
     suspend fun addCartProduct(id: String, expectedVersion: Long, productId: String, pieces: String,
@@ -1989,6 +2001,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (actor != null) dao.queueLiveCartEdit(id, cart.number, cart.customer, lines, cart.originDeviceId,
             cart.originLabel, cart.editVersion, true, actor, UUID.randomUUID().toString(), groups = setOf("terminal"))
         advanceRevision()
+    }.also {
+        if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCart").d("at=Shop.discardCart step=discard outcome=accepted")
     }
 
     private suspend fun requireCurrentCart(id: String, version: Long): CartRow {
@@ -2131,5 +2145,17 @@ private fun decodeValue(row: AttributeValueRow): AttributeValue = when {
     else -> {
         val array = org.json.JSONArray(requireNotNull(row.choiceIds))
         AttributeValue.Choices((0 until array.length()).map { array.getString(it) }.toSet())
+    }
+}
+
+/** Report only after Room returns. A matching replay did not deduct or add stock again. */
+internal enum class StockWrite(private val source: String, private val step: String) {
+    Arrival("Shop.receiveStock", "arrival"), Correction("Shop.correctStock", "correction");
+
+    fun report(changed: Boolean) {
+        if (BuildConfig.BUILD_TYPE == "debug") {
+            val outcome = if (changed) "committed" else "replayed"
+            Timber.tag("BikePartStock").d("at=$source step=$step outcome=$outcome")
+        }
     }
 }
