@@ -62,6 +62,7 @@ internal class PhoneSetupDownloader(
         stagedShopFactory: suspend (datasetId: String) -> Shop,
         expected: VerifiedShop,
         onStage: (SetupStage) -> Unit = {},
+        onReadFailure: (SetupReadReason) -> Unit = {},
         validateAndActivate: suspend (staged: Shop, verified: VerifiedShop) -> Unit,
     ): SetupResult {
         val uid = member.uid
@@ -100,15 +101,15 @@ internal class PhoneSetupDownloader(
         val base = remoteShop.collection("liveGenerations").document(verified.epoch)
         val privateTarget = if (isAdmin) {
             onStage(SetupStage.PrivateRevision)
-            readAudienceRevision(base, "private")
+            readAudienceRevision(base, "private", onReadFailure)
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-revision")
         } else 0L
         onStage(SetupStage.PublicHeads)
-        val publicHeads = readHeads(base, "public", uid, sessionCurrent)
+        val publicHeads = readHeads(base, "public", uid, sessionCurrent, onReadFailure)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "public-heads")
         val privateHeads = if (isAdmin) {
             onStage(SetupStage.PrivateHeads)
-            readHeads(base, "private", uid, sessionCurrent)
+            readHeads(base, "private", uid, sessionCurrent, onReadFailure)
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-heads")
         } else emptyList()
         onStage(SetupStage.PublicCommits)
@@ -343,12 +344,26 @@ internal class PhoneSetupDownloader(
     /** Applies one accepted head directly (seeded shops have no commits to replay). */
     private data class SetupCatalogHead(val record: LiveRecord, val seeded: Boolean)
 
-    private suspend fun readAudienceRevision(base: DocumentReference, audience: String): Long? =
-        try {
-            liveHeadRevision(base.collection("head").document(audience).get(Source.SERVER).awaitResult())
-        } catch (_: FirebaseFirestoreException) {
-            null
+    /** An absent document is the valid seeded revision zero. Only an existing document
+     * can be missing its revision field. Preserve liveHeadRevision's validation and throws. */
+    private suspend fun readAudienceRevision(
+        base: DocumentReference,
+        audience: String,
+        rejected: (SetupReadReason) -> Unit = {},
+    ): Long? {
+        val document = try {
+            base.collection("head").document(audience).get(Source.SERVER).awaitResult()
+        } catch (error: FirebaseFirestoreException) {
+            rejected(error.setupReadReason())
+            return null
         }
+        return try {
+            liveHeadRevision(document).also { if (it == null) rejected(SetupReadReason.Unverified) }
+        } catch (invalid: IllegalArgumentException) {
+            rejected(if (document.contains("revision")) SetupReadReason.Malformed else SetupReadReason.Missing)
+            throw invalid
+        }
+    }
 
     /**
      * Migrated products may have no creation commit. Keep untouched records and start edited
@@ -385,36 +400,50 @@ internal class PhoneSetupDownloader(
     private suspend fun readHeads(
         base: DocumentReference, audience: String,
         uid: String, sessionCurrent: () -> Boolean,
+        rejected: (SetupReadReason) -> Unit,
     ): List<SetupCatalogHead>? {
-        if (!current(uid, sessionCurrent)) return null
+        fun reject(reason: SetupReadReason): Nothing? {
+            rejected(reason)
+            return null
+        }
+        if (!current(uid, sessionCurrent)) return reject(SetupReadReason.SessionChanged)
         val snap = try {
             base.collection("${audience}Heads").get(Source.SERVER).awaitResult()
         } catch (e: FirebaseFirestoreException) {
+            rejected(e.setupReadReason())
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
                 e.isRetryableOutboxError()) return null
             throw e
         }
         val out = mutableListOf<SetupCatalogHead>()
         for (doc in snap.documents) {
-            if (!current(uid, sessionCurrent)) return null
+            if (!current(uid, sessionCurrent)) return reject(SetupReadReason.SessionChanged)
             val record = try {
-                readHeadRecord(doc)
+                readHeadRecord(doc, rejected)
             } catch (_: Exception) {
                 return null
             } ?: return null
             val kind = record.recordKey.substringBefore('-')
             val privateRecord = kind == "productCosts" || kind == "productPhotos"
-            if (kind == "carts" || privateRecord != (audience == "private")) return null
+            if (kind == "carts" || privateRecord != (audience == "private")) {
+                return reject(SetupReadReason.WrongAudience)
+            }
             val seeded = doc.get("recordedAtMillis") is Long || doc.getBoolean("legacyUnversioned") == true
             out += SetupCatalogHead(record, seeded)
         }
         return out
     }
 
-    private fun readHeadRecord(document: DocumentSnapshot): LiveRecord? {
-        if (!document.exists() || document.metadata.isFromCache || document.metadata.hasPendingWrites()) return null
-        val recordKey = document.getString("recordKey") ?: return null
-        if (recordKey != document.id) return null
+    private fun readHeadRecord(document: DocumentSnapshot, rejected: (SetupReadReason) -> Unit): LiveRecord? {
+        if (!document.liveServerConfirmed()) {
+            rejected(SetupReadReason.Unverified)
+            return null
+        }
+        val recordKey = document.get("recordKey") as? String
+        if (recordKey == null || recordKey != document.id) {
+            rejected(SetupReadReason.InvalidKey)
+            return null
+        }
         val json = JSONObject(requireNotNull(document.data))
         val change = JSONObject()
             .put("recordKey", recordKey)
@@ -424,7 +453,19 @@ internal class PhoneSetupDownloader(
             .put("dependencies", json.optJSONArray("dependencies") ?: org.json.JSONArray())
         return try {
             LiveRecordWire.readRecord(change)
-        } catch (_: Exception) {
+        } catch (invalid: Exception) {
+            // Reuse the wire validator only on failure to separate invalid identities
+            // from other malformed fields without inspecting exception messages.
+            val reason = try {
+                requireLiveRecordKey(recordKey)
+                when (invalid) {
+                    is IllegalArgumentException, is org.json.JSONException -> SetupReadReason.InvalidWire
+                    else -> SetupReadReason.Unknown
+                }
+            } catch (_: IllegalArgumentException) {
+                SetupReadReason.InvalidKey
+            }
+            rejected(reason)
             null
         }
     }

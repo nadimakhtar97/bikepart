@@ -2,6 +2,28 @@ package com.nadim.bikepart.sync
 
 import android.util.Log
 import com.nadim.bikepart.BuildConfig
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreException.Code
+
+/** Closed vocabulary only. Neither remote values nor exception messages are diagnostic codes. */
+internal enum class SetupReadReason(val code: String) {
+    Denied("denied"),
+    Transient("transient"),
+    SessionChanged("session_changed"),
+    InvalidKey("invalid_key"),
+    InvalidWire("invalid_wire"),
+    WrongAudience("wrong_audience"),
+    Unverified("unverified"),
+    Missing("missing"),
+    Malformed("malformed"),
+    Unknown("unknown"),
+}
+
+internal fun FirebaseFirestoreException.setupReadReason(): SetupReadReason = when (code) {
+    Code.PERMISSION_DENIED, Code.UNAUTHENTICATED -> SetupReadReason.Denied
+    Code.UNAVAILABLE, Code.DEADLINE_EXCEEDED, Code.ABORTED, Code.RESOURCE_EXHAUSTED -> SetupReadReason.Transient
+    else -> SetupReadReason.Unknown
+}
 
 /** Only fixed stage codes may reach Logcat. Failure details can contain remote IDs or exception text. */
 internal enum class SetupStage(private val code: String) {
@@ -25,9 +47,14 @@ internal enum class SetupStage(private val code: String) {
     Activation("activation"),
     Reopen("reopen");
 
-    fun logFailure() {
+    fun failureCode(reason: SetupReadReason): String = when (this) {
+        PrivateRevision, PublicHeads, PrivateHeads -> "${code}_${reason.code}"
+        else -> code
+    }
+
+    fun logFailure(reason: SetupReadReason) {
         if (BuildConfig.BUILD_TYPE == "debug") {
-            Log.w("BikePartSetup", code)
+            Log.w("BikePartSetup", failureCode(reason))
         }
     }
 }
