@@ -125,6 +125,17 @@ internal class ShopStorage(private val context: Context, val name: String) {
                 check(revalidated.snapshot.datasetId == expectedDatasetId) { "setup-dataset-mismatch" }
             }
             val staged = revalidated
+            // The revalidated copy is a fresh ValidatedRestore built only from
+            // the retained capture manifest; caller-enriched provenance added
+            // after first validation (e.g. Drive's sourceWriter/sourceManifest/
+            // sourceAccount/sourceFolder in DriveBackup.validateRestore) lives
+            // only on `validated`. Carry the originally validated provenance
+            // forward so the journal retains it, exactly as the pre-#156
+            // activate() built the journal from the caller's `staged`.
+            // Revalidated base fields (sourceDataset/sourceCapture/...) are
+            // kept underneath; caller values win and are never invented when
+            // the source had none. The new activation generation still wins.
+            val validatedProvenance = validated.provenance
             val next = UUID.randomUUID().toString()
             val root = File(base, next).apply { check(mkdirs()) }
             copySynced(File(staged.directory, "shop.db"), File(root, "shop.db"))
@@ -141,7 +152,9 @@ internal class ShopStorage(private val context: Context, val name: String) {
             writeSynced(File(operational, "state.json"), state.toString().toByteArray())
             syncAncestors(operational, context.noBackupFilesDir)
             boundary(RestoreBoundary.GenerationStaged)
-            val provenance = JSONObject(staged.provenance.toString()).put("generation", next)
+            val provenance = JSONObject(staged.provenance.toString())
+            for (key in validatedProvenance.keys()) provenance.put(key, validatedProvenance.get(key))
+            provenance.put("generation", next)
                 .put("recovery", safety?.file?.absolutePath ?: JSONObject.NULL)
                 .put("previousGeneration", generation ?: JSONObject.NULL)
             writeSynced(File(root, "provenance.json"), provenance.toString().toByteArray())
