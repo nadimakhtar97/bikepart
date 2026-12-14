@@ -540,6 +540,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
+    /**
+     * Keep values that no longer apply after a category change as history. Copy a value
+     * to another category field only through an explicit compatible mapping, since similar
+     * labels alone cannot establish that the fields have the same meaning.
+     */
     suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, photoActorUid: String? = null) {
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         activeTransaction {
