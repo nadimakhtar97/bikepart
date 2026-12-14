@@ -199,6 +199,11 @@ class LiveShopSyncEmulatorTest {
         }
     }
 
+    /**
+     * Seed a synthetic Staff membership and matching live marker so each test can vary one
+     * condition used by the verifier. This bypasses real enrollment. Compiling the test APK
+     * or skipping the device run exercises neither the verifier nor the emulator rules.
+     */
     private suspend fun withProtocolFixture(action: suspend (FirebaseAuth, com.google.firebase.firestore.DocumentReference,
         LiveSyncSession, String) -> Unit) {
         val arguments = InstrumentationRegistry.getArguments()
