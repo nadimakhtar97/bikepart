@@ -679,6 +679,10 @@ class ShopViewModel @Inject internal constructor(
         writeAuthorized(can(permission), commit, done, failed)
     }
 
+    /**
+     * Use the editing member's identity for the catalog write. Room saves the change and
+     * any resulting sync request together, so finishing the form need not wait for upload.
+     */
     internal fun writeProduct(action: suspend Shop.(ShopMembership) -> Unit, done: () -> Unit) {
         val actor = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
         writeAuthorized(true, { writeCatalog(actor.uid) { action(actor) } }, done, {})
