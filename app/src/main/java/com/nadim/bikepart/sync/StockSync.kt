@@ -427,6 +427,11 @@ internal class StockSync(
         uploadMovement(row)
     }
 
+    /**
+     * Check the Firestore operation receipt before changing shared stock. A matching retry
+     * keeps the recorded outcome but reads the latest balance, which other phones may have changed.
+     * A count based on a different balance conflicts because replacing the total could erase a sale.
+     */
     private suspend fun uploadMovement(row: StockSyncOutboxRow): MovementUploadResult {
         val balanceRef = balances.document(row.productId)
         val receiptRef = operations.document(row.operationId)
