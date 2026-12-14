@@ -6,6 +6,7 @@ import androidx.work.WorkInfo
 import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.printing.LabelPrinter
 import com.nadim.bikepart.printing.UsbLabelPrinter
+import com.nadim.bikepart.sync.SetupStage
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.sync.ShopAccess
@@ -24,6 +25,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -382,20 +384,25 @@ class ShopViewModel @Inject internal constructor(
             readyShop.value === current && auth.currentUser?.uid == member.uid
         setupJob?.cancel()
         setupJob = viewModelScope.launch {
+            var stage = SetupStage.Unknown
             try {
                 val result = downloader.setup(
                     target = current, member = member, sessionCurrent = { active() },
                     stagedShopFactory = { datasetId -> downloader.productionStagedShop(datasetId) },
+                    onStage = { stage = it },
                     validateAndActivate = { staged, verified ->
+                        stage = SetupStage.StagedValidation
                         val capture = staged.captureLocalBackup()
                         staged.validateLocalRestore(capture.file).use { validated ->
                             // Activation-boundary recheck (#156): access/dataset/epoch
                             // must still be exactly the verified shop, and the session
                             // must still be current, immediately before the flip.
+                            stage = SetupStage.Recheck
                             val rechecked = shopSession.verifiedShop(member) { active() }
                                 ?: throw IllegalStateException("setup-session-changed")
                             check(rechecked == verified) { "setup-session-changed" }
                             check(active()) { "setup-session-changed" }
+                            stage = SetupStage.Activation
                             current.activateStagedRestore(
                                 validated, confirmed = true,
                                 expectedDatasetId = verified.datasetId)
@@ -407,17 +414,20 @@ class ShopViewModel @Inject internal constructor(
                         // Activation flipped the journal: reopen through the repository
                         // so observers see the new generation, then re-classify (Ready
                         // because the local dataset now equals the verified dataset).
+                        stage = SetupStage.Reopen
                         shopRepository.currentShop()
                         setupFailure.value = null
                         refreshPhoneSetup()
                     }
                     is com.nadim.bikepart.sync.SetupResult.Failed -> {
+                        if (isActive) stage.logFailure()
                         setupFailure.value = result.failure
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                if (isActive) stage.logFailure()
                 // Downloader already maps expected failures; anything escaping here
                 // (e.g. reopen failure after a committed flip) is re-classified so
                 // the UI never claims Ready on unverified state.
