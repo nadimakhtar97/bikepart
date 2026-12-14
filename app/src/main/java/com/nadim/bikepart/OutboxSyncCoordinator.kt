@@ -1,8 +1,10 @@
 package com.nadim.bikepart
 
+import timber.log.Timber
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
+import com.nadim.bikepart.sync.setupReadReason
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.StockOutboxDrain
@@ -67,7 +69,12 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val membership = verify()
                 if (!current()) return@withRemoteSubmissions false
                 val enrollmentRetry = if (needsEnrollment && membership != null) retryable(::current) {
-                    liveRemote?.enrollActiveSession(shop, membership, ::current) == null
+                    val pending = liveRemote?.enrollActiveSession(shop, membership, ::current) == null
+                    if (BuildConfig.BUILD_TYPE == "debug") {
+                        val outcome = if (pending) "retry" else "enrolled"
+                        Timber.tag("BikePartSync").d("at=OutboxSyncCoordinator.drain step=enrollment outcome=$outcome")
+                    }
+                    pending
                 } else false
                 val enrolledNow = if (live == null) shop.liveProductEnrollment(actor.uid) else enrollment
                 val liveRetry = enrolledNow != null && membership != null && retryable(::current) {
@@ -81,6 +88,10 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val photoRetry = if (photoPending && photoAdmin != null) retryable(::current) {
                     photos?.drainPending(shop, photoAdmin, ::current) == true
                 } else false
+                if (BuildConfig.BUILD_TYPE == "debug" && (liveRetry || photoRetry)) {
+                    val reason = if (liveRetry) "catalog" else "photo"
+                    Timber.tag("BikePartSync").d("at=OutboxSyncCoordinator.drain step=publication outcome=retry reason=$reason")
+                }
                 enrollmentRetry || liveRetry || stockRetry || photoRetry
             }
         } catch (cancelled: CancellationException) {
@@ -90,7 +101,14 @@ internal class OutboxSyncCoordinator @Inject constructor(
         } catch (_: ShopReplaced) {
             true
         } catch (error: FirebaseFirestoreException) {
-            current() && error.isRetryableOutboxError()
+            val retry = current() && error.isRetryableOutboxError()
+            if (BuildConfig.BUILD_TYPE == "debug") {
+                val reason = error.setupReadReason().code
+                val step = "at=OutboxSyncCoordinator.drain step=remote"
+                if (retry) Timber.tag("BikePartSync").d("$step outcome=retry reason=$reason")
+                else Timber.tag("BikePartSync").w("$step outcome=blocked reason=$reason")
+            }
+            retry
         }
     }
 
@@ -98,6 +116,13 @@ internal class OutboxSyncCoordinator @Inject constructor(
         try {
             drain()
         } catch (error: FirebaseFirestoreException) {
-            current() && error.isRetryableOutboxError()
+            val retry = current() && error.isRetryableOutboxError()
+            if (BuildConfig.BUILD_TYPE == "debug") {
+                val reason = error.setupReadReason().code
+                val step = "at=OutboxSyncCoordinator.retryable step=remote"
+                if (retry) Timber.tag("BikePartSync").d("$step outcome=retry reason=$reason")
+                else Timber.tag("BikePartSync").w("$step outcome=blocked reason=$reason")
+            }
+            retry
         }
 }

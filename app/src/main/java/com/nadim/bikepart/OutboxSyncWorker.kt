@@ -83,13 +83,16 @@ internal class OutboxSyncWorker @AssistedInject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: ShopReplaced) {
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").d("at=OutboxSyncWorker.doWork step=drain outcome=retry reason=shop_changed")
             Result.retry()
         } catch (_: IOException) {
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").d("at=OutboxSyncWorker.doWork step=drain outcome=retry reason=io")
             Result.retry()
         } catch (_: SQLiteException) {
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").d("at=OutboxSyncWorker.doWork step=drain outcome=retry reason=database")
             Result.retry()
         } catch (failure: Exception) {
-            Timber.w("Outbox drain failed (%s)", failure.javaClass.simpleName)
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").w("at=OutboxSyncWorker.doWork step=drain outcome=failed reason=unknown")
             Result.failure()
         }
     }

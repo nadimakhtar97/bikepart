@@ -1,5 +1,7 @@
 package com.nadim.bikepart.sync
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
 import com.nadim.bikepart.shop.Shop
@@ -102,6 +104,18 @@ internal class PhoneSetupSession {
             offline -> SetupFailure.Offline
             else -> SetupFailure.NotReady
         }
+        if (BuildConfig.BUILD_TYPE == "debug") {
+            val step = "at=PhoneSetupSession.checkPhoneSetup step=access"
+            val tree = Timber.tag("BikePartSetup")
+            when {
+                setup == PhoneSetup.BlockedDifferentDataset -> tree.w("$step outcome=blocked reason=dataset_mismatch")
+                denied -> tree.w("$step outcome=blocked reason=denied")
+                offline && setup == PhoneSetup.Ready -> tree.d("$step outcome=ready reason=offline")
+                offline -> tree.d("$step outcome=blocked reason=offline")
+                verified == null -> tree.w("$step outcome=blocked reason=unverified")
+                else -> tree.d("$step outcome=verified")
+            }
+        }
         return PhoneSetupCheck(setup, verified, failure)
     }
 
@@ -123,6 +137,7 @@ internal class PhoneSetupSession {
         attempted = true
         running = true
         try {
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").d("at=PhoneSetupSession.start step=download outcome=${if (retry) "retry" else "started"}")
             download()
         } finally {
             running = false

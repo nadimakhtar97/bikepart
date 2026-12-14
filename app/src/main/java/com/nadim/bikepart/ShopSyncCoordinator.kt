@@ -94,7 +94,7 @@ internal class ShopSyncCoordinator @Inject constructor(
                 launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
                 if (member != null && verified) launch {
                     val receiver = stockReceiver ?: return@launch
-                    observeSync("Stock") {
+                    observeSync("stock") {
                         repository.withRemoteSubmissions(shop, ::active) {
                             receiver.listen(shop, member, ::active)
                         }
@@ -102,14 +102,14 @@ internal class ShopSyncCoordinator @Inject constructor(
                 }
                 if (verified && member != null) launch {
                     val receiver = liveReceiver ?: return@launch
-                    observeSync("Live records") {
+                    observeSync("live_records") {
                         repository.withRemoteSubmissions(shop, ::active) {
                             receiver.listen(shop, shop.snapshot().datasetId, member, ::active)
                         }
                     }
                 }
                 if (account.uid != null) launch {
-                    observeSync("Outbox") {
+                    observeSync("outbox") {
                         combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
                             shop.observePublicCatalogProgress().distinctUntilChanged(),
                             shop.observeLiveProductOutbox()) { _, _, _ -> Unit }
@@ -149,7 +149,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         try {
             outboxScheduler.enqueue()
         } catch (failure: Exception) {
-            Timber.w("Could not schedule outbox recovery (%s)", failure.javaClass.simpleName)
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").w("at=ShopSyncCoordinator.scheduleOutboxRecovery step=schedule outcome=failed reason=unknown")
         }
     }
 
@@ -157,10 +157,10 @@ internal class ShopSyncCoordinator @Inject constructor(
         val remoteStatus = if (admin) stockReceiver?.observeAdminState()
             ?.onStart { emit(StockSyncAdminState()) }
             ?.catch { failure ->
-                Timber.w("Stock review listener ended (%s)", failure.javaClass.simpleName)
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").w("at=ShopSyncCoordinator.observeStockOverview step=stock_review outcome=failed reason=unknown")
             }
         else null
-        observeSync("Stock review state") {
+        observeSync("stock_review_state") {
             combine(shop.observeStockSyncOutbox(), remoteStatus ?: flowOf(StockSyncAdminState())) { rows, remote ->
                 StockSyncOverview(
                     pending = rows.count { it.conflict == null },
@@ -183,7 +183,7 @@ internal class ShopSyncCoordinator @Inject constructor(
             } catch (_: ShopReplaced) {
                 // The repository publishes the next generation.
             } catch (failure: FirebaseFirestoreException) {
-                Timber.w("Product photo listener closed (%s)", failure.code)
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").w("at=ShopSyncCoordinator.observePhotos step=photos outcome=failed reason=unknown")
                 if (active()) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry
             }
         }
@@ -233,7 +233,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         } catch (_: ShopReplaced) {
             // The repository publishes the next generation.
         } catch (failure: Exception) {
-            Timber.w("%s sync observation ended (%s)", name, failure.javaClass.simpleName)
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").w("at=ShopSyncCoordinator.observeSync step=$name outcome=failed reason=unknown")
         }
     }
 }

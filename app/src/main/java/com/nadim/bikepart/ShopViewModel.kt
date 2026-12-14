@@ -360,6 +360,7 @@ class ShopViewModel @Inject internal constructor(
                 throw cancelled
             } catch (error: Exception) {
                 if (active()) {
+                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").w("at=ShopViewModel.refreshPhoneSetup step=access outcome=failed reason=unknown")
                     setupFailure.value = if (error is FirebaseFirestoreException) setupFailureFor(error)
                         else SetupFailure.LoadFailed
                 }
@@ -383,6 +384,7 @@ class ShopViewModel @Inject internal constructor(
     ) {
         val downloader = shopSession.phoneSetupDownloader()
         if (downloader == null) {
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").w("at=ShopViewModel.runPhoneSetup step=download outcome=failed reason=not_ready")
             setupFailure.value = SetupFailure.NotReady
             return
         }
@@ -417,6 +419,7 @@ class ShopViewModel @Inject internal constructor(
                 SetupResult.Ready -> {
                     stage = SetupStage.Reopen
                     shopRepository.currentShop()
+                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").d("at=ShopViewModel.runPhoneSetup step=reopen outcome=ready")
                 }
                 is SetupResult.Failed -> {
                     if (active()) {

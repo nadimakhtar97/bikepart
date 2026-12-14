@@ -1,5 +1,7 @@
 package com.nadim.bikepart.ui.account
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,14 +63,17 @@ internal fun GoogleSignInButton(
                     credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
                 val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 auth.signInWithGoogleToken(token)
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").d("at=GoogleSignInButton.GoogleSignInButton step=sign_in outcome=success")
             } catch (_: GetCredentialCancellationException) {
                 // Closing the system account picker returns to the sign-in action.
             } catch (_: NoCredentialException) {
                 onMessage(R.string.google_account_no_credential)
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").w("at=GoogleSignInButton.GoogleSignInButton step=sign_in outcome=failed reason=no_credential")
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 onMessage(R.string.google_account_sign_in_failed)
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").w("at=GoogleSignInButton.GoogleSignInButton step=sign_in outcome=failed reason=unknown")
             } finally {
                 setBusy(false)
             }
