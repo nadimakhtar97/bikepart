@@ -31,8 +31,8 @@ internal sealed interface SetupFailure {
 /**
  * [localDatasetId] is `shop_state.datasetId`, or null when no shop_state row exists.
  * [hasLocalWork] is true when the local shop holds anything beyond the fresh-install
- * auto-seed. [previouslySetUp] is true when this phone completed setup before
- * (enrollment or applied checkpoint for the local dataset). [verified] is the
+ * auto-seed. [previouslySetUp] comes from `Shop.wasPreviouslySetUp`, including
+ * public catalog versions that survive activation. [verified] is the
  * server-confirmed `sync/live` marker for the signed-in account, or null when
  * unverifiable (offline / denied / absent).
  */

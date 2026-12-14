@@ -1439,10 +1439,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     /**
-     * True when this phone previously completed setup: an enrollment row for the
-     * local dataset, or an applied public live checkpoint (keyed by epoch, so
-     * matched against the enrollment's epoch when present; any public checkpoint
-     * proves a prior verified apply on this device). Read-only (#156).
+     * Look for evidence that this phone can reopen offline. Enrollment and checkpoints
+     * are device-local and may be absent after activation. Accepted public catalog versions
+     * survive the capture, unlike the device metadata, and a fresh seed has none.
      */
     internal suspend fun wasPreviouslySetUp(): Boolean = activeTransaction {
         val dataset = dao.datasetId() ?: return@activeTransaction false

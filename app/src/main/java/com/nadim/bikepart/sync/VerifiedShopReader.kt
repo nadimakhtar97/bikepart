@@ -10,6 +10,11 @@ internal class VerifiedShopReader(
     private val remoteShop: DocumentReference,
     private val auth: FirebaseAuth,
 ) {
+    /**
+     * Read the active marker and membership in one server transaction so the dataset and
+     * epoch belong to the same view as the member's role and permissions. Discard the result
+     * if the signed-in user or session changed while the read was in flight.
+     */
     suspend fun verifiedShop(member: ShopMembership, sessionCurrent: () -> Boolean): VerifiedShop? {
         fun current() = sessionCurrent() && auth.currentUser?.uid == member.uid
         if (!current()) return null

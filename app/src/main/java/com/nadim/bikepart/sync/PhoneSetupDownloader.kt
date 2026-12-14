@@ -35,27 +35,9 @@ internal sealed interface SetupResult {
 }
 
 /**
- * Fresh-phone downloader (#156 Task 8).
- *
- * Downloads the verified shop's non-cart data into a **staged** Room database whose
- * `shop_state.datasetId` is the verified dataset, validates the staged capture
- * through the normal restore path, and only then activates it over the still
- * untouched placeholder through the existing journal flip.
- *
- * A migration seeds catalog heads without publishing creation commits. Load
- * that baseline first, then replay the verified live edits and any opening
- * stock initializations in order. New products are created by their commits,
- * not by preloading the latest head and replaying the creation a second time.
- *
- * Access, dataset and epoch are rechecked (a) before staging, (b) between fetch
- * batches, and (c) immediately before activation. Any mismatch, denial, missing
- * record or cancellation discards staging and leaves the active shop untouched.
- * Unfinished carts are deliberately neither read nor written: the cart stream is
- * denied to clients in firestore.rules, and the issue forbids restoring them here.
- *
- * No permission is loosened: reads run under the signed-in member's existing
- * rights (publicHeads/publicCommits/stockBalances for active members; sales with
- * readSales or own-actor; stockOperations list Admin-only).
+ * Builds the initial Room shop from the signed-in member's readable records. Setup
+ * excludes unfinished carts because downloading the catalog does not transfer checkout
+ * authority from another phone. Ongoing changes belong to live sync.
  */
 internal class PhoneSetupDownloader(
     private val context: Context,
@@ -68,9 +50,10 @@ internal class PhoneSetupDownloader(
         sessionCurrent() && auth.currentUser?.uid == uid
 
     /**
-     * Runs one setup attempt against [target] (the live placeholder shop).
-     * [stagedShopFactory] builds the isolated staging shop; [validateAndActivate]
-     * captures+validates+activates a staged shop. Both are seams for tests.
+     * Stage the configured shop separately so an interrupted download can be retried without
+     * replacing local data. If Staff cannot verify a balance from readable history, request
+     * Admin help. Retrying with the same permissions cannot supply missing access.
+     * The activation callback must recheck the session after validating the staged capture.
      */
     suspend fun setup(
         target: Shop,
@@ -265,7 +248,7 @@ internal class PhoneSetupDownloader(
             // validateAndActivate, which captures and validates the staged shop.
             // The downloader cannot recheck inside the caller's activation closure,
             // so validateAndActivate MUST re-verify immediately before flipping
-            // (see ShopViewModel.runPhoneSetup / productionValidateAndActivate).
+            // (see ShopViewModel.runPhoneSetup).
             val rechecked = try {
                 reader.verifiedShop(member) { ok() }
             } catch (e: FirebaseFirestoreException) {
@@ -354,6 +337,11 @@ internal class PhoneSetupDownloader(
             null
         }
 
+    /**
+     * Migrated products may have no creation commit. Keep untouched records and start edited
+     * ones at their first accepted version so later dependencies are introduced in order.
+     * Leave products created by live commits to replay so their opening stock is applied once.
+     */
     private fun catalogBaseline(heads: List<SetupCatalogHead>, commits: List<LiveCommit>): List<LiveRecord> {
         val first = mutableMapOf<String, LiveRecord>()
         val last = mutableMapOf<String, LiveRecord>()
