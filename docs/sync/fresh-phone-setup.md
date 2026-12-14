@@ -9,12 +9,12 @@ reset phone, and what to do when setup cannot finish.
 After you sign in with an approved shop account (Admin, Owner, or Staff with a
 granted membership), the app checks this phone before opening the shop:
 
-- **“Set up this phone”** — a fresh install, or a phone whose app data was
-  cleared. BikePart downloads the existing shop (products, stock counts, and
+- **“Downloading shop data…”** — on an untouched phone, setup starts automatically
+  once the connected app verifies access. BikePart downloads the existing shop (products, stock counts, and
   receipts your account may read) into a separate staging copy, checks it, and
   only then opens the shop. Checkout and stock/product changes stay locked
   until this finishes.
-- **“Shop ready. Unfinished carts were not restored.”** — setup finished.
+- **The shop opens** after the verified copy is reopened.
   Unfinished carts from other phones are **not** copied by setup; that is by
   design (see below).
 - **“This phone has unsynced changes”** — this phone holds a *different* copy
@@ -28,8 +28,14 @@ granted membership), the app checks this phone before opening the shop:
   sign back in with the correct shop account. If the phone is offline, setup
   says it needs a connection. **No fallback local shop is ever created.**
 
-An already-set-up phone that matches the shop opens normally, including
-offline, and resumes sync on reconnect — exactly as before.
+If verification is unavailable, that alone does not mean the records differ.
+Reconnect and tap **Retry setup** once. Rotating the phone does not restart a
+download. After a failed download, setup waits for a manual retry.
+
+A previously set-up phone can reopen offline with cached approval and local
+setup evidence. A verified matching copy opens without another download.
+Normal sync sends supported queued changes for that dataset after authorization.
+Offline Staging cannot connect or download shop data.
 
 ## What setup does and does not restore
 

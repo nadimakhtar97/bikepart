@@ -44,6 +44,39 @@ internal fun classifyPhoneSetup(
 ): PhoneSetup = when {
     verified != null && localDatasetId == verified.datasetId -> PhoneSetup.Ready
     verified == null && previouslySetUp -> PhoneSetup.Ready // offline resume, no download
-    localDatasetId == null || !hasLocalWork -> PhoneSetup.NeedsSetup
+    verified == null || !hasLocalWork -> PhoneSetup.NeedsSetup
     else -> PhoneSetup.BlockedDifferentDataset
+}
+
+/** Owned by one ViewModel grant and Room generation. Losing connectivity does not
+ * grant another automatic attempt or erase a server-confirmed mismatch. */
+internal class PhoneSetupSession {
+    private var running = false
+    private var attempted = false
+    private var mismatch = false
+
+    fun classify(local: String?, unset: Boolean, previouslySetUp: Boolean, verified: VerifiedShop?): PhoneSetup {
+        if (verified == null && mismatch) return PhoneSetup.BlockedDifferentDataset
+        val result = classifyPhoneSetup(local, !unset, previouslySetUp, verified)
+        mismatch = result == PhoneSetup.BlockedDifferentDataset
+        return result
+    }
+
+    /** Called on Main. Claim before suspension, and keep failures latched until explicit retry. */
+    suspend fun start(
+        setup: PhoneSetup,
+        verified: VerifiedShop?,
+        retry: Boolean,
+        download: suspend () -> Unit,
+    ): Boolean {
+        if (running || setup != PhoneSetup.NeedsSetup || verified == null || (attempted && !retry)) return false
+        attempted = true
+        running = true
+        try {
+            download()
+        } finally {
+            running = false
+        }
+        return true
+    }
 }

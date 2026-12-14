@@ -2,6 +2,7 @@ package com.nadim.bikepart.ui.account
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,7 +91,8 @@ internal fun PhoneSetupRoute(model: ShopViewModel) {
                         SetupFailure.NotReady -> R.string.phone_setup_not_ready_title
                         SetupFailure.LoadFailed, SetupFailure.SessionChanged -> R.string.phone_setup_load_failed_title
                         SetupFailure.AdminRequired -> R.string.phone_setup_admin_required_title
-                        SetupFailure.Offline, null -> R.string.phone_setup_title
+                        SetupFailure.Offline -> R.string.phone_setup_offline
+                        null -> if (setup == null) R.string.phone_setup_checking else R.string.phone_setup_title
                     }
                     Text(
                         stringResource(titleRes),
@@ -100,23 +102,26 @@ internal fun PhoneSetupRoute(model: ShopViewModel) {
                     Text(
                         when (failed) {
                             SetupFailure.LoadFailed -> stringResource(R.string.phone_setup_load_failed_body)
+                            SetupFailure.NotReady, SetupFailure.SessionChanged, SetupFailure.NoShopAccess ->
+                                stringResource(R.string.phone_setup_verify_body)
                             SetupFailure.AdminRequired -> stringResource(R.string.phone_setup_admin_required_body)
                             else -> stringResource(R.string.phone_setup_body)
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    if (failed == SetupFailure.Offline) {
-                        Text(stringResource(R.string.phone_setup_offline), style = MaterialTheme.typography.bodyMedium)
+                    if (failed == null) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        ShopPrimaryButton(
+                            label = stringResource(R.string.phone_setup_retry),
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy && !signingOut,
+                            onClick = model::retryPhoneSetup,
+                        )
                     }
-                    ShopPrimaryButton(
-                        label = stringResource(if (failed == null) R.string.phone_setup_action else R.string.phone_setup_retry),
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy && !signingOut,
-                        onClick = model::runPhoneSetup,
-                    )
                 }
             }
-            ShopSecondaryButton(enabled = !busy && !signingOut, modifier = Modifier.fillMaxWidth(), onClick = ::signOut) {
+            ShopSecondaryButton(enabled = !signingOut, modifier = Modifier.fillMaxWidth(), onClick = ::signOut) {
                 Text(stringResource(if (signingOut) R.string.google_account_signing_out else R.string.google_account_sign_out))
             }
             signOutMessage?.let {

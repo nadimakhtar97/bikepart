@@ -13,6 +13,9 @@ import com.google.firebase.firestore.Source
 import com.nadim.bikepart.sync.MovementUploadResult
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.StockSync
+import com.nadim.bikepart.sync.PhoneSetup
+import com.nadim.bikepart.sync.PhoneSetupSession
+import com.nadim.bikepart.sync.VerifiedShop
 import com.nadim.bikepart.sync.awaitResult
 import java.net.HttpURLConnection
 import java.net.URI
@@ -249,6 +252,18 @@ class StockSyncOutboxTest {
 
             shop.close()
             shop = Shop.open(context, name)
+            val gate = PhoneSetupSession()
+            val local = shop.datasetId()
+            val same = VerifiedShop(local, UUID.randomUUID().toString())
+            val other = same.copy(datasetId = UUID.randomUUID().toString())
+            val ready = gate.classify(local, shop.isUnsetLocalSeed(), shop.wasPreviouslySetUp(), same)
+            assertEquals(PhoneSetup.Ready, ready)
+            assertFalse(gate.start(ready, same, retry = false) { error("unexpected download") })
+            val blocked = gate.classify(local, shop.isUnsetLocalSeed(), shop.wasPreviouslySetUp(), other)
+            assertEquals(PhoneSetup.BlockedDifferentDataset, blocked)
+            assertFalse(gate.start(blocked, other, retry = true) { error("unexpected replacement") })
+            assertEquals(local, shop.datasetId())
+            assertEquals(sale.id, shop.receipt(cart)?.id)
             assertEquals(pending, shop.stockSyncOutbox())
             assertEquals(5L, shop.snapshot().products.single { it.id == first }.quantity)
             assertEquals(1L, shop.snapshot().products.single { it.id == second }.quantity)

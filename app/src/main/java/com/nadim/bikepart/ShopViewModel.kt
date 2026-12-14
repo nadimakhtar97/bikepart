@@ -1,12 +1,19 @@
 package com.nadim.bikepart
 
 import android.content.Context
+import com.google.firebase.firestore.FirebaseFirestoreException
 import androidx.lifecycle.ViewModel
 import androidx.work.WorkInfo
 import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.printing.LabelPrinter
 import com.nadim.bikepart.printing.UsbLabelPrinter
 import com.nadim.bikepart.sync.SetupStage
+import com.nadim.bikepart.sync.SetupResult
+import com.nadim.bikepart.sync.setupFailureFor
+import com.nadim.bikepart.sync.PhoneSetupSession
+import com.nadim.bikepart.sync.VerifiedShop
+import com.nadim.bikepart.sync.SetupFailure
+import com.nadim.bikepart.sync.PhoneSetup
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.sync.ShopAccess
@@ -246,10 +253,11 @@ class ShopViewModel @Inject internal constructor(
     internal val access = _access.asStateFlow()
 
     /** Phone-setup gate (#156): null until first classified; shop UI/sync wait for Ready. */
-    internal val phoneSetup = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PhoneSetup?>(null)
-    internal val setupFailure = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.SetupFailure?>(null)
+    internal val phoneSetup = kotlinx.coroutines.flow.MutableStateFlow<PhoneSetup?>(null)
+    internal val setupFailure = kotlinx.coroutines.flow.MutableStateFlow<SetupFailure?>(null)
     internal val setupBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
     private var setupJob: Job? = null
+    private var setupSession = PhoneSetupSession()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     internal val ownMemberProfile = combine(readyShop, access.map { it.uid }.distinctUntilChanged()) { shop, uid ->
@@ -306,136 +314,131 @@ class ShopViewModel @Inject internal constructor(
     }
     internal fun refreshAccess() = accessObserver.refresh()
 
-    /**
-     * Sign-in identifies the user but cannot establish which shop data is on this phone.
-     * Reclassify after access or shop changes. With cached membership, opening offline
-     * requires local evidence of prior setup. A fresh install needs server verification.
-     */
-    internal fun refreshPhoneSetup() {
+    private fun resetPhoneSetup() {
         setupJob?.cancel()
+        setupJob = null
+        setupSession = PhoneSetupSession()
+        phoneSetup.value = null
+        setupFailure.value = null
+        setupBusy.value = false
+    }
+
+    /** Recheck on grant or generation changes. Only a verified seed may claim a download. */
+    private fun refreshPhoneSetup(retry: Boolean = false) {
+        val account = _access.value
+        val member = account.membership ?: return
+        val current = readyShop.value ?: return
+        val session = setupSession
+        setupJob?.cancel()
+        phoneSetup.value = null
+        setupBusy.value = true
+        val previousFailure = setupFailure.value
+        setupFailure.value = null
         setupJob = viewModelScope.launch {
-            val account = _access.value
-            val member = account.membership
-            val current = readyShop.value ?: shop
-            if (member == null || current == null || account.status != ShopAccess.Status.Verified) {
-                // No verified grant yet: only a previously-set-up phone may proceed
-                // (offline cache path in classifyPhoneSetup requires Room evidence).
-                if (current != null && member != null) {
-                    val local = current.datasetId()
-                    val setUp = current.wasPreviouslySetUp()
-                    phoneSetup.value = com.nadim.bikepart.sync.classifyPhoneSetup(
-                        local, hasLocalWork = !current.isUnsetLocalSeed(),
-                        previouslySetUp = setUp, verified = null)
-                    if (setUp) setupFailure.value = null
-                }
-                return@launch
-            }
-            val revision = accessRevision
-            fun active() = _access.value == account && accessRevision == revision &&
+            fun active() = isActive && setupSession === session && _access.value == account &&
                 readyShop.value === current && auth.currentUser?.uid == member.uid
-            if (!active()) return@launch
-            val verified = try {
-                shopSession.verifiedShop(member) { active() }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { null }
-            if (!active()) return@launch
-            val local = current.datasetId()
-            val unset = current.isUnsetLocalSeed()
-            val setUp = current.wasPreviouslySetUp()
-            phoneSetup.value = com.nadim.bikepart.sync.classifyPhoneSetup(
-                local, hasLocalWork = !unset, previouslySetUp = setUp, verified = verified)
-            setupFailure.value = when {
-                verified == null && phoneSetup.value == com.nadim.bikepart.sync.PhoneSetup.NeedsSetup ->
-                    com.nadim.bikepart.sync.SetupFailure.NotReady
-                else -> null
+            try {
+                if (!active()) return@launch
+                if (BuildConfig.BUILD_TYPE == "staging") {
+                    setupFailure.value = SetupFailure.Offline
+                    return@launch
+                }
+                // A retry can probe the server even if the cached access listener is stale.
+                val online = account.status == ShopAccess.Status.Verified || retry
+                val verified = if (online) shopSession.verifiedShop(member, ::active) else null
+                if (!active()) return@launch
+                val local = current.datasetId()
+                val unset = current.isUnsetLocalSeed()
+                val previouslySetUp = !online && current.wasPreviouslySetUp()
+                if (!active()) return@launch
+                val setup = session.classify(local, unset, previouslySetUp, verified)
+                phoneSetup.value = setup
+                if (setup == PhoneSetup.Ready && verified != null) mirrorMemberProfile(account)
+                if (setup != PhoneSetup.NeedsSetup) return@launch
+                when {
+                    !online -> setupFailure.value = SetupFailure.Offline
+                    verified == null -> setupFailure.value = SetupFailure.NotReady
+                    else -> {
+                        val started = session.start(setup, verified, retry) {
+                            runPhoneSetup(current, member, verified, ::active)
+                        }
+                        if (!started && active()) setupFailure.value = previousFailure ?: SetupFailure.SessionChanged
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (active()) {
+                    setupFailure.value = if (error is FirebaseFirestoreException) setupFailureFor(error)
+                        else SetupFailure.LoadFailed
+                }
+            } finally {
+                if (isActive && setupSession === session) setupBusy.value = false
             }
         }
     }
 
     internal fun retryPhoneSetup() {
-        setupFailure.value = null
-        refreshPhoneSetup()
+        if (setupBusy.value || phoneSetup.value == PhoneSetup.Ready) return
+        refreshPhoneSetup(retry = true)
     }
 
-    /**
-     * Validate the downloaded shop through a local backup capture, without fetching a Drive
-     * backup. Recheck access, dataset and epoch after validation because the account or shop
-     * may have changed during the download. Reopen the journal-selected shop on success.
-     */
-    internal fun runPhoneSetup() {
-        if (setupBusy.value) return
-        val account = _access.value
-        val member = account.membership
-        val current = readyShop.value ?: shop
-        if (member == null || current == null) {
-            setupFailure.value = com.nadim.bikepart.sync.SetupFailure.NoShopAccess
-            return
-        }
-        setupFailure.value = null
-        setupBusy.value = true
+    /** Recheck the original grant and marker after validation, immediately before activation. */
+    private suspend fun runPhoneSetup(
+        current: Shop,
+        member: ShopMembership,
+        expected: VerifiedShop,
+        active: () -> Boolean,
+    ) {
         val downloader = shopSession.phoneSetupDownloader()
         if (downloader == null) {
-            setupBusy.value = false
-            setupFailure.value = com.nadim.bikepart.sync.SetupFailure.LoadFailed
+            setupFailure.value = SetupFailure.NotReady
             return
         }
-        val revision = accessRevision
-        fun active() = _access.value == account && accessRevision == revision &&
-            readyShop.value === current && auth.currentUser?.uid == member.uid
-        setupJob?.cancel()
-        setupJob = viewModelScope.launch {
-            var stage = SetupStage.Unknown
-            try {
-                val result = downloader.setup(
-                    target = current, member = member, sessionCurrent = { active() },
-                    stagedShopFactory = { datasetId -> downloader.productionStagedShop(datasetId) },
-                    onStage = { stage = it },
-                    validateAndActivate = { staged, verified ->
-                        stage = SetupStage.StagedValidation
-                        val capture = staged.captureLocalBackup()
-                        staged.validateLocalRestore(capture.file).use { validated ->
-                            // Activation-boundary recheck (#156): access/dataset/epoch
-                            // must still be exactly the verified shop, and the session
-                            // must still be current, immediately before the flip.
-                            stage = SetupStage.Recheck
-                            val rechecked = shopSession.verifiedShop(member) { active() }
-                                ?: throw IllegalStateException("setup-session-changed")
-                            check(rechecked == verified) { "setup-session-changed" }
-                            check(active()) { "setup-session-changed" }
-                            stage = SetupStage.Activation
-                            current.activateStagedRestore(
-                                validated, confirmed = true,
-                                expectedDatasetId = verified.datasetId)
-                        }
-                    },
-                )
-                when (result) {
-                    com.nadim.bikepart.sync.SetupResult.Ready -> {
-                        // Activation flipped the journal: reopen through the repository
-                        // so observers see the new generation, then re-classify (Ready
-                        // because the local dataset now equals the verified dataset).
-                        stage = SetupStage.Reopen
-                        shopRepository.currentShop()
-                        setupFailure.value = null
-                        refreshPhoneSetup()
+        var stage = SetupStage.Unknown
+        try {
+            val result = downloader.setup(
+                target = current, member = member, sessionCurrent = active, expected = expected,
+                stagedShopFactory = { datasetId -> downloader.productionStagedShop(datasetId) },
+                onStage = { stage = it },
+                validateAndActivate = { staged, verified ->
+                    stage = SetupStage.StagedValidation
+                    val capture = staged.captureLocalBackup()
+                    staged.validateLocalRestore(capture.file).use { validated ->
+                        // Activation-boundary recheck (#156): access/dataset/epoch
+                        // must still be exactly the verified shop, and the session
+                        // must still be current, immediately before the flip.
+                        stage = SetupStage.Recheck
+                        val rechecked = shopSession.verifiedShop(member) { active() }
+                            ?: throw IllegalStateException("setup-session-changed")
+                        check(rechecked == verified) { "setup-session-changed" }
+                        check(active()) { "setup-session-changed" }
+                        stage = SetupStage.Activation
+                        current.activateStagedRestore(
+                            validated, confirmed = true,
+                            expectedDatasetId = verified.datasetId)
                     }
-                    is com.nadim.bikepart.sync.SetupResult.Failed -> {
-                        if (isActive) stage.logFailure()
+                },
+            )
+            when (result) {
+                SetupResult.Ready -> {
+                    stage = SetupStage.Reopen
+                    shopRepository.currentShop()
+                }
+                is SetupResult.Failed -> {
+                    if (active()) {
+                        stage.logFailure()
                         setupFailure.value = result.failure
                     }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (isActive) stage.logFailure()
-                // Downloader already maps expected failures; anything escaping here
-                // (e.g. reopen failure after a committed flip) is re-classified so
-                // the UI never claims Ready on unverified state.
-                if (active()) {
-                    setupFailure.value = com.nadim.bikepart.sync.SetupFailure.LoadFailed
-                }
-            } finally {
-                setupBusy.value = false
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (active()) {
+                stage.logFailure()
+                setupFailure.value = if (error is FirebaseFirestoreException) setupFailureFor(error)
+                    else SetupFailure.LoadFailed
             }
         }
     }
@@ -520,16 +523,11 @@ class ShopViewModel @Inject internal constructor(
             backupError.value = null
         }
         _state.value = latestSnapshot?.visibleTo(next.membership)
+        if (previous.uid != next.uid || previous.membership != next.membership) resetPhoneSetup()
+        if (previous != next) phoneSetup.value = null
         _access.value = next
-        if (previous.uid != next.uid || previous.membership != next.membership) {
-            phoneSetup.value = null
-            setupFailure.value = null
-            setupJob?.cancel()
-        }
-        // Re-classify whenever the grant becomes verified or identity changes (#156).
-        if (next.status == ShopAccess.Status.Verified || previous.uid != next.uid ||
-            previous.membership != next.membership) refreshPhoneSetup()
-        mirrorMemberProfile(next)
+        if (previous != next) refreshPhoneSetup()
+        if (next.pendingMember != null) mirrorMemberProfile(next)
     }
 
     private fun mirrorMemberProfile(next: ShopAccess) {
@@ -551,7 +549,8 @@ class ShopViewModel @Inject internal constructor(
                     }
                     else -> return@launch
                 }
-                if (readyShop.value !== currentShop) return@launch
+                if (readyShop.value !== currentShop || _access.value != next) return@launch
+                if (membership != null && phoneSetup.value != PhoneSetup.Ready) return@launch
                 currentShop.putMemberProfile(member.toMemberProfileRow(System.currentTimeMillis()))
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -772,6 +771,7 @@ class ShopViewModel @Inject internal constructor(
 
     private suspend fun observeShopGeneration(current: Shop?) {
         // Room may reopen the same dataset with an older revision and the same record IDs.
+        resetPhoneSetup()
         readyShop.value = null
         shop = null
         latestSnapshot = null
@@ -809,10 +809,10 @@ class ShopViewModel @Inject internal constructor(
                     shop = current
                     publishSnapshot(it)
                     if (!busy.value) state.value?.let(::refreshOpenCart)
-                    readyShop.value = current
-                    // Shop generation changed (reopen/restore/setup): re-gate (#156).
-                    phoneSetup.value = null
-                    refreshPhoneSetup()
+                    if (readyShop.value !== current) {
+                        readyShop.value = current
+                        refreshPhoneSetup()
+                    }
                     try { automaticBackup.reconcile(current) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { /* Startup and periodic work reconcile missed hints. */ }
@@ -882,6 +882,7 @@ class ShopViewModel @Inject internal constructor(
      * and show the result only if the same shop is still open.
      */
     internal fun completeCheckout(cart: Cart, version: Long, cash: String, done: () -> Unit) {
+        if (phoneSetup.value != PhoneSetup.Ready) return
         if (state.value?.carts?.none { it.id == cart.id } != false) return
         val checkoutShop = readyShop.value ?: return
         var sale: Sale? = null
@@ -942,7 +943,7 @@ class ShopViewModel @Inject internal constructor(
 
     private fun writeAuthorized(authorized: Boolean, action: suspend Shop.() -> Unit, done: () -> Unit, failed: () -> Unit) {
         val current = shop ?: return
-        if (!authorized || busy.value || !shopRepository.isCurrent(current)) return
+        if (phoneSetup.value != PhoneSetup.Ready || !authorized || busy.value || !shopRepository.isCurrent(current)) return
         val revision = accessRevision
         busy.value = true
         error.value = null

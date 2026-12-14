@@ -60,6 +60,7 @@ internal class PhoneSetupDownloader(
         member: ShopMembership,
         sessionCurrent: () -> Boolean,
         stagedShopFactory: suspend (datasetId: String) -> Shop,
+        expected: VerifiedShop,
         onStage: (SetupStage) -> Unit = {},
         validateAndActivate: suspend (staged: Shop, verified: VerifiedShop) -> Unit,
     ): SetupResult {
@@ -71,13 +72,15 @@ internal class PhoneSetupDownloader(
         val verified = try {
             reader.verifiedShop(member) { ok() }
         } catch (e: FirebaseFirestoreException) {
-            return SetupResult.Failed(failureFor(e), e.code.name)
+            return SetupResult.Failed(setupFailureFor(e), e.code.name)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             return SetupResult.Failed(SetupFailure.LoadFailed, "verify-failed")
         } ?: return SetupResult.Failed(SetupFailure.NoShopAccess, "unverified")
-        if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-verify")
+        if (!ok() || expected != verified) {
+            return SetupResult.Failed(SetupFailure.SessionChanged, "after-verify")
+        }
 
         val session = LiveSyncSession(verified.datasetId, verified.epoch, member)
         val isAdmin = member.role == ShopRole.Admin
@@ -89,7 +92,7 @@ internal class PhoneSetupDownloader(
         val publicTarget = try {
             protocol.stockBaseline(session) { ok() }
         } catch (e: FirebaseFirestoreException) {
-            return SetupResult.Failed(failureFor(e), "baseline:" + e.code.name)
+            return SetupResult.Failed(setupFailureFor(e), "baseline:" + e.code.name)
         } ?: return SetupResult.Failed(SetupFailure.NotReady, "no-baseline")
         if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-baseline")
 
@@ -271,7 +274,7 @@ internal class PhoneSetupDownloader(
             val rechecked = try {
                 reader.verifiedShop(member) { ok() }
             } catch (e: FirebaseFirestoreException) {
-                return SetupResult.Failed(failureFor(e), "recheck:" + e.code.name)
+                return SetupResult.Failed(setupFailureFor(e), "recheck:" + e.code.name)
             } ?: return SetupResult.Failed(SetupFailure.SessionChanged, "recheck-unverified")
             if (rechecked != verified) {
                 return SetupResult.Failed(SetupFailure.SessionChanged, "recheck-changed")
@@ -291,7 +294,7 @@ internal class PhoneSetupDownloader(
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseFirestoreException) {
-            return SetupResult.Failed(failureFor(e), "fetch:" + e.code.name)
+            return SetupResult.Failed(setupFailureFor(e), "fetch:" + e.code.name)
         } catch (e: Exception) {
             // Validation/apply rejections (wire, restore validation,
             // SaleStockNotReady, ...) are LoadFailed: Retry + recovery guidance,
@@ -312,15 +315,6 @@ internal class PhoneSetupDownloader(
         return shop
     }
 
-    private fun failureFor(e: FirebaseFirestoreException): SetupFailure = when (e.code) {
-        FirebaseFirestoreException.Code.PERMISSION_DENIED,
-        FirebaseFirestoreException.Code.UNAUTHENTICATED,
-        FirebaseFirestoreException.Code.NOT_FOUND -> SetupFailure.NoShopAccess
-        FirebaseFirestoreException.Code.UNAVAILABLE,
-        FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
-        FirebaseFirestoreException.Code.INTERNAL -> SetupFailure.Offline
-        else -> SetupFailure.LoadFailed
-    }
 
     /**
      * Operation ids a non-Admin account can account for from evidence it may
@@ -706,4 +700,14 @@ internal class PhoneSetupDownloader(
             (allocated != null && allocated > 0 && designationId.isNullOrBlank())) return null
         return ConfirmedStockUpdate(dataset, document.id, quantity, revision, operationId, designationId, allocated)
     }
+}
+
+internal fun setupFailureFor(e: FirebaseFirestoreException): SetupFailure = when (e.code) {
+    FirebaseFirestoreException.Code.PERMISSION_DENIED,
+    FirebaseFirestoreException.Code.UNAUTHENTICATED,
+    FirebaseFirestoreException.Code.NOT_FOUND -> SetupFailure.NoShopAccess
+    FirebaseFirestoreException.Code.UNAVAILABLE,
+    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+    FirebaseFirestoreException.Code.INTERNAL -> SetupFailure.Offline
+    else -> SetupFailure.LoadFailed
 }

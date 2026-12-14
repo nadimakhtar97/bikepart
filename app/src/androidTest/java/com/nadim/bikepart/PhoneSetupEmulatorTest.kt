@@ -6,6 +6,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
+import com.nadim.bikepart.sync.PhoneSetupSession
+import com.nadim.bikepart.sync.VerifiedShop
+import com.nadim.bikepart.sync.VerifiedShopReader
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
@@ -281,6 +284,7 @@ class PhoneSetupEmulatorTest {
 
     private suspend fun Fixture.runSetup(
         sessionCurrent: () -> Boolean = { true },
+        expected: VerifiedShop = VerifiedShop(session.datasetId, session.epoch),
         onStaged: (suspend (Shop) -> Unit)? = null,
         onBeforeActivate: (suspend () -> Unit)? = null,
     ): SetupResult {
@@ -289,7 +293,7 @@ class PhoneSetupEmulatorTest {
         val target = Shop.open(context, shopName)
         return try {
             downloader.setup(
-                target = target, member = session.member, sessionCurrent = sessionCurrent,
+                target = target, member = session.member, sessionCurrent = sessionCurrent, expected = expected,
                 stagedShopFactory = { datasetId -> downloader.productionStagedShop(datasetId) },
                 validateAndActivate = { staged, verified ->
                     // Same closure shape as ShopViewModel.runPhoneSetup, including
@@ -383,7 +387,19 @@ class PhoneSetupEmulatorTest {
         seed("$base/publicCommits/0000000000000001", commit)
         seed("$base/head/public", JSONObject().put("revision", 1).put("operationId", op))
 
-        assertEquals(SetupResult.Ready, runSetup())
+        val gate = PhoneSetupSession()
+        val verified = requireNotNull(VerifiedShopReader(remote, auth).verifiedShop(session.member) { true })
+        val setup = Shop.open(context, shopName).use {
+            gate.classify(it.datasetId(), it.isUnsetLocalSeed(), it.wasPreviouslySetUp(), verified)
+        }
+        var downloads = 0
+        repeat(3) {
+            gate.start(setup, verified, retry = false) {
+                downloads++
+                assertEquals(SetupResult.Ready, runSetup(expected = verified))
+            }
+        }
+        assertEquals(1, downloads)
         Shop.open(context, shopName).use { restored ->
             val snapshot = restored.snapshot()
             assertEquals(session.datasetId, restored.datasetId())
@@ -419,6 +435,22 @@ class PhoneSetupEmulatorTest {
                 assertEquals(1, reopened.snapshot().products.size)
                 assertEquals(9L, reopened.snapshot().products.single().quantity)
             }
+        }
+    }
+
+    @Test fun changedEpochBetweenClassificationAndDownloadLeavesSeedUntouched() = runBlocking {
+        withFixture {
+            val result = runSetup(expected = VerifiedShop(session.datasetId, UUID.randomUUID().toString()))
+            assertEquals(SetupFailure.SessionChanged, (result as SetupResult.Failed).failure)
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+        }
+    }
+
+    @Test fun signOutBeforeActivationLeavesSeedUntouched() = runBlocking {
+        withFixture {
+            val result = runSetup(onBeforeActivate = { auth.signOut() })
+            assertTrue(result is SetupResult.Failed)
+            assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
         }
     }
 
