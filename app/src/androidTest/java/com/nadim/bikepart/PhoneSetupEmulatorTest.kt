@@ -6,6 +6,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreException.Code
+import com.nadim.bikepart.sync.PhoneSetup
+import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.PhoneSetupSession
 import com.nadim.bikepart.sync.VerifiedShop
 import com.nadim.bikepart.sync.VerifiedShopReader
@@ -621,6 +625,102 @@ class PhoneSetupEmulatorTest {
                 result is SetupResult.Failed,
             )
             assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
+        }
+    }
+
+    private fun Fixture.verifiedAccess() =
+        ShopAccess(session.member.uid, session.member, ShopAccess.Status.Verified)
+
+    @Test fun markerTransportLossAfterVerifiedMembershipReopensOnlyProvenCopy() = runBlocking {
+        withFixture {
+            assertEquals(SetupResult.Ready, runSetup())
+            Shop.open(context, shopName).use { shop ->
+                val before = shop.snapshot()
+                val account = verifiedAccess()
+                val gate = PhoneSetupSession()
+                for (code in listOf(Code.UNAVAILABLE, Code.DEADLINE_EXCEEDED)) {
+                    var reads = 0
+                    val check = requireNotNull(gate.checkPhoneSetup(account, shop, false, { true }) {
+                        reads++
+                        throw FirebaseFirestoreException("synthetic", code)
+                    })
+                    assertEquals(1, reads)
+                    assertEquals(PhoneSetup.Ready, check.setup)
+                    assertEquals(null, check.failure)
+                    assertEquals(null, check.verified)
+                    assertFalse(gate.start(check.setup, check.verified, false) { error("unexpected download") })
+                }
+                val cached = gate.checkPhoneSetup(account.copy(status = ShopAccess.Status.Offline),
+                    shop, false, { true }) { error("cached reopening must not read the marker") }
+                assertEquals(PhoneSetup.Ready, cached?.setup)
+                assertEquals(before, shop.snapshot())
+            }
+        }
+    }
+
+    @Test fun markerLossOnUntouchedSeedDoesNotConsumeAutomaticAttempt() = runBlocking {
+        withFixture {
+            Shop.open(context, shopName).use { shop ->
+                val gate = PhoneSetupSession()
+                val account = verifiedAccess()
+                val check = requireNotNull(gate.checkPhoneSetup(account, shop, false, { true }) {
+                    throw FirebaseFirestoreException("synthetic", Code.UNAVAILABLE)
+                })
+                assertEquals(PhoneSetup.NeedsSetup, check.setup)
+                assertEquals(SetupFailure.Offline, check.failure)
+                assertFalse(gate.start(check.setup, check.verified, false) { error("unexpected download") })
+                assertTrue(shop.isUnsetLocalSeed())
+                val online = requireNotNull(gate.checkPhoneSetup(account, shop, false, { true }) {
+                    VerifiedShopReader(remote, auth).verifiedShop(session.member) { true }
+                })
+                assertTrue(gate.start(online.setup, online.verified, false) {})
+            }
+        }
+    }
+
+    @Test fun deniedOrMissingMarkerCannotUsePriorProof() = runBlocking {
+        withFixture {
+            assertEquals(SetupResult.Ready, runSetup())
+            Shop.open(context, shopName).use { shop ->
+                val gate = PhoneSetupSession()
+                val account = verifiedAccess()
+                val denied = requireNotNull(gate.checkPhoneSetup(account, shop, false, { true }) {
+                    throw FirebaseFirestoreException("synthetic", Code.PERMISSION_DENIED)
+                })
+                assertEquals(SetupFailure.NoShopAccess, denied.failure)
+                assertEquals(PhoneSetup.NeedsSetup, denied.setup)
+                val retry = gate.checkPhoneSetup(account, shop, true, { true }) {
+                    throw FirebaseFirestoreException("synthetic", Code.UNAVAILABLE)
+                }
+                assertEquals(PhoneSetup.NeedsSetup, retry?.setup)
+                // VerifiedShopReader also returns null for denied or invalid evidence.
+                val absent = requireNotNull(gate.checkPhoneSetup(account, shop, false, { true }) { null })
+                assertEquals(PhoneSetup.NeedsSetup, absent.setup)
+                assertEquals(SetupFailure.NotReady, absent.failure)
+            }
+        }
+    }
+
+    @Test fun markerLossCannotOverrideMismatchOrPublishAfterSignOut() = runBlocking {
+        withFixture {
+            assertEquals(SetupResult.Ready, runSetup())
+            Shop.open(context, shopName).use { shop ->
+                val account = verifiedAccess()
+                val gate = PhoneSetupSession()
+                val other = VerifiedShop(UUID.randomUUID().toString(), session.epoch)
+                val mismatch = gate.checkPhoneSetup(account, shop, false, { true }) { other }
+                assertEquals(PhoneSetup.BlockedDifferentDataset, mismatch?.setup)
+                val offline = gate.checkPhoneSetup(account, shop, false, { true }) {
+                    throw FirebaseFirestoreException("synthetic", Code.UNAVAILABLE)
+                }
+                assertEquals(PhoneSetup.BlockedDifferentDataset, offline?.setup)
+                val stale = PhoneSetupSession().checkPhoneSetup(account, shop, false,
+                    { auth.currentUser?.uid == account.uid }) {
+                    auth.signOut()
+                    throw FirebaseFirestoreException("synthetic", Code.UNAVAILABLE)
+                }
+                assertEquals(null, stale)
+            }
         }
     }
 

@@ -343,28 +343,17 @@ class ShopViewModel @Inject internal constructor(
                     setupFailure.value = SetupFailure.Offline
                     return@launch
                 }
-                // A retry can probe the server even if the cached access listener is stale.
-                val online = account.status == ShopAccess.Status.Verified || retry
-                val verified = if (online) shopSession.verifiedShop(member, ::active) else null
-                if (!active()) return@launch
-                val local = current.datasetId()
-                val unset = current.isUnsetLocalSeed()
-                val previouslySetUp = !online && current.wasPreviouslySetUp()
-                if (!active()) return@launch
-                val setup = session.classify(local, unset, previouslySetUp, verified)
+                val (setup, verified, failure) = session.checkPhoneSetup(
+                    account, current, retry, ::active,
+                ) { shopSession.verifiedShop(member, ::active) } ?: return@launch
                 phoneSetup.value = setup
                 if (setup == PhoneSetup.Ready && verified != null) mirrorMemberProfile(account)
-                if (setup != PhoneSetup.NeedsSetup) return@launch
-                when {
-                    !online -> setupFailure.value = SetupFailure.Offline
-                    verified == null -> setupFailure.value = SetupFailure.NotReady
-                    else -> {
-                        val started = session.start(setup, verified, retry) {
-                            runPhoneSetup(current, member, verified, ::active)
-                        }
-                        if (!started && active()) setupFailure.value = previousFailure ?: SetupFailure.SessionChanged
-                    }
+                setupFailure.value = failure
+                if (setup != PhoneSetup.NeedsSetup || verified == null) return@launch
+                val started = session.start(setup, verified, retry) {
+                    runPhoneSetup(current, member, verified, ::active)
                 }
+                if (!started && active()) setupFailure.value = previousFailure ?: SetupFailure.SessionChanged
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
