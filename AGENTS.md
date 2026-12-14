@@ -21,6 +21,8 @@ BikePart is an Android inventory and cash POS app for a motorcycle-parts shop. T
 | Firebase Functions | [Backend runbook](functions/README.md), [Node test scripts](functions/package.json) |
 | Tests and releases | [JVM tests](app/src/test/), [device tests](app/src/androidTest/), [release workflow](.github/workflows/release.yml), [release procedure](docs/releases.md) |
 
+- When you add a function, check whether its name, signature, and body make its purpose and guarantees clear. If its contract or rationale is not obvious, add a short KDoc directly above it in the same PR. Explain why it exists and the relevant constraint: for example, who may call it, what must commit together, or what happens on failure or retry. This applies to work by people and AI agents. Skip comments that only restate obvious code.
+
 ## Core workflow maps
 
 Start with the relevant map before changing a shop workflow: [Stock changes](docs/agents/flows/stock-changes.md), [Cash checkout](docs/agents/flows/cash-checkout.md), or [Fresh-phone setup](docs/agents/flows/fresh-phone-setup.md).
