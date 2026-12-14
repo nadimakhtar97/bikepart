@@ -8,5 +8,5 @@
 
 ## Regression checks
 
-- [PhoneSetupEmulatorTest](../../../app/src/androidTest/java/com/nadim/bikepart/PhoneSetupEmulatorTest.kt) covers edited and untouched products, missing evidence, interruption and retry, revoked access, epoch changes and offline reopening. Use the [isolated emulator environment](../../../tools/firestore/README.md).
+- [PhoneSetupEmulatorTest](../../../app/src/androidTest/java/com/nadim/bikepart/PhoneSetupEmulatorTest.kt) covers edited and untouched products, missing evidence, interruption and retry, revoked access, epoch changes and offline reopening. Use the [fresh-phone emulator runbook](../../../tools/firestore/README.md#run-the-fresh-phone-setup-suite).
 - [PhoneSetupActivationTest](../../../app/src/androidTest/java/com/nadim/bikepart/PhoneSetupActivationTest.kt) checks changed targets and incorrect datasets. [RestoreActivationTest](../../../app/src/androidTest/java/com/nadim/bikepart/RestoreActivationTest.kt) covers the shared journal and restore safety copy.

@@ -165,6 +165,48 @@ during staging and a lost commit response on the device itself; run
 `LiveSyncHistoryTest` with the loopback Auth and Firestore ports
 (`liveAuthPort`, `liveFirestorePort`) for the emulator-backed marker path.
 
+## Run the fresh-phone setup suite
+
+Use a clean checkout with the [debug build prerequisites](../../SETUP.md) and
+one disposable Android emulator. API 37 was used for the
+[initial device run](https://github.com/nadimakhtar97/bikepart/pull/160#issuecomment-7705642115).
+Do not use a shop phone, sign in to the app, or point the suite at live Firebase.
+The suite creates its own sample shop in `demo-bikepart-permissions`.
+
+Start Auth and Firestore from the repository root in one terminal:
+
+```sh
+firebase emulators:start --only auth,firestore --project demo-bikepart-permissions
+```
+
+After both emulators are ready, use a second terminal. Check that `adb devices`
+lists only the disposable emulator in the `device` state. Replace
+`emulator-5554` below if its serial is different.
+
+```sh
+adb devices
+adb -s emulator-5554 shell getprop ro.build.version.sdk
+adb -s emulator-5554 reverse tcp:9099 tcp:9099
+adb -s emulator-5554 reverse tcp:8080 tcp:8080
+
+./gradlew :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.PhoneSetupEmulatorTest \
+  -Pandroid.testInstrumentationRunnerArguments.liveAuthPort=9099 \
+  -Pandroid.testInstrumentationRunnerArguments.liveFirestorePort=8080
+```
+
+On PowerShell, use `.\gradlew.bat` and put the Gradle
+arguments on one line. The test uses both ports on the Android device's loopback
+address; missing arguments are test failures, not skips. When finished, stop
+the local Firebase emulators and remove the two reverse mappings on the test
+emulator with `adb -s emulator-5554 reverse --remove tcp:9099` and the same
+command for `tcp:8080`.
+
+Record the tested commit, emulator API level and actual pass/fail/skip counts.
+Building the test APK alone does not run this suite. A passing suite verifies
+fresh-phone setup on synthetic data; it does not replace manual UI, permission,
+or Drive restore checks.
+
 ## Step-by-step stock sync check
 
 The surviving checks split into device-local suites that need no Firebase
