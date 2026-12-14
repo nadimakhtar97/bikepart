@@ -67,6 +67,11 @@ internal class ShopStorage(private val context: Context, val name: String) {
         return gate.mutex.withLock { withContext(Held(gate)) { block() } }
     }
 
+    /**
+     * Verify both the safety copy and the selected backup against their expected histories.
+     * Only the journal switch makes the staged database and photos active together. Before
+     * that switch a restart opens the previous shop, even if all new files reached disk.
+     */
     suspend fun activate(shop: Shop, staged: ValidatedRestore, generation: String?,
         boundary: suspend (RestoreBoundary) -> Unit): LocalCapture = exclusive {
         checkActive(generation)
