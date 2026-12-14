@@ -215,6 +215,8 @@ class CartWorkflowTest : HiltShopTest() {
 
     @Test fun cartScreensRemainUsableAcrossThemesAndTwoHundredPercentText() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val keyboardSetting = "show_ime_with_hard_keyboard"
+        val originalKeyboard = Settings.Secure.getString(context.contentResolver, keyboardSetting)
         val originalScale = Settings.System.getFloat(context.contentResolver, Settings.System.FONT_SCALE, 1f)
         val token = System.nanoTime().toString()
         val title = "Stainless motorcycle flanged bolt with an exceptionally long product title $token"
@@ -233,6 +235,7 @@ class CartWorkflowTest : HiltShopTest() {
         fun shell(command: String) { instrumentation.uiAutomation.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() } }
         var scenario: ActivityScenario<MainActivity>? = null
         try {
+            shell("settings put secure $keyboardSetting 1")
             for (scale in listOf(1f, 2f)) for (mode in listOf(Appearance.Light, Appearance.Dark)) {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
@@ -252,7 +255,7 @@ class CartWorkflowTest : HiltShopTest() {
                 capture("cart-keyboard-${mode.name}-$scale")
                 compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo()
                     .assertHeightIsAtLeast(48.dp).performClick()
-                await("Current stock allows up to 1 pieces")
+                await("Current stock allows up to 1 piece")
                 await("Changes not saved")
                 capture("carts-error-keyboard-${mode.name}-$scale")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
@@ -267,7 +270,10 @@ class CartWorkflowTest : HiltShopTest() {
                 capture("carts-empty-${mode.name}-$scale")
             }
         } finally {
-            scenario?.close(); shell("settings put system font_scale $originalScale")
+            scenario?.close()
+            shell("settings put system font_scale $originalScale")
+            if (originalKeyboard == null) shell("settings delete secure $keyboardSetting")
+            else shell("settings put secure $keyboardSetting $originalKeyboard")
             runBlocking { Shop.open(context).use { shop ->
                 shop.setAppearance(appearance)
                 shop.snapshot().carts.filter { it.id in setOf(cart.id, empty.id) }.forEach { shop.discardCart(it.id, it.editVersion) }

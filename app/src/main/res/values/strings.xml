@@ -256,7 +256,6 @@
     <string name="cart_delete_selected">Delete selected (%1$d)</string>
     <string name="cart_delete_selected_title">Delete %1$d carts?</string>
     <string name="cart_delete">Delete</string>
-    <string name="cart_remove_line">Remove line</string>
     <string name="cart_no_carts_desc">Start a sale to create an automatically saved customer bill.</string>
     <string name="cart_customer_label">Customer label (optional)</string>
     <string name="cart_saving">Saving cart…</string>
@@ -284,7 +283,10 @@
     <string name="cart_increase_quantity">Increase quantity of %1$s</string>
     <string name="cart_decrease_quantity">Decrease quantity of %1$s</string>
     <string name="cart_quantity_nonnegative">Cart quantity must be a nonnegative whole number within the supported limit</string>
-    <string name="cart_stock_maximum">Current stock allows up to %1$s pieces</string>
+    <plurals name="cart_stock_maximum">
+        <item quantity="one">Current stock allows up to %1$s piece</item>
+        <item quantity="other">Current stock allows up to %1$s pieces</item>
+    </plurals>
     <string name="cart_stock_remaining">You can add up to %1$s more pieces</string>
     <string name="cart_stock_reduced">%1$s reduced to %2$s pieces because stock changed</string>
     <string name="cart_stock_removed">%1$s removed because it went out of stock</string>

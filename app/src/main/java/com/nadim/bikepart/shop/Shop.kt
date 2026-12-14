@@ -1679,7 +1679,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             if (product.deleted && retained) return@mapNotNull old.getValue(productId)
             val available = balances.getValue(productId).quantity
             if (quantity > available) throw ShopValidation(ProductField.CartQuantity,
-                context.getString(R.string.cart_stock_maximum, indianNumber(available)), productId)
+                context.resources.getQuantityString(R.plurals.cart_stock_maximum, if (available == 1L) 1 else 2,
+                    indianNumber(available)), productId)
             CartLineRow(id, productId, quantity, old[productId]?.quotedPriceRupees ?: product.priceRupees)
         }
         try {
