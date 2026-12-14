@@ -48,6 +48,11 @@ internal object RestoreValidation {
         barcodeAssignments = dao.barcodeAssignments(),
     )
 
+    /**
+     * Rebuild the backup in isolation using the app's schemas and migrations. A valid archive
+     * can still contain inconsistent history, so check the migrated data and capture identity
+     * before offering a preview. Failure discards staging and leaves the active shop alone.
+     */
     suspend fun prepare(context: Context, archive: File, parent: File, beforeOpen: suspend () -> Unit = {}): ValidatedRestore = withContext(Dispatchers.IO) {
         val directory = File(parent, UUID.randomUUID().toString())
         check(directory.mkdirs()) { context.getString(R.string.could_not_create_isolated_restore_staging) }

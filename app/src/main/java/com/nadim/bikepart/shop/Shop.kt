@@ -78,7 +78,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return storage?.exclusive { run() } ?: run()
     }
 
-    /** Replacement is explicit; callers reopen after success (or a lost activation response). */
+    /**
+     * Restore replaces the shop, including unfinished carts, instead of merging live changes.
+     * Require confirmation and defer while submitted writes are outstanding. Reopen after
+     * success or a lost reply because the journal may already select the restored shop.
+     */
     suspend fun activateRestore(staged: ValidatedRestore, confirmed: Boolean,
         boundary: suspend (RestoreBoundary) -> Unit = {}): LocalCapture {
         require(confirmed) { context.getString(R.string.confirm_replacement_local_changes_absent_from) }
