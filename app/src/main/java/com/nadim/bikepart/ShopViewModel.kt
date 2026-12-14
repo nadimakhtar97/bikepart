@@ -304,8 +304,11 @@ class ShopViewModel @Inject internal constructor(
     }
     internal fun refreshAccess() = accessObserver.refresh()
 
-    /** Re-classify this phone against the server-verified shop (#156). Called on
-     *  verified access, account change, shop generation change, and retry. */
+    /**
+     * Sign-in identifies the user but cannot establish which shop data is on this phone.
+     * Reclassify after access or shop changes. With cached membership, opening offline
+     * requires local evidence of prior setup. A fresh install needs server verification.
+     */
     internal fun refreshPhoneSetup() {
         setupJob?.cancel()
         setupJob = viewModelScope.launch {
@@ -352,7 +355,11 @@ class ShopViewModel @Inject internal constructor(
         refreshPhoneSetup()
     }
 
-    /** Runs verified download + staged activation (#156 Task 8). */
+    /**
+     * Validate the downloaded shop through a local backup capture, without fetching a Drive
+     * backup. Recheck access, dataset and epoch after validation because the account or shop
+     * may have changed during the download. Reopen the journal-selected shop on success.
+     */
     internal fun runPhoneSetup() {
         if (setupBusy.value) return
         val account = _access.value
