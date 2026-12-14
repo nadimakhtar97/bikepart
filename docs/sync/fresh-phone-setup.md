@@ -37,8 +37,8 @@ Setup restores the verified shop’s catalog, stock balances, confirmed stock
 movements (arrivals/corrections history), and receipts your account is allowed
 to read. It does **not** restore unfinished carts, and it does not make this
 phone the backup phone or give it offline-checkout stock — those remain
-separate steps (see [restore preview](restore-preview.md) and
-[active phone replacement](active-phone-replacement.md)). Live sync is not a
+separate steps (see [restore preview](../restore-preview.md) and
+[active phone replacement](../active-phone-replacement.md)). Live sync is not a
 backup: keep automatic backups on, and use a verified Drive restore point if
 setup cannot load complete data.
 
@@ -75,6 +75,6 @@ Unreadable history is never treated as empty, and stock is never invented.
    records.
 3. If it still fails, ask the shop owner/admin. They can restore from the
    last verified Drive backup point instead — that path is separate from
-   setup and is described in [restore preview](restore-preview.md).
+   setup and is described in [restore preview](../restore-preview.md).
 4. Never delete app data on a phone that shows “This phone has unsynced
    changes” until the owner has reviewed what is only on that phone.
