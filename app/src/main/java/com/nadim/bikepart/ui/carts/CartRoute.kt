@@ -40,6 +40,7 @@ internal fun CartRoute(
     edit: (String) -> Unit,
     editPhone: (String) -> Unit,
     step: (String, Int) -> Unit,
+    removeUnavailable: (String) -> Unit,
     pause: () -> Unit,
     addProduct: () -> Unit,
     retry: () -> Unit,
@@ -107,7 +108,7 @@ internal fun CartRoute(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                CartEditor(shop, cart, draft, busy, error, edit, addProduct, retry, reload, editPhone, step)
+                CartEditor(shop, cart, draft, busy, error, edit, addProduct, retry, reload, editPhone, step, removeUnavailable)
                 if (needsEditingSpace) footer()
             }
         }

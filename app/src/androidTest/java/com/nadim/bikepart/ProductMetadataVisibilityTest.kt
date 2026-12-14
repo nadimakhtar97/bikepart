@@ -259,7 +259,7 @@ class ProductMetadataVisibilityTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {})
+                edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {}, removeUnavailable = {})
         }
         compose.onNodeWithText(product.title).assertExists()
         compose.onNodeWithContentDescription("Increase quantity of ${product.title}").assertExists()

@@ -63,7 +63,7 @@ class LiveProductLifecycleUiTest(
     )
     private val cart = Cart(
         "lifecycle-cart", 1, "Sample customer", 0,
-        listOf(CartLine(product.id, 1, 250)),
+        listOf(CartLine(product.id, 3, 250)),
     )
     private val shop = ShopSnapshot(
         categories = listOf(Category("brakes", "Brakes")), products = listOf(product),
@@ -136,26 +136,33 @@ class LiveProductLifecycleUiTest(
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
                 edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {},
+                removeUnavailable = {},
             )
         }
         compose.onNodeWithText(product.title).assertExists()
-        compose.onNodeWithContentDescription("Increase quantity of ${product.title}")
-            .performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Increase quantity of ${product.title}").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Decrease quantity of ${product.title}").assertDoesNotExist()
         compose.onNodeWithText(
             "This product was deleted. Remove it from this cart or replace it before checkout."
         ).performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun deletedCartLineCanStillBeExplicitlyRemoved() {
+    @Test fun deletedCartProductCanBeRemovedInOneTap() = assertUnavailableProductRemoval(product)
+
+    @Test fun archivedCartProductCanBeRemovedInOneTap() =
+        assertUnavailableProductRemoval(product.copy(deleted = false, archived = true))
+
+    private fun assertUnavailableProductRemoval(unavailable: Product) {
         var removed: String? = null
         show {
             CartEditor(
-                shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { id, delta -> if (delta == -1) removed = id }, add = {}, retry = {}, reload = {},
+                shop.copy(products = listOf(unavailable)), cart, CartDraft(cart), false, null,
+                edit = {}, editPhone = {}, step = { _, _ -> error("Unavailable products cannot be stepped") },
+                add = {}, retry = {}, reload = {}, removeUnavailable = { removed = it },
             )
         }
-        compose.onNodeWithText(product.title).assertExists()
-        compose.onNodeWithContentDescription("Decrease quantity of ${product.title}").performScrollTo()
+        compose.onNodeWithText("3 pieces").assertExists()
+        compose.onNodeWithText("Remove ${product.title}").performScrollTo()
             .assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(product.id, removed) }
     }

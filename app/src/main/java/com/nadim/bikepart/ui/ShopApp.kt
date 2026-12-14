@@ -917,6 +917,7 @@ private fun AuthorizedShopApp(
                                                 edit = { model.editCart(customer = it) },
                                                 editPhone = { model.editCart(phone = it) },
                                                 step = model::stepCart,
+                                                removeUnavailable = { model.editCart(productId = it, quantity = "0") },
                                                 pause = ::back,
                                                 addProduct = { navigateTo(Screen.CartProducts) },
                                                 retry = { model.retryCart() },

@@ -43,7 +43,7 @@ import java.math.BigInteger
 @Composable
 internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: Boolean, error: ShopError?,
     edit: (String) -> Unit, add: () -> Unit, retry: () -> Unit, reload: () -> Unit,
-    editPhone: (String) -> Unit, step: (String, Int) -> Unit) {
+    editPhone: (String) -> Unit, step: (String, Int) -> Unit, removeUnavailable: (String) -> Unit) {
     val errorView = remember { BringIntoViewRequester() }
     LaunchedEffect(error) { if (error != null) errorView.bringIntoView() }
     ShopGroup {
@@ -111,8 +111,17 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
                             Text(stringResource(R.string.editor_price, indianNumber(line.quotedPriceRupees)))
                             if (product.deleted) Text(stringResource(R.string.product_lifecycle_cart_deleted),
                                 color = MaterialTheme.colorScheme.error)
-                            ShopQuantityStepper(product.title, quantity, product.availableForSelection) { delta ->
-                                step(product.id, delta)
+                            if (product.availableForSelection) {
+                                ShopQuantityStepper(product.title, quantity, canIncrease = true) { delta ->
+                                    step(product.id, delta)
+                                }
+                            } else {
+                                Text(pluralStringResource(R.plurals.editor_pieces,
+                                    if (quantity == 1L) 1 else 2, indianNumber(quantity)))
+                                TextButton(onClick = { removeUnavailable(product.id) },
+                                    enabled = !busy && quantity > 0) {
+                                    Text(stringResource(R.string.product_lifecycle_remove, product.title))
+                                }
                             }
                             Text(stringResource(
                                 if (quantity == line.quantity) R.string.editor_product_total else R.string.editor_saved_product_total,
