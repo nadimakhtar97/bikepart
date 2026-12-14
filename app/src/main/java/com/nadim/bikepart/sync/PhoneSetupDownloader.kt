@@ -60,12 +60,14 @@ internal class PhoneSetupDownloader(
         member: ShopMembership,
         sessionCurrent: () -> Boolean,
         stagedShopFactory: suspend (datasetId: String) -> Shop,
+        onStage: (SetupStage) -> Unit = {},
         validateAndActivate: suspend (staged: Shop, verified: VerifiedShop) -> Unit,
     ): SetupResult {
         val uid = member.uid
         fun ok() = current(uid, sessionCurrent)
 
         // (a) Verify approved account + configured shop before touching anything.
+        onStage(SetupStage.Verification)
         val verified = try {
             reader.verifiedShop(member) { ok() }
         } catch (e: FirebaseFirestoreException) {
@@ -83,6 +85,7 @@ internal class PhoneSetupDownloader(
 
         // Head revision under the verified marker. 0 with activation evidence is a
         // legitimate seeded shop (stockBaseline accepts it); null is not-ready.
+        onStage(SetupStage.Baseline)
         val publicTarget = try {
             protocol.stockBaseline(session) { ok() }
         } catch (e: FirebaseFirestoreException) {
@@ -93,25 +96,32 @@ internal class PhoneSetupDownloader(
         // Fetch everything first (no staged writes until the feed is complete).
         val base = remoteShop.collection("liveGenerations").document(verified.epoch)
         val privateTarget = if (isAdmin) {
+            onStage(SetupStage.PrivateRevision)
             readAudienceRevision(base, "private")
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-revision")
         } else 0L
+        onStage(SetupStage.PublicHeads)
         val publicHeads = readHeads(base, "public", uid, sessionCurrent)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "public-heads")
         val privateHeads = if (isAdmin) {
+            onStage(SetupStage.PrivateHeads)
             readHeads(base, "private", uid, sessionCurrent)
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-heads")
         } else emptyList()
+        onStage(SetupStage.PublicCommits)
         val publicCommits = readCommits(base, "public", publicTarget, verified, uid, sessionCurrent)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "public-commits")
         val privateCommits = if (isAdmin) {
+            onStage(SetupStage.PrivateCommits)
             readCommits(base, "private", privateTarget, verified, uid, sessionCurrent)
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-commits")
         } else emptyList()
         if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-commits")
 
+        onStage(SetupStage.StockBalances)
         val balances = readBalances(verified.datasetId, uid, sessionCurrent)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "balances")
+        onStage(SetupStage.Sales)
         val sales = try {
             readSales(member, canReadAllSales, verified.datasetId, uid, sessionCurrent)
         } catch (e: FirebaseFirestoreException) {
@@ -131,6 +141,7 @@ internal class PhoneSetupDownloader(
         // that proves a complete baseline is decided AFTER staging
         // (head-coverage check below) — never by assuming unreadable history
         // is empty.
+        onStage(SetupStage.Operations)
         val operations = if (isAdmin) {
             readOperations(verified.datasetId, uid, sessionCurrent)
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "operations")
@@ -143,8 +154,10 @@ internal class PhoneSetupDownloader(
 
         // (b) Materialize seeded records before replay. Commits carry full
         // accepted versions for changed records, but omit untouched seed data.
+        onStage(SetupStage.Staging)
         val staged = stagedShopFactory(verified.datasetId)
         try {
+            onStage(SetupStage.PublicApply)
             staged.applySetupCatalogBaseline("public", catalogBaseline(publicHeads, publicCommits), session)
             for (commit in publicCommits) {
                 if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-public")
@@ -154,6 +167,7 @@ internal class PhoneSetupDownloader(
                 return SetupResult.Failed(SetupFailure.LoadFailed, "public-apply-incomplete")
             }
             if (isAdmin) {
+                onStage(SetupStage.PrivateApply)
                 staged.applySetupCatalogBaseline("private", catalogBaseline(privateHeads, privateCommits), session)
                 for (commit in privateCommits) {
                     if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-private")
@@ -172,6 +186,7 @@ internal class PhoneSetupDownloader(
             // snapshot-and-restore the current balance while recording history —
             // applying heads first would leave history revisions out of order
             // and restore validation's balance walk would end mid-history.)
+            onStage(SetupStage.StockBalances)
             val updates = balances.values.toList()
             val snapshot = staged.snapshot()
             val missing = snapshot.products.filter { p ->
@@ -184,6 +199,7 @@ internal class PhoneSetupDownloader(
             // Apply confirmed history in recorded-time order so staged event
             // revisions ascend chronologically (restore validation walks by
             // revision and adopts each event's `before`).
+            onStage(SetupStage.History)
             val historyEvents: List<Triple<Long, Int, Pair<SetupRemoteSale?, Pair<String, SetupRemoteOperation>?>>> = (
                 sales.map { sale ->
                     Triple(
@@ -213,6 +229,7 @@ internal class PhoneSetupDownloader(
                 }
             }
             // Balance heads are the final word on current stock.
+            onStage(SetupStage.StockBalances)
             staged.applyConfirmedStockUpdates(updates, { ok() }, atomic = true)
 
             // Staff completeness proof (#156): for non-Admins the operation feed
@@ -242,6 +259,7 @@ internal class PhoneSetupDownloader(
             // - sales inserted without originDeviceId get the staged device's id
             //   from insertSale's DAO default; the payload's true origin must win,
             //   and cartSequence must cover numbers minted on this (staged) device.
+            onStage(SetupStage.Sales)
             fixupStagedSaleOrigins(staged, sales)
 
             // (c) Recheck access + dataset + epoch after staging, then hand off to
@@ -249,6 +267,7 @@ internal class PhoneSetupDownloader(
             // The downloader cannot recheck inside the caller's activation closure,
             // so validateAndActivate MUST re-verify immediately before flipping
             // (see ShopViewModel.runPhoneSetup).
+            onStage(SetupStage.Recheck)
             val rechecked = try {
                 reader.verifiedShop(member) { ok() }
             } catch (e: FirebaseFirestoreException) {
