@@ -101,6 +101,21 @@ Use `app/build/outputs/apk/staging/app-staging.apk` on an emulator or a
 dedicated test device. Do not use live accounts or shop data. For sync tests
 today, use the [Firebase emulators](tools/firestore/README.md).
 
+### Download the checked offline APK
+
+Once the workflow change is present on the repository's default branch, open
+**Actions → Pull request checks → Run workflow** and select **develop**. After
+the run is green, download the **bikepart-offline-staging-…** artifact and
+extract `app-staging.apk`. The artifact contains the exact APK inspected by the
+Android build job. It expires after seven days and isn't published as a release.
+Normal PR checks still build the APK without publishing it.
+
+Make sure Android shows **BikePart Staging** on install. Android may reject an update from another build if its test signing key differs
+(for example, a local build versus a CI build). On a test device only, back up any staging-only sample
+data you want first, then remove **BikePart Staging**, not **BikePart**, before
+installing. The offline APK cannot run a Firestore sync test. See the
+[connected staging runbook](docs/sync/connected-staging.md) for the next step.
+
 ## Theme tooling
 
 The Material 3 contrast test checks the production BikePart light and dark
