@@ -62,6 +62,11 @@ internal fun ShopMembership.canScan(purpose: ScanPurpose): Boolean = when (purpo
     ScanPurpose.Catalog, ScanPurpose.ProductDetail -> true
 }
 
+/**
+ * Accept one result from the current camera attempt so late frames cannot replace a
+ * selection after manual search or a rescan. A sale still needs a quantity and explicit
+ * add. Receiving opens the arrival form before any stock changes.
+ */
 @Composable
 internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: Boolean, error: ShopError?,
     camera: ScanCameraContent, manual: () -> Unit, onChange: () -> Unit, add: (String, String) -> Unit,
