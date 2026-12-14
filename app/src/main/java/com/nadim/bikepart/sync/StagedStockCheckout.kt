@@ -252,11 +252,12 @@ internal class StagedStockCheckout(
             val total = requireNotNull(attempt.getLong("totalRupees"))
             check(total == payload.getLong("totalRupees"))
             val cash = payload.getLong("cashRupees")
-            val receipt = mapOf(
+            val receipt = mutableMapOf<String, Any>(
                 "cartId" to payload.getString("cartId"), "cartNumber" to payload.getLong("cartNumber"),
                 "customer" to payload.getString("customer"), "recordedAt" to payload.getLong("recordedAt"),
                 "cashRupees" to cash, "totalRupees" to total, "changeRupees" to Math.subtractExact(cash, total),
             )
+            if (payload.has("customerPhone")) receipt["customerPhone"] = payload.getString("customerPhone")
             transaction.update(attemptRef, "state", "committed")
             transaction.set(saleRef, mapOf(
                 "actorUid" to row.actorUid, "datasetId" to row.datasetId, "operationId" to row.operationId,

@@ -1,5 +1,32 @@
 # Shop schema
 
+## Version 27 — optional customer phone
+
+Migration 26 → 27 adds a non-null text customerPhone to carts and sales with
+an empty default. Format 1 archives retain both columns in the business tables.
+Older archives stage against their original schema and migrate with blank phones.
+Treat local and Drive backups as private, including copies retained after clearing
+a draft. Discard removes the live draft. Checkout retains the number independently
+for the life of the receipt, including offline queues and protected sale history.
+Only checkout staff see drafts. Existing receipt access applies (the cashier's
+own checkout or sales read permission). No contact action is implied. Receipt
+sharing and printing are not implemented. Future external copies must omit it.
+
+### Unfinished-cart sync blocker (#164)
+
+The liveGenerations rules deny cart streams. Both validate.mjs and
+LiveAttributeWire.kt enforce the existing closed cart shape. Keep phone local,
+preserve it when applying a remote head and never send it to public records.
+Saved on this phone does not guarantee backup or cross-device recovery.
+
+Before enabling draft transfer, approve checkout-only reads and writes with
+origin and terminal checks, version the cart audience and update Functions,
+Android validators, ordering and import together. Use a separately stamped
+optional field so omission by old writers preserves the value and explicit
+blank clears it. Gate rollout on mixed-client, revocation, replay and deletion
+tests. Review the optional sales receipt rule before releasing a writing client.
+No rule deployment is part of this change.
+
 ## Version 25 - last legacy catalog tables dropped
 
 The 24 → 25 migration drops `catalog_receive_checkpoint` and

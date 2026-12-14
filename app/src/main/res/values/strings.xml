@@ -269,7 +269,6 @@
     </plurals>
     <string name="cart_delete_note">This cannot be undone. Stock stays unchanged.</string>
     <string name="cart_delete">Delete</string>
-    <string name="cart_remove_line">Remove line</string>
     <string name="cart_no_carts_desc">Start a sale to create an automatically saved customer bill.</string>
     <string name="cart_customer_label">Customer label (optional)</string>
     <string name="cart_saving">Saving cart…</string>
@@ -297,7 +296,10 @@
     <string name="cart_increase_quantity">Increase quantity of %1$s</string>
     <string name="cart_decrease_quantity">Decrease quantity of %1$s</string>
     <string name="cart_quantity_nonnegative">Cart quantity must be a nonnegative whole number within the supported limit</string>
-    <string name="cart_stock_maximum">Current stock allows up to %1$s pieces</string>
+    <plurals name="cart_stock_maximum">
+        <item quantity="one">Current stock allows up to %1$s piece</item>
+        <item quantity="other">Current stock allows up to %1$s pieces</item>
+    </plurals>
     <string name="cart_stock_remaining">You can add up to %1$s more pieces</string>
     <string name="cart_stock_reduced">%1$s reduced to %2$s pieces because stock changed</string>
     <string name="cart_stock_removed">%1$s removed because it went out of stock</string>
@@ -1425,4 +1427,19 @@
     <string name="report_retry">Retry</string>
     <string name="last_7_days">Last 7 days</string>
     <string name="report_now_pieces">Now: %1$s pieces</string>
+    <string name="cart_phone_error">Enter up to 40 characters using digits, spaces, parentheses, dots or hyphens, with an optional leading +.</string>
+    <string name="cart_phone">Customer phone (optional)</string>
+    <string name="receipt_phone">Customer phone: %1$s</string>
+    <string name="editor_price">₹%1$s per piece</string>
+    <string name="editor_product_total">Product total: ₹%1$s</string>
+    <string name="editor_saved_product_total">Saved product total: ₹%1$s</string>
+    <string name="editor_summary">%1$s · %2$s</string>
+    <plurals name="editor_products">
+        <item quantity="one">%1$d product</item>
+        <item quantity="other">%1$d products</item>
+    </plurals>
+    <plurals name="editor_pieces">
+        <item quantity="one">%1$s piece</item>
+        <item quantity="other">%1$s pieces</item>
+    </plurals>
 </resources>

@@ -421,8 +421,12 @@ test('checkout stages every line of a large cart before one receipt can commit',
     await write('admin', member('owner'), membership('owner'))
   }
   await finishCheckout(attempt, 403, { totalRupees: attempt.totalRupees - 1, changeRupees: 51 })
-  await finishCheckout(attempt)
+  await finishCheckout(attempt, 403, { customerPhone: 123 })
+  await finishCheckout(attempt, 403, { customerPhone: '1'.repeat(41) })
+  await finishCheckout(attempt, 200, { customerPhone: '+1 202 555 0100' })
+  await denied('staff', salePath(attempt.saleId))
   const receipt = await read('owner', salePath(attempt.saleId))
+  assert.equal(receipt.fields.receipt.mapValue.fields.customerPhone.stringValue, '+1 202 555 0100')
   assert.equal(receipt.fields.receipt.mapValue.fields.totalRupees.integerValue, '2880')
   assert.deepEqual(Object.keys(receipt.fields.stockLines.mapValue.fields).sort(), products.toSorted())
   for (const productId of products) {

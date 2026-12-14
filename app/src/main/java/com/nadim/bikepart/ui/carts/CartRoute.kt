@@ -37,18 +37,19 @@ internal fun CartRoute(
     draft: CartDraft?,
     busy: Boolean,
     error: ShopError?,
-    edit: (String?, String?, String?) -> Unit,
+    edit: (String) -> Unit,
+    editPhone: (String) -> Unit,
+    step: (String, Int) -> Unit,
     pause: () -> Unit,
     addProduct: () -> Unit,
     retry: () -> Unit,
     reload: () -> Unit,
     checkout: () -> Unit,
-    dismissStockNotice: () -> Unit,
     discard: () -> Unit,
 ) {
     val cart = draft?.cart
     val density = LocalDensity.current
-    val needsEditingSpace = density.fontScale >= 1.5f && WindowInsets.ime.getBottom(density) > 0
+    val needsEditingSpace = WindowInsets.ime.getBottom(density) > 0
     val originLocked = cart?.isForeignOrigin(shop.localOriginDeviceId) == true
     val unavailableLines = cart?.lines?.any { line ->
         shop.products.find { it.id == line.productId }?.availableForSelection != true
@@ -59,6 +60,17 @@ internal fun CartRoute(
             stringResource(R.string.cart_number_with_origin, it.number, stringResource(R.string.cart_origin_other_phone))
         } else {
             stringResource(R.string.cart_3, it.number)
+        }
+    }
+    val footer: @Composable () -> Unit = {
+        if (cart != null) {
+            if (originLocked) Text(
+                stringResource(R.string.cart_origin_checkout_only),
+                modifier = Modifier.testTag("cart-origin-checkout-blocked").semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            CartCheckoutBar(cart.totalRupees,
+                enabled = !busy && !originLocked && cart.lines.isNotEmpty() && !unavailableLines,
+                checkout = checkout)
         }
     }
     Scaffold(
@@ -84,21 +96,9 @@ internal fun CartRoute(
                 } else null,
             )
         },
-        bottomBar = {
-            if (cart != null && !needsEditingSpace) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (originLocked) Text(
-                        stringResource(R.string.cart_origin_checkout_only),
-                        modifier = Modifier.testTag("cart-origin-checkout-blocked").semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                    CartCheckoutBar(cart.totalRupees,
-                        enabled = !busy && !originLocked && cart.lines.isNotEmpty() && !unavailableLines,
-                        checkout = checkout)
-                }
-            }
-        },
+        bottomBar = { if (!needsEditingSpace) Column { footer() } },
     ) { padding ->
-        ShopRouteColumn(contentPadding = padding) {
+        ShopRouteColumn(modifier = Modifier.imePadding(), contentPadding = padding) {
             if (draft == null || cart == null) {
                 ErrorSnackbar(stringResource(R.string.cart_unavailable), blocking = true)
             } else {
@@ -107,9 +107,8 @@ internal fun CartRoute(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                CartEditor(shop, cart, draft, busy, error, edit, addProduct, dismissStockNotice, retry, reload,
-                    remove = { id -> edit(null, id, "0"); retry() },
-                    showCartTotal = needsEditingSpace)
+                CartEditor(shop, cart, draft, busy, error, edit, addProduct, retry, reload, editPhone, step)
+                if (needsEditingSpace) footer()
             }
         }
     }

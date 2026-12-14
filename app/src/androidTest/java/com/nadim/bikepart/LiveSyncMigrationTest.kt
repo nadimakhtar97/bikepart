@@ -99,12 +99,14 @@ class LiveSyncMigrationTest {
     }
 
     @Test fun upgradeEverySupportedSchemaAndRestoreKeepsIdentities() = runBlocking {
-        for (version in (1..7).toList() + (17..20).toList()) {
+        for (version in (1..7).toList() + (17..27).toList()) {
             val archive = java.io.File(context.cacheDir, "source-$version-${UUID.randomUUID()}.zip")
             try {
             fixture(version, source = { db, schema -> historicalCapture(db, schema, archive) }) { database ->
                 assertEquals("schema $version", product, database.dao().products().single().id)
                 assertEquals(dataset, database.dao().state()?.datasetId)
+                assertEquals(if (version >= 27) "+1 202 555 0100" else "", database.dao().carts().single().customerPhone)
+                assertEquals(if (version >= 27) "+1 202 555 0101" else "", database.dao().sales().single().customerPhone)
                 assertEquals(cart, database.dao().carts().single().id)
                 assertEquals(sale, database.dao().sales().single().id)
                 val db = database.openHelper.writableDatabase
@@ -114,6 +116,8 @@ class LiveSyncMigrationTest {
                     assertEquals(dataset, restored.snapshot.datasetId)
                     assertEquals(product, restored.snapshot.products.single().id)
                     assertEquals(cart, restored.snapshot.carts.single().id)
+                    assertEquals(if (version >= 27) "+1 202 555 0100" else "", restored.snapshot.carts.single().customerPhone)
+                    assertEquals(if (version >= 27) "+1 202 555 0101" else "", restored.history.sales.single().customerPhone)
                     assertEquals(sale, restored.history.sales.single().id)
                     assertEquals(3L, restored.snapshot.products.single().quantity)
                 }
@@ -180,18 +184,26 @@ class LiveSyncMigrationTest {
                 val setup = schema.getJSONArray("setupQueries")
                 for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
                 db.execSQL("INSERT INTO shop_state(id,datasetId,revision,appearance) VALUES(1,'$dataset',10,'System')")
-                db.execSQL("INSERT INTO categories VALUES('$category','Hardware','hardware',0)")
+                db.execSQL("INSERT INTO categories(id,name,normalizedName,position) VALUES('$category','Hardware','hardware',0)")
                 db.execSQL("INSERT INTO products(id,sku,title,categoryId,description,priceRupees) VALUES('$product','BP-${product.uppercase()}','Nut','$category','',5)")
                 db.execSQL("INSERT INTO balances VALUES('$product',3)")
                 db.execSQL("INSERT INTO opening_stock(productId,quantity,recordedAt) VALUES('$product',5,1)")
                 db.execSQL("INSERT INTO carts(id,number,customer,editVersion) VALUES('$cart',1,'Synthetic',1)")
                 db.execSQL("INSERT INTO cart_lines VALUES('$cart','$product',1,5)")
                 db.execSQL("INSERT INTO cart_sequence VALUES(1,2)")
-                db.execSQL("INSERT INTO sales VALUES('$sale','$sale',2,'Synthetic',2,2,5,5,0)")
+                db.execSQL("INSERT INTO sales(id,cartId,cartNumber,customer,recordedAt,revision,totalRupees,cashRupees,changeRupees) VALUES('$sale','$sale',2,'Synthetic',2,2,5,5,0)")
                 db.execSQL("INSERT INTO sale_lines VALUES('$sale','$product','BP-${product.uppercase()}','Nut','Hardware','','',1,5,5,4,-1)")
                 db.execSQL("INSERT INTO stock_corrections VALUES('correction','$product','PhysicalCount',3,'Synthetic count',4,3,-1,3,3)")
                 db.execSQL("INSERT INTO product_photos VALUES('$product','${LocalBackup.hash(byteArrayOf(1))}',1,0)")
-                if (version >= 2 && version != 17) db.execSQL("INSERT INTO catalog_sync_outbox(operationId,productId,revision,beforeJson,afterJson) VALUES('legacy','$product',4,NULL,'{}')")
+                if (version >= 21) {
+                    db.execSQL("UPDATE carts SET originDeviceId = 'fixture', originLabel = 'This phone'")
+                    db.execSQL("UPDATE sales SET originDeviceId = 'fixture', originLabel = 'This phone'")
+                }
+                if (version >= 27) {
+                    db.execSQL("UPDATE carts SET customerPhone = '+1 202 555 0100'")
+                    db.execSQL("UPDATE sales SET customerPhone = '+1 202 555 0101'")
+                }
+                if (version in 2..23 && version != 17) db.execSQL("INSERT INTO catalog_sync_outbox(operationId,productId,revision,beforeJson,afterJson) VALUES('legacy','$product',4,NULL,'{}')")
                 db.version = version
                 source(db, schema)
             }

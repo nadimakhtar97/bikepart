@@ -303,9 +303,10 @@ service cloud.firestore {
       function validCheckoutReceipt(receipt, totalRupees) {
         return receipt is map
           && receipt.keys().hasAll(['cartId', 'cartNumber', 'customer', 'recordedAt', 'cashRupees', 'totalRupees', 'changeRupees'])
-          && receipt.keys().hasOnly(['cartId', 'cartNumber', 'customer', 'recordedAt', 'cashRupees', 'totalRupees', 'changeRupees'])
+          && receipt.keys().hasOnly(['cartId', 'cartNumber', 'customer', 'customerPhone', 'recordedAt', 'cashRupees', 'totalRupees', 'changeRupees'])
           && receipt.cartId is string && receipt.cartId.size() > 0
           && receipt.cartNumber is int && receipt.cartNumber > 0
+          && (!('customerPhone' in receipt) || (receipt.customerPhone is string && receipt.customerPhone.size() <= 40))
           && receipt.customer is string && receipt.recordedAt is int && receipt.recordedAt >= 0
           && receipt.totalRupees is int && receipt.totalRupees == totalRupees
           && receipt.cashRupees is int && receipt.cashRupees >= totalRupees
