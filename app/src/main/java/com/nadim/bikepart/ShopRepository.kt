@@ -139,6 +139,11 @@ internal class ShopRepository @Inject constructor(
             shop.observeCheckoutReceipt(cartId, member.uid, offlineDevice.get().designationId).untilShopReplaced(null)
         } else flowOf(null)
 
+    /**
+     * Check the current shop and cashier and reject drafts owned by another phone.
+     * In a shared shop, only an attempt that starts without a validated connection can use
+     * offline stock. Losing the connection after submission leaves the online outcome uncertain.
+     */
     suspend fun checkout(
         shop: Shop,
         cartId: String,
