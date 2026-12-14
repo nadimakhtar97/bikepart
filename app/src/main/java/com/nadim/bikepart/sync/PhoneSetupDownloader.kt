@@ -1,0 +1,702 @@
+package com.nadim.bikepart.sync
+
+import android.content.Context
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
+import com.nadim.bikepart.shop.CartSequenceRow
+import com.nadim.bikepart.shop.ConfirmedStockUpdate
+import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.StateRow
+import com.nadim.bikepart.shop.canonicalLiveJson
+import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
+
+/** Confirmed sale as read from Firestore (internal mirror of StockSync's private type). */
+internal data class SetupRemoteSale(
+    val datasetId: String, val actorUid: String, val payload: String,
+    val stockLines: Map<String, Map<String, Any>>,
+)
+
+/** Confirmed arrival/correction receipt as read from Firestore. */
+internal data class SetupRemoteOperation(
+    val datasetId: String, val actorUid: String, val kind: String,
+    val productId: String, val payloadJson: String, val beforeBalance: Long, val resultBalance: Long,
+    /** Remote stock revision this receipt produced (`resultRevision`; null when the doc predates it). */
+    val resultRevision: Long? = null,
+)
+
+/** Outcome of a setup attempt. Failure never activates anything. */
+internal sealed interface SetupResult {
+    data object Ready : SetupResult
+    data class Failed(val failure: SetupFailure, val detail: String = "") : SetupResult
+}
+
+/**
+ * Fresh-phone downloader (#156 Task 8).
+ *
+ * Downloads the verified shop's non-cart data into a **staged** Room database whose
+ * `shop_state.datasetId` is the verified dataset, validates the staged capture
+ * through the normal restore path, and only then activates it over the still
+ * untouched placeholder through the existing journal flip.
+ *
+ * A migration seeds catalog heads without publishing creation commits. Load
+ * that baseline first, then replay the verified live edits and any opening
+ * stock initializations in order. New products are created by their commits,
+ * not by preloading the latest head and replaying the creation a second time.
+ *
+ * Access, dataset and epoch are rechecked (a) before staging, (b) between fetch
+ * batches, and (c) immediately before activation. Any mismatch, denial, missing
+ * record or cancellation discards staging and leaves the active shop untouched.
+ * Unfinished carts are deliberately neither read nor written: the cart stream is
+ * denied to clients in firestore.rules, and the issue forbids restoring them here.
+ *
+ * No permission is loosened: reads run under the signed-in member's existing
+ * rights (publicHeads/publicCommits/stockBalances for active members; sales with
+ * readSales or own-actor; stockOperations list Admin-only).
+ */
+internal class PhoneSetupDownloader(
+    private val context: Context,
+    private val remoteShop: DocumentReference,
+    private val auth: FirebaseAuth,
+    private val reader: VerifiedShopReader = VerifiedShopReader(remoteShop, auth),
+    private val protocol: ActiveShopProtocol = ActiveShopProtocol(remoteShop, auth),
+) {
+    private fun current(uid: String, sessionCurrent: () -> Boolean) =
+        sessionCurrent() && auth.currentUser?.uid == uid
+
+    /**
+     * Runs one setup attempt against [target] (the live placeholder shop).
+     * [stagedShopFactory] builds the isolated staging shop; [validateAndActivate]
+     * captures+validates+activates a staged shop. Both are seams for tests.
+     */
+    suspend fun setup(
+        target: Shop,
+        member: ShopMembership,
+        sessionCurrent: () -> Boolean,
+        stagedShopFactory: suspend (datasetId: String) -> Shop,
+        validateAndActivate: suspend (staged: Shop, verified: VerifiedShop) -> Unit,
+    ): SetupResult {
+        val uid = member.uid
+        fun ok() = current(uid, sessionCurrent)
+
+        // (a) Verify approved account + configured shop before touching anything.
+        val verified = try {
+            reader.verifiedShop(member) { ok() }
+        } catch (e: FirebaseFirestoreException) {
+            return SetupResult.Failed(failureFor(e), e.code.name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return SetupResult.Failed(SetupFailure.LoadFailed, "verify-failed")
+        } ?: return SetupResult.Failed(SetupFailure.NoShopAccess, "unverified")
+        if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-verify")
+
+        val session = LiveSyncSession(verified.datasetId, verified.epoch, member)
+        val isAdmin = member.role == ShopRole.Admin
+        val canReadAllSales = member.allows(ShopPermission.ReadSales)
+
+        // Head revision under the verified marker. 0 with activation evidence is a
+        // legitimate seeded shop (stockBaseline accepts it); null is not-ready.
+        val publicTarget = try {
+            protocol.stockBaseline(session) { ok() }
+        } catch (e: FirebaseFirestoreException) {
+            return SetupResult.Failed(failureFor(e), "baseline:" + e.code.name)
+        } ?: return SetupResult.Failed(SetupFailure.NotReady, "no-baseline")
+        if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-baseline")
+
+        // Fetch everything first (no staged writes until the feed is complete).
+        val base = remoteShop.collection("liveGenerations").document(verified.epoch)
+        val privateTarget = if (isAdmin) {
+            readAudienceRevision(base, "private")
+                ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-revision")
+        } else 0L
+        val publicHeads = readHeads(base, "public", uid, sessionCurrent)
+            ?: return SetupResult.Failed(SetupFailure.LoadFailed, "public-heads")
+        val privateHeads = if (isAdmin) {
+            readHeads(base, "private", uid, sessionCurrent)
+                ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-heads")
+        } else emptyList()
+        val publicCommits = readCommits(base, "public", publicTarget, verified, uid, sessionCurrent)
+            ?: return SetupResult.Failed(SetupFailure.LoadFailed, "public-commits")
+        val privateCommits = if (isAdmin) {
+            readCommits(base, "private", privateTarget, verified, uid, sessionCurrent)
+                ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-commits")
+        } else emptyList()
+        if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-commits")
+
+        val balances = readBalances(verified.datasetId, uid, sessionCurrent)
+            ?: return SetupResult.Failed(SetupFailure.LoadFailed, "balances")
+        val sales = try {
+            readSales(member, canReadAllSales, verified.datasetId, uid, sessionCurrent)
+        } catch (e: FirebaseFirestoreException) {
+            if (!isAdmin && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                // Staff without readSales/checkout can't even list sales under
+                // unchanged rules: history is unprovable, not empty. Honest stop.
+                return SetupResult.Failed(SetupFailure.AdminRequired, "sales-denied:" + e.code.name)
+            }
+            throw e
+        } ?: return SetupResult.Failed(
+            if (!isAdmin) SetupFailure.AdminRequired else SetupFailure.LoadFailed, "sales")
+        // Operations: Admins list everything. Non-Admins cannot list (rules:
+        // stockOperations allow list: admin only), so their history comes from
+        // fetching each balance head's latest operation by ID — the rules allow
+        // that get for the actor holding the relevant stock permission — and
+        // verifying it against the head (see readOwnHeadOperations). Whether
+        // that proves a complete baseline is decided AFTER staging
+        // (head-coverage check below) — never by assuming unreadable history
+        // is empty.
+        val operations = if (isAdmin) {
+            readOperations(verified.datasetId, uid, sessionCurrent)
+                ?: return SetupResult.Failed(SetupFailure.LoadFailed, "operations")
+        } else when (val own = readOwnHeadOperations(member, balances.values, sales, verified.datasetId, uid, sessionCurrent)) {
+            is OwnHeadOperations.Verified -> own.operations
+            is OwnHeadOperations.Unavailable -> return SetupResult.Failed(
+                own.failure, "own-head-operations:${own.detail}")
+        }
+        if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-stock")
+
+        // (b) Materialize seeded records before replay. Commits carry full
+        // accepted versions for changed records, but omit untouched seed data.
+        val staged = stagedShopFactory(verified.datasetId)
+        try {
+            staged.applySetupCatalogBaseline("public", catalogBaseline(publicHeads, publicCommits), session)
+            for (commit in publicCommits) {
+                if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-public")
+                staged.stageLiveCommit(commit.payloadJson, session) { ok() }
+            }
+            if (staged.liveSyncAppliedRevision(session) != publicTarget) {
+                return SetupResult.Failed(SetupFailure.LoadFailed, "public-apply-incomplete")
+            }
+            if (isAdmin) {
+                staged.applySetupCatalogBaseline("private", catalogBaseline(privateHeads, privateCommits), session)
+                for (commit in privateCommits) {
+                    if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-private")
+                    staged.stageLiveCommit(commit.payloadJson, session) { ok() }
+                }
+                if (staged.liveSyncAppliedRevision(session, "private") != privateTarget) {
+                    return SetupResult.Failed(SetupFailure.LoadFailed, "private-apply-incomplete")
+                }
+            }
+            if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-catalog")
+
+            // STOP rule: every catalog product must have a balance head or an
+            // opening initialization. Missing data is never invented as zero.
+            // (Checked against the fetched feed here; balances are APPLIED last,
+            // after sales/operations, because applyConfirmedSale/Operation each
+            // snapshot-and-restore the current balance while recording history —
+            // applying heads first would leave history revisions out of order
+            // and restore validation's balance walk would end mid-history.)
+            val updates = balances.values.toList()
+            val snapshot = staged.snapshot()
+            val missing = snapshot.products.filter { p ->
+                !p.deleted && updates.none { it.productId == p.id } && p.id !in snapshot.openings
+            }
+            if (missing.isNotEmpty()) {
+                return SetupResult.Failed(SetupFailure.LoadFailed, "missing-balance:${missing.size}")
+            }
+
+            // Apply confirmed history in recorded-time order so staged event
+            // revisions ascend chronologically (restore validation walks by
+            // revision and adopts each event's `before`).
+            val historyEvents: List<Triple<Long, Int, Pair<SetupRemoteSale?, Pair<String, SetupRemoteOperation>?>>> = (
+                sales.map { sale ->
+                    Triple(
+                        runCatching { JSONObject(sale.payload).getLong("recordedAt") }.getOrDefault(0L),
+                        0, sale to null as Pair<String, SetupRemoteOperation>?)
+                } +
+                operations.entries.map { (id, op) ->
+                    Triple(
+                        runCatching { JSONObject(op.payloadJson).getLong("recordedAt") }.getOrDefault(0L),
+                        1, null as SetupRemoteSale? to (id to op))
+                }
+            ).sortedWith(compareBy({ it.first }, { it.second }))
+            for ((_, _, pair) in historyEvents) {
+                if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-history")
+                pair.first?.let { sale ->
+                    staged.applyConfirmedSale(
+                        verified.datasetId, sale.payload, sale.stockLines, { ok() },
+                        settleStock = sale.stockLines.values.all { it.containsKey("allocationDesignationAfter") },
+                        acknowledgeQueuedSale = false, confirmedActorUid = sale.actorUid,
+                    )
+                }
+                pair.second?.let { (id, op) ->
+                    staged.applyConfirmedStockOperation(
+                        verified.datasetId, id, op.actorUid, op.kind, op.productId,
+                        op.payloadJson, op.beforeBalance, op.resultBalance, { ok() },
+                    )
+                }
+            }
+            // Balance heads are the final word on current stock.
+            staged.applyConfirmedStockUpdates(updates, { ok() }, atomic = true)
+
+            // Staff completeness proof (#156): for non-Admins the operation feed
+            // is only their own verified head receipts (by-ID gets; see
+            // readOwnHeadOperations). Every balance head must be accounted for
+            // by a record this account may read (a sale in the readable set, a
+            // verified own arrival/correction, or a product covered by an
+            // opening initialization in the replayed commits) — otherwise some
+            // other actor's movement is unprovable and we must NOT guess.
+            // Admins listed everything, so only the non-Admin case can fail
+            // here. Restore validation then re-proves the walk independently;
+            // this check only decides which failure copy is honest.
+            if (!isAdmin) {
+                val covered = coveredHeadOperationIds(sales, operations, snapshot.openings.keys, updates)
+                val uncovered = updates.filter { it.operationId.isNotBlank() && it.operationId !in covered }
+                if (uncovered.isNotEmpty()) {
+                    return SetupResult.Failed(
+                        SetupFailure.AdminRequired,
+                        "unproven-heads:${uncovered.size}")
+                }
+                if (!canReadAllSales && sales.any { it.actorUid != uid }) {
+                    return SetupResult.Failed(SetupFailure.AdminRequired, "unreadable-sales")
+                }
+            }
+
+            // Restore-validation fixups on the staged DB only:
+            // - sales inserted without originDeviceId get the staged device's id
+            //   from insertSale's DAO default; the payload's true origin must win,
+            //   and cartSequence must cover numbers minted on this (staged) device.
+            fixupStagedSaleOrigins(staged, sales)
+
+            // (c) Recheck access + dataset + epoch after staging, then hand off to
+            // validateAndActivate, which captures and validates the staged shop.
+            // The downloader cannot recheck inside the caller's activation closure,
+            // so validateAndActivate MUST re-verify immediately before flipping
+            // (see ShopViewModel.runPhoneSetup / productionValidateAndActivate).
+            val rechecked = try {
+                reader.verifiedShop(member) { ok() }
+            } catch (e: FirebaseFirestoreException) {
+                return SetupResult.Failed(failureFor(e), "recheck:" + e.code.name)
+            } ?: return SetupResult.Failed(SetupFailure.SessionChanged, "recheck-unverified")
+            if (rechecked != verified) {
+                return SetupResult.Failed(SetupFailure.SessionChanged, "recheck-changed")
+            }
+            if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "before-activate")
+            if (protocol.stockBaseline(session) { ok() } != publicTarget ||
+                (isAdmin && readAudienceRevision(base, "private") != privateTarget)
+            ) {
+                return SetupResult.Failed(SetupFailure.LoadFailed, "catalog-changed-during-setup")
+            }
+            if (!target.isUnsetLocalSeed()) {
+                return SetupResult.Failed(SetupFailure.SessionChanged, "target-changed")
+            }
+
+            validateAndActivate(staged, verified)
+            return SetupResult.Ready
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            return SetupResult.Failed(failureFor(e), "fetch:" + e.code.name)
+        } catch (e: Exception) {
+            // Validation/apply rejections (wire, restore validation,
+            // SaleStockNotReady, ...) are LoadFailed: Retry + recovery guidance,
+            // never a partial shop.
+            return SetupResult.Failed(SetupFailure.LoadFailed, e.message ?: e.javaClass.simpleName)
+        } finally {
+            staged.close()
+        }
+    }
+
+    /** Production staging factory: fresh Room DB file whose state carries the verified dataset. */
+    suspend fun productionStagedShop(datasetId: String): Shop {
+        val name = "phone-setup-stage-${java.util.UUID.randomUUID()}.db"
+        val shop = Shop.open(context, name)
+        // initialize() minted a random placeholder dataset; swap it for the verified
+        // identity before any apply (stageLiveCommit/applyConfirmed* require equality).
+        shop.retargetDatasetForSetup(datasetId)
+        return shop
+    }
+
+    private fun failureFor(e: FirebaseFirestoreException): SetupFailure = when (e.code) {
+        FirebaseFirestoreException.Code.PERMISSION_DENIED,
+        FirebaseFirestoreException.Code.UNAUTHENTICATED,
+        FirebaseFirestoreException.Code.NOT_FOUND -> SetupFailure.NoShopAccess
+        FirebaseFirestoreException.Code.UNAVAILABLE,
+        FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+        FirebaseFirestoreException.Code.INTERNAL -> SetupFailure.Offline
+        else -> SetupFailure.LoadFailed
+    }
+
+    /**
+     * Operation ids a non-Admin account can account for from evidence it may
+     * read: readable sales (by sale id == operation id), verified own
+     * arrivals/corrections, plus the balance-head operation ids of products
+     * covered by an opening initialization in the replayed commits (the head
+     * carries the creation operation id that the commit replay already proved
+     * and applied; see applyLiveStockInitializations).
+     */
+    private fun coveredHeadOperationIds(
+        sales: List<SetupRemoteSale>,
+        operations: Map<String, SetupRemoteOperation>,
+        openingProductIds: Set<String>,
+        updates: List<ConfirmedStockUpdate>,
+    ): Set<String> =
+        (sales.map { saleIdOf(it.payload) } +
+            operations.keys.toList() +
+            updates.filter { it.productId in openingProductIds }.map { it.operationId }).toSet()
+    // Note: opening heads created by applyConfirmedStockUpdates use operationId
+    // "" (see StagedStockCheckout.initializeStockHead), so a blank head
+    // operationId is covered by construction and excluded by the caller check.
+
+    private fun saleIdOf(payloadJson: String): String =
+        runCatching { JSONObject(payloadJson).getString("saleId") }.getOrDefault("")
+
+    /** Applies one accepted head directly (seeded shops have no commits to replay). */
+    private data class SetupCatalogHead(val record: LiveRecord, val seeded: Boolean)
+
+    private suspend fun readAudienceRevision(base: DocumentReference, audience: String): Long? =
+        try {
+            liveHeadRevision(base.collection("head").document(audience).get(Source.SERVER).awaitResult())
+        } catch (_: FirebaseFirestoreException) {
+            null
+        }
+
+    private fun catalogBaseline(heads: List<SetupCatalogHead>, commits: List<LiveCommit>): List<LiveRecord> {
+        val first = mutableMapOf<String, LiveRecord>()
+        val last = mutableMapOf<String, LiveRecord>()
+        for (commit in commits) for (record in commit.records) {
+            first.putIfAbsent(record.recordKey, record)
+            last[record.recordKey] = record
+        }
+        val opened = commits.flatMap { it.stockInitializations }.mapTo(mutableSetOf()) { "products-${it.productId}" }
+        val byKey = heads.associateBy { it.record.recordKey }
+        require(byKey.size == heads.size && last.keys.all { it in byKey }) { "missing-catalog-head" }
+        return heads.mapNotNull { (record, seeded) ->
+            val edited = last[record.recordKey]
+            if (edited != null) {
+                require(record.stamps == edited.stamps && record.deleted == edited.deleted &&
+                    record.dependencies == edited.dependencies &&
+                    canonicalLiveJson(record.fields) == canonicalLiveJson(edited.fields)) { "stale-catalog-head" }
+            }
+            // A seeded head keeps its migration metadata when edited. Its old
+            // fields are not in the feed, so use the first complete accepted
+            // version, not a future edit that may depend on a new identity.
+            require(!seeded || record.recordKey !in opened) { "conflicting-catalog-create-evidence" }
+            require(seeded || edited != null || commits.isEmpty()) { "catalog-head-without-commit" }
+            if (seeded || edited == null) first[record.recordKey] ?: record else null
+        }
+    }
+
+    /** Reads `${audience}Heads` (member-readable for public; Admin-only private). */
+    private suspend fun readHeads(
+        base: DocumentReference, audience: String,
+        uid: String, sessionCurrent: () -> Boolean,
+    ): List<SetupCatalogHead>? {
+        if (!current(uid, sessionCurrent)) return null
+        val snap = try {
+            base.collection("${audience}Heads").get(Source.SERVER).awaitResult()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                e.isRetryableOutboxError()) return null
+            throw e
+        }
+        val out = mutableListOf<SetupCatalogHead>()
+        for (doc in snap.documents) {
+            if (!current(uid, sessionCurrent)) return null
+            val record = try {
+                readHeadRecord(doc)
+            } catch (_: Exception) {
+                return null
+            } ?: return null
+            val kind = record.recordKey.substringBefore('-')
+            val privateRecord = kind == "productCosts" || kind == "productPhotos"
+            if (kind == "carts" || privateRecord != (audience == "private")) return null
+            val seeded = doc.get("recordedAtMillis") is Long || doc.getBoolean("legacyUnversioned") == true
+            out += SetupCatalogHead(record, seeded)
+        }
+        return out
+    }
+
+    private fun readHeadRecord(document: DocumentSnapshot): LiveRecord? {
+        if (!document.exists() || document.metadata.isFromCache || document.metadata.hasPendingWrites()) return null
+        val recordKey = document.getString("recordKey") ?: return null
+        if (recordKey != document.id) return null
+        val json = JSONObject(requireNotNull(document.data))
+        val change = JSONObject()
+            .put("recordKey", recordKey)
+            .put("fields", json.optJSONObject("fields") ?: JSONObject())
+            .put("stamps", json.optJSONObject("stamps") ?: JSONObject())
+            .put("deleted", json.optBoolean("deleted", false))
+            .put("dependencies", json.optJSONArray("dependencies") ?: org.json.JSONArray())
+        return try {
+            LiveRecordWire.readRecord(change)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Reads every commit through the pinned audience revision, without gaps. */
+    private suspend fun readCommits(
+        base: DocumentReference, audience: String, target: Long,
+        verified: VerifiedShop, uid: String, sessionCurrent: () -> Boolean,
+    ): List<LiveCommit>? {
+        val col = base.collection("${audience}Commits")
+        val out = mutableListOf<LiveCommit>()
+        var cursor = 0L
+        while (cursor < target) {
+            if (!current(uid, sessionCurrent)) return null
+            val query = col.whereGreaterThan("revision", cursor)
+                .whereLessThanOrEqualTo("revision", target).orderBy("revision").limit(50)
+            val snap = try {
+                query.get(Source.SERVER).awaitResult()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                    e.isRetryableOutboxError()) return null
+                throw e
+            }
+            if (snap.documents.isEmpty()) break
+            for (doc in snap.documents) {
+                if (!current(uid, sessionCurrent)) return null
+                val payload = JSONObject(requireNotNull(doc.data)).toString()
+                val commit = try {
+                    LiveRecordWire.read(payload)
+                } catch (_: Exception) {
+                    return null
+                }
+                if (doc.id.toLongOrNull() != commit.revision || commit.audience != audience ||
+                    commit.datasetId != verified.datasetId || commit.epoch != verified.epoch) return null
+                if (commit.revision != cursor + 1 || commit.revision > target) return null
+                out += commit
+                cursor = commit.revision
+            }
+            if (snap.documents.size < 50) break
+        }
+        return out.takeIf { cursor == target }
+    }
+
+    private suspend fun readBalances(
+        datasetId: String, uid: String, sessionCurrent: () -> Boolean,
+    ): Map<String, ConfirmedStockUpdate>? {
+        if (!current(uid, sessionCurrent)) return null
+        val snap = try {
+            remoteShop.collection("stockBalances").get(Source.SERVER).awaitResult()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                e.isRetryableOutboxError()) return null
+            throw e
+        }
+        val out = mutableMapOf<String, ConfirmedStockUpdate>()
+        for (doc in snap.documents) {
+            if (!current(uid, sessionCurrent)) return null
+            val update = readBalanceDoc(doc) ?: continue
+            if (update.datasetId != datasetId) continue
+            out[update.productId] = update
+        }
+        return out
+    }
+
+    private suspend fun readSales(
+        member: ShopMembership, canReadAll: Boolean, datasetId: String,
+        uid: String, sessionCurrent: () -> Boolean,
+    ): List<SetupRemoteSale>? {
+        if (!current(uid, sessionCurrent)) return null
+        val query = if (canReadAll) remoteShop.collection("sales")
+            else remoteShop.collection("sales").whereEqualTo("actorUid", uid)
+        val snap = try {
+            query.get(Source.SERVER).awaitResult()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                e.isRetryableOutboxError()) return null
+            throw e
+        }
+        val out = mutableListOf<SetupRemoteSale>()
+        for (doc in snap.documents) {
+            if (!current(uid, sessionCurrent)) return null
+            val sale = readSaleDoc(doc) ?: continue
+            if (sale.datasetId != datasetId) continue
+            out += sale
+        }
+        out.sortBy { runCatching { JSONObject(it.payload).getLong("recordedAt") }.getOrDefault(0L) }
+        return out
+    }
+
+    private suspend fun readOperations(
+        datasetId: String, uid: String, sessionCurrent: () -> Boolean,
+    ): Map<String, SetupRemoteOperation>? {
+        if (!current(uid, sessionCurrent)) return null
+        // stockOperations list is Admin-only in firestore.rules (unchanged);
+        // this path is only ever used by Admins.
+        val snap = try {
+            remoteShop.collection("stockOperations").get(Source.SERVER).awaitResult()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                e.isRetryableOutboxError()) return null
+            throw e
+        }
+        val out = mutableMapOf<String, SetupRemoteOperation>()
+        for (doc in snap.documents) {
+            if (!current(uid, sessionCurrent)) return null
+            val op = readOperationDoc(doc) ?: continue
+            if (op.datasetId != datasetId) continue
+            out[doc.id] = op
+        }
+        return out
+    }
+
+    /** Outcome of the non-Admin by-ID head-operation fetch. */
+    private sealed interface OwnHeadOperations {
+        data class Verified(val operations: Map<String, SetupRemoteOperation>) : OwnHeadOperations
+        data class Unavailable(val failure: SetupFailure, val detail: String) : OwnHeadOperations
+    }
+
+    /**
+     * Non-Admin head evidence (#156 follow-up): for every balance whose latest
+     * operation is not already accounted for by a readable sale, fetch that
+     * exact `stockOperations/{operationId}` with the signed-in session. The
+     * rules already permit that get for the actor holding the relevant stock
+     * permission (receiveStock for arrivals, correctStock for corrections);
+     * listing stays Admin-only and unchanged.
+     *
+     * A receipt joins the normal staging feed only when it verifies against
+     * its head: confirmed arrival/correction, signed-in actor, verified
+     * dataset, product, operation id, and the balance's revision and quantity
+     * (resultRevision/resultBalance). This proves THIS head, not unreadable
+     * earlier history — the coverage check after staging still decides
+     * whether the baseline is provable.
+     *
+     * Denied/absent/unverifiable evidence fails closed with AdminRequired
+     * (nothing is activated on a guess); retryable network failures surface
+     * as Offline so the Admin-help path is not shown for a transient outage.
+     */
+    private suspend fun readOwnHeadOperations(
+        member: ShopMembership,
+        heads: Collection<ConfirmedStockUpdate>,
+        sales: List<SetupRemoteSale>,
+        datasetId: String,
+        uid: String,
+        sessionCurrent: () -> Boolean,
+    ): OwnHeadOperations {
+        // Heads already accounted for by a readable sale never reach the
+        // operations collection (a sale's own receipt lives in `sales`, and
+        // the coverage check accounts for it from the sales feed). Remaining
+        // heads are fetched by operation ID below.
+        val saleOperationIds = sales.map { saleIdOf(it.payload) }.toSet()
+        val pending = heads
+            .filter { it.operationId.isNotBlank() && it.operationId !in saleOperationIds }
+            .distinctBy { it.operationId }
+        if (pending.isEmpty()) return OwnHeadOperations.Verified(emptyMap())
+        val operations = remoteShop.collection("stockOperations")
+        val out = mutableMapOf<String, SetupRemoteOperation>()
+        for (head in pending) {
+            if (!current(uid, sessionCurrent)) {
+                return OwnHeadOperations.Unavailable(SetupFailure.SessionChanged, "session")
+            }
+            val operationId = head.operationId
+            val document = try {
+                operations.document(operationId).get(Source.SERVER).awaitResult()
+            } catch (e: FirebaseFirestoreException) {
+                return when {
+                    e.isRetryableOutboxError() ->
+                        OwnHeadOperations.Unavailable(SetupFailure.Offline, e.code.name)
+                    e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        e.code == FirebaseFirestoreException.Code.NOT_FOUND ->
+                        OwnHeadOperations.Unavailable(SetupFailure.AdminRequired, "denied:$operationId")
+                    else -> OwnHeadOperations.Unavailable(
+                        SetupFailure.LoadFailed, "fetch:$operationId:${e.code.name}")
+                }
+            }
+            if (!document.exists() || document.metadata.isFromCache ||
+                document.metadata.hasPendingWrites()) {
+                return OwnHeadOperations.Unavailable(SetupFailure.AdminRequired, "absent:$operationId")
+            }
+            val op = readOperationDoc(document)
+            val verified = op != null && op.datasetId == datasetId && op.actorUid == uid &&
+                op.productId == head.productId &&
+                document.getString("operationId") == operationId &&
+                op.resultRevision == head.revision && op.resultBalance == head.quantity &&
+                member.allows(
+                    if (op.kind == "arrival") ShopPermission.ReceiveStock
+                    else ShopPermission.CorrectStock)
+            if (!verified) {
+                return OwnHeadOperations.Unavailable(SetupFailure.AdminRequired, "unverified:$operationId")
+            }
+            out[operationId] = requireNotNull(op)
+        }
+        return OwnHeadOperations.Verified(out)
+    }
+
+    /**
+     * Restore validation requires every numbered sale/cart to name its numbering
+     * origin device, and numbers minted on the capture's own numbering origin to
+     * be covered by `cart_sequence`. `applyConfirmedSale` inserts SaleRow without
+     * an origin (the DAO then stamps the staged device). Patch from the verified
+     * sale payload's `originDeviceId`, and raise the staged cart sequence to cover
+     * any sale whose origin is the staged device.
+     */
+    private suspend fun fixupStagedSaleOrigins(staged: Shop, sales: List<SetupRemoteSale>) {
+        val stagedDevice = staged.snapshot().localOriginDeviceId
+        var maxStagedNumber = 0L
+        for (sale in sales) {
+            val payload = JSONObject(sale.payload)
+            val origin = payload.optString("originDeviceId")
+            val cartNumber = payload.optLong("cartNumber", 0)
+            if (origin.isBlank() || cartNumber <= 0) {
+                throw IllegalArgumentException("sale-origin-missing")
+            }
+            staged.retargetSaleOrigin(payload.getString("saleId"), origin)
+            if (origin == stagedDevice && cartNumber > maxStagedNumber) maxStagedNumber = cartNumber
+        }
+        if (maxStagedNumber > 0) staged.raiseCartSequence(maxStagedNumber)
+    }
+
+    // --- Document parsers (mirrors of StockSync's private readers; kept in sync
+    // with those by the emulator test, which exercises real Admin SDK docs). ---
+
+    private fun readSaleDoc(document: DocumentSnapshot): SetupRemoteSale? {
+        if (!document.exists() || document.getString("outcome") != "confirmed") return null
+        val payload = document.checkoutReceiptPayload() ?: return null
+        val datasetId = document.getString("datasetId") ?: return null
+        if (JSONObject(payload).optString("saleId") != document.id ||
+            document.getString("operationId") != document.id) return null
+        val lines = readStockLinesDoc(document.get("stockLines"))
+        if (lines.isEmpty()) return null
+        val actorUid = document.getString("actorUid") ?: return null
+        return SetupRemoteSale(datasetId, actorUid, payload, lines)
+    }
+
+    private fun readOperationDoc(document: DocumentSnapshot): SetupRemoteOperation? {
+        if (!document.exists() || document.getString("outcome") != "confirmed") return null
+        val kind = document.getString("kind")?.takeIf { it in setOf("arrival", "correction") } ?: return null
+        val payload = document.getString("payloadJson") ?: return null
+        val productId = document.getString("productId") ?: return null
+        val actorUid = document.getString("actorUid") ?: return null
+        val datasetId = document.getString("datasetId") ?: return null
+        val before = document.getLong("beforeBalance")?.takeIf { it >= 0 } ?: return null
+        val after = document.getLong("resultBalance")?.takeIf { it >= 0 } ?: return null
+        val resultRevision = document.getLong("resultRevision")?.takeIf { it >= 0 }
+        return SetupRemoteOperation(datasetId, actorUid, kind, productId, payload, before, after, resultRevision)
+    }
+
+    private fun readStockLinesDoc(value: Any?): Map<String, Map<String, Any>> {
+        val raw = value as? Map<*, *> ?: return emptyMap()
+        return raw.mapNotNull { (productId, fields) ->
+            val id = productId as? String ?: return@mapNotNull null
+            val map = fields as? Map<*, *> ?: return@mapNotNull null
+            val normalized = map.entries.mapNotNull { (key, item) ->
+                val name = key as? String ?: return@mapNotNull null
+                if (item is Number || (name == "allocationDesignationAfter" && item is String)) name to item
+                else null
+            }.toMap()
+            if (normalized.keys.containsAll(setOf("quantity", "beforeBalance", "resultBalance", "resultRevision"))) {
+                id to normalized
+            } else null
+        }.toMap()
+    }
+
+    private fun readBalanceDoc(document: DocumentSnapshot): ConfirmedStockUpdate? {
+        if (!document.exists()) return null
+        val dataset = document.getString("datasetId") ?: return null
+        val quantity = document.getLong("onHand")?.takeIf { it >= 0 } ?: return null
+        val revision = document.getLong("revision")?.takeIf { it >= 0 } ?: return null
+        val operationId = document.getString("operationId") ?: return null
+        val designationId = document.getString("allocationDesignationId")
+        val allocated = document.getLong("allocatedQuantity")
+        if ((designationId == null) != (allocated == null) ||
+            (allocated != null && (allocated < 0 || allocated > quantity)) ||
+            (allocated != null && allocated > 0 && designationId.isNullOrBlank())) return null
+        return ConfirmedStockUpdate(dataset, document.id, quantity, revision, operationId, designationId, allocated)
+    }
+}

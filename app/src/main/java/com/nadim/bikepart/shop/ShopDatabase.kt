@@ -123,6 +123,8 @@ internal interface ShopDao {
     suspend fun liveSyncEnrollment(datasetId: String, actorUid: String): LiveSyncEnrollmentRow?
     @Query("SELECT EXISTS (SELECT 1 FROM live_sync_enrollments WHERE datasetId = :datasetId)")
     suspend fun hasLiveSyncEnrollment(datasetId: String): Boolean
+    @Query("SELECT * FROM live_sync_enrollments WHERE datasetId = :datasetId")
+    suspend fun liveSyncEnrollmentsForDataset(datasetId: String): List<LiveSyncEnrollmentRow>
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertLiveSyncEnrollment(row: LiveSyncEnrollmentRow)
     @Query("SELECT * FROM live_sync_outbox WHERE operationId = :operationId")
@@ -356,6 +358,8 @@ internal interface ShopDao {
     @Query("SELECT * FROM cart_lines ORDER BY cartId, productId") suspend fun cartLines(): List<CartLineRow>
     @Query("UPDATE cart_lines SET quotedPriceRupees = :price WHERE productId = :productId") suspend fun repriceCartLines(productId: String, price: Long)
     @Query("SELECT * FROM cart_sequence WHERE id = 1") suspend fun cartSequence(): CartSequenceRow?
+    @Query("UPDATE sales SET originDeviceId = :originDeviceId WHERE id = :saleId")
+    suspend fun retargetSaleOrigin(saleId: String, originDeviceId: String)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putCartSequence(row: CartSequenceRow)
     @Insert suspend fun insertCartRow(row: CartRow)
     @androidx.room.Transaction

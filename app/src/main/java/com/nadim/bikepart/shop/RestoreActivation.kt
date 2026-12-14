@@ -68,29 +68,80 @@ internal class ShopStorage(private val context: Context, val name: String) {
     }
 
     suspend fun activate(shop: Shop, staged: ValidatedRestore, generation: String?,
-        boundary: suspend (RestoreBoundary) -> Unit): LocalCapture = exclusive {
-        checkActive(generation)
-        // Keep this copy outside the selected generation so it survives any later activation.
-        val safety = shop.captureLocalBackup(File(base, "recovery"))
-        boundary(RestoreBoundary.SafetySaved)
-        shop.validateLocalRestore(safety.file).use { restored ->
-            check(restored.history == shop.restoreHistory() && restored.snapshot == shop.snapshot()) {
-                context.getString(R.string.recovery_copy_verification_failed)
-            }
+        boundary: suspend (RestoreBoundary) -> Unit): LocalCapture =
+        checkNotNull(activateStaged(shop, staged, generation, captureSafetyCopy = true, boundary,
+            expectedDatasetId = null, requireUnsetSeed = false)) {
+            context.getString(R.string.recovery_copy_verification_failed)
         }
+
+    /**
+     * Stage [validated] as a new generation and flip the journal atomically (#156).
+     * [captureSafetyCopy] is restore-only; setup passes false (seed check has
+     * already proven there is nothing to lose). When [requireUnsetSeed] is true the
+     * current shop must still be the untouched placeholder, and when
+     * [expectedDatasetId] is non-null the staged dataset must equal it — both
+     * re-checked inside this lock so a stale staging can never flip.
+     */
+    suspend fun activateStaged(
+        shop: Shop,
+        validated: ValidatedRestore,
+        generation: String?,
+        captureSafetyCopy: Boolean,
+        boundary: suspend (RestoreBoundary) -> Unit,
+        expectedDatasetId: String?,
+        requireUnsetSeed: Boolean,
+    ): LocalCapture? = exclusive {
+        checkActive(generation)
+        if (requireUnsetSeed) {
+            check(shop.isUnsetLocalSeed()) { "setup-target-changed" }
+        }
+        if (expectedDatasetId != null) {
+            check(validated.snapshot.datasetId == expectedDatasetId) { "setup-dataset-mismatch" }
+        }
+        // Keep this copy outside the selected generation so it survives any later activation.
+        // Exact original ordering: capture, boundary, validate — fault-injection
+        // callbacks at SafetySaved corrupt the just-captured archive before validation.
+        val safety = if (captureSafetyCopy) {
+            shop.captureLocalBackup(File(base, "recovery")).also { captured ->
+                boundary(RestoreBoundary.SafetySaved)
+                shop.validateLocalRestore(captured.file).use { restored ->
+                    check(restored.history == shop.restoreHistory() && restored.snapshot == shop.snapshot()) {
+                        context.getString(R.string.recovery_copy_verification_failed)
+                    }
+                }
+            }
+        } else null
         // Reconstruct and validate again from our retained archive; a preview is not a mutable DB capability.
-        RestoreValidation.prepare(context, File(staged.directory, "capture.zip"), File(drive(generation), "restore")) {
+        RestoreValidation.prepare(context, File(validated.directory, "capture.zip"), File(drive(generation), "restore")) {
             boundary(RestoreBoundary.StagedDatabaseOpening)
-        }.use { validated ->
-            check(validated.history == staged.history && validated.snapshot == staged.snapshot) {
+        }.use { revalidated ->
+            check(revalidated.history == validated.history && revalidated.snapshot == validated.snapshot) {
                 context.getString(R.string.validated_restore_changed_select_and_validate)
             }
+            if (requireUnsetSeed) {
+                check(shop.isUnsetLocalSeed()) { "setup-target-changed" }
+            }
+            if (expectedDatasetId != null) {
+                check(revalidated.snapshot.datasetId == expectedDatasetId) { "setup-dataset-mismatch" }
+            }
+            val staged = revalidated
+            // The revalidated copy is a fresh ValidatedRestore built only from
+            // the retained capture manifest; caller-enriched provenance added
+            // after first validation (e.g. Drive's sourceWriter/sourceManifest/
+            // sourceAccount/sourceFolder in DriveBackup.validateRestore) lives
+            // only on `validated`. Carry the originally validated provenance
+            // forward so the journal retains it, exactly as the pre-#156
+            // activate() built the journal from the caller's `staged`.
+            // Revalidated base fields (sourceDataset/sourceCapture/...) are
+            // kept underneath; caller values win and are never invented when
+            // the source had none. The new activation generation still wins.
+            val validatedProvenance = validated.provenance
             val next = UUID.randomUUID().toString()
             val root = File(base, next).apply { check(mkdirs()) }
-            copySynced(File(validated.directory, "shop.db"), File(root, "shop.db"))
+            copySynced(File(staged.directory, "shop.db"), File(root, "shop.db"))
             boundary(RestoreBoundary.DatabaseStaged)
             val blobs = File(root, "blobs").apply { check(mkdirs()) }
-            File(validated.directory, "blobs").listFiles().orEmpty().forEach { copySynced(it, File(blobs, it.name)) }
+            File(staged.directory, "blobs").listFiles().orEmpty().forEach { copySynced(it, File(blobs, it.name)) }
             sync(blobs)
             boundary(RestoreBoundary.AttachmentsStaged)
             val target = shop.driveBackup.status()
@@ -101,8 +152,11 @@ internal class ShopStorage(private val context: Context, val name: String) {
             writeSynced(File(operational, "state.json"), state.toString().toByteArray())
             syncAncestors(operational, context.noBackupFilesDir)
             boundary(RestoreBoundary.GenerationStaged)
-            val provenance = JSONObject(staged.provenance.toString()).put("generation", next)
-                .put("recovery", safety.file.absolutePath).put("previousGeneration", generation ?: JSONObject.NULL)
+            val provenance = JSONObject(staged.provenance.toString())
+            for (key in validatedProvenance.keys()) provenance.put(key, validatedProvenance.get(key))
+            provenance.put("generation", next)
+                .put("recovery", safety?.file?.absolutePath ?: JSONObject.NULL)
+                .put("previousGeneration", generation ?: JSONObject.NULL)
             writeSynced(File(root, "provenance.json"), provenance.toString().toByteArray())
             syncAncestors(root, context.filesDir)
             boundary(RestoreBoundary.RootPrepared)

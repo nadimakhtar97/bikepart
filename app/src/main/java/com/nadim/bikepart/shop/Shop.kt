@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -87,6 +88,26 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
+    /**
+     * Setup activation (#156): same journal flip as restore, but no safety copy —
+     * the target must still be the untouched placeholder (`setup-target-changed`
+     * otherwise) and the staged dataset must equal [expectedDatasetId]
+     * (`setup-dataset-mismatch` otherwise). Callers reopen after success.
+     */
+    suspend fun activateStagedRestore(staged: ValidatedRestore, confirmed: Boolean,
+        expectedDatasetId: String,
+        boundary: suspend (RestoreBoundary) -> Unit = {}): LocalCapture? {
+        require(confirmed) { context.getString(R.string.confirm_replacement_local_changes_absent_from) }
+        val activeStorage = requireNotNull(storage) { context.getString(R.string.cannot_activate_an_isolated_preview) }
+        return activeStorage.pauseRemoteSubmissions {
+            driveBackup.exclusiveActivation {
+                activeStorage.activateStaged(this, staged, generation,
+                    captureSafetyCopy = false, boundary = boundary,
+                    expectedDatasetId = expectedDatasetId, requireUnsetSeed = true)
+            }
+        }
+    }
+
     internal suspend fun <T> withRemoteSubmissions(
         checkCurrent: () -> Unit = {},
         block: suspend () -> T,
@@ -141,6 +162,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 BarcodeHistoryPage(page.map(BarcodeAssignmentRow::toAssignment), next)
             }
 
+    // NOTE (#156): the dataset minted here is an UNVERIFIED local placeholder.
+    // It is never the configured shop's identity until phone setup (PhoneSetup)
+    // has verified and activated the server dataset. Do not sync, enroll, or
+    // present this shop as ready while `isUnsetLocalSeed()` is true.
     private suspend fun initialize() = activeTransaction {
         require(dao.state()?.normalizerVersion?.let { it == LookupNames.VERSION } != false) { context.getString(R.string.unsupported_lookup_normalizer_version) }
         if (dao.state() == null) {
@@ -1356,7 +1381,107 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun observeStockSyncOutbox() = dao.observeStockSyncOutbox()
     internal suspend fun datasetId() = activeTransaction { requireNotNull(dao.datasetId()) }
     internal suspend fun stockSyncOutbox() = activeTransaction { dao.stockSyncOutbox() }
+
+    /**
+     * True only for the untouched fresh-install seed written by `initialize()`:
+     * revision 0, no products/carts/sales/stock history/barcode history, and no
+     * queued work of any kind. Anything else is real local work that phone setup
+     * must never replace silently (#156). `ShopSnapshot` has no `sales` field
+     * (receipts live in `sales`/`sale_lines` only), so history is checked via DAO.
+     */
+    internal suspend fun isUnsetLocalSeed(): Boolean = activeTransaction {
+        val state = dao.state() ?: return@activeTransaction true
+        val queued = dao.stockSyncOutbox().isNotEmpty() ||
+            dao.liveSyncOutbox().any { it.state in setOf("pending", "awaiting-result", "awaiting-enrollment") }
+        val snapshot = snapshot()
+        state.revision == 0L && !queued &&
+            snapshot.products.isEmpty() && snapshot.carts.isEmpty() && snapshot.openings.isEmpty() &&
+            dao.sales().isEmpty() &&
+            dao.arrivals().isEmpty() && dao.corrections().isEmpty() &&
+            dao.barcodeAssignments().isEmpty() && dao.offlineAllocations().isEmpty()
+    }
+
+    /**
+     * True when this phone previously completed setup: an enrollment row for the
+     * local dataset, or an applied public live checkpoint (keyed by epoch, so
+     * matched against the enrollment's epoch when present; any public checkpoint
+     * proves a prior verified apply on this device). Read-only (#156).
+     */
+    internal suspend fun wasPreviouslySetUp(): Boolean = activeTransaction {
+        val dataset = dao.datasetId() ?: return@activeTransaction false
+        if (dao.hasLiveSyncEnrollment(dataset)) return@activeTransaction true
+        val epoch = dao.liveSyncEnrollmentsForDataset(dataset).firstOrNull()?.epoch
+        if (epoch != null) {
+            dao.liveSyncCheckpoint(epoch, "public") != null || dao.liveSyncCheckpoint(epoch, "private") != null
+        } else if (dao.observePublicCatalogProgress().first().isNotEmpty()) {
+            // A public checkpoint proves prior setup applied commits (checkpoint
+            // rows are only written by verified apply paths).
+            true
+        } else {
+            // Portable proof (#156): checkpoints/enrollments are device tables
+            // and do not survive capture->activate. A shop that came through
+            // setup carries accepted live record versions (a business table)
+            // for its catalog. A fresh-install seed has none, and a shop with
+            // only local (never-synced) work has none either — so this never
+            // blesses an unsetup phone, while a setup phone stays Ready offline.
+            dao.liveRecordVersions().any { it.audience == "public" }
+        }
+    }
     internal suspend fun acknowledgeStockSync(operationId: String) = activeTransaction { dao.acknowledgeStockSync(operationId) }
+
+    /**
+     * Setup staging only (#156): swaps the auto-minted placeholder datasetId for
+     * the server-verified one on a freshly opened staging DB (revision 0, seed
+     * only), and clears the install-seed categories/attributes/options so seeded
+     * server heads cannot collide on normalizedName uniqueness. Refuses any
+     * non-seed shop so it can never relabel real work.
+     */
+    internal suspend fun retargetDatasetForSetup(datasetId: String) {
+        requireStableId(datasetId)
+        activeTransaction {
+            check(isUnsetLocalSeed()) { "setup-target-not-seed" }
+            dao.deletePristineOptions()
+            dao.deletePristineAttributes()
+            dao.deletePristineCategories()
+            val state = requireNotNull(dao.state())
+            dao.putState(state.copy(datasetId = datasetId))
+        }
+    }
+
+    /** Apply only the migration baseline, without advancing the live edit cursor. */
+    internal suspend fun applySetupCatalogBaseline(
+        audience: String,
+        records: List<com.nadim.bikepart.sync.LiveRecord>,
+        session: com.nadim.bikepart.sync.LiveSyncSession,
+    ): Unit = activeTransaction {
+        require(dao.datasetId() == session.datasetId)
+        require(audience in setOf("public", "private"))
+        require(audience != "private" || session.member.role == com.nadim.bikepart.sync.ShopRole.Admin)
+        require(dao.liveSyncCheckpoint(session.epoch, audience) == null) { "baseline-already-applied" }
+        val changed = if (audience == "public") {
+            val products = records.filter { it.recordKey.startsWith("products-") && it.fields.length() > 0 }
+                .map { it.recordKey.removePrefix("products-") }.toSet()
+            dao.applyAcceptedHeadRecords(records.map { 0L to it }, session, products)
+        } else {
+            val commit = com.nadim.bikepart.sync.LiveCommit(session.datasetId, session.epoch, audience,
+                0L, records, "", "")
+            dao.applyLiveRecords(commit, session) { reference -> photos.read(reference) != null }
+        }
+        dao.putLiveSyncCheckpoint(LiveSyncCheckpointRow(session.epoch, audience, 0L))
+        if (changed) advanceRevision()
+    }
+
+    /** Patches a staged sale's numbering origin from its verified payload (#156). */
+    internal suspend fun retargetSaleOrigin(saleId: String, originDeviceId: String) {
+        require(originDeviceId.isNotBlank())
+        activeTransaction { dao.retargetSaleOrigin(saleId, originDeviceId) }
+    }
+
+    /** Raises the staged cart-number high-water mark (#156). */
+    internal suspend fun raiseCartSequence(minimum: Long) = activeTransaction {
+        val current = dao.cartSequence()?.lastNumber ?: 0L
+        if (minimum > current) dao.putCartSequence(CartSequenceRow(id = 1, lastNumber = minimum))
+    }
     internal suspend fun markStockSyncConflict(
         operationId: String,
         conflict: String,
