@@ -1,5 +1,7 @@
 package com.nadim.bikepart.printing
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 
 import com.nadim.bikepart.R
 import java.io.IOException
@@ -31,7 +33,10 @@ class LabelPrinter @Inject constructor(private val journal: PrintJournal) {
         require(copies > 0)
         if (!active.compareAndSet(false, true)) return PrintResult(R.string.another_label_send_is_stopping_wait)
         try {
-            if (journal.pending() != null) return PrintResult(R.string.inspect_previous_output_before_printing_again)
+            if (journal.pending() != null) {
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartPrint").d("at=LabelPrinter.send step=send outcome=blocked reason=inspection")
+                return PrintResult(R.string.inspect_previous_output_before_printing_again)
+            }
             if (cancelled()) return PrintResult(R.string.cancelled_before_sending)
             // Persist before the first byte: process death must never imply safe automatic replay.
             journal.record(description)
@@ -42,12 +47,17 @@ class LabelPrinter @Inject constructor(private val journal: PrintJournal) {
                     sent++
                 }
             } catch (_: IOException) {
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartPrint").w("at=LabelPrinter.send step=send outcome=failed reason=transport")
                 return PrintResult(R.string.usb_transport_failed_after_copies_sent, sent)
             } catch (_: SecurityException) {
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartPrint").w("at=LabelPrinter.send step=send outcome=failed reason=access_lost")
                 return PrintResult(R.string.usb_access_was_lost_output_may)
             }
             return if (sent < copies) PrintResult(R.string.cancelled_after_copies_sent_already_sent, sent)
-            else PrintResult(R.string.copies_sent_over_usb_physical_output, sent)
+            else {
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartPrint").d("at=LabelPrinter.send step=send outcome=transferred")
+                PrintResult(R.string.copies_sent_over_usb_physical_output, sent)
+            }
         } finally { active.set(false) }
     }
 }

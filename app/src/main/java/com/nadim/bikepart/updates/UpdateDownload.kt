@@ -1,5 +1,7 @@
 package com.nadim.bikepart.updates
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -110,7 +112,20 @@ class UpdateDownloads(
             transferJob.invokeOnCompletion { cause ->
                 synchronized(startLock) {
                     if (cause == null && generation == current) {
-                        terminalState?.let { mutableState.value = it }
+                        terminalState?.let { result ->
+                            mutableState.value = result
+                            if (BuildConfig.BUILD_TYPE == "debug") {
+                                val step = "at=UpdateDownloads.start step=download"
+                                when (result) {
+                                    is DownloadState.Ready -> Timber.tag("BikePartUpdate").d("$step outcome=verified")
+                                    is DownloadState.Failed -> {
+                                        val reason = result.reason.name.lowercase()
+                                        Timber.tag("BikePartUpdate").w("$step outcome=failed reason=$reason")
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                        }
                     }
                 }
             }

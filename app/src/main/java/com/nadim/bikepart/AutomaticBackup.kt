@@ -134,7 +134,7 @@ class ShopApplication : Application(), Configuration.Provider {
                                 try { automaticBackup.reconcile(shop) }
                                 catch (cancelled: CancellationException) { throw cancelled }
                                 catch (failure: Exception) {
-                                    Timber.w("Could not schedule automatic backup (%s)", failure.javaClass.simpleName)
+                                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").w("at=ShopApplication.onCreate step=backup_schedule outcome=failed reason=unknown")
                                 }
                             }
                         } catch (_: ShopReplaced) { /* Await the new generation. */ }
@@ -142,7 +142,7 @@ class ShopApplication : Application(), Configuration.Provider {
                 } catch (_: ShopReplaced) { /* Reopen the newly activated root immediately. */ }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) {
-                    Timber.w("Automatic backup observer failed; retrying in 30 seconds (%s)", failure.javaClass.simpleName)
+                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=ShopApplication.onCreate step=backup_observer outcome=retry reason=unknown")
                     delay(30_000)
                 }
             }
@@ -174,7 +174,7 @@ internal class BackupWorker @AssistedInject constructor(
             val capabilities = network.getNetworkCapabilities(network.activeNetwork)
             if (!status.allowMobileData && (network.isActiveNetworkMetered ||
                 capabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) != true)) return@withContext Result.retry()
-            Timber.d("Starting automatic Drive backup (attempt %d)", runAttemptCount + 1)
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=BackupWorker.doWork step=drive outcome=started")
             val request = AuthorizationRequest.builder().setAccount(Account(target.account, "com.google"))
                 .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.file"))).build()
             val authorization = suspendCancellableCoroutine { continuation ->
@@ -183,7 +183,7 @@ internal class BackupWorker @AssistedInject constructor(
                     .addOnFailureListener { if (continuation.isActive) continuation.resumeWithException(it) }
             }
             if (authorization.hasResolution() || authorization.accessToken == null) {
-                Timber.w("Automatic Drive backup requires renewed authorization")
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").w("at=BackupWorker.doWork step=drive outcome=failed reason=authorization")
                 shop.driveBackup.recordFailure(applicationContext.getString(R.string.drive_access_needs_repair_use_connect))
                 return@withContext Result.failure()
             }
@@ -198,12 +198,12 @@ internal class BackupWorker @AssistedInject constructor(
             shop.driveBackup.publish(transport, target) { revision, time ->
                 setProgressAsync(workDataOf("revision" to revision, "capturedAt" to time))
             }
-            Timber.d("Automatic Drive backup published")
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=BackupWorker.doWork step=drive outcome=published")
             if (shop.driveBackup.status().coveredRevision != shop.snapshot().revision) Result.retry() else Result.success()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: ShopReplaced) { Result.retry() }
         catch (error: Exception) {
-            Timber.w("Automatic Drive backup failed; retrying (%s)", error.javaClass.simpleName)
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=BackupWorker.doWork step=drive outcome=retry reason=unknown")
             try {
                 opened?.takeIf(shopRepository::isCurrent)?.driveBackup?.recordFailure(
                     applicationContext.getString(R.string.backup_failed_check_network_phone_and))

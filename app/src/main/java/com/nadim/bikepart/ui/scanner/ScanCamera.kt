@@ -1,5 +1,7 @@
 package com.nadim.bikepart.ui.scanner
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -59,6 +61,11 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
+        if (BuildConfig.BUILD_TYPE == "debug") {
+            val step = "at=ScanCamera.ScanCamera step=camera_permission"
+            if (it) Timber.tag("BikePartScan").d("$step outcome=granted")
+            else Timber.tag("BikePartScan").w("$step outcome=blocked reason=denied")
+        }
         if (!it) failure(resources.getString(R.string.camera_permission_denied_use_manual_search))
     }
     LaunchedEffect(Unit) { if (!granted) permission.launch(Manifest.permission.CAMERA) }
@@ -95,6 +102,23 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
     DisposableEffect(owner, previewView) {
         val disposed = AtomicBoolean(false)
         val processing = AtomicBoolean(false)
+        // CameraX can deliver the same fault for every frame in this binding.
+        var cameraReported = false
+        var recognitionReported = false
+        fun cameraUnavailable() {
+            if (BuildConfig.BUILD_TYPE == "debug" && !cameraReported) {
+                cameraReported = true
+                Timber.tag("BikePartScan").w("at=ScanCamera.ScanCamera step=camera outcome=failed reason=unavailable")
+            }
+            failure(resources.getString(R.string.camera_unavailable_use_manual_search_or))
+        }
+        fun recognitionFailed() {
+            if (BuildConfig.BUILD_TYPE == "debug" && !recognitionReported) {
+                recognitionReported = true
+                Timber.tag("BikePartScan").w("at=ScanCamera.ScanCamera step=recognition outcome=failed reason=unknown")
+            }
+            failure(resources.getString(R.string.recognition_failed_use_manual_search_or))
+        }
         val scanner = shopBarcodeScanner()
         val executor = ContextCompat.getMainExecutor(context)
         val future = ProcessCameraProvider.getInstance(context)
@@ -105,7 +129,7 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
         var torchState: LiveData<Int>? = null
         val torchObserver = Observer<Int> { state -> torchEnabled = state == TorchState.ON }
         val observer = Observer<CameraState> { state ->
-            if (state.error != null && !disposed.get()) failure(resources.getString(R.string.camera_unavailable_use_manual_search_or))
+            if (state.error != null && !disposed.get()) cameraUnavailable()
         }
         analysis.setAnalyzer(executor) { proxy ->
             if (disposed.get() || !processing.compareAndSet(false, true)) { proxy.close(); return@setAnalyzer }
@@ -121,11 +145,11 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
                             else values.singleOrNull()?.let { payload(it) }
                         }
                     }
-                    .addOnFailureListener { if (!disposed.get()) failure(resources.getString(R.string.recognition_failed_use_manual_search_or)) }
+                    .addOnFailureListener { if (!disposed.get()) recognitionFailed() }
                     .addOnCompleteListener { processing.set(false); proxy.close() }
             } catch (_: Exception) {
                 processing.set(false); proxy.close()
-                if (!disposed.get()) failure(resources.getString(R.string.recognition_failed_use_manual_search_or))
+                if (!disposed.get()) recognitionFailed()
             }
         }
         future.addListener({
@@ -139,7 +163,7 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
                 }
                 cameraState = camera.cameraInfo.cameraState
                 cameraState?.observe(owner, observer)
-            } catch (_: Exception) { if (!disposed.get()) failure(resources.getString(R.string.camera_unavailable_use_manual_search_or)) }
+            } catch (_: Exception) { if (!disposed.get()) cameraUnavailable() }
         }, executor)
         onDispose {
             disposed.set(true)

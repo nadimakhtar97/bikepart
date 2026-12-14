@@ -4,8 +4,40 @@ import com.nadim.bikepart.printing.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
+import timber.log.Timber
 
 class LabelPrintingTest {
+    @Test fun failedTransferAndExplicitRetryLogOnceWithoutPrivateDetails() {
+        var marker: String? = null
+        val printer = LabelPrinter(object : PrintJournal {
+            override fun pending() = marker
+            override fun record(description: String) { marker = description }
+            override fun clear() { marker = null }
+        })
+        val events = mutableListOf<String>()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                assertNull(t)
+                events += "$tag $message"
+            }
+        }
+        Timber.plant(tree)
+        try {
+            val broken = CopyTransport { throw IOException("private connection") }
+            printer.send("private SKU", 3, byteArrayOf(1), broken) { true }
+            repeat(2) { printer.send("private SKU", 3, byteArrayOf(1), broken) { false } }
+            printer.inspected()
+            printer.send("private SKU", 3, byteArrayOf(1), CopyTransport {}) { false }
+        } finally {
+            Timber.uproot(tree)
+        }
+        assertEquals(listOf(
+            "BikePartPrint at=LabelPrinter.send step=send outcome=failed reason=transport",
+            "BikePartPrint at=LabelPrinter.send step=send outcome=blocked reason=inspection",
+            "BikePartPrint at=LabelPrinter.send step=send outcome=transferred",
+        ), events)
+    }
+
     @Test fun cancellationStopsUnsentCopiesAndRestartKeepsRecoveryGate() {
         var marker: String? = null
         val journal = object : PrintJournal {

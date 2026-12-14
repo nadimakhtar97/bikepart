@@ -1,5 +1,7 @@
 package com.nadim.bikepart.shop
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 
 import com.nadim.bikepart.R
 import android.content.Context
@@ -157,6 +159,7 @@ internal class ShopStorage(private val context: Context, val name: String) {
             writeSynced(File(operational, "state.json"), state.toString().toByteArray())
             syncAncestors(operational, context.noBackupFilesDir)
             boundary(RestoreBoundary.GenerationStaged)
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=ShopStorage.activateStaged step=generation outcome=staged")
             val provenance = JSONObject(staged.provenance.toString())
             for (key in validatedProvenance.keys()) provenance.put(key, validatedProvenance.get(key))
             provenance.put("generation", next)
@@ -172,10 +175,17 @@ internal class ShopStorage(private val context: Context, val name: String) {
                 boundary(RestoreBoundary.JournalWritten)
                 journal.finishWrite(output)
             }
-            catch (error: Throwable) { journal.failWrite(output); throw error }
+            catch (error: Throwable) {
+                journal.failWrite(output)
+                if (BuildConfig.BUILD_TYPE == "debug" && error !is kotlinx.coroutines.CancellationException) {
+                    Timber.tag("BikePartBackup").w("at=ShopStorage.activateStaged step=journal outcome=failed reason=write")
+                }
+                throw error
+            }
             try {
                 check(active == next) { context.getString(R.string.could_not_commit_the_restore_activation) }
                 boundary(RestoreBoundary.JournalCommitted)
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=ShopStorage.activateStaged step=journal outcome=committed")
                 sync(base)
             } finally {
                 // A lost response/fsync failure after rename must still wake old handles.

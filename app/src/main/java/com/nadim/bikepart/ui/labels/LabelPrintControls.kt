@@ -1,5 +1,7 @@
 package com.nadim.bikepart.ui.labels
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -45,7 +47,13 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, sku: String, ar
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == usb.permissionAction) {
-                    feedback = if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    if (BuildConfig.BUILD_TYPE == "debug") {
+                        val step = "at=LabelPrintControls.LabelPrintControls step=usb_permission"
+                        if (granted) Timber.tag("BikePartPrint").d("$step outcome=granted")
+                        else Timber.tag("BikePartPrint").w("$step outcome=blocked reason=denied")
+                    }
+                    feedback = if (granted)
                         context.getString(R.string.usb_access_granted_confirm_media_and)
                     else context.getString(R.string.usb_permission_denied_no_labels_sent)
                     confirmed = false
@@ -94,6 +102,9 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, sku: String, ar
                         }
                     }
                 } catch (e: Exception) {
+                    if (BuildConfig.BUILD_TYPE == "debug" && e !is kotlinx.coroutines.CancellationException) {
+                        Timber.tag("BikePartPrint").w("at=LabelPrintControls.LabelPrintControls step=printer outcome=failed reason=unavailable")
+                    }
                     feedback = e.message ?: context.getString(R.string.printer_unavailable_check_usb_otg_and)
                 } finally { pending = printer.pending(); sending = false }
             }

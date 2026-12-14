@@ -1,5 +1,7 @@
 package com.nadim.bikepart.updates
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -27,15 +29,28 @@ open class AppInstaller(
             try { verifyApk(apk, release, installed, inspector) == null }
             catch (_: Exception) { false }
         }
-        if (!valid) return InstallResult.InvalidApk
+        if (!valid) {
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartUpdate").w("at=AppInstaller.install step=handoff outcome=failed reason=invalid_apk")
+            return InstallResult.InvalidApk
+        }
         if (!canProceed()) return InstallResult.Cancelled
         if (!canRequestPackageInstalls()) {
             return try {
                 openInstallPermissionSettings()
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartUpdate").d("at=AppInstaller.install step=handoff outcome=blocked reason=permission")
                 InstallResult.PermissionRequired
-            } catch (_: Exception) { InstallResult.Failed }
+            } catch (_: Exception) {
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartUpdate").w("at=AppInstaller.install step=permission outcome=failed reason=settings")
+                InstallResult.Failed
+            }
         }
-        return if (launchInstaller(apk)) InstallResult.Success else InstallResult.Failed
+        val launched = launchInstaller(apk)
+        if (BuildConfig.BUILD_TYPE == "debug") {
+            val step = "at=AppInstaller.install step=handoff"
+            if (launched) Timber.tag("BikePartUpdate").d("$step outcome=launched")
+            else Timber.tag("BikePartUpdate").w("$step outcome=failed reason=installer")
+        }
+        return if (launched) InstallResult.Success else InstallResult.Failed
     }
 
     open fun canRequestPackageInstalls(): Boolean = true

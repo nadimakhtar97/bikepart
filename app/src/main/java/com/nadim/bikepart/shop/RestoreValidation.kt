@@ -1,5 +1,7 @@
 package com.nadim.bikepart.shop
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 
 import com.nadim.bikepart.R
 import android.content.ContentValues
@@ -150,6 +152,7 @@ internal object RestoreValidation {
             }
         } catch (cancelled: CancellationException) { directory.deleteRecursively(); throw cancelled }
         catch (error: Exception) {
+            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").w("at=RestoreValidation.prepare step=validation outcome=failed reason=invalid_or_unreadable")
             directory.deleteRecursively()
             throw IllegalArgumentException(context.getString(R.string.restore_validation_failed_current_shop_data, (if (error is InvalidDecimal) context.getString(R.string.enter_a_plain_decimal_with_up) else error.message) ?: context.getString(R.string.damaged_or_unsupported_contents)), error)
         }

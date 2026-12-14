@@ -206,6 +206,7 @@ class ShopViewModel @Inject internal constructor(
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { /* Startup reconciliation retries the durable uncovered generation. */ }
                 restoreComplete.value = true
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=ShopViewModel.activateSelectedRestore step=reopen outcome=ready")
             } finally { busy.value = false }
         }
     }
@@ -219,6 +220,7 @@ class ShopViewModel @Inject internal constructor(
         clearStagedRestore()
         stagedRestore = shop!!.driveBackup.validateRestore(transport, requireNotNull(selectedRestore.value) { context.getString(R.string.choose_a_restore_point_first) })
         restoreValidated.value = true
+        if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=ShopViewModel.prepareSelectedRestore step=preview outcome=validated")
     }
     private fun clearStagedRestore() {
         restoreValidated.value = false
@@ -245,7 +247,10 @@ class ShopViewModel @Inject internal constructor(
         driveJob = viewModelScope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { driveError.value = error.message ?: context.getString(R.string.drive_backup_failed_retry_or_repair) }
+            catch (error: Exception) {
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").w("at=ShopViewModel.driveOperation step=drive outcome=failed reason=unknown")
+                driveError.value = error.message ?: context.getString(R.string.drive_backup_failed_retry_or_repair)
+            }
             finally { driveStatus.value = shop?.driveBackup?.status(); driveBusy.value = false }
         }
     }
@@ -985,10 +990,13 @@ class ShopViewModel @Inject internal constructor(
         backupError.value = null
         backupSaved.value = false
         captureJob = viewModelScope.launch {
-            try { localCapture.value = opened.captureLocalBackup() }
+            try {
+                localCapture.value = opened.captureLocalBackup()
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=ShopViewModel.captureBackup step=capture outcome=ready")
+            }
             catch (e: CancellationException) { throw e }
             catch (failure: Exception) {
-                Timber.w("Could not capture local backup (%s)", failure.javaClass.simpleName)
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").w("at=ShopViewModel.captureBackup step=capture outcome=failed reason=unknown")
                 backupError.value = context.getString(R.string.could_not_capture_local_backup_check)
             }
             finally { backupBusy.value = false }
@@ -1010,9 +1018,10 @@ class ShopViewModel @Inject internal constructor(
                     }
                 }
                 backupSaved.value = true
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").d("at=ShopViewModel.saveBackupCopy step=export outcome=saved")
             } catch (e: CancellationException) { throw e }
             catch (failure: Exception) {
-                Timber.w("Could not export local backup (%s)", failure.javaClass.simpleName)
+                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartBackup").w("at=ShopViewModel.saveBackupCopy step=export outcome=failed reason=unknown")
                 backupError.value = context.getString(R.string.could_not_save_the_copy_the)
             }
             finally { backupBusy.value = false }
