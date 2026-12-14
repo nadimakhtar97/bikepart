@@ -52,7 +52,11 @@ internal class StockOutboxDrain(
     private val remote: StockOutboxRemote,
     private val refreshMembership: (suspend () -> ShopMembership?)? = null,
 ) {
-    /** True means eligible work remains after a transient failure. */
+    /**
+     * Drain queued work in order. An unsettled row blocks later submissions for the same
+     * products so they cannot overtake a missing change. Return true for transient failures
+     * that warrant another run. A recorded conflict alone does not request a retry.
+     */
     suspend fun run(
         shop: Shop,
         uid: String,

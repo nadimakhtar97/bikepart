@@ -985,7 +985,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (state.appearance != appearance.name) dao.putState(state.copy(appearance = appearance.name, revision = Math.addExact(state.revision, 1)))
     }
 
-    /** Retry with the same operation identity and inputs; reuse for a different command is rejected. */
+    /**
+     * A physical count replaces the total, even when the check records no movement. Damage
+     * and loss subtract pieces from the balance read in this transaction. Retry the same
+     * correction with its original ID and inputs. Changed inputs under that ID are rejected.
+     */
     suspend fun correctStock(operationId: String, productId: String, kind: CorrectionKind, quantity: String, reason: String, actorUid: String? = null) = activeTransaction {
         require(operationId.isNotBlank()) { context.getString(R.string.a_correction_operation_identity_is_required) }
         val amount = parseWhole(context, quantity, ProductField.CorrectionQuantity)
@@ -1016,6 +1020,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         advanceRevision()
     }
 
+    /**
+     * Record the delivery, balance, revision and any queued upload together in Room.
+     * The pieces are visible before Firestore confirms them. Reuse the operation ID for
+     * a retry and give a second delivery its own ID even if the quantities match.
+     */
     suspend fun receiveStock(operationId: String, productId: String, pieces: String, unitCostRupees: String, sellingPriceRupees: String? = null, actorUid: String? = null, sharePrivateCost: Boolean = false) = activeTransaction {
         require(operationId.isNotBlank()) { context.getString(R.string.an_arrival_operation_identity_is_required) }
         val quantity = parseWhole(context, pieces, ProductField.ArrivalQuantity)
@@ -1368,6 +1377,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (!sessionCurrent()) throw CancellationException("Shop account changed during stock conflict")
     }
 
+    /**
+     * Apply the shared balance and acknowledge the matching row together. If Room cannot
+     * reconcile the balance, keep the row so the next drain can retry the same operation.
+     */
     internal suspend fun settleStockMovement(row: StockSyncOutboxRow, quantity: Long, revision: Long,
         sessionCurrent: () -> Boolean): Boolean = activeTransaction {
         val applied = applyConfirmedStock(row.datasetId, row.productId, quantity, revision, row.operationId,
@@ -1440,6 +1453,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         true
     }
 
+    /**
+     * Start from confirmed stock and replay queued changes in order so a server update cannot
+     * erase local work. Skip the operation already included in the balance. Stop at a conflict
+     * for this product because later movements may rely on the disputed quantity.
+     */
     private suspend fun projectPendingStock(datasetId: String, productId: String, remoteQuantity: Long,
         exceptOperationId: String): Long? = runCatching {
         var projected = remoteQuantity
@@ -1596,6 +1614,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         true
     }
 
+    /**
+     * Import a movement into Room history once by operation ID. Restore the visible balance
+     * after recording its before and after values because newer stock or pending edits may
+     * already be visible when this history arrives.
+     */
     internal suspend fun applyConfirmedStockOperation(datasetId: String, operationId: String, actorUid: String,
         kind: String, productId: String, payloadJson: String, before: Long, after: Long,
         sessionCurrent: () -> Boolean = { true }): Boolean = activeTransaction {
