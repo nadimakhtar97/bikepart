@@ -8,6 +8,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.printing.LabelPrinter
 import com.nadim.bikepart.printing.UsbLabelPrinter
 import com.nadim.bikepart.sync.SetupStage
+import com.nadim.bikepart.sync.SetupReadReason
+import kotlinx.coroutines.currentCoroutineContext
 import com.nadim.bikepart.sync.SetupResult
 import com.nadim.bikepart.sync.setupFailureFor
 import com.nadim.bikepart.sync.PhoneSetupSession
@@ -385,11 +387,13 @@ class ShopViewModel @Inject internal constructor(
             return
         }
         var stage = SetupStage.Unknown
+        var reason = SetupReadReason.Unknown
         try {
             val result = downloader.setup(
                 target = current, member = member, sessionCurrent = active, expected = expected,
                 stagedShopFactory = { datasetId -> downloader.productionStagedShop(datasetId) },
                 onStage = { stage = it },
+                onReadFailure = { reason = it },
                 validateAndActivate = { staged, verified ->
                     stage = SetupStage.StagedValidation
                     val capture = staged.captureLocalBackup()
@@ -416,8 +420,10 @@ class ShopViewModel @Inject internal constructor(
                 }
                 is SetupResult.Failed -> {
                     if (active()) {
-                        stage.logFailure()
+                        stage.logFailure(reason)
                         setupFailure.value = result.failure
+                    } else if (reason == SetupReadReason.SessionChanged && currentCoroutineContext().isActive) {
+                        stage.logFailure(reason)
                     }
                 }
             }
@@ -425,7 +431,7 @@ class ShopViewModel @Inject internal constructor(
             throw cancelled
         } catch (error: Exception) {
             if (active()) {
-                stage.logFailure()
+                stage.logFailure(reason)
                 setupFailure.value = if (error is FirebaseFirestoreException) setupFailureFor(error)
                     else SetupFailure.LoadFailed
             }

@@ -25,6 +25,8 @@ import com.nadim.bikepart.sync.LiveSyncSession
 import com.nadim.bikepart.sync.PhoneSetupDownloader
 import com.nadim.bikepart.sync.SetupFailure
 import com.nadim.bikepart.sync.SetupResult
+import com.nadim.bikepart.sync.SetupReadReason
+import com.nadim.bikepart.sync.SetupStage
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
@@ -289,6 +291,8 @@ class PhoneSetupEmulatorTest {
     private suspend fun Fixture.runSetup(
         sessionCurrent: () -> Boolean = { true },
         expected: VerifiedShop = VerifiedShop(session.datasetId, session.epoch),
+        onStage: (SetupStage) -> Unit = {},
+        onReadFailure: (SetupReadReason) -> Unit = {},
         onStaged: (suspend (Shop) -> Unit)? = null,
         onBeforeActivate: (suspend () -> Unit)? = null,
     ): SetupResult {
@@ -299,6 +303,7 @@ class PhoneSetupEmulatorTest {
             downloader.setup(
                 target = target, member = session.member, sessionCurrent = sessionCurrent, expected = expected,
                 stagedShopFactory = { datasetId -> downloader.productionStagedShop(datasetId) },
+                onStage = onStage, onReadFailure = onReadFailure,
                 validateAndActivate = { staged, verified ->
                     // Same closure shape as ShopViewModel.runPhoneSetup, including
                     // the activation-boundary recheck immediately before the flip.
@@ -317,6 +322,100 @@ class PhoneSetupEmulatorTest {
             )
         } finally {
             target.close()
+        }
+    }
+
+    /** Inject changes only after marker verification. Reject before staging and check
+     * the same allowlisted code passed to the debug logger by the ViewModel. */
+    private suspend fun Fixture.expectReadFailure(
+        expected: String,
+        beforeRead: suspend (SetupStage) -> Unit = {},
+    ) {
+        val original = Shop.open(context, shopName).use { it.datasetId() }
+        var stage = SetupStage.Unknown
+        var reason = SetupReadReason.Unknown
+        var staged = false
+        val result = try {
+            runSetup(
+                onStage = {
+                    stage = it
+                    if (it == SetupStage.Staging) staged = true
+                    runBlocking { beforeRead(it) }
+                },
+                onReadFailure = { reason = it },
+            )
+        } catch (_: IllegalArgumentException) {
+            // liveHeadRevision rejects malformed existing documents by throwing.
+            assertTrue(expected == "private_revision_missing" || expected == "private_revision_malformed")
+            null
+        }
+        assertTrue(result == null || result is SetupResult.Failed)
+        assertFalse(staged)
+        assertEquals(expected, stage.failureCode(reason))
+        stage.logFailure(reason)
+        Shop.open(context, shopName).use {
+            assertTrue(it.isUnsetLocalSeed())
+            assertEquals(original, it.datasetId())
+        }
+    }
+
+    @Test fun deniedPublicQueryStopsBeforeStaging() = runBlocking {
+        withFixture {
+            expectReadFailure("public_heads_denied") { stage ->
+                if (stage == SetupStage.PublicHeads) {
+                    seed("$root/members/${session.member.uid}", JSONObject().put("active", false)
+                        .put("role", "admin").put("permissions", JSONArray()))
+                }
+            }
+        }
+    }
+
+    @Test fun unavailablePublicQueryStopsBeforeStaging() = runBlocking {
+        withFixture {
+            expectReadFailure("public_heads_transient") { stage ->
+                if (stage == SetupStage.PublicHeads) store.disableNetwork().awaitResult()
+            }
+        }
+    }
+
+    @Test fun signOutBeforePublicQueryHasDistinctReason() = runBlocking {
+        withFixture {
+            expectReadFailure("public_heads_session_changed") { stage ->
+                if (stage == SetupStage.PublicHeads) auth.signOut()
+            }
+        }
+    }
+
+    @Test fun rejectedPublicRecordsNeverProducePartialCatalog() = runBlocking {
+        withFixture {
+            val base = "$root/liveGenerations/${session.epoch}/publicHeads"
+            val key = "products-${product.id}"
+            seed("$base/$key", head("products-${UUID.randomUUID()}", productFields(product)))
+            expectReadFailure("public_heads_invalid_key")
+            seed("$base/$key", head(key, productFields(product).put("priceRupees", "invalid")))
+            expectReadFailure("public_heads_invalid_wire")
+            seed("$base/$key", head(key, productFields(product), listOf("categories-${product.categoryId}")))
+            val cost = "productCosts-${product.id}"
+            seed("$base/$cost", head(cost, JSONObject().put("buyingPrice", "5")))
+            expectReadFailure("public_heads_wrong_audience")
+        }
+    }
+
+    @Test fun missingAndMalformedPrivateRevisionFieldsRemainRejected() = runBlocking {
+        withFixture {
+            val path = "$root/liveGenerations/${session.epoch}/head/private"
+            seed(path, JSONObject().put("other", 1))
+            expectReadFailure("private_revision_missing")
+            seed(path, JSONObject().put("revision", 0))
+            expectReadFailure("private_revision_malformed")
+        }
+    }
+
+    @Test fun privateRevisionTransportFailureIsNotMalformedData() = runBlocking {
+        withFixture {
+            expectReadFailure("private_revision_transient") { stage ->
+                if (stage == SetupStage.PrivateRevision) store.disableNetwork().awaitResult()
+            }
         }
     }
 
