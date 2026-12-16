@@ -401,6 +401,32 @@ class PhoneSetupEmulatorTest {
         }
     }
 
+    @Test fun legacyUnversionedPublicHeadDoesNotActivatePartialSetup() = runBlocking {
+        withFixture {
+            val key = "products-${product.id}"
+            val path = "$root/liveGenerations/${session.epoch}/publicHeads/$key"
+            val versioned = head(key, productFields(product), listOf("categories-${product.categoryId}"))
+            // Mirror the shape emitted by migration for a head with no integer source timestamp.
+            val unversioned = JSONObject(versioned.toString()).apply {
+                remove("recordedAtMillis")
+                put("stamps", JSONObject())
+                put("legacyUnversioned", true)
+            }
+            seed(path, unversioned)
+            expectReadFailure("public_heads_invalid_wire")
+
+            seed(path, versioned)
+            assertEquals(SetupResult.Ready, runSetup())
+            Shop.open(context, shopName).use { reopened ->
+                assertEquals(session.datasetId, reopened.datasetId())
+                val restored = reopened.snapshot().products.single()
+                assertEquals(product.id, restored.id)
+                assertEquals(9L, restored.quantity)
+                assertEquals(450L, reopened.receipt(cartId)?.totalRupees)
+            }
+        }
+    }
+
     @Test fun missingAndMalformedPrivateRevisionFieldsRemainRejected() = runBlocking {
         withFixture {
             val path = "$root/liveGenerations/${session.epoch}/head/private"
