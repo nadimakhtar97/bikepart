@@ -149,30 +149,9 @@ are coherent groups: one stamp per group, never merged entry by entry.
 
 ## 7. Trying it safely on emulators
 
-Everything below uses the isolated `demo-bikepart-permissions` project and never
-touches live data.
+Use the [Debug build and synthetic Firebase fixture](../../SETUP.md#clean-checkout-and-pull-request-checks), then follow the [stock sync emulator walkthrough](../../tools/firestore/README.md#step-by-step-stock-sync-check) for local Firebase, port forwarding, and Gradle commands. Debug does not connect to the hosted shop, and Offline Staging cannot run a sync check.
 
-```sh
-# terminal 1 — local Firebase
-npx -y firebase-tools@latest emulators:start --only auth,firestore --project demo-bikepart-permissions
-
-# terminal 2 — connect the device
-adb devices
-adb -s emulator-5554 reverse tcp:9099 tcp:9099
-adb -s emulator-5554 reverse tcp:8080 tcp:8080
-
-# terminal 3 — two-phone scenarios (two Room databases, one device)
-./gradlew :app:connectedDebugAndroidTest \
-  "-Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.RoomCatalogEmulatorTest#competingOnlineCheckoutsLeaveOneReceiptAndOneStockDeductionInRoom" \
-  "-Pandroid.testInstrumentationRunnerArguments.catalogAuthPort=9099" \
-  "-Pandroid.testInstrumentationRunnerArguments.catalogFirestorePort=8080"
-```
-
-The two port arguments are mandatory; without them the instrumentation tests are
-skipped rather than failed. See [tools/firestore/README.md](../../tools/firestore/README.md)
-for the full list of two-phone scenarios. These existing emulator checks exercise
-the legacy two-phone flows; the protocol notes that they do not by themselves
-verify v2.
+Start with `LiveSyncHistoryTest#arrivalCorrectionAndSaleHistorySyncOnce` for stock and receipt history. Also run `LiveSyncHistoryTest#activeMarkerCheckoutIsIdempotentAndBlocksStaleDraft` for checkout retries and stale drafts. The current suite requires both `liveAuthPort` and `liveFirestorePort`; use the values in the walkthrough. These tests simulate two local store copies. They are not evidence that two physical phones work with the hosted backend.
 
 ## 8. Production rollout
 
@@ -202,8 +181,9 @@ designated phone. For a device replacement, follow the
 
 ### Fresh or reset phone
 
-A new phone (or one whose app data was cleared) shows **Set up this phone**
-after sign-in: it loads the existing shop, never a second one. Setup restores
+On a clean phone using a connected build, setup starts automatically after
+sign-in with an approved account. **Downloading shop data…** means the app is
+checking the existing shop. If a download fails, use **Retry setup**. Setup restores
 catalog, stock and permitted receipts — **not** unfinished carts — and ends
 with “Shop ready. Unfinished carts were not restored.” A phone holding a
 different copy with unsynced local work shows **This phone has unsynced
