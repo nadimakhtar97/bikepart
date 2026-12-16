@@ -3,13 +3,15 @@
 ## Pause and reopen a sale
 
 1. Tap **New sale** from Home or Carts. Add a customer label if it helps you
-   recognize the cart, then use **Add products** and enter the number of pieces.
+   recognize the cart. Tap **Add products**, select a product, enter the
+   number of pieces, then tap **Add to cart**.
 2. Open **Cart actions** (the three-dot menu) and choose **Save and return to
    carts**. When the customer comes back, open that cart from **Carts** and check
    the quantity, price, and total before taking cash.
-3. To remove just one item, use **Remove line** on its row. To cancel the whole
-   unfinished bill, choose **Discard cart** in **Cart actions** and confirm.
-   Neither action changes stock.
+3. For an available product, tap **+** or **−** to change its quantity by one.
+   Tapping **−** at one piece removes that product when the edit saves; it
+   does not delete the cart. To cancel the entire unfinished bill, choose
+   **Discard cart** in **Cart actions** and confirm. Neither action changes stock.
 
 **Saved on this phone** means your latest edits are saved. If you see
 **Changes not saved**, fix the highlighted input or use **Retry saving cart**
@@ -27,9 +29,10 @@ same-phone workflow; saving a cart is not the same as completing a sale.
 
 ## What the cart shows
 
-Cart rows show the product title, on-hand balance, other-cart demand, quoted
-price and saved line total. The cart total uses Indian grouping and whole
-rupees. Cart names use a durable increasing number.
+Cart rows show the product name, its price per piece, the quantity in this
+cart, and the product total. While a quantity edit is pending, **Saved product
+total** still reflects the last saved quantity. The cart total uses Indian
+number grouping and whole rupees. Cart names use a durable increasing number.
 
 Each new line captures the current selling price in its database transaction.
 Changing a product's selling price updates matching lines in unfinished carts.
