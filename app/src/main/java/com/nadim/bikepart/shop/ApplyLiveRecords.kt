@@ -159,14 +159,20 @@ private fun acceptedStampsJson(accepted: LiveRecord): String {
     return canonicalLiveJson(stamps)
 }
 
+/** Revision zero is the setup baseline. Later revisions always carry complete field stamps. */
+private fun LiveRecordVersionRow.readPublicRecord(): LiveRecord {
+    val fields = JSONObject(payloadJson)
+    val change = JSONObject().put("recordKey", recordKey).put("fields", fields)
+        .put("stamps", JSONObject(groupStampsJson)).put("deleted", tombstone)
+        .put("dependencies", JSONArray(liveFieldDependencies(recordKey, fields).toList()))
+    return LiveRecordWire.readRecord(change, allowUnversioned = acceptedRevision == 0L)
+}
+
 /** Rebuild optimistic fields after retirement from actual accepted evidence, not a synthetic commit. */
 internal suspend fun ShopDao.reprojectLiveProducts(keys: Set<String>, session: LiveSyncSession): Boolean {
     val records = keys.map { key ->
         val version = requireNotNull(liveRecordVersion("public", key)) { "missing-accepted-evidence" }
-        val fields = JSONObject(version.payloadJson)
-        version.acceptedRevision to LiveRecordWire.readRecord(JSONObject().put("recordKey", key)
-            .put("fields", fields).put("stamps", JSONObject(version.groupStampsJson)).put("deleted", version.tombstone)
-            .put("dependencies", JSONArray(liveFieldDependencies(key, fields).toList())))
+        version.acceptedRevision to version.readPublicRecord()
     }
     return projectLiveRecords(records, session)
 }
@@ -195,10 +201,7 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
         it.epoch == session.epoch && it.state == "rejected-awaiting-apply" }
         .flatMap { readLiveProductCapture(it).recordKeys }.toSet() - incomingKeys
     val recoveryRecords = recovering.mapNotNull { key -> liveRecordVersion("public", key)?.let { version ->
-        val fields = JSONObject(version.payloadJson)
-        version.acceptedRevision to LiveRecordWire.readRecord(JSONObject().put("recordKey", key)
-            .put("fields", fields).put("stamps", JSONObject(version.groupStampsJson)).put("deleted", version.tombstone)
-            .put("dependencies", JSONArray(liveFieldDependencies(key, fields).toList())))
+        version.acceptedRevision to version.readPublicRecord()
     } }
     // Resolve every accepted stamp and every optimistic overlay before planning any SQL mutation.
     for ((revision, incoming) in records + recoveryRecords) {
@@ -252,10 +255,7 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
     val acceptedHeads = liveRecordVersions().filter {
         it.audience == "public" && !it.recordKey.startsWith("openingStock-")
     }.associate { version ->
-        val fields = JSONObject(version.payloadJson)
-        version.recordKey to LiveRecordWire.readRecord(JSONObject().put("recordKey", version.recordKey)
-            .put("fields", fields).put("stamps", JSONObject(version.groupStampsJson)).put("deleted", version.tombstone)
-            .put("dependencies", JSONArray(liveFieldDependencies(version.recordKey, fields).toList())))
+        version.recordKey to version.readPublicRecord()
     }
     val acceptedPreviousAttributes = oldAttributes.toMutableMap()
     for ((key, head) in acceptedHeads) if (key.startsWith("attributes-") && head.fields.has("owner")) {

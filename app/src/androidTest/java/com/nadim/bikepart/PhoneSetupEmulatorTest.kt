@@ -419,6 +419,46 @@ class PhoneSetupEmulatorTest {
         }
     }
 
+    @Test fun migrationCannotBypassIdentityOrStampChecks() = runBlocking {
+        withFixture {
+            val key = "categories-${product.categoryId}"
+            val path = "$root/liveGenerations/${session.epoch}/publicHeads/$key"
+            seed(path, head(key, categoryFields("Pads").put("id", UUID.randomUUID().toString())))
+            expectReadFailure("public_heads_invalid_wire")
+            seed(path, head(key, categoryFields("Pads")).put("stamps", JSONObject()))
+            expectReadFailure("public_heads_invalid_wire")
+            seed(path, head(key, categoryFields("Pads")).apply {
+                remove("recordedAtMillis")
+                put("legacyUnversioned", true)
+                getJSONObject("stamps").remove("position")
+            })
+            expectReadFailure("public_heads_invalid_wire")
+        }
+    }
+
+    @Test fun restoresMigrationExportMetadataAndUnversionedCategory() = runBlocking {
+        withFixture {
+            val base = "$root/liveGenerations/${session.epoch}/publicHeads"
+            val category = "categories-${product.categoryId}"
+            val fields = categoryFields("Pads").put("id", product.categoryId).put("position", 0)
+            seed("$base/$category", head(category, fields).apply {
+                remove("recordedAtMillis")
+                put("legacyUnversioned", true)
+                put("stamps", JSONObject())
+            })
+            val key = "products-${product.id}"
+            val exported = productFields(product).put("id", product.id).put("recordedAtMillis", 1000L)
+                .put("priceRupees", product.priceRupees)
+            seed("$base/$key", head(key, exported))
+            assertEquals(SetupResult.Ready, runSetup())
+            Shop.open(context, shopName).use { reopened ->
+                val restored = reopened.snapshot().products.single()
+                assertEquals(product.priceRupees, restored.priceRupees)
+                assertEquals(9L, restored.quantity)
+            }
+        }
+    }
+
     @Test fun resetPhoneRestoresKnownProductStockAndReceipt() = runBlocking {
         withFixture {
             assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })
