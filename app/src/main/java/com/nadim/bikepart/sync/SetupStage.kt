@@ -52,16 +52,10 @@ internal enum class SetupStage(private val code: String) {
     }
 
     fun logFailure(reason: SetupReadReason) {
-        val source = when (this) {
-            PublicHeads, PrivateHeads -> "PhoneSetupDownloader.readHeads"
-            PrivateRevision -> "PhoneSetupDownloader.readAudienceRevision"
-            Unknown, StagedValidation, Activation, Reopen -> "ShopViewModel.runPhoneSetup"
-            else -> "PhoneSetupDownloader.setup"
-        }
         val cause = when (this) {
             PublicHeads, PrivateHeads, PrivateRevision -> "read_${reason.code}"
             else -> reason.code
         }
-        Timber.w("at=$source step=$code outcome=failed reason=$cause")
+        Timber.w("step=$code outcome=failed reason=$cause")
     }
 }

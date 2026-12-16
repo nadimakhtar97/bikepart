@@ -71,7 +71,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val enrollmentRetry = if (needsEnrollment && membership != null) retryable(::current) {
                     val pending = liveRemote?.enrollActiveSession(shop, membership, ::current) == null
                     val outcome = if (pending) "retry" else "enrolled"
-                    Timber.d("at=OutboxSyncCoordinator.drain step=enrollment outcome=$outcome")
+                    Timber.d("step=enrollment outcome=$outcome")
                     pending
                 } else false
                 val enrolledNow = if (live == null) shop.liveProductEnrollment(actor.uid) else enrollment
@@ -88,7 +88,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 } else false
                 if (liveRetry || photoRetry) {
                     val reason = if (liveRetry) "catalog" else "photo"
-                    Timber.d("at=OutboxSyncCoordinator.drain step=publication outcome=retry reason=$reason")
+                    Timber.d("step=publication outcome=retry reason=$reason")
                 }
                 enrollmentRetry || liveRetry || stockRetry || photoRetry
             }
@@ -101,7 +101,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
         } catch (error: FirebaseFirestoreException) {
             val retry = current() && error.isRetryableOutboxError()
             val reason = error.setupReadReason().code
-            val step = "at=OutboxSyncCoordinator.drain step=remote"
+            val step = "step=remote"
             if (retry) Timber.d("$step outcome=retry reason=$reason")
             else Timber.w("$step outcome=blocked reason=$reason")
             retry
@@ -114,7 +114,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
         } catch (error: FirebaseFirestoreException) {
             val retry = current() && error.isRetryableOutboxError()
             val reason = error.setupReadReason().code
-            val step = "at=OutboxSyncCoordinator.retryable step=remote"
+            val step = "step=remote"
             if (retry) Timber.d("$step outcome=retry reason=$reason")
             else Timber.w("$step outcome=blocked reason=$reason")
             retry

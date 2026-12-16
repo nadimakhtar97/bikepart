@@ -521,7 +521,7 @@ internal class StockSync(
         check(!existingDocument.exists() || existing?.actorUid == actorUid)
         val datasetId = shop.snapshot().datasetId
         val remote = if (existing != null) {
-            Timber.d("at=StockSync.checkoutOnline step=remote outcome=recovered")
+            Timber.d("step=remote outcome=recovered")
             existing
         } else {
             val draft = shop.prepareOnlineCheckout(cartId, expectedVersion, cash, actorUid)
@@ -530,13 +530,13 @@ internal class StockSync(
             val result = if (first is SaleUploadResult.Conflict && first.reason == "missing-stock-head" &&
                 checkoutProductIds(JSONObject(draft.payload)).all { initializeStockHead(datasetId, it) }
             ) {
-                Timber.d("at=StockSync.checkoutOnline step=submit outcome=retry reason=missing_stock_head")
+                Timber.d("step=submit outcome=retry reason=missing_stock_head")
                 retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) }
             } else first
             when (result) {
                 is SaleUploadResult.Confirmed -> RemoteSale(draft.datasetId, draft.actorUid, result.payload, result.saleLines)
                 is SaleUploadResult.Conflict -> {
-                    Timber.w("at=StockSync.checkoutOnline step=submit outcome=conflict reason=stock_changed")
+                    Timber.w("step=submit outcome=conflict reason=stock_changed")
                     shop.acknowledgeStockSync(draft.operationId)
                     error("Stock changed before checkout. Review the cart and try again.")
                 }
@@ -555,7 +555,7 @@ internal class StockSync(
         } catch (error: FirebaseFirestoreException) {
             if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
             // Re-read the current stock and operation receipt after a competing commit.
-            Timber.d("at=StockSync.retryAfterPermissionRace step=submit outcome=retry reason=denied")
+            Timber.d("step=submit outcome=retry reason=denied")
             upload()
         }
     }

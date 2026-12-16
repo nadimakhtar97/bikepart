@@ -28,9 +28,9 @@ class SetupTraceTest {
             Timber.uproot(tree)
         }
         assertEquals(listOf(
-            "3: at=PhoneSetupSession.start step=download outcome=started",
-            "5: at=PhoneSetupDownloader.readHeads step=public_heads outcome=failed reason=read_denied",
-            "3: at=PhoneSetupSession.start step=download outcome=retry",
+            "3: step=download outcome=started",
+            "5: step=public_heads outcome=failed reason=read_denied",
+            "3: step=download outcome=retry",
         ), lines)
     }
 }

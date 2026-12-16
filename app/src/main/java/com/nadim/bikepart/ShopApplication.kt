@@ -58,7 +58,7 @@ class ShopApplication : Application(), Configuration.Provider {
                 } catch (_: ShopReplaced) {
                     // The next iteration observes the replacement generation.
                 } catch (failure: Exception) {
-                    Timber.d("at=ShopApplication.onCreate step=outbox_schedule outcome=retry reason=unknown")
+                    Timber.d("step=outbox_schedule outcome=retry reason=unknown")
                     delay(30_000)
                 }
             }

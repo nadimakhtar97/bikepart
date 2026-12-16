@@ -95,7 +95,7 @@ internal class StockOutboxDrain(
                 Outcome.Blocked -> blocked = true
             }
         }
-        val step = "at=StockOutboxDrain.run step=confirmation"
+        val step = "step=confirmation"
         if (settled) Timber.d("$step outcome=settled")
         if (blocked) Timber.d("$step outcome=blocked")
         if (shouldRetry) Timber.d("$step outcome=retry")

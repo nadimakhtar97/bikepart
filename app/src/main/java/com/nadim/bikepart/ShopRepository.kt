@@ -163,7 +163,7 @@ internal class ShopRepository @Inject constructor(
             online -> "online"
             else -> "offline"
         }
-        Timber.d("at=ShopRepository.checkout step=route outcome=$route")
+        Timber.d("step=route outcome=$route")
         return when {
             checkout == null -> shop.checkoutNew(cartId, expectedVersion, cash)
             online -> withRemoteSubmissions(shop, actorCurrent) {
@@ -173,7 +173,7 @@ internal class ShopRepository @Inject constructor(
             }
             else -> shop.checkoutOffline(cartId, expectedVersion, cash, offlineDevice.get(), actorUid)
         }.also {
-            Timber.d("at=ShopRepository.checkout step=receipt outcome=committed")
+            Timber.d("step=receipt outcome=committed")
         }
     }
 
