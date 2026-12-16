@@ -141,6 +141,7 @@ class SharedCartCheckoutTest {
                     busy = false,
                     error = null,
                     edit = {}, editPhone = {}, step = { _, _ -> },
+                    removeUnavailable = {},
                     pause = {},
                     addProduct = {},
                     retry = {},
