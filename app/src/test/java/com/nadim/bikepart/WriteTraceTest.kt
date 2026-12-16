@@ -11,7 +11,8 @@ class WriteTraceTest {
         val tree = object : Timber.Tree() {
             override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
                 assertEquals(null, t)
-                lines += "$tag $message"
+                assertEquals(null, tag)
+                lines += message
             }
         }
         Timber.plant(tree)
@@ -24,10 +25,10 @@ class WriteTraceTest {
             Timber.uproot(tree)
         }
         assertEquals(listOf(
-            "BikePartStock at=Shop.correctStock step=correction outcome=committed",
-            "BikePartStock at=Shop.correctStock step=correction outcome=replayed",
-            "BikePartShop at=ShopViewModel.writeAuthorized step=write outcome=failed reason=cart_conflict",
-            "BikePartShop at=ShopViewModel.writeAuthorized step=write outcome=failed reason=unknown",
+            "step=correction outcome=committed",
+            "step=correction outcome=replayed",
+            "step=write outcome=failed reason=cart_conflict",
+            "step=write outcome=failed reason=unknown",
         ), lines)
     }
 }

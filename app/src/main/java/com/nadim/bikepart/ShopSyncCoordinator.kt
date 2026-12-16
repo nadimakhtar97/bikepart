@@ -149,7 +149,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         try {
             outboxScheduler.enqueue()
         } catch (failure: Exception) {
-            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").w("at=ShopSyncCoordinator.scheduleOutboxRecovery step=schedule outcome=failed reason=unknown")
+            Timber.w("step=schedule outcome=failed reason=unknown")
         }
     }
 
@@ -157,7 +157,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         val remoteStatus = if (admin) stockReceiver?.observeAdminState()
             ?.onStart { emit(StockSyncAdminState()) }
             ?.catch { failure ->
-                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").w("at=ShopSyncCoordinator.observeStockOverview step=stock_review outcome=failed reason=unknown")
+                Timber.w("step=stock_review outcome=failed reason=unknown")
             }
         else null
         observeSync("stock_review_state") {
@@ -183,7 +183,7 @@ internal class ShopSyncCoordinator @Inject constructor(
             } catch (_: ShopReplaced) {
                 // The repository publishes the next generation.
             } catch (failure: FirebaseFirestoreException) {
-                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").w("at=ShopSyncCoordinator.observePhotos step=photos outcome=failed reason=unknown")
+                Timber.w("step=photos outcome=failed reason=unknown")
                 if (active()) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry
             }
         }
@@ -233,7 +233,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         } catch (_: ShopReplaced) {
             // The repository publishes the next generation.
         } catch (failure: Exception) {
-            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").w("at=ShopSyncCoordinator.observeSync step=$name outcome=failed reason=unknown")
+            Timber.w("step=$name outcome=failed reason=unknown")
         }
     }
 }

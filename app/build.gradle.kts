@@ -41,6 +41,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+
         create("staging") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".staging"
@@ -64,6 +68,24 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+}
+
+val debugFirebase = layout.projectDirectory.file("src/debug/google-services.json")
+val verifyDebugFirebase = tasks.register("verifyDebugFirebase") {
+    val expected = rootProject.layout.projectDirectory.file("tools/ci/firebase-debug-fixture.json")
+    val supplied = debugFirebase.asFile
+    doLast {
+        check(supplied.isFile && supplied.readLines() == expected.asFile.readLines()) {
+            "Debug requires the checked-in emulator fixture. See SETUP.md."
+        }
+    }
+}
+tasks.withType<com.google.gms.googleservices.GoogleServicesTask>().configureEach {
+    if (name == "processDebugGoogleServices") {
+        // Never search other source sets or the module root for a fallback.
+        googleServicesJsonFiles.set(listOf(debugFirebase.asFile))
+        dependsOn(verifyDebugFirebase)
     }
 }
 

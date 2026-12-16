@@ -32,22 +32,23 @@ For behavior changes, name the invariant in the PR, add or point to the regressi
 ## Diagnostic logging
 
 - Check logging coverage whenever adding or changing a function. Add or update safe diagnostics at the owning workflow boundary when it makes a decision, failure, retry, or state transition a maintainer needs to trace. Use existing coverage rather than logging every call; no entry/exit noise, repeated loop or recomposition logs, or errors for expected cancellations.
-- In Android Kotlin use the existing Timber dependency, a stable feature tag, and short allowlisted stage/outcome/reason codes. Reuse any established diagnostic filter (such as `BikePartSetup`) rather than emitting duplicates. Firebase Functions use their own existing server logging APIs, not Timber.
-- Use `at=Class.function step=<fixed_step> outcome=<fixed_outcome> reason=<fixed_reason>`. For top-level Kotlin functions, use `at=KotlinFile.function`. Name the decision or failure boundary, not the shared log emitter. Omit `reason` when it adds no information. Example: `W/BikePartSetup: at=PhoneSetupDownloader.readHeads step=public_heads outcome=failed reason=read_denied`. Search the class/function to open its source; don't derive this token from a stack trace or use paths or line numbers.
-- Never log customer information, account/shop/device/dataset/document or operation IDs, credentials, raw exceptions or payloads, database rows, or private URLs. Keep added diagnostics debug-only unless a separate reviewed release policy explicitly allows them. Do not add telemetry or change logging trees, permissions, retry behavior or persistence to satisfy this rule.
-- For workflow changes, note the log tag and expected result in the PR and verify one useful trace with synthetic data where possible. Report what ran. See [the phased logging audit](https://github.com/nadimakhtar97/bikepart/issues/208).
+- In Android Kotlin use `Timber.d` for diagnostic progress and `Timber.w` for useful warnings. Let the `DebugTree` installed by [ShopApplication](app/src/main/java/com/nadim/bikepart/ShopApplication.kt) supply the tag; do not add explicit feature tags or per-log build checks for these diagnostics. Firebase Functions use their existing server logging APIs.
+- The Logcat tag is `BP - (File.kt:line)#method`, generated from the caller. It can change when the code moves, so filter by stable message fields, not the tag or source line. For example, `adb logcat -T 1 -v brief | grep -F 'step=public_heads outcome=failed'` on a shell with `grep` shows catalog-read failures. The old `BikePartSetup:W` tag filter does not match these logs.
+- Use `step=<fixed_step> outcome=<fixed_outcome> reason=<fixed_reason>` in the message. Use short allowlisted values and omit `reason` when it adds no information. Do not duplicate the file and function in the message; use the Timber caller tag to locate the logger. Example: `step=public_heads outcome=failed reason=read_invalid_wire`.
+- Never log customer information, account/shop/device/dataset/document or operation IDs, credentials, raw exceptions or payloads, database rows, or private URLs. The application plants its tree only when `BuildConfig.DEBUG` is true: Debug and Offline Staging can emit diagnostics; Release does not plant the tree. Do not add telemetry or change logging trees, permissions, retries or persistence to satisfy this rule.
+- For workflow changes, note the expected `step` and outcome in the PR and verify one useful trace with synthetic data where possible. Report what ran. See [the phased logging audit](https://github.com/nadimakhtar97/bikepart/issues/208).
 
 ## Build and verify
 
 Read [SETUP.md](SETUP.md) first. The current setup uses JDK 25, Android SDK API 37.1,
-Build Tools 37.0.0, and Firebase configuration. A clean checkout can use the
-[synthetic debug fixture](SETUP.md#clean-checkout-and-pull-request-checks) for build,
-lint, and JVM tests only; it is not a live Firebase project. Use the checked-in Gradle
+Build Tools 37.0.0, and Firebase configuration. Debug requires the
+[synthetic debug fixture](SETUP.md#clean-checkout-and-pull-request-checks) for Debug builds,
+JVM tests and isolated emulator checks; it is not a live Firebase project. Use the checked-in Gradle
 wrapper from the repo root. There is one Gradle module, `:app`, with `debug`,
 `release`, and `staging` build types and no product flavors.
 
-- **Debug and release** use the normal app ID, `com.nadim.bikepart`. Do not treat
-  a debug APK as a separate test app on a phone that has BikePart installed.
+- **BikePart Debug** uses `com.nadim.bikepart.debug` and loopback Firebase
+  emulators only. Release keeps `com.nadim.bikepart`.
 - **Offline Staging** uses `com.nadim.bikepart.staging` and the visible
   **BikePart Staging** name. Use the [offline Staging build steps](SETUP.md#offline-staging-apk)
   and its own checked-in synthetic fixture. Use synthetic data on an authorized

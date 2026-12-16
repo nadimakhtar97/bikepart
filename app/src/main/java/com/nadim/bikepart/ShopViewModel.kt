@@ -360,7 +360,7 @@ class ShopViewModel @Inject internal constructor(
                 throw cancelled
             } catch (error: Exception) {
                 if (active()) {
-                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").w("at=ShopViewModel.refreshPhoneSetup step=access outcome=failed reason=unknown")
+                    Timber.w("step=access outcome=failed reason=unknown")
                     setupFailure.value = if (error is FirebaseFirestoreException) setupFailureFor(error)
                         else SetupFailure.LoadFailed
                 }
@@ -384,7 +384,7 @@ class ShopViewModel @Inject internal constructor(
     ) {
         val downloader = shopSession.phoneSetupDownloader()
         if (downloader == null) {
-            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").w("at=ShopViewModel.runPhoneSetup step=download outcome=failed reason=not_ready")
+            Timber.w("step=download outcome=failed reason=not_ready")
             setupFailure.value = SetupFailure.NotReady
             return
         }
@@ -419,7 +419,7 @@ class ShopViewModel @Inject internal constructor(
                 SetupResult.Ready -> {
                     stage = SetupStage.Reopen
                     shopRepository.currentShop()
-                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSetup").d("at=ShopViewModel.runPhoneSetup step=reopen outcome=ready")
+                    Timber.d("step=reopen outcome=ready")
                 }
                 is SetupResult.Failed -> {
                     if (active()) {
@@ -1039,10 +1039,8 @@ internal enum class WriteFailure(private val reason: String) {
     CartConflict("cart_conflict"), Validation("validation"), Unknown("unknown");
 
     fun report() {
-        if (BuildConfig.BUILD_TYPE == "debug") {
-            val message = "at=ShopViewModel.writeAuthorized step=write outcome=failed reason=$reason"
-            if (this == Unknown) Timber.tag("BikePartShop").w(message)
-            else Timber.tag("BikePartShop").d(message)
-        }
+        val message = "step=write outcome=failed reason=$reason"
+        if (this == Unknown) Timber.w(message)
+        else Timber.d(message)
     }
 }

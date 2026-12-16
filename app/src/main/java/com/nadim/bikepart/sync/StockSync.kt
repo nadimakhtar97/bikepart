@@ -1,6 +1,5 @@
 package com.nadim.bikepart.sync
 
-import com.nadim.bikepart.BuildConfig
 import timber.log.Timber
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
@@ -522,7 +521,7 @@ internal class StockSync(
         check(!existingDocument.exists() || existing?.actorUid == actorUid)
         val datasetId = shop.snapshot().datasetId
         val remote = if (existing != null) {
-            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCheckout").d("at=StockSync.checkoutOnline step=remote outcome=recovered")
+            Timber.d("step=remote outcome=recovered")
             existing
         } else {
             val draft = shop.prepareOnlineCheckout(cartId, expectedVersion, cash, actorUid)
@@ -531,7 +530,7 @@ internal class StockSync(
             val result = if (first is SaleUploadResult.Conflict && first.reason == "missing-stock-head" &&
                 checkoutProductIds(JSONObject(draft.payload)).all { initializeStockHead(datasetId, it) }
             ) {
-                if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCheckout").d("at=StockSync.checkoutOnline step=submit outcome=retry reason=missing_stock_head")
+                Timber.d("step=submit outcome=retry reason=missing_stock_head")
                 retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) }
             } else first
             when (result) {
@@ -556,7 +555,7 @@ internal class StockSync(
         } catch (error: FirebaseFirestoreException) {
             if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
             // Re-read the current stock and operation receipt after a competing commit.
-            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartStock").d("at=StockSync.retryAfterPermissionRace step=submit outcome=retry reason=denied")
+            Timber.d("step=submit outcome=retry reason=denied")
             upload()
         }
     }
@@ -642,7 +641,6 @@ internal class StockSync(
 
 /** Report only fixed checkout categories; server conflict details must never reach Logcat. */
 internal fun reportOnlineCheckoutConflict(reason: String) {
-    if (BuildConfig.BUILD_TYPE != "debug") return
     val code = when (reason) {
         "invalid-receipt" -> "invalid_receipt"
         "insufficient-unallocated-stock" -> "insufficient_unallocated_stock"
@@ -655,5 +653,5 @@ internal fun reportOnlineCheckoutConflict(reason: String) {
         "allocation-exhausted" -> "allocation_exhausted"
         else -> "unknown"
     }
-    Timber.tag("BikePartCheckout").w("at=StockSync.checkoutOnline step=submit outcome=conflict reason=$code")
+    Timber.w("step=submit outcome=conflict reason=$code")
 }

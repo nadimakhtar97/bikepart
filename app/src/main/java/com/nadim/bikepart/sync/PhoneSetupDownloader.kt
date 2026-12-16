@@ -434,6 +434,88 @@ internal class PhoneSetupDownloader(
         return out
     }
 
+    /**
+     * live-sync-migrate copies Room metadata into public fields and encodes integers
+     * as Firestore numbers. Check duplicate identities before removing their stamps.
+     * Never infer missing business fields or convert arbitrary numeric values.
+     */
+    private fun normalizeMigrationFields(change: JSONObject, head: JSONObject, unversioned: Boolean) {
+        val fields = change.getJSONObject("fields")
+        val stamps = change.getJSONObject("stamps")
+        val key = change.getString("recordKey")
+        if (unversioned) {
+            require(!head.has("recordedAtMillis") && stamps.length() == 0 && change.get("deleted") == false)
+        }
+        if (fields.has("id")) {
+            require(fields.remove("id") == key.substringAfter('-'))
+            if (!unversioned) stamps.getJSONObject("id").liveStamp()
+            stamps.remove("id")
+            if (unversioned) normalizeExportedCatalogFields(key.substringBefore('-'), fields)
+        }
+        if (fields.has("recordedAtMillis")) {
+            val time = fields.remove("recordedAtMillis")
+            require(if (unversioned) time == JSONObject.NULL else time == head.get("recordedAtMillis"))
+            if (!unversioned) stamps.getJSONObject("recordedAtMillis").liveStamp()
+            stamps.remove("recordedAtMillis")
+        }
+        for (name in listOf("position", "priceRupees", "threshold", "buyingPrice")) {
+            val value = fields.opt(name)
+            if (value is Long) fields.put(name, value.toString())
+        }
+    }
+
+    /**
+     * Some unversioned heads contain the original export inside the active generation.
+     * Accept only complete source shapes so mixed fields cannot overwrite live values.
+     * LiveRecordWire still validates the converted record before any Room writes.
+     */
+    private fun normalizeExportedCatalogFields(kind: String, fields: JSONObject) {
+        when (kind) {
+            "attributes" -> if (fields.has("category")) {
+                fields.liveShape(setOf("category", "product", "name", "type", "required", "unit", "retired"))
+                fields.put("owner", JSONObject().put("categoryId", fields.remove("category"))
+                    .put("productId", fields.remove("product")))
+            }
+            "options" -> if (fields.has("definition")) {
+                fields.liveShape(setOf("definition", "name", "retired"))
+                fields.put("definitionId", fields.remove("definition"))
+            }
+            "models" -> if (fields.has("make")) {
+                fields.liveShape(setOf("make", "name", "retired"))
+                fields.put("makeId", fields.remove("make"))
+            }
+            "products" -> if (fields.has("details")) {
+                fields.liveShape(setOf("sku", "price", "priceVersion", "priceOperationId", "details",
+                    "locations", "threshold", "archived"))
+                // The export's price revision is not a live edit stamp or a stock operation.
+                val version = fields.remove("priceVersion")
+                val operation = fields.remove("priceOperationId")
+                require(version is Long && version >= 0 && operation is String)
+                val price = fields.remove("price")
+                require(price is Long)
+                fields.put("priceRupees", price.toString())
+                val encoded = fields.remove("details")
+                require(encoded is String)
+                val details = JSONObject(encoded)
+                details.liveShape(setOf("version", "title", "description", "category", "fields",
+                    "values", "history", "models"))
+                // Product definitions belong to separate attribute heads. Never drop embedded ones.
+                require(details.get("version") == 1 && details.getJSONArray("fields").length() == 0)
+                val history = details.getJSONArray("history")
+                for (index in 0 until history.length()) {
+                    val item = history.getJSONObject(index)
+                    item.liveShape(setOf("id", "definition", "value"))
+                    item.put("definitionId", item.remove("definition"))
+                }
+                fields.put("title", details.get("title")).put("description", details.get("description"))
+                    .put("fitments", details.getJSONArray("models"))
+                    .put("categoryAttributes", JSONObject().put("categoryId", details.get("category"))
+                        .put("attributes", details.getJSONObject("values"))
+                        .put("historicalAttributes", history))
+            }
+        }
+    }
+
     private fun readHeadRecord(document: DocumentSnapshot, rejected: (SetupReadReason) -> Unit): LiveRecord? {
         if (!document.liveServerConfirmed()) {
             rejected(SetupReadReason.Unverified)
@@ -445,14 +527,16 @@ internal class PhoneSetupDownloader(
             return null
         }
         val json = JSONObject(requireNotNull(document.data))
-        val change = JSONObject()
-            .put("recordKey", recordKey)
-            .put("fields", json.optJSONObject("fields") ?: JSONObject())
-            .put("stamps", json.optJSONObject("stamps") ?: JSONObject())
-            .put("deleted", json.optBoolean("deleted", false))
-            .put("dependencies", json.optJSONArray("dependencies") ?: org.json.JSONArray())
         return try {
-            LiveRecordWire.readRecord(change)
+            val change = JSONObject().put("recordKey", recordKey)
+            for (name in listOf("fields", "stamps", "deleted", "dependencies")) {
+                change.put(name, json.get(name))
+            }
+            val unversioned = json.opt("legacyUnversioned") == true
+            if (unversioned || json.opt("recordedAtMillis") is Long) {
+                normalizeMigrationFields(change, json, unversioned)
+            }
+            LiveRecordWire.readRecord(change, allowUnversioned = unversioned)
         } catch (invalid: Exception) {
             // Reuse the wire validator only on failure to separate invalid identities
             // from other malformed fields without inspecting exception messages.

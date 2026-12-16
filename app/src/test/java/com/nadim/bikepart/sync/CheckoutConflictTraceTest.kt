@@ -1,5 +1,6 @@
 package com.nadim.bikepart.sync
 
+import android.util.Log
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import timber.log.Timber
@@ -10,7 +11,9 @@ class CheckoutConflictTraceTest {
         val tree = object : Timber.Tree() {
             override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
                 assertEquals(null, t)
-                lines += "$tag $message"
+                assertEquals(Log.WARN, priority)
+                assertEquals(null, tag)
+                lines += message
             }
         }
         Timber.plant(tree)
@@ -22,7 +25,7 @@ class CheckoutConflictTraceTest {
         } finally {
             Timber.uproot(tree)
         }
-        val prefix = "BikePartCheckout at=StockSync.checkoutOnline step=submit outcome=conflict reason="
+        val prefix = "step=submit outcome=conflict reason="
         assertEquals(listOf(
             "${prefix}invalid_receipt",
             "${prefix}insufficient_unallocated_stock",

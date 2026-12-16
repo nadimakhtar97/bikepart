@@ -1,6 +1,5 @@
 package com.nadim.bikepart.sync
 
-import com.nadim.bikepart.BuildConfig
 import timber.log.Timber
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
@@ -96,12 +95,10 @@ internal class StockOutboxDrain(
                 Outcome.Blocked -> blocked = true
             }
         }
-        if (BuildConfig.BUILD_TYPE == "debug") {
-            val step = "at=StockOutboxDrain.run step=confirmation"
-            if (settled) Timber.tag("BikePartSync").d("$step outcome=settled")
-            if (blocked) Timber.tag("BikePartSync").d("$step outcome=blocked")
-            if (shouldRetry) Timber.tag("BikePartSync").d("$step outcome=retry")
-        }
+        val step = "step=confirmation"
+        if (settled) Timber.d("$step outcome=settled")
+        if (blocked) Timber.d("$step outcome=blocked")
+        if (shouldRetry) Timber.d("$step outcome=retry")
         return shouldRetry
     }
 

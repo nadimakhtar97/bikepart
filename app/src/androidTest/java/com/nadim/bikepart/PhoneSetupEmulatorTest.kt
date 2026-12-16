@@ -419,6 +419,89 @@ class PhoneSetupEmulatorTest {
         }
     }
 
+    @Test fun restoresUnversionedCatalogWithEncodedProductDetails() = runBlocking {
+        withFixture {
+            val base = "$root/liveGenerations/${session.epoch}/publicHeads"
+            suspend fun migrated(kind: String, id: String, fields: JSONObject) {
+                val key = "$kind-$id"
+                seed("$base/$key", head(key, fields.put("id", id)).apply {
+                    remove("recordedAtMillis")
+                    put("legacyUnversioned", true)
+                    put("stamps", JSONObject())
+                })
+            }
+            val attribute = UUID.randomUUID().toString()
+            val option = UUID.randomUUID().toString()
+            migrated("categories", product.categoryId, JSONObject().put("name", "Pads"))
+            migrated("attributes", attribute, JSONObject().put("category", product.categoryId)
+                .put("product", JSONObject.NULL).put("name", "Material").put("type", "SingleChoice")
+                .put("required", false).put("unit", "").put("retired", false))
+            migrated("options", option, JSONObject().put("definition", attribute)
+                .put("name", "Ceramic").put("retired", false))
+            val details = JSONObject().put("version", 1).put("title", product.title)
+                .put("description", product.description).put("category", product.categoryId)
+                .put("models", JSONArray()).put("history", JSONArray()).put("fields", JSONArray())
+                .put("values", JSONObject())
+            val fields = JSONObject().put("sku", product.sku).put("price", product.priceRupees)
+                .put("priceVersion", 0).put("priceOperationId", "").put("locations", JSONArray())
+                .put("threshold", JSONObject.NULL).put("archived", false)
+            migrated("products", product.id, fields.put("details", "{}"))
+            expectReadFailure("public_heads_invalid_wire")
+            fields.put("details", details.toString())
+            migrated("products", product.id, fields.put("priceRupees", "999"))
+            expectReadFailure("public_heads_invalid_wire")
+            fields.remove("priceRupees")
+            migrated("products", product.id, fields)
+            assertEquals(SetupResult.Ready, runSetup())
+            Shop.open(context, shopName).use { reopened ->
+                val snapshot = reopened.snapshot()
+                assertEquals(attribute, snapshot.options.single { it.id == option }.definitionId)
+                assertEquals(product.copy(quantity = 9L), snapshot.products.single())
+                assertEquals(450L, reopened.receipt(cartId)!!.totalRupees)
+            }
+        }
+    }
+
+    @Test fun migrationCannotBypassIdentityOrStampChecks() = runBlocking {
+        withFixture {
+            val key = "categories-${product.categoryId}"
+            val path = "$root/liveGenerations/${session.epoch}/publicHeads/$key"
+            seed(path, head(key, categoryFields("Pads").put("id", UUID.randomUUID().toString())))
+            expectReadFailure("public_heads_invalid_wire")
+            seed(path, head(key, categoryFields("Pads")).put("stamps", JSONObject()))
+            expectReadFailure("public_heads_invalid_wire")
+            seed(path, head(key, categoryFields("Pads")).apply {
+                remove("recordedAtMillis")
+                put("legacyUnversioned", true)
+                getJSONObject("stamps").remove("position")
+            })
+            expectReadFailure("public_heads_invalid_wire")
+        }
+    }
+
+    @Test fun restoresMigrationExportMetadataAndUnversionedCategory() = runBlocking {
+        withFixture {
+            val base = "$root/liveGenerations/${session.epoch}/publicHeads"
+            val category = "categories-${product.categoryId}"
+            val fields = categoryFields("Pads").put("id", product.categoryId).put("position", 0)
+            seed("$base/$category", head(category, fields).apply {
+                remove("recordedAtMillis")
+                put("legacyUnversioned", true)
+                put("stamps", JSONObject())
+            })
+            val key = "products-${product.id}"
+            val exported = productFields(product).put("id", product.id).put("recordedAtMillis", 1000L)
+                .put("priceRupees", product.priceRupees)
+            seed("$base/$key", head(key, exported))
+            assertEquals(SetupResult.Ready, runSetup())
+            Shop.open(context, shopName).use { reopened ->
+                val restored = reopened.snapshot().products.single()
+                assertEquals(product.priceRupees, restored.priceRupees)
+                assertEquals(9L, restored.quantity)
+            }
+        }
+    }
+
     @Test fun resetPhoneRestoresKnownProductStockAndReceipt() = runBlocking {
         withFixture {
             assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })

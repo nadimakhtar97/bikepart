@@ -36,11 +36,46 @@ jobs:
         with:
           cache-read-only: true
 
+      - name: Reject missing, wrong-package and hosted Debug configurations
+        shell: bash
+        run: |
+          config=app/src/debug/google-services.json
+          fixture=tools/ci/firebase-debug-fixture.json
+          reject_debug() {
+            if bash ./gradlew --no-configuration-cache :app:processDebugGoogleServices > debug-guard.log 2>&1; then
+              echo "Debug unexpectedly accepted $1"
+              exit 1
+            fi
+            grep -F 'Debug requires the checked-in emulator fixture' debug-guard.log
+          }
+          reject_debug "missing configuration"
+          sed 's/com\.nadim\.bikepart\.debug/com.nadim.bikepart/' "$fixture" > "$config"
+          reject_debug "wrong package"
+          sed 's/demo-bikepart-ci/synthetic-production/' "$fixture" > "$config"
+          reject_debug "hosted project"
+
       - name: Install synthetic debug Firebase configuration
         run: install -D -m 600 tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
 
       - name: Run JVM tests, lint, and assemble debug and device-test APKs
         run: bash ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Check Debug identity and Firebase startup in the APK
+        shell: bash
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          "$aapt" dump badging "$apk" > debug-badging.txt
+          grep -F "package: name='com.nadim.bikepart.debug'" debug-badging.txt
+          grep -Fx "application-label:'BikePart Debug'" debug-badging.txt
+          "$aapt" dump badging app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > test-badging.txt
+          grep -F "package: name='com.nadim.bikepart.debug.test'" test-badging.txt
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > debug-manifest.txt
+          grep -F 'com.nadim.bikepart.DebugFirebaseInitializer' debug-manifest.txt
+          if grep -E 'FirebaseInitProvider|FirebaseMessaging(Ktx)?Registrar|FirebaseMessagingService|BikePartMessagingService' debug-manifest.txt; then
+            echo "Unexpected automatic Firebase or messaging component in Debug"
+            exit 1
+          fi
 
       - name: Refuse staging without its own synthetic Firebase configuration
         run: |

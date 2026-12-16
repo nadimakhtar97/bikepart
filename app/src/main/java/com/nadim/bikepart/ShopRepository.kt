@@ -158,14 +158,12 @@ internal class ShopRepository @Inject constructor(
         shop.assertCartCheckoutOrigin(cartId)
         val online = connectivity.isValidated()
         val checkout = session.onlineCheckout()
-        if (BuildConfig.BUILD_TYPE == "debug") {
-            val route = when {
-                checkout == null -> "local"
-                online -> "online"
-                else -> "offline"
-            }
-            Timber.tag("BikePartCheckout").d("at=ShopRepository.checkout step=route outcome=$route")
+        val route = when {
+            checkout == null -> "local"
+            online -> "online"
+            else -> "offline"
         }
+        Timber.d("step=route outcome=$route")
         return when {
             checkout == null -> shop.checkoutNew(cartId, expectedVersion, cash)
             online -> withRemoteSubmissions(shop, actorCurrent) {
@@ -175,7 +173,7 @@ internal class ShopRepository @Inject constructor(
             }
             else -> shop.checkoutOffline(cartId, expectedVersion, cash, offlineDevice.get(), actorUid)
         }.also {
-            if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCheckout").d("at=ShopRepository.checkout step=receipt outcome=committed")
+            Timber.d("step=receipt outcome=committed")
         }
     }
 
