@@ -20,14 +20,10 @@ import javax.inject.Inject
 
 @HiltAndroidApp
 class ShopApplication : Application(), Configuration.Provider {
-    @Inject
-    lateinit var workerFactory: HiltWorkerFactory
-    @Inject
-    internal lateinit var shopRepository: ShopRepository
-    @Inject
-    internal lateinit var automaticBackup: AutomaticBackup
-    @Inject
-    internal lateinit var outboxSync: OutboxSyncScheduler
+    @Inject lateinit var workerFactory: HiltWorkerFactory
+    @Inject internal lateinit var shopRepository: ShopRepository
+    @Inject internal lateinit var automaticBackup: AutomaticBackup
+    @Inject internal lateinit var outboxSync: OutboxSyncScheduler
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -35,7 +31,6 @@ class ShopApplication : Application(), Configuration.Provider {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     override fun onCreate() {
         super.onCreate()
-
 
         if (BuildConfig.DEBUG) {
             Timber.plant(object : Timber.DebugTree() {
@@ -54,8 +49,6 @@ class ShopApplication : Application(), Configuration.Provider {
             })
         }
 
-
-
         scope.launch {
             while (isActive) {
                 try {
@@ -65,13 +58,11 @@ class ShopApplication : Application(), Configuration.Provider {
                 } catch (_: ShopReplaced) {
                     // The next iteration observes the replacement generation.
                 } catch (failure: Exception) {
-                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync")
-                        .d("at=ShopApplication.onCreate step=outbox_schedule outcome=retry reason=unknown")
+                    Timber.d("at=ShopApplication.onCreate step=outbox_schedule outcome=retry reason=unknown")
                     delay(30_000)
                 }
             }
         }
-
 
         scope.launch {
             // A scheduling/storage failure must never prevent opening the sales UI.
@@ -82,28 +73,18 @@ class ShopApplication : Application(), Configuration.Provider {
                         if (shop == null) return@collectLatest
                         try {
                             shop.snapshots.map { it.revision }.distinctUntilChanged().collect {
-                                try {
-                                    automaticBackup.reconcile(shop)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (failure: Exception) {
-                                    Timber.w(
-                                        "Could not schedule automatic backup (%s)",
-                                        failure.javaClass.simpleName
-                                    )
+                                try { automaticBackup.reconcile(shop) }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (failure: Exception) {
+                                    Timber.w("Could not schedule automatic backup (%s)", failure.javaClass.simpleName)
                                 }
                             }
-                        } catch (_: ShopReplaced) { /* Await the new generation. */
-                        }
+                        } catch (_: ShopReplaced) { /* Await the new generation. */ }
                     }
-                } catch (_: ShopReplaced) { /* Reopen the newly activated root immediately. */
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    Timber.w(
-                        "Automatic backup observer failed; retrying in 30 seconds (%s)",
-                        failure.javaClass.simpleName
-                    )
+                } catch (_: ShopReplaced) { /* Reopen the newly activated root immediately. */ }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) {
+                    Timber.w("Automatic backup observer failed; retrying in 30 seconds (%s)", failure.javaClass.simpleName)
                     delay(30_000)
                 }
             }

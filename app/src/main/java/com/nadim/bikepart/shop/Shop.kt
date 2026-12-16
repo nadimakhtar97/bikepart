@@ -1,6 +1,5 @@
 package com.nadim.bikepart.shop
 
-import com.nadim.bikepart.BuildConfig
 import timber.log.Timber
 import android.content.Context
 import androidx.room.Room
@@ -1846,7 +1845,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         advanceRevision()
         id
     }.also {
-        if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCart").d("at=Shop.createCart step=create outcome=accepted")
+        Timber.d("at=Shop.createCart step=create outcome=accepted")
     }
 
     /** Compare versions within the transaction; only new lines acquire current prices. */
@@ -1899,7 +1898,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         version
     }.also {
-        if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCart").d("at=Shop.saveCart step=save outcome=accepted")
+        Timber.d("at=Shop.saveCart step=save outcome=accepted")
     }
 
     suspend fun addCartProduct(id: String, expectedVersion: Long, productId: String, pieces: String,
@@ -2002,7 +2001,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             cart.originLabel, cart.editVersion, true, actor, UUID.randomUUID().toString(), groups = setOf("terminal"))
         advanceRevision()
     }.also {
-        if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartCart").d("at=Shop.discardCart step=discard outcome=accepted")
+        Timber.d("at=Shop.discardCart step=discard outcome=accepted")
     }
 
     private suspend fun requireCurrentCart(id: String, version: Long): CartRow {
@@ -2153,9 +2152,7 @@ internal enum class StockWrite(private val source: String, private val step: Str
     Arrival("Shop.receiveStock", "arrival"), Correction("Shop.correctStock", "correction");
 
     fun report(changed: Boolean) {
-        if (BuildConfig.BUILD_TYPE == "debug") {
-            val outcome = if (changed) "committed" else "replayed"
-            Timber.tag("BikePartStock").d("at=$source step=$step outcome=$outcome")
-        }
+        val outcome = if (changed) "committed" else "replayed"
+        Timber.d("at=$source step=$step outcome=$outcome")
     }
 }
