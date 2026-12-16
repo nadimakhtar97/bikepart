@@ -434,6 +434,35 @@ internal class PhoneSetupDownloader(
         return out
     }
 
+    /**
+     * live-sync-migrate copies Room metadata into public fields and encodes integers
+     * as Firestore numbers. Check duplicate identities before removing their stamps.
+     * Never infer missing business fields or convert arbitrary numeric values.
+     */
+    private fun normalizeMigrationFields(change: JSONObject, head: JSONObject, unversioned: Boolean) {
+        val fields = change.getJSONObject("fields")
+        val stamps = change.getJSONObject("stamps")
+        val key = change.getString("recordKey")
+        if (unversioned) {
+            require(!head.has("recordedAtMillis") && stamps.length() == 0 && change.get("deleted") == false)
+        }
+        if (fields.has("id")) {
+            require(fields.remove("id") == key.substringAfter('-'))
+            if (!unversioned) stamps.getJSONObject("id").liveStamp()
+            stamps.remove("id")
+        }
+        if (fields.has("recordedAtMillis")) {
+            val time = fields.remove("recordedAtMillis")
+            require(if (unversioned) time == JSONObject.NULL else time == head.get("recordedAtMillis"))
+            if (!unversioned) stamps.getJSONObject("recordedAtMillis").liveStamp()
+            stamps.remove("recordedAtMillis")
+        }
+        for (name in listOf("position", "priceRupees", "threshold", "buyingPrice")) {
+            val value = fields.opt(name)
+            if (value is Long) fields.put(name, value.toString())
+        }
+    }
+
     private fun readHeadRecord(document: DocumentSnapshot, rejected: (SetupReadReason) -> Unit): LiveRecord? {
         if (!document.liveServerConfirmed()) {
             rejected(SetupReadReason.Unverified)
@@ -445,14 +474,16 @@ internal class PhoneSetupDownloader(
             return null
         }
         val json = JSONObject(requireNotNull(document.data))
-        val change = JSONObject()
-            .put("recordKey", recordKey)
-            .put("fields", json.optJSONObject("fields") ?: JSONObject())
-            .put("stamps", json.optJSONObject("stamps") ?: JSONObject())
-            .put("deleted", json.optBoolean("deleted", false))
-            .put("dependencies", json.optJSONArray("dependencies") ?: org.json.JSONArray())
         return try {
-            LiveRecordWire.readRecord(change)
+            val change = JSONObject().put("recordKey", recordKey)
+            for (name in listOf("fields", "stamps", "deleted", "dependencies")) {
+                change.put(name, json.get(name))
+            }
+            val unversioned = json.opt("legacyUnversioned") == true
+            if (unversioned || json.opt("recordedAtMillis") is Long) {
+                normalizeMigrationFields(change, json, unversioned)
+            }
+            LiveRecordWire.readRecord(change, allowUnversioned = unversioned)
         } catch (invalid: Exception) {
             // Reuse the wire validator only on failure to separate invalid identities
             // from other malformed fields without inspecting exception messages.

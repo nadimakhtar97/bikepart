@@ -96,7 +96,8 @@ internal object LiveRecordWire {
         return LiveCommit(dataset, epoch, audience, number, records, digest, canonicalLiveJson(json), openings)
     }
 
-    internal fun readRecord(json: JSONObject): LiveRecord {
+    /** Only a marked migration seed or its revision-zero Room copy may lack all field stamps. */
+    internal fun readRecord(json: JSONObject, allowUnversioned: Boolean = false): LiveRecord {
         json.liveShape(setOf("recordKey", "fields", "stamps", "deleted", "dependencies"))
         val key = json.getString("recordKey").also(::requireLiveRecordKey)
         val fields = json.getJSONObject("fields")
@@ -104,7 +105,9 @@ internal object LiveRecordWire {
         require(deleted is Boolean) { "invalid-deletion" }
         val stampsJson = json.getJSONObject("stamps")
         val names = fields.keys().asSequence().toSet()
-        require(stampsJson.keys().asSequence().toSet().let { it == names || it == names + "\$deleted" }) { "invalid-stamps" }
+        val stampsPresent = stampsJson.keys().asSequence().toSet()
+        require(stampsPresent == names || stampsPresent == names + "\$deleted" ||
+            (allowUnversioned && !deleted && stampsPresent.isEmpty())) { "invalid-stamps" }
         require(!deleted || stampsJson.has("\$deleted")) { "missing-deletion-stamp" }
         val stamps = stampsJson.keys().asSequence().associateWith { field ->
             stampsJson.getJSONObject(field).liveStamp()
