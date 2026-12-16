@@ -46,6 +46,8 @@ class DebugFirebaseTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("offlineDebug") == "true")
         startupPinsDefaultClientsBeforeUse()
         val auth = FirebaseAuth.getInstance()
+        // A previous online run can leave a cached anonymous user and skip the request.
+        auth.signOut()
         val authFailure = runCatching {
             Tasks.await(auth.signInAnonymously(), 20, TimeUnit.SECONDS)
         }.exceptionOrNull()
