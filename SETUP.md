@@ -17,27 +17,20 @@ before building.
 
 ## Build the app
 
-Place the Firebase Android configuration for `com.nadim.bikepart` at
-`app/google-services.json` in each checkout. For Google sign-in, register the
-SHA-1 fingerprint of the signing certificate for the build in that Firebase
-project, enable the Google provider, and download the updated configuration.
-For an isolated test build with an application ID suffix, use a configuration
-for that package in the matching build-type source set.
+**BikePart Debug** installs as `com.nadim.bikepart.debug` alongside Release
+(`com.nadim.bikepart`). The Kotlin namespace stays `com.nadim.bikepart`.
+An older Debug installation may share the Release ID. Leave it in place on
+shop devices. The new package starts with separate storage.
 
-Use the checked-in Gradle wrapper from the repository root:
-
-```sh
-./gradlew :app:assembleDebug
-```
-
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Gradle
-downloads the wrapper distribution and project dependencies on the first build.
+Only Release uses the real Firebase configuration for `com.nadim.bikepart`
+at `app/google-services.json` or `app/src/release/google-services.json`.
+Keep the existing Release signing certificate and Firebase registration.
 
 ## Clean checkout and pull request checks
 
-For build, lint, and JVM tests only, use the synthetic Firebase fixture. It contains
-no working credentials and must not be used for sign-in, sync, or device tests.
-Do not replace an existing debug Firebase configuration.
+Debug requires the exact synthetic fixture below, including for device tests.
+Gradle rejects a missing or changed copy and ignores the module-level file.
+Use the checked-in wrapper from the repository root in a fresh checkout.
 
 ```sh
 mkdir -p app/src/debug
@@ -57,16 +50,43 @@ if (-not (Test-Path app/src/debug/google-services.json)) {
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-Remove the fixture when switching back to local Firebase testing. The build-type
-file takes precedence over `app/google-services.json`. Do not distribute the
-fixture APK. For Firebase integration tests, use the
-[isolated emulators](tools/firestore/README.md), not a live shop.
+The APK is `app/build/outputs/apk/debug/app-debug.apk`. Keep the fixture
+installed for local testing. Debug uses only loopback Auth and Firestore.
+It has no working Google sign-in credentials or Firebase Messaging. With
+no emulator listening, Firebase operations fail or stay offline and local
+inventory remains available.
+
+For a disposable Android emulator, run `adb devices` and confirm the serial.
+Before forwarding ports, test startup with Firebase stopped and a fresh Debug
+install. Connect only the test emulator for this Gradle command.
+
+```sh
+./gradlew :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.DebugFirebaseTest \
+  -Pandroid.testInstrumentationRunnerArguments.offlineDebug=true
+```
+
+To connect the default Debug clients, forward both ports and start the local
+suite with synthetic data. The [integration tests](tools/firestore/README.md)
+also create named clients with their own explicit demo project and port arguments.
+
+```sh
+adb -s emulator-5554 reverse tcp:9099 tcp:9099
+adb -s emulator-5554 reverse tcp:8080 tcp:8080
+firebase emulators:start --only auth,firestore --project demo-bikepart-ci
+```
 
 [Pull request checks](.github/workflows/pr-checks.yml) run on PRs to `develop` and
 `main`, including docs-only changes so a required check cannot remain pending
 due to path filtering. No signing key or live Firebase configuration is used.
 After the new workflow passes on a test PR, a maintainer can consider requiring
 **Android debug checks** and **Firebase Functions unit tests** on both branches.
+
+With the suite running, repeat the instrumentation command above with
+`onlineDebug=true` in place of `offlineDebug=true`. The online check uses
+anonymous Auth and expects the local rules to deny a read outside the shop.
+After testing, remove the two forwards with `adb -s emulator-5554 reverse
+--remove tcp:9099` and `adb -s emulator-5554 reverse --remove tcp:8080`.
 
 ## Offline Staging APK
 

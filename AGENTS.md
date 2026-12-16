@@ -41,14 +41,14 @@ For behavior changes, name the invariant in the PR, add or point to the regressi
 ## Build and verify
 
 Read [SETUP.md](SETUP.md) first. The current setup uses JDK 25, Android SDK API 37.1,
-Build Tools 37.0.0, and Firebase configuration. A clean checkout can use the
-[synthetic debug fixture](SETUP.md#clean-checkout-and-pull-request-checks) for build,
-lint, and JVM tests only; it is not a live Firebase project. Use the checked-in Gradle
+Build Tools 37.0.0, and Firebase configuration. Debug requires the
+[synthetic debug fixture](SETUP.md#clean-checkout-and-pull-request-checks) for Debug builds,
+JVM tests and isolated emulator checks; it is not a live Firebase project. Use the checked-in Gradle
 wrapper from the repo root. There is one Gradle module, `:app`, with `debug`,
 `release`, and `staging` build types and no product flavors.
 
-- **Debug and release** use the normal app ID, `com.nadim.bikepart`. Do not treat
-  a debug APK as a separate test app on a phone that has BikePart installed.
+- **BikePart Debug** uses `com.nadim.bikepart.debug` and loopback Firebase
+  emulators only. Release keeps `com.nadim.bikepart`.
 - **Offline Staging** uses `com.nadim.bikepart.staging` and the visible
   **BikePart Staging** name. Use the [offline Staging build steps](SETUP.md#offline-staging-apk)
   and its own checked-in synthetic fixture. Use synthetic data on an authorized
