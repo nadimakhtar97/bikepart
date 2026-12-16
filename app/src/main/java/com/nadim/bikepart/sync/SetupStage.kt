@@ -1,6 +1,6 @@
 package com.nadim.bikepart.sync
 
-import android.util.Log
+import timber.log.Timber
 import com.nadim.bikepart.BuildConfig
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
@@ -54,7 +54,17 @@ internal enum class SetupStage(private val code: String) {
 
     fun logFailure(reason: SetupReadReason) {
         if (BuildConfig.BUILD_TYPE == "debug") {
-            Log.w("BikePartSetup", failureCode(reason))
+            val source = when (this) {
+                PublicHeads, PrivateHeads -> "PhoneSetupDownloader.readHeads"
+                PrivateRevision -> "PhoneSetupDownloader.readAudienceRevision"
+                Unknown, StagedValidation, Activation, Reopen -> "ShopViewModel.runPhoneSetup"
+                else -> "PhoneSetupDownloader.setup"
+            }
+            val cause = when (this) {
+                PublicHeads, PrivateHeads, PrivateRevision -> "read_${reason.code}"
+                else -> reason.code
+            }
+            Timber.tag("BikePartSetup").w("at=$source step=$code outcome=failed reason=$cause")
         }
     }
 }

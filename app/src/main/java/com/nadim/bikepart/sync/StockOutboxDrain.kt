@@ -1,5 +1,7 @@
 package com.nadim.bikepart.sync
 
+import com.nadim.bikepart.BuildConfig
+import timber.log.Timber
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
 import com.nadim.bikepart.shop.ONLINE_CHECKOUT_ATTEMPT
@@ -66,6 +68,8 @@ internal class StockOutboxDrain(
         current: () -> Boolean,
     ): Boolean {
         val blockedProducts = mutableSetOf<String>()
+        var settled = false
+        var blocked = false
         var shouldRetry = false
         for (row in shop.stockSyncOutbox()) {
             ensureCurrent(current)
@@ -86,7 +90,17 @@ internal class StockOutboxDrain(
                 else -> submit(shop, row, membership, catalogReady, current)
             }
             if (outcome != Outcome.Settled) blockedProducts += products
-            if (outcome == Outcome.Retry) shouldRetry = true
+            when (outcome) {
+                Outcome.Retry -> shouldRetry = true
+                Outcome.Settled -> settled = true
+                Outcome.Blocked -> blocked = true
+            }
+        }
+        if (BuildConfig.BUILD_TYPE == "debug") {
+            val step = "at=StockOutboxDrain.run step=confirmation"
+            if (settled) Timber.tag("BikePartSync").d("$step outcome=settled")
+            if (blocked) Timber.tag("BikePartSync").d("$step outcome=blocked")
+            if (shouldRetry) Timber.tag("BikePartSync").d("$step outcome=retry")
         }
         return shouldRetry
     }

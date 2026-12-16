@@ -95,7 +95,10 @@ class ShopApplication : Application(), Configuration.Provider {
         if (BuildConfig.DEBUG) {
             plant(object : DebugTree() {
                 override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-                    super.log(priority, "${TAG}${tag}", message, t)
+                    val outputTag = if (BuildConfig.BUILD_TYPE == "debug" && tag?.startsWith("BikePart") == true) {
+                        tag
+                    } else "${TAG}${tag}"
+                    super.log(priority, outputTag, message, t)
                 }
 
                 override fun createStackElementTag(element: StackTraceElement): String? {
@@ -117,7 +120,7 @@ class ShopApplication : Application(), Configuration.Provider {
                 } catch (_: ShopReplaced) {
                     // The next iteration observes the replacement generation.
                 } catch (failure: Exception) {
-                    Timber.w("Outbox scheduling failed (%s)", failure.javaClass.simpleName)
+                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").d("at=ShopApplication.onCreate step=outbox_schedule outcome=retry reason=unknown")
                     delay(30_000)
                 }
             }
