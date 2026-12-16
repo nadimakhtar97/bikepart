@@ -22,7 +22,7 @@ git clone --branch develop https://github.com/nadimakhtar97/bikepart.git
 cd bikepart
 ```
 
-Before building, put the Firebase Android configuration for `com.nadim.bikepart` at `app/google-services.json`. This file is ignored by Git and must be supplied for each checkout. See [SETUP.md](SETUP.md) for SDK paths and Google sign-in setup.
+Follow [SETUP.md](SETUP.md#clean-checkout-and-pull-request-checks) to copy the required synthetic fixture. BikePart Debug installs as `com.nadim.bikepart.debug` and uses local Firebase emulators only.
 
 ```sh
 ./gradlew :app:assembleDebug

@@ -103,7 +103,7 @@ cover the purpose text or manual/cancel controls. Review also corrected manual
 template pagination and added coverage for more than 30 matching templates.
 
 The denial test requires camera permission to be denied before instrumentation
-starts (`adb shell pm revoke com.nadim.bikepart android.permission.CAMERA`).
+starts (`adb shell pm revoke com.nadim.bikepart.debug android.permission.CAMERA`).
 It skips an already-granted installation: revoking that permission inside the
 instrumented process causes Android to kill the runner. Stop the Android CLI
 inspector before instrumentation, since its automation connection persists

@@ -231,7 +231,7 @@ class ScanWorkflowTest : HiltShopTest() {
         // Revoking a granted permission kills the instrumented process. Prepare denial
         // before starting the runner; an already-granted installation skips this check.
         org.junit.Assume.assumeFalse("Revoke camera permission before starting instrumentation to test denial", granted)
-        shell("pm clear-permission-flags com.nadim.bikepart android.permission.CAMERA user-set user-fixed")
+        shell("pm clear-permission-flags ${context.packageName} android.permission.CAMERA user-set user-fixed")
         val before = snapshot()
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
@@ -243,7 +243,7 @@ class ScanWorkflowTest : HiltShopTest() {
                 assertEquals(before, snapshot())
             }
         } finally {
-            shell("pm clear-permission-flags com.nadim.bikepart android.permission.CAMERA user-set user-fixed")
+            shell("pm clear-permission-flags ${context.packageName} android.permission.CAMERA user-set user-fixed")
         }
     }
 

@@ -7,6 +7,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
+import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.R
 import timber.log.Timber
 
@@ -30,6 +31,7 @@ internal object FcmTokenRegistrar {
     }
 
     fun register(context: Context) {
+        if (BuildConfig.BUILD_TYPE == "debug") return
         ensureChannel(context)
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
             if (!task.isSuccessful) return@addOnCompleteListener
