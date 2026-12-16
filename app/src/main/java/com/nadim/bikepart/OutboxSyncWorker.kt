@@ -83,16 +83,16 @@ internal class OutboxSyncWorker @AssistedInject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: ShopReplaced) {
-            Timber.d("at=OutboxSyncWorker.doWork step=drain outcome=retry reason=shop_changed")
+            Timber.d("step=drain outcome=retry reason=shop_changed")
             Result.retry()
         } catch (_: IOException) {
-            Timber.d("at=OutboxSyncWorker.doWork step=drain outcome=retry reason=io")
+            Timber.d("step=drain outcome=retry reason=io")
             Result.retry()
         } catch (_: SQLiteException) {
-            Timber.d("at=OutboxSyncWorker.doWork step=drain outcome=retry reason=database")
+            Timber.d("step=drain outcome=retry reason=database")
             Result.retry()
         } catch (failure: Exception) {
-            Timber.w("at=OutboxSyncWorker.doWork step=drain outcome=failed reason=unknown")
+            Timber.w("step=drain outcome=failed reason=unknown")
             Result.failure()
         }
     }

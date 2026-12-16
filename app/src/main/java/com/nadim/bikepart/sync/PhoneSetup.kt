@@ -103,7 +103,7 @@ internal class PhoneSetupSession {
             offline -> SetupFailure.Offline
             else -> SetupFailure.NotReady
         }
-        val step = "at=PhoneSetupSession.checkPhoneSetup step=access"
+        val step = "step=access"
         when {
             setup == PhoneSetup.BlockedDifferentDataset -> Timber.w("$step outcome=blocked reason=dataset_mismatch")
             denied -> Timber.w("$step outcome=blocked reason=denied")
@@ -133,7 +133,7 @@ internal class PhoneSetupSession {
         attempted = true
         running = true
         try {
-            Timber.d("at=PhoneSetupSession.start step=download outcome=${if (retry) "retry" else "started"}")
+            Timber.d("step=download outcome=${if (retry) "retry" else "started"}")
             download()
         } finally {
             running = false

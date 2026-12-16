@@ -62,17 +62,17 @@ internal fun GoogleSignInButton(
                     credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
                 val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 auth.signInWithGoogleToken(token)
-                Timber.d("at=GoogleSignInButton.GoogleSignInButton step=sign_in outcome=success")
+                Timber.d("step=sign_in outcome=success")
             } catch (_: GetCredentialCancellationException) {
                 // Closing the system account picker returns to the sign-in action.
             } catch (_: NoCredentialException) {
                 onMessage(R.string.google_account_no_credential)
-                Timber.w("at=GoogleSignInButton.GoogleSignInButton step=sign_in outcome=failed reason=no_credential")
+                Timber.w("step=sign_in outcome=failed reason=no_credential")
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 onMessage(R.string.google_account_sign_in_failed)
-                Timber.w("at=GoogleSignInButton.GoogleSignInButton step=sign_in outcome=failed reason=unknown")
+                Timber.w("step=sign_in outcome=failed reason=unknown")
             } finally {
                 setBusy(false)
             }

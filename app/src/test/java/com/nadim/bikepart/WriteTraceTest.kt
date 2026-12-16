@@ -25,10 +25,10 @@ class WriteTraceTest {
             Timber.uproot(tree)
         }
         assertEquals(listOf(
-            "at=Shop.correctStock step=correction outcome=committed",
-            "at=Shop.correctStock step=correction outcome=replayed",
-            "at=ShopViewModel.writeAuthorized step=write outcome=failed reason=cart_conflict",
-            "at=ShopViewModel.writeAuthorized step=write outcome=failed reason=unknown",
+            "step=correction outcome=committed",
+            "step=correction outcome=replayed",
+            "step=write outcome=failed reason=cart_conflict",
+            "step=write outcome=failed reason=unknown",
         ), lines)
     }
 }
