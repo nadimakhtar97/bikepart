@@ -1,12 +1,9 @@
 package com.nadim.bikepart
 
 import android.accounts.Account
-import android.app.Application
 import android.content.Context
 import androidx.hilt.work.HiltWorker
-import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.BackoffPolicy
-import androidx.work.Configuration
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -26,22 +23,11 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import timber.log.Timber.DebugTree
-import timber.log.Timber.Forest.plant
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Provider
@@ -79,83 +65,7 @@ internal class AutomaticBackup @Inject constructor(private val workManager: Prov
     }
 }
 
-@HiltAndroidApp
-class ShopApplication : Application(), Configuration.Provider {
-    @Inject lateinit var workerFactory: HiltWorkerFactory
-    @Inject internal lateinit var shopRepository: ShopRepository
-    @Inject internal lateinit var automaticBackup: AutomaticBackup
-    @Inject internal lateinit var outboxSync: OutboxSyncScheduler
 
-    override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    override fun onCreate() {
-        super.onCreate()
-        if (BuildConfig.DEBUG) {
-            plant(object : DebugTree() {
-                override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-                    val outputTag = if (BuildConfig.BUILD_TYPE == "debug" && tag?.startsWith("BikePart") == true) {
-                        tag
-                    } else "${TAG}${tag}"
-                    super.log(priority, outputTag, message, t)
-                }
-
-                override fun createStackElementTag(element: StackTraceElement): String? {
-                    return String.format(
-                        "%s:%s:%s",
-                        element.methodName,
-                        element.lineNumber,
-                        super.createStackElementTag(element)
-                    )
-                }
-            })
-        }
-        scope.launch {
-            while (isActive) {
-                try {
-                    outboxSync.observe()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: ShopReplaced) {
-                    // The next iteration observes the replacement generation.
-                } catch (failure: Exception) {
-                    if (BuildConfig.BUILD_TYPE == "debug") Timber.tag("BikePartSync").d("at=ShopApplication.onCreate step=outbox_schedule outcome=retry reason=unknown")
-                    delay(30_000)
-                }
-            }
-        }
-        scope.launch {
-            // A scheduling/storage failure must never prevent opening the sales UI.
-            while (isActive) {
-                try {
-                    shopRepository.currentShop()
-                    shopRepository.activeShop.collectLatest { shop ->
-                        if (shop == null) return@collectLatest
-                        try {
-                            shop.snapshots.map { it.revision }.distinctUntilChanged().collect {
-                                try { automaticBackup.reconcile(shop) }
-                                catch (cancelled: CancellationException) { throw cancelled }
-                                catch (failure: Exception) {
-                                    Timber.w("Could not schedule automatic backup (%s)", failure.javaClass.simpleName)
-                                }
-                            }
-                        } catch (_: ShopReplaced) { /* Await the new generation. */ }
-                    }
-                } catch (_: ShopReplaced) { /* Reopen the newly activated root immediately. */ }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) {
-                    Timber.w("Automatic backup observer failed; retrying in 30 seconds (%s)", failure.javaClass.simpleName)
-                    delay(30_000)
-                }
-            }
-        }
-    }
-
-    companion object {
-        const val TAG = "BP - "
-    }
-}
 
 @HiltWorker
 internal class BackupWorker @AssistedInject constructor(
