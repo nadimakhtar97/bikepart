@@ -1,12 +1,9 @@
 package com.nadim.bikepart
 
 import android.accounts.Account
-import android.app.Application
 import android.content.Context
 import androidx.hilt.work.HiltWorker
-import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.BackoffPolicy
-import androidx.work.Configuration
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -26,22 +23,11 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import timber.log.Timber.DebugTree
-import timber.log.Timber.Forest.plant
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Provider
