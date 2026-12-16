@@ -37,6 +37,10 @@ internal fun GoogleSignInButton(
 ) {
     val context = LocalContext.current
     val webClientId = stringResource(R.string.default_web_client_id)
+    if (webClientId.isBlank()) {
+        androidx.compose.material3.Text(stringResource(R.string.staging_sign_in_unavailable), modifier)
+        return
+    }
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val credentials = remember(context) { CredentialManager.create(context) }

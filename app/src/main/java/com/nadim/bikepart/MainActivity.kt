@@ -7,7 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nadim.bikepart.notifications.BikePartMessagingService
+import com.nadim.bikepart.notifications.FcmTokenRegistrar
 import com.nadim.bikepart.ui.ShopApp
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +18,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        memberReviewRequest.value = intent.hasExtra(BikePartMessagingService.EXTRA_PENDING_UID)
+        memberReviewRequest.value = intent.hasExtra(FcmTokenRegistrar.EXTRA_PENDING_UID)
         enableEdgeToEdge()
         setContent {
             val openReview by memberReviewRequest.collectAsStateWithLifecycle()
@@ -29,6 +29,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        memberReviewRequest.value = intent.hasExtra(BikePartMessagingService.EXTRA_PENDING_UID)
+        memberReviewRequest.value = intent.hasExtra(FcmTokenRegistrar.EXTRA_PENDING_UID)
     }
 }

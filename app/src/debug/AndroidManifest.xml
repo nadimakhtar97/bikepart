@@ -9,16 +9,5 @@
             <meta-data android:name="com.nadim.bikepart.DebugFirebaseInitializer"
                 android:value="androidx.startup" />
         </provider>
-        <!-- Messaging has no local emulator. -->
-        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
-        <service android:name="com.google.firebase.components.ComponentDiscoveryService">
-            <meta-data android:name="com.google.firebase.components:com.google.firebase.messaging.FirebaseMessagingRegistrar"
-                tools:node="remove" />
-            <meta-data android:name="com.google.firebase.components:com.google.firebase.messaging.FirebaseMessagingKtxRegistrar"
-                tools:node="remove" />
-        </service>
-        <service android:name=".notifications.BikePartMessagingService" tools:node="remove" />
-        <service android:name="com.google.firebase.messaging.FirebaseMessagingService" tools:node="remove" />
-        <receiver android:name="com.google.firebase.iid.FirebaseInstanceIdReceiver" tools:node="remove" />
     </application>
 </manifest>

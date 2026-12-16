@@ -50,6 +50,7 @@ internal class AutomaticBackup @Inject constructor(private val workManager: Prov
         .setRequiredNetworkType(if (mobile) NetworkType.CONNECTED else NetworkType.UNMETERED).build()
 
     suspend fun reconcile(shop: Shop, policyChanged: Boolean = false) {
+        if (BuildConfig.BUILD_TYPE == "staging") return
         val status = shop.driveBackup.status()
         if (status.target == null) return
         if (status.phoneState == ActivePhoneState.Retired || status.phoneState == ActivePhoneState.Mismatch || status.takeoverPending) return
@@ -75,6 +76,7 @@ internal class BackupWorker @AssistedInject constructor(
     private val driveTransport: DriveTransportFactory,
 ) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (BuildConfig.BUILD_TYPE == "staging") return@withContext Result.success()
         var opened: Shop? = null
         try {
             val shop = shopRepository.currentShop().also { opened = it }

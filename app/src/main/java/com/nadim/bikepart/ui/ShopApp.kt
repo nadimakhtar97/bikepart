@@ -1,5 +1,6 @@
 package com.nadim.bikepart.ui
 
+import com.nadim.bikepart.BuildConfig
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -176,7 +177,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(membership?.role) {
-        if (membership?.role == ShopRole.Admin &&
+        if (BuildConfig.BUILD_TYPE != "staging" && membership?.role == ShopRole.Admin &&
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -243,7 +244,7 @@ private fun AuthorizedShopApp(
     DisposableEffect(lifecycle, updateService, reminderService) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
-                if (reminderService.shouldCheckAutomatically() && updateJob?.isActive != true) {
+                if (BuildConfig.BUILD_TYPE != "staging" && reminderService.shouldCheckAutomatically() && updateJob?.isActive != true) {
                     reminderService.recordCheckAttempt()
                     updateJob = updateScope.launch {
                         try { updateService.check() } catch (_: Exception) {}
@@ -715,7 +716,7 @@ private fun AuthorizedShopApp(
                                                     onSales = { navigateTo(Screen.Sales) },
                                                     onReports = { navigateTo(Screen.Reports) },
                                                     onTemplates = { navigateTo(Screen.Templates) }, onBackups = { navigateTo(Screen.Backups) },
-                                                    updates = { UpdateControls(updateService.installed, updateState, downloadState, {
+                                                    updates = { if (BuildConfig.BUILD_TYPE != "staging") UpdateControls(updateService.installed, updateState, downloadState, {
                                                         if (updateJob?.isActive != true && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                                                             updateJob = updateScope.launch { updateService.check() }
                                                         }

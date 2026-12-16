@@ -1,5 +1,6 @@
 package com.nadim.bikepart.shop
 
+import com.nadim.bikepart.BuildConfig
 
 import android.content.Context
 import com.nadim.bikepart.R
@@ -167,6 +168,10 @@ internal class GoogleDriveTransport(
     interceptor: Interceptor? = null,
     private val beforeRequest: suspend () -> Unit = {},
 ) : PrivatePhotoDrive {
+    init {
+        check(BuildConfig.BUILD_TYPE != "staging") { "Drive is disabled in Staging" }
+    }
+
     private val api = if (interceptor == null) {
         defaultDriveApi
     } else {

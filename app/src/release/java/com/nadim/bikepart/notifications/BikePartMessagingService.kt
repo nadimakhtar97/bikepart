@@ -40,5 +40,5 @@ class BikePartMessagingService : FirebaseMessagingService() {
         }
     }
 
-    companion object { const val EXTRA_PENDING_UID = "pendingUid" }
+    companion object { const val EXTRA_PENDING_UID = FcmTokenRegistrar.EXTRA_PENDING_UID }
 }

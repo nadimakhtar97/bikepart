@@ -1,5 +1,6 @@
 package com.nadim.bikepart.updates
 
+import com.nadim.bikepart.BuildConfig
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
@@ -103,6 +104,7 @@ class UpdateHttp internal constructor(timeoutMillis: Int = 10_000, client: OkHtt
         call: Call<ResponseBody>,
         consume: (retrofit2.Response<ResponseBody>, checkActive: () -> Unit) -> T,
     ): T {
+        if (BuildConfig.BUILD_TYPE == "staging") throw IOException("Updates are disabled in Staging")
         val finished = CompletableDeferred<Unit>()
         var dispatched = false
         try {

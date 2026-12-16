@@ -341,7 +341,7 @@ class ShopViewModel @Inject internal constructor(
                 readyShop.value === current && auth.currentUser?.uid == member.uid
             try {
                 if (!active()) return@launch
-                if (BuildConfig.BUILD_TYPE == "staging") {
+                if (BuildConfig.BUILD_TYPE == "staging" && !BuildConfig.CONNECTED_STAGING) {
                     setupFailure.value = SetupFailure.Offline
                     return@launch
                 }
