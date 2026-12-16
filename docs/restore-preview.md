@@ -19,11 +19,16 @@ Confirm the account, folder and capture date and keep any original backup
 copies. A missing entry does not prove the backup was deleted: points with
 files that cannot be read or verified are left out.
 
-Setup on a fresh/reset phone (`Set up this phone`) is a separate path from
-this restore preview: it loads the verified live shop, never restores
-unfinished carts, and never makes the phone the active backup phone. If setup
-cannot load complete data, use a verified restore point here instead. See
-[fresh-phone setup](sync/fresh-phone-setup.md).
+On a new or reset phone, fresh-phone setup starts automatically after an
+approved Google sign-in once the connected app verifies shop access. It loads
+the verified live shop but does not bring over unfinished carts or make this
+the active backup phone. If the download fails, follow the
+[fresh-phone setup and retry guide](sync/fresh-phone-setup.md).
+
+Use **Restore preview** when the shop owner needs to review a saved Drive
+backup. Unlike fresh-phone setup, this shows what the backup contains,
+including any unfinished carts captured in it. Nothing is replaced until you
+validate the backup and choose to activate it.
 
 ## Which backup to test
 
