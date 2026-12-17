@@ -12,6 +12,8 @@ test('normalization agrees with the actual pinned ICU4J jar including all fold m
  const reference=JSON.parse(execFileSync('java',['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','--class-path',jar,fileURLToPath(new URL('./GenerateUnicode.java',import.meta.url))],{encoding:'utf8',maxBuffer:4*1024*1024}))
  const pinned=JSON.parse(readFileSync(new URL('../src/unicode16-fold.json',import.meta.url),'utf8'))
  assert.deepEqual(pinned.fold,reference.fold)
+ const generated=execFileSync('java',['--class-path',jar,fileURLToPath(new URL('./GenerateNfkc.java',import.meta.url))],{encoding:'utf8',maxBuffer:1024*1024})
+ assert.deepEqual(JSON.parse(generated), JSON.parse(readFileSync(new URL('../src/unicode16-nfkc.json',import.meta.url),'utf8')))
  for(const [name,key] of reference.cases)assert.equal(categoryNameKey(name),key,JSON.stringify(name))
 })
 function photoHead() {
@@ -61,4 +63,12 @@ test('productPhotos head depends only on its public product and stays admin-only
 
 test('Unicode default folding recognizes compatibility and multilingual category names',()=>{
  for(const [name,key] of [['Straße','strasse'],['Σς','σσ'],['İIı','i\u0307iı'],[' ﬀ\u00a0Ａ ','ff a'],['தமிழ்','தமிழ்'],['हिन्दी','हिन्दी'],['Cafe\u0301','café']])assert.equal(categoryNameKey(name),key)
+})
+
+test('lookup keys survive a different host ICU and never use host normalization', t => {
+  const original = Object.getOwnPropertyDescriptor(process.versions, 'icu')
+  t.after(() => Object.defineProperty(process.versions, 'icu', original))
+  Object.defineProperty(process.versions, 'icu', {value:'77.1'})
+  t.mock.method(String.prototype, 'normalize', () => assert.fail('host normalization'))
+  assert.equal(categoryNameKey('Ｃafe\u0301 Straße'), 'café strasse')
 })
