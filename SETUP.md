@@ -88,6 +88,29 @@ anonymous Auth and expects the local rules to deny a read outside the shop.
 After testing, remove the two forwards with `adb -s emulator-5554 reverse
 --remove tcp:9099` and `adb -s emulator-5554 reverse --remove tcp:8080`.
 
+## Functions unit checks on Windows
+
+Use [Git Bash](https://gitforwindows.org/) from the BikePart repository root.
+Check that `node --version` matches [the pinned Functions Node version](functions/.node-version)
+(with a leading `v`). Then run the same local Functions check that PR CI uses:
+
+```bash
+node --version
+bash tools/ci/test-functions.sh
+```
+
+Use a clean checkout. The helper checks the Node Unicode runtime, downloads and
+verifies a reference file, and reinstalls the Functions packages before running
+the unit tests. If you use [WSL](https://learn.microsoft.com/en-us/windows/wsl/filesystems)
+instead of Git Bash, use Linux Node and a separate checkout on the Linux file
+system so Windows and WSL do not replace each other's `functions/node_modules`.
+
+You do not need Firebase login, a service-account key, Android Studio or a
+running emulator for this unit check. Expect a test summary with zero failures.
+A pass does not deploy Functions or verify hosted sync. For emulator tests,
+see the [Functions runbook](functions/README.md); for an approved deployment
+and on-phone verification, follow the [connected Staging runbook](docs/sync/connected-staging.md).
+
 ## Connected Staging APK
 
 Use the [connected Staging runbook](docs/sync/connected-staging.md) for the
