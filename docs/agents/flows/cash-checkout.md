@@ -12,6 +12,16 @@
 - When checkout is interrupted, look up the original cart/sale identity first. If Firestore already confirmed the sale but the UI did not show it, recover and apply the original receipt. Do not create a new sale or deduct stock twice.
 - Preserve one Room transaction for the receipt, stock and cart completion. Keep recorded receipt line values immutable even if a product changes later.
 
-## First checks
+## Which test to rerun
 
-[CheckoutTest](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutTest.kt) covers local rollback, retry and a durable receipt; [CheckoutRepositoryTest](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutRepositoryTest.kt) covers online recovery via the repository; [StockSyncOutboxTest](../../../app/src/androidTest/java/com/nadim/bikepart/StockSyncOutboxTest.kt) covers an unconfirmed online attempt surviving reopen. [SharedCartCheckoutTest](../../../app/src/androidTest/java/com/nadim/bikepart/SharedCartCheckoutTest.kt) covers shared checkout. Before adding a duplicate test, check which failure boundary these already exercise. For a process-interruption test, restart after remote confirmation but before local receipt application, then verify one receipt, one deduction and no unfinished copy of the cart.
+| If you change… | Start with… | What it checks |
+| --- | --- | --- |
+| Cash input, change, or last-piece stock checks | [`CheckoutTest`](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutTest.kt) | Rejects blank, negative, fractional, too-large and short cash without changing the cart. Also checks stale carts, stock shortages, exact cash, zero-priced goods and maximum valid cash. |
+| Cashier feedback or reopening a saved receipt | [`CheckoutWorkflowTest`](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutWorkflowTest.kt) | Shows short-cash feedback, sets zero change for exact cash, saves the sale, and reopens the same historical receipt. Also simulates losing the UI response **after** the local write committed. |
+| Switching between online and offline checkout | [`CheckoutRepositoryTest`](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutRepositoryTest.kt) | Simulates losing connectivity with an online attempt pending, checks that the app does not make a second offline sale, and retries online. |
+| Reopening Room with a pending checkout | [`StockSyncOutboxTest`](../../../app/src/androidTest/java/com/nadim/bikepart/StockSyncOutboxTest.kt) | Reopens the database with the original attempt still pending. Applying the same fixture confirmation twice leaves one receipt identity, one deduction, no cart and no queued attempt. |
+| Retry against Firestore with an active sync marker | [`LiveSyncHistoryTest`](../../../app/src/androidTest/java/com/nadim/bikepart/LiveSyncHistoryTest.kt) | Uses the local Firestore emulator to confirm and replay the same sale. Remote and local stock are deducted once, and a stale draft does not reopen the sold cart. This case reopens Room **after** local commit. |
+
+For [#186](https://github.com/nadimakhtar97/bikepart/issues/186), keep the remaining interruption check separate: a real emulator confirmation, then interruption **before** applying it to Room, then reopen and retry the same cart. Verify the original receipt, one deduction on each side, and no remaining cart or pending attempt. A local lost-response test or replay after a completed Room write doesn't cover that window.
+
+Use the [device test setup](../../../SETUP.md#device-tests) for the Android test classes and the [live sync emulator walkthrough](../../../tools/firestore/README.md#step-by-step-stock-sync-check) for the Firestore case. Use sample data only. Building the test APK is not the same as running these cases.
