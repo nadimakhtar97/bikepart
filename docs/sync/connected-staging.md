@@ -72,8 +72,10 @@ Use the [Firebase emulators](../../tools/firestore/README.md) while waiting.
    independently verify the project ID in the Firebase console. Give every
    deploy command the explicit `--project bikepart-staging-97`; never use the repo default.
    Deploy only the [repository's rules, indexes and Functions](../../firebase.json).
-3. Create a disposable shop with fresh dataset and generation IDs, a test admin
-   and a permitted test staff account. Use the supported bootstrap and
+3. In **`bikepart-staging-97` only**, create the test shop at `shops/bikepart-shop`.
+   The [Android client](../../app/src/main/java/com/nadim/bikepart/sync/SharedShop.kt)
+   always looks up that document. Use fresh Staging-only dataset and generation
+   IDs, a test admin and a permitted test staff account. Use the supported bootstrap and
    [activation checkpoints](live-rollout.md). The seed planner is read-only.
    If a supported empty-shop bootstrap is missing, stop and implement one for
    staging, rather than copying a live marker or inventing a production write.
@@ -85,7 +87,25 @@ staging account. Check that staging test data is not accessible from the normal
 build and that the connected staging build rejects a wrong project
 configuration. Do not inspect or copy credentials into Git or test evidence.
 
-## 4. Exercise the sample deletion
+## 4. Verify sync on two test phones
+
+1. On both phones, sign in and let setup finish. Check the sample product,
+   starting stock and the receipts each test account can see.
+2. With offline checkout ready for the sample product, disconnect one phone
+   and complete a cash sale. Reconnect and check for one stock deduction and
+   one receipt. Confirm the expected stock and permitted receipt on phone two.
+3. After an approved deployment, check whether the
+   [reconciliation job](../../functions/src/index.mjs) is enabled in Staging.
+   It runs every five minutes and can reread completed requests with both
+   phones closed. Record the retained synthetic request count and
+   [Firestore reads over a known idle interval](https://firebase.google.com/docs/firestore/monitor-usage).
+   Set a project-scoped budget alert before billing-enabled testing. Alerts
+   do not stop spending; the usage dashboard shows trends, not a bill.
+
+Record the APK commit, both devices, and actual results. CI and sign-in alone
+do not verify two-phone sync.
+
+## 5. Exercise the sample deletion
 
 Follow the [demo steps in issue #136](https://github.com/nadimakhtar97/bikepart/issues/136#issue-body).
 Use a zero-stock sample product with no cart lines. Delete only its editable
@@ -93,5 +113,5 @@ staging `publicRecords` document in the active generation, then check for an
 accepted commit and verify the result in **Stock** and **Archived products**.
 Confirm the deleted part stays out of Stock after a restart. Do not delete any
 sale, stock, or internal sync document. Log the build, project (without account
-secrets), date and actual test outcome. Use a new sample shop for a clean rerun
-rather than resetting an unrelated shop.
+secrets), date and actual test outcome. Use a fresh sample product for a clean rerun in the same isolated shop.
+Do not switch document IDs or reset an unrelated shop.
