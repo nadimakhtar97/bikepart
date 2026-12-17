@@ -72,11 +72,10 @@ Use the [Firebase emulators](../../tools/firestore/README.md) while waiting.
    independently verify the project ID in the Firebase console. Give every
    deploy command the explicit `--project bikepart-staging-97`; never use the repo default.
    Deploy only the [repository's rules, indexes and Functions](../../firebase.json).
-3. Create a disposable shop with fresh dataset and generation IDs, a test admin
-   and a permitted test staff account. Use the supported bootstrap and
-   [activation checkpoints](live-rollout.md). The seed planner is read-only.
-   If a supported empty-shop bootstrap is missing, stop and implement one for
-   staging, rather than copying a live marker or inventing a production write.
+3. Follow the [one-time Staging bootstrap](staging-bootstrap.md) under
+   separate approval for an empty shop and its designated test admin.
+   Approve test staff separately. Keep the migration planner read-only.
+   Existing shops follow the [activation checkpoints](live-rollout.md).
 
 ## 3. Verify the connected Android build
 

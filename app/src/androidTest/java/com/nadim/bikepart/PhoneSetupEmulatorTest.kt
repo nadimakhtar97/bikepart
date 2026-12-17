@@ -102,6 +102,7 @@ class PhoneSetupEmulatorTest {
     private suspend fun withFixture(
         role: ShopRole = ShopRole.Admin,
         permissions: Set<ShopPermission> = emptySet(),
+        emptyGeneration: Boolean = false,
         deleteBalance: Boolean = false,
         latest: LatestOperation = LatestOperation.SALE,
         action: suspend Fixture.() -> Unit,
@@ -170,6 +171,10 @@ class PhoneSetupEmulatorTest {
                     .put("datasetId", datasetId).put("epoch", epoch).put("state", "active")
                     .put("activationId", UUID.randomUUID().toString())
                     .put("seedDigest", "a".repeat(64)).put("parityDigest", "b".repeat(64)))
+                if (emptyGeneration) {
+                    Fixture(context, app, store, auth, remote, root, shopName, session, product, saleId, cartId).action()
+                    return@withTimeout
+                }
                 // Seeded shop: NO head/public document at all. liveHeadRevision
                 // returns 0 for an absent doc and throws for a doc without a
                 // valid Long revision in 1..MAX — a seeded {"revision":0} doc
@@ -356,6 +361,24 @@ class PhoneSetupEmulatorTest {
         Shop.open(context, shopName).use {
             assertTrue(it.isUnsetLocalSeed())
             assertEquals(original, it.datasetId())
+        }
+    }
+
+    @Test fun emptyActivatedGeneration() = runBlocking {
+        withFixture(emptyGeneration = true) {
+            val marker = JSONObject().put("schemaVersion", 2).put("minimumClientProtocol", 2)
+                .put("datasetId", session.datasetId).put("epoch", session.epoch).put("state", "active")
+            seed("$root/sync/live", marker)
+            assertEquals(SetupFailure.NotReady, (runSetup() as SetupResult.Failed).failure)
+            Shop.open(context, shopName).use { assertTrue(it.isUnsetLocalSeed()) }
+
+            seed("$root/sync/live", marker.put("activationId", UUID.randomUUID().toString())
+                .put("seedDigest", "a".repeat(64)).put("parityDigest", "b".repeat(64)))
+            assertEquals(SetupResult.Ready, runSetup())
+            Shop.open(context, shopName).use { reopened ->
+                assertEquals(session.datasetId, reopened.datasetId())
+                assertTrue(reopened.snapshot().products.isEmpty())
+            }
         }
     }
 
