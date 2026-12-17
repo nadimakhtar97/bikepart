@@ -84,3 +84,29 @@ Unreadable history is never treated as empty, and stock is never invented.
    setup and is described in [restore preview](../restore-preview.md).
 4. Never delete app data on a phone that shows “This phone has unsynced
    changes” until the owner has reviewed what is only on that phone.
+
+## If you are testing a setup fix
+
+Use [BikePart Debug and local Firebase emulators](../../SETUP.md#clean-checkout-and-pull-request-checks) with sample data. Debug does not sign in to the hosted shop. Offline Staging cannot run this download, and Release does not print these Timber diagnostics.
+
+Run `adb devices` and use your test device's serial in place of `emulator-5554`. Start the filter, then reproduce the failure once. To find a catalog read failure, use this command on macOS or Linux:
+
+```sh
+adb -s emulator-5554 logcat -T 1 -v brief | grep -F 'step=public_heads outcome=failed'
+```
+
+In PowerShell, use:
+
+```powershell
+adb -s emulator-5554 logcat -T 1 -v brief | Select-String -SimpleMatch 'step=public_heads outcome=failed'
+```
+
+Read `reason=` on the matching line:
+
+| Reason | What to check |
+| --- | --- |
+| `read_denied` | The read was denied. Check the test account and what it should be allowed to read. Do not loosen rules to make the test pass. |
+| `read_transient` | The read could not complete at that moment. Check that the local emulators are running and the test device has the port forwards from the build guide. |
+| `read_invalid_wire` | The app rejected a catalog record's format. Reproduce with a sample record; this code does not identify the bad field. |
+
+If there is no match, setup may have stopped at another step. No output is not proof the download succeeded. The older `BikePartSetup:W` filter does not match current caller tags. Share only the relevant `step=`, `outcome=`, and `reason=` text, not the whole device log or any shop data.
