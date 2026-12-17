@@ -129,7 +129,7 @@ internal class DefaultShopSession @Inject constructor(
     override fun privateProductPhotoSync(): PrivateProductPhotoSync =
         PrivateProductPhotoSync(sharedShop.shop(), auth, { uid, active ->
             val account = auth.currentUser?.takeIf { it.uid == uid }?.email
-            if (account == null || !active()) null else {
+            if (BuildConfig.BUILD_TYPE == "staging" || account == null || !active()) null else {
                 val client = Identity.getAuthorizationClient(context)
                 val result = client.authorize(privatePhotoAuthorization(account)).awaitResult()
                 result.accessToken?.takeIf { !result.hasResolution() && active() }?.let { token ->

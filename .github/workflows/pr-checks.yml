@@ -77,6 +77,31 @@ jobs:
             exit 1
           fi
 
+      - name: Reject missing and mismatched connected Staging configurations
+        shell: bash
+        run: |
+          config=app/src/connectedStaging/google-services.json
+          test ! -e "$config"
+          reject_connected() {
+            if bash ./gradlew --no-configuration-cache -PconnectedStaging=true :app:processStagingGoogleServices > connected-guard.log 2>&1; then
+              echo "Unexpectedly accepted connected Staging configuration"
+              exit 1
+            fi
+            grep -F "$1" connected-guard.log
+          }
+          reject_connected 'Connected Staging requires its own google-services.json'
+          fixture=tools/ci/firebase-staging-fixture.json
+          sed 's/demo-bikepart-staging/synthetic-production/' "$fixture" > "$config"
+          reject_connected 'Unexpected Staging project'
+          sed -e 's/demo-bikepart-staging/bikepart-staging-97/' -e 's/000000000000/202691708342/' "$fixture" > wrong-app.json
+          cp wrong-app.json "$config"
+          reject_connected 'Unexpected Staging app'
+          sed 's/1:202691708342:android:[0-9]*/1:202691708342:android:a3c876068a92a59cafad17/' wrong-app.json > wrong-key.json
+          sed 's/com\.nadim\.bikepart\.staging/com.nadim.bikepart/' wrong-key.json > "$config"
+          reject_connected 'Unexpected Staging app'
+          cp wrong-key.json "$config"
+          reject_connected 'Unexpected Staging API key'
+
       - name: Refuse staging without its own synthetic Firebase configuration
         run: |
           if bash ./gradlew --no-daemon --no-configuration-cache :app:processStagingGoogleServices > staging-guard.log 2>&1; then
@@ -95,6 +120,7 @@ jobs:
           "$aapt" dump badging "$apk" > staging-badging.txt
           grep -F "package: name='com.nadim.bikepart.staging'" staging-badging.txt
           grep -Fx "application-label:'BikePart Staging'" staging-badging.txt
+          "$aapt" dump --values resources "$apk" | grep -F '"demo-bikepart-staging"'
           "$aapt" dump permissions "$apk" > staging-permissions.txt
           if grep -E 'android.permission.(INTERNET|REQUEST_INSTALL_PACKAGES)' staging-permissions.txt; then
             echo "Unexpected network or updater install permission in offline staging"

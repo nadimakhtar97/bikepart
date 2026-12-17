@@ -1457,4 +1457,5 @@
         <item quantity="one">%1$s piece</item>
         <item quantity="other">%1$s pieces</item>
     </plurals>
+    <string name="staging_sign_in_unavailable">Google sign-in is not configured for this Staging build.</string>
 </resources>

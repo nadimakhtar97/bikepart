@@ -88,6 +88,12 @@ anonymous Auth and expects the local rules to deny a read outside the shop.
 After testing, remove the two forwards with `adb -s emulator-5554 reverse
 --remove tcp:9099` and `adb -s emulator-5554 reverse --remove tcp:8080`.
 
+## Connected Staging APK
+
+Use the [connected Staging runbook](docs/sync/connected-staging.md) for the
+opt-in `-PconnectedStaging=true` build. It requires the registered Staging
+key and configuration. Plain `assembleStaging` still builds the offline APK.
+
 ## Offline Staging APK
 
 `assembleStaging` builds **BikePart Staging** with application ID

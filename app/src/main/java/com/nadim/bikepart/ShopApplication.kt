@@ -47,6 +47,9 @@ class ShopApplication : Application(), Configuration.Provider {
                     )
                 }
             })
+            if (BuildConfig.CONNECTED_STAGING) {
+                Timber.d("step=staging_firebase outcome=verified")
+            }
         }
 
         scope.launch {

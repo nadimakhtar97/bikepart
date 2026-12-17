@@ -1,5 +1,6 @@
 package com.nadim.bikepart.ui.backups
 
+import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
@@ -27,7 +28,7 @@ internal fun BackupsRoute(
         topBar = { ShopRouteAppBar(title = stringResource(R.string.title_shop_backups), showBack = true, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
-            DriveBackupControls(model, shop.revision)
+            if (BuildConfig.BUILD_TYPE != "staging") DriveBackupControls(model, shop.revision)
             LocalBackupControls(
                 localCapture, shop.revision, busy,
                 error.takeUnless { recoveryExport }, saved && !recoveryExport,

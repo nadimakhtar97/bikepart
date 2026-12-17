@@ -54,6 +54,10 @@ wrapper from the repo root. There is one Gradle module, `:app`, with `debug`,
   and its own checked-in synthetic fixture. Use synthetic data on an authorized
   test device or emulator. This APK does not have network permission and is
   not suitable for testing Google sign-in, Firestore, or Drive.
+- **Connected Staging** uses the same Staging package and a dedicated test key.
+  Follow the [runbook](docs/sync/connected-staging.md) for the explicit opt-in.
+  Its only allowed Firebase project is `bikepart-staging-97`. Never switch the
+  repository default or enable billing or deploy without separate approval.
 - To test sync without a live shop, use the [isolated Firebase emulators](tools/firestore/README.md).
   Do not turn on networking in Offline Staging or point it at a live shop as a
   shortcut for connected testing.
