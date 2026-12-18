@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-# The backend rejects category normalization with an incompatible ICU runtime.
+# Keep the CI reference runtime reproducible across managed Node updates.
 node --input-type=module <<'JS'
 import { readFileSync } from 'node:fs';
 const expected = JSON.parse(readFileSync('functions/src/unicode16-fold.json', 'utf8'));
@@ -11,6 +11,21 @@ if (process.versions.icu !== expected.icu || process.versions.unicode !== expect
   console.error('Use Node ' + readFileSync('functions/.node-version', 'utf8').trim() +
     ' for ICU ' + expected.icu + ' / Unicode ' + expected.unicode + ' parity.');
   process.exit(1);
+}
+
+// Compare with the original lookup implementation only on its pinned runtime.
+import assert from 'node:assert/strict';
+import { nfkc } from './functions/src/nfkc.mjs';
+import tables from './functions/src/unicode16-nfkc.json' with {type:'json'};
+const compare = value => assert.equal(nfkc(value), value.normalize('NFKC'));
+for (let cp = 0; cp <= 0x10ffff; cp++) {
+  if (cp < 0xd800 || cp > 0xdfff) compare(String.fromCodePoint(cp));
+}
+for (const pair of Object.keys(tables.compose)) {
+  compare(String.fromCodePoint(...pair.split(',').map(Number)));
+}
+for (const mark of Object.keys(tables.ccc)) {
+  compare('A\u0315' + String.fromCodePoint(Number(mark)) + '\u0300\u0327');
 }
 JS
 

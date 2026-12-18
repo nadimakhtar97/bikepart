@@ -119,15 +119,17 @@ provisioning their own markers.
   by a JVM gate. Still gated: immutable-history commands (the legacy Room receipt
   engine remains authoritative), template/barcode lifecycle policies, the remaining
   typed families, and v2 stock-readiness/receiving/allocation/checkout cutover.
-- Lookup-name normalization requires ICU 76.1 / Unicode 16.0 at runtime and fails
-  closed with `unsupported-normalization-runtime` on a different runtime. It uses
-  pinned NFKC, Unicode whitespace collapse and the full default-fold mapping
-  generated from ICU4J 76.1. Names are bounded to 4096 UTF-16 units; malformed
-  Unicode, disallowed controls and empty normalized names reject. Multilingual and
-  compatibility names are supported; this is no longer the historical ASCII-only
-  subset. Unit verification compares the implementation with the actual pinned
-  ICU4J jar, including all generated fold mappings. Node 22 alone is insufficient
-  unless its ICU/Unicode versions match; production runtime parity remains a gate.
+- LookupNames v1 uses the same ICU4J 76.1 / Unicode 16.0 data as Android.
+  The backend applies NFKC, whitespace collapse and full default folding without
+  calling the managed runtime's normalizer. A mismatched table fingerprint fails
+  module initialization with `unsupported-normalization-runtime` before any claims
+  are written. Names remain bounded to 4096 UTF-16 units. Malformed Unicode,
+  disallowed controls and empty normalized names reject.
+  To reproduce `src/unicode16-nfkc.json`, run
+  `java --class-path "$ICU4J76_JAR" functions/test/GenerateNfkc.java` from the
+  repo root and redirect stdout to the file. Unit tests regenerate the tables and
+  check keys against ICU4J. Changing the pinned data requires reviewing existing
+  name claims for collisions before changing the fingerprint.
 - Accepted category renames acquire the new claim and release the prior claim
   only if still owned by that identity, in the same transaction as the head,
   commit and result. Rejected, waiting and superseded renames cannot release the
@@ -205,14 +207,13 @@ java --class-path "$ICU4J_76_1_JAR" functions/test/reference/CategoryNameParity.
 Its output is the `cases` array in `test/category-name-icu76-ascii.json`; these
 historical reference pairs remain regression coverage. The schema unit suite
 additionally invokes ICU4J 76.1 and checks the full generated Unicode fold mapping
-and multilingual normalization. A different runtime is rejected, not guessed.
+and multilingual normalization, including canonical ordering and composition.
 
 ## Local verification
 
 Use the Node patch version in [`.node-version`](.node-version) for local tests and a
-JDK (the workflow uses Java 25). A newer Node 22 patch can ship a different ICU
-version; the normalization guard intentionally rejects it. From the repo root,
-run the same helper as PR CI. It checks the runtime, verifies the downloaded
+JDK (the workflow uses Java 25). The CI helper checks the reference ICU and Unicode versions.
+From the repo root, run the same helper as PR CI. It verifies the downloaded
 ICU4J 76.1 jar's checksum, installs the locked dependencies, and runs the full
 Node unit suite without Firebase credentials or a local Gradle cache.
 
