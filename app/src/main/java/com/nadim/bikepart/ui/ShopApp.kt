@@ -444,17 +444,8 @@ private fun AuthorizedShopApp(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && !useRail) {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            availableDestinations.forEach { item ->
-                                val selected = item.screen == destination
-                                NavigationBarItem(
-                                    selected = selected,
-                                    enabled = !busy,
-                                    onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
-                                    icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
-                                    label = { DestinationLabel(stringResource(item.label)) },
-                                )
-                            }
+                        ShopBottomBar(membership, destination, busy) { screen ->
+                            if (screen == Screen.Stock) openStock(null) else selectTab(screen)
                         }
                     }
                 },
@@ -1399,6 +1390,27 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Composable
+internal fun ShopBottomBar(
+    membership: ShopMembership,
+    destination: Screen,
+    busy: Boolean,
+    onSelect: (Screen) -> Unit,
+) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        destinations.filter { membership.allows(it.screen) }.forEach { item ->
+            val selected = item.screen == destination
+            NavigationBarItem(
+                selected = selected,
+                enabled = !busy,
+                onClick = { onSelect(item.screen) },
+                icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
+                label = { DestinationLabel(stringResource(item.label)) },
+            )
+        }
+    }
 }
 
 @Composable
