@@ -11,6 +11,11 @@ still real: enabling the marker for any other shop needs the same parity,
 preflight and rollback evidence, and synthetic emulator fixtures must keep
 provisioning their own markers.
 
+## Staging deployment troubleshooting
+
+If an approved Staging Functions deploy stops at trigger creation, see
+[how to distinguish a first-deploy retry from an actual failure](../docs/sync/staging-functions-deploy.md).
+
 ## Implemented contract
 
 - Node 22, exact dependencies and reproducible `package-lock.json`.
