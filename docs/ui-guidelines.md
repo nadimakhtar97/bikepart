@@ -1,15 +1,20 @@
 # Android UI guidelines
 
-Google's Material Design 3 governs BikePart's in-app Android UI. Use public
-Jetpack Compose Material 3 APIs from the project's Compose BOM. Android
-accessibility, safe areas and system behavior apply across the app.
+Material 3 Expressive is the default design system for all BikePart-owned
+Android UI: screens, navigation, cards, lists, forms, sheets, dialogs, and
+interaction feedback. Apply it through the shared theme and components, not
+through one-off screen styling. Android accessibility, safe areas and system
+behavior apply across the app.
 
 ## Reference and precedence
 
-Follow [Google's Material Design 3](https://m3.material.io/) for visual roles
+Follow [Material 3 Expressive in Compose](https://developer.android.com/develop/ui/compose/designsystems/material3) for theming, components and motion. Follow [Google's Material Design 3](https://m3.material.io/) for visual roles
 and interaction patterns and the [Compose Material 3 API](https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary)
 for implementation. Shared shop components compose these APIs and retain shop
-workflow, labels and semantics. Use platform behavior for system-owned surfaces.
+workflow, labels and semantics. Prefer public APIs in the pinned Compose
+libraries. If no Expressive variant fits the workflow or library version, use
+shared Expressive tokens with a suitable standard Material 3 component and
+record the exception in the PR. Use native Android behavior for system-owned UI.
 
 ## Theme and tokens
 
@@ -19,7 +24,10 @@ icons. Appearance offers System, Light and Dark. System follows device
 configuration changes. Explicit choices use the existing Shop/Room persistence
 and backup contract.
 
-Use semantic roles from `MaterialTheme.colorScheme`, `typography` and `shapes`.
+Use shared color, typography, shape and motion roles. Prefer built-in motion
+and preserve reduced-motion behavior; frequent counter actions should not wait
+for animation. Use semantic roles from `MaterialTheme.colorScheme`,
+`typography` and `shapes`.
 Pair container and foreground roles. Use `ShopSpacing` for layout and 48dp
 interactive targets. Amounts retain whole rupees and Indian grouping. Use the
 locally bundled Material Symbols through semantic `ic_*` resources.
@@ -406,17 +414,12 @@ visible in each group.
   the [buffered draft pattern](quoted-carts.md#persistence-and-save-behavior)
   to preserve typing and the keyboard session; structural actions and leaving the
   cart wait for all pending drafts to commit.
-- Expressive components considered and deferred (2026-12, M3 Expressive
-  refactor): `SearchBar`/`DockedSearchBar` replace the contained-styled
-  `ShopSearchField` only if live-inline search results are redesigned (the
-  search bar owns an expanded results container that would cover the stock
-  screen's persistent filter chips); connected `ToggleButton` groups do not
-  replace the passive-`RadioButton` Appearance rows.
-  `SplitButton` has no qualifying primary-plus-related-menu site (the
-  overflow ⋮ menu stays `IconButton + DropdownMenu`); floating toolbars and
-  flexible app bars are deferred until a scroll-collapsing surface or a
-  floating action cluster is designed — labelled navigation and centred
-  titles remain the approved patterns.
+- Use the Expressive component that matches the interaction, not just the
+  appearance. Search must keep live results and active filters reachable.
+  Split buttons belong only where a primary action has related alternatives;
+  keep an ordinary overflow menu for unrelated actions. Choose flexible app
+  bars and floating toolbars when they support scroll or action behavior; keep
+  navigation labels and actions accessible.
 - Product rows show title, category, combined quantity/price and meaningful stock
   status. Do not render permanent SKU or internal product IDs in ordinary browse,
   detail, cart, receiving, scanner-result or receipt-line views. Keep identifiers
