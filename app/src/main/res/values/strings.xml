@@ -684,8 +684,8 @@
     <string name="current_target">Current target: %1$s</string>
     <string name="pieces_3">%1$s pieces · ₹%2$s</string>
     <plurals name="stock_row_quantity_price">
-        <item quantity="one">%1$s piece · ₹%2$s</item>
-        <item quantity="other">%1$s pieces · ₹%2$s</item>
+        <item quantity="one">On hand: %1$s piece · %2$s</item>
+        <item quantity="other">On hand: %1$s pieces · %2$s</item>
     </plurals>
     <string name="selected_target">Selected target: %1$s</string>
     <string name="current_folder_file_data_drive_revisions_and">Current folder file data: %1$s. Drive revisions and trash may use additional storage.</string>
@@ -1025,7 +1025,6 @@
     <string name="actions_for_2">Actions for %1$s</string>
     <string name="make_2">Make: %1$s</string>
     <string name="model_2">Model: %1$s</string>
-    <string name="pieces_5">%1$s · %2$s pieces</string>
     <string name="formatted_values_2">%1$s (%2$s)</string>
     <string name="required_2">required</string>
     <string name="optional_2">optional</string>

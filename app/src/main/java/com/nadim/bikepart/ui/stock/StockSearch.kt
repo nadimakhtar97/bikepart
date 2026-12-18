@@ -304,27 +304,34 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
     ShopListRow(
         title = product.title,
         position = position,
-        supporting = if (compact) null else stringResource(R.string.pieces_5, category, indianNumber(product.quantity)),
-        meta = if (compact) null else stringResource(R.string.rupee_amount, indianNumber(product.priceRupees)),
+        counterRow = true,
         leading = if (compact && product.photo == null) null else photo,
         status = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (compact) {
-                    Text(
-                        pluralStringResource(
-                            R.plurals.stock_row_quantity_price,
-                            product.quantity.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-                            indianNumber(product.quantity),
-                            indianNumber(product.priceRupees),
-                        ),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    StockFindingText(category)
-                }
-                if (!compact || locations.isNotEmpty()) StockFindingText(
-                    label = if (locations.isEmpty()) stringResource(R.string.no_location_assigned)
-                    else stringResource(R.string.stock_result_locations, stockFindingPreview(locations)),
+                Text(
+                    pluralStringResource(
+                        R.plurals.stock_row_quantity_price,
+                        product.quantity.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        indianNumber(product.quantity),
+                        stringResource(R.string.editor_price, indianNumber(product.priceRupees)),
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
                 )
+                StockFindingText(category)
+                if (!compact || locations.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
+                        Icon(
+                            painterResource(R.drawable.ic_inventory),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        StockFindingText(
+                            if (locations.isEmpty()) stringResource(R.string.no_location_assigned)
+                            else stringResource(R.string.stock_result_locations, stockFindingPreview(locations)),
+                        )
+                    }
+                }
                 if (!compact || fitments.isNotEmpty()) StockFindingText(
                     label = if (fitments.isEmpty()) stringResource(R.string.finding_unknown_fitment)
                     else stringResource(R.string.stock_result_fitment, stockFindingPreview(fitments)),
@@ -365,7 +372,7 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
 private fun StockFindingText(label: String) {
     Text(
         text = label,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

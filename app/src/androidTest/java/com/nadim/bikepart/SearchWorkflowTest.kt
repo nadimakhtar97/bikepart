@@ -57,7 +57,7 @@ class SearchWorkflowTest : HiltShopTest() {
             }
             search.assertTextContains(token)
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("1 piece · ₹100", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("On hand: 1 piece · ₹100 per piece", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
             search.performClick().assertIsFocused()
             compose.onNodeWithContentDescription("Finish editing search").performClick()
@@ -233,7 +233,7 @@ class SearchWorkflowTest : HiltShopTest() {
                 await("1 matching product")
                 compose.onNodeWithText("Empty companion $token").performScrollTo().assertIsDisplayed()
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
-                compose.onNodeWithText("0 pieces · ₹80", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("On hand: 0 pieces · ₹80 per piece", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("No location assigned", useUnmergedTree = true).assertDoesNotExist()
                 compose.onNodeWithText("Unknown fitment", useUnmergedTree = true).assertDoesNotExist()
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextReplacement("no-such-part-$token")

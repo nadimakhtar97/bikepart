@@ -66,9 +66,10 @@ internal fun CartList(
                 pluralStringResource(R.plurals.cart_pieces, pluralCount, pieces),
             )
             ShopListRow(
+                counterRow = true,
                 title = cart.customer.ifBlank { number },
                 supporting = number.takeIf { cart.customer.isNotBlank() },
-                status = { Text(summary) },
+                status = { Text(summary, style = MaterialTheme.typography.bodyMedium) },
                 meta = stringResource(R.string.cart_list_total, indianNumber(cart.totalRupees)),
                 metaMaxLines = Int.MAX_VALUE,
                 trailing = selected?.let { { Checkbox(checked = it, onCheckedChange = null, enabled = !busy) } },

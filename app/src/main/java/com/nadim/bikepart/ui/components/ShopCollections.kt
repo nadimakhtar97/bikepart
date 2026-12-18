@@ -120,6 +120,7 @@ internal fun ShopListRow(
     minHeight: Dp = 64.dp,
     longClickLabel: String? = null,
     metaMaxLines: Int = 2,
+    counterRow: Boolean = false,
 ) {
     val metaStyle = MaterialTheme.typography.titleMedium
     val measurer = rememberTextMeasurer()
@@ -190,7 +191,8 @@ internal fun ShopListRow(
             .heightIn(min = minHeight)
             .semantics {
                 actionLabel?.let {
-                    contentDescription = it
+                    // Counter rows need the merged price, quantity and location read aloud.
+                    if (!counterRow) contentDescription = it
                     if (onClick != null) onClick(label = it, action = null)
                 }
                 longClickLabel?.let { onLongClick(label = it, action = null) }
@@ -198,13 +200,20 @@ internal fun ShopListRow(
             }
         val shapes = position.shapes()
         val colors = shopSegmentedListColors()
-        val label: @Composable () -> Unit = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        val label: @Composable () -> Unit = {
+            if (counterRow) Text(title, style = MaterialTheme.typography.titleMedium)
+            else Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         val leadingContent = leading ?: icon?.let { { ShopIconTile(it) } }
         val supportingContent: (@Composable () -> Unit)? =
             if (supporting != null || bottomContent != null) {
                 {
                     Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
-                        if (supporting != null) Text(supporting, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (supporting != null) Text(
+                            supporting,
+                            maxLines = if (counterRow) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         bottomContent?.invoke()
                     }
                 }
