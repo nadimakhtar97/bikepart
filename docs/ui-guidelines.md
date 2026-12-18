@@ -19,7 +19,7 @@ record the exception in the PR. Use native Android behavior for system-owned UI.
 ## Theme and tokens
 
 `BikepartTheme` applies a fixed BikePart Material 3 color scheme with light and
-dark variants, standard Material typography and shapes, and matching system bar
+dark variants, Material typography and shapes, Expressive motion, and matching system bar
 icons. Appearance offers System, Light and Dark. System follows device
 configuration changes. Explicit choices use the existing Shop/Room persistence
 and backup contract.
@@ -357,6 +357,27 @@ visible in each group.
 [Guidelines](https://m3.material.io/components/lists/guidelines) ·
 [Specs](https://m3.material.io/components/lists/specs)
 
+### Counter data: title, price, quantity, location and stock status
+
+Use the shared segmented surface (`ShopListRow` with `counterRow = true`) for Stock,
+catalog results and unfinished carts. Keep the Material endpoint shapes,
+pressed and selected states, and surfaceContainer background. Allow the title
+and supporting details to wrap. Keep row text available to screen readers and
+put the verb on the click action. Keep overflow and selection independently
+accessible.
+
+- Use titleMedium for a product or customer name in the surface foreground.
+  Use bodyMedium in onSurfaceVariant for category, fitment and labelled
+  locations. Pair “Locations: B3” with the inventory icon. Keep missing
+  locations explicit in pickers. Stock can omit unknown metadata.
+- Show neutral on-hand pieces and the whole-rupee selling price together in
+  titleSmall, for example “On hand: 20 pieces · ₹1,200 per piece”. Use
+  indianNumber for grouping. Low stock uses the warning chip and out of
+  stock the danger chip, each with text. Ordinary availability needs no alert.
+- In an open Cart show the quoted unit price, the stepper and labelled product
+  total. In Carts show “2 products · 5 pieces” and the saved Cart total in
+  titleMedium. Reserve headline emphasis for the payable amount.
+
 ### Carts tab
 
 - Lead with the customer name and put the cart number underneath. For unnamed
@@ -376,6 +397,9 @@ visible in each group.
 
 ## Shop component and screen patterns
 
+- Use Material enter-always scrolling for the Stock title when the content
+  scrolls. Pin product details and task bars to keep Back and actions available.
+  Let the destination bar own bottom system insets and consume its padding once.
 - Use centered 22/28 bold app titles. Preserve labelled Home, Stock, Carts and
   More navigation with 24dp icons, filled/outlined selection variants, a tonal
   selected indicator and 12/16 bold labels. Navigation uses the surface role.
@@ -393,8 +417,9 @@ visible in each group.
 - Follow the project-wide [list guidance](#lists) for shop collections.
 - Use the reference's neutral inverse-surface filled button for the main action;
   outlined buttons are secondary. Buttons grow for wrapped text and have at
-  least 48dp targets. Reuse `ShopPrimaryButton` in `ui/ShopScreens.kt` and the
-  shared page, group, row and field primitives in `ui/ShopLayout.kt`.
+  least 48dp targets. Reuse `ShopPrimaryButton` in `ui/components/ShopButtons.kt`,
+  page and group primitives in `ui/components/ShopLayout.kt`, and rows and
+  fields in `ui/components/ShopCollections.kt`.
 - Sub-screens show their contextual title in the centred app bar with a 48dp
   arrow back button. Generic page headers do not repeat the app bar label; a
   detail screen may repeat the item name it was opened for, because the app bar
@@ -731,6 +756,10 @@ model.
   state. Primary Save and Checkout actions remain visible.
 - Stock rows open details on tap. Their labelled three-dot menu offers edit,
   receiving, copying and label shortcuts without removing full detail actions.
+- Sort shows the active order beside Filters and wraps below it as needed.
+  Preserve catalog order by default. Sort all matches before showing a page.
+  Keep a 40dp decorative photo or placeholder and stack it below the amount
+  at large font scales so it cannot compress the product name.
 - Stock-health chips wrap to fit the available width. Filters opens a scrollable
   sheet with Category first. Retain every lookup/decimal filter, active selection
   summaries, validation and explicit clearing.

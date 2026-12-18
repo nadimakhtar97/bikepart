@@ -53,6 +53,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -442,17 +444,8 @@ private fun AuthorizedShopApp(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && !useRail) {
-                        NavigationBar {
-                            availableDestinations.forEach { item ->
-                                val selected = item.screen == destination
-                                NavigationBarItem(
-                                    selected = selected,
-                                    enabled = !busy,
-                                    onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
-                                    icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
-                                    label = { Text(stringResource(item.label)) },
-                                )
-                            }
+                        ShopBottomBar(membership, destination, busy) { screen ->
+                            if (screen == Screen.Stock) openStock(null) else selectTab(screen)
                         }
                     }
                 },
@@ -471,7 +464,7 @@ private fun AuthorizedShopApp(
                                     enabled = !busy,
                                     onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
                                     icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
-                                    label = { Text(stringResource(item.label)) },
+                                    label = { DestinationLabel(stringResource(item.label)) },
                                 )
                             }
                         }
@@ -1397,4 +1390,35 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Composable
+internal fun ShopBottomBar(
+    membership: ShopMembership,
+    destination: Screen,
+    busy: Boolean,
+    onSelect: (Screen) -> Unit,
+) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        destinations.filter { membership.allows(it.screen) }.forEach { item ->
+            val selected = item.screen == destination
+            NavigationBarItem(
+                selected = selected,
+                enabled = !busy,
+                onClick = { onSelect(item.screen) },
+                icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
+                label = { DestinationLabel(stringResource(item.label)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DestinationLabel(label: String) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
+    )
 }
