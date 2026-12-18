@@ -1047,7 +1047,7 @@
     <string name="enter_a_lookup_name">Enter a lookup name</string>
 
     <string name="usb_transport_failed_after_copies_sent">USB transport failed after %1$s copies sent. Output may be partial. Inspect labels and power-cycle the printer before selecting remaining copies.</string>
-    <string name="usb_access_was_lost_output_may">USB access was lost. Output may be partial. Inspect labels and power-cycle the printer before selecting remaining copies.</string>
+    <string name="usb_access_was_lost_output_may">USB access was lost. Copies sent before access was lost: %1$s. Output may be partial. Inspect labels and power-cycle the printer before selecting remaining copies.</string>
     <string name="cancelled_after_copies_sent_already_sent">Cancelled after %1$s copies sent. Already sent output cannot be retracted. Inspect labels before selecting remaining copies.</string>
     <string name="copies_sent_over_usb_physical_output">%1$s copies sent over USB; physical output is unconfirmed. Inspect labels before printing again.</string>
     <string name="invalid_drive_upload_session">Invalid Drive upload session</string>
