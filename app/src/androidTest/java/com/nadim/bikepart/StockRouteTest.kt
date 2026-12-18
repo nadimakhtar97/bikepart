@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
 import com.nadim.bikepart.ui.ShopBottomBar
 import com.nadim.bikepart.ui.Screen
@@ -31,16 +32,17 @@ class StockRouteTest {
         locationIds = setOf("shelf"), photo = PhotoReference("a".repeat(64), 1),
     )
     private val nut = bolt.copy(id = "b", sku = "B", title = "Wheel nut", quantity = 3, photo = null)
+    private val products = mutableStateOf(listOf(bolt, nut))
     private var opened = ""
     private var scans = 0
     private var selected: Screen? = null
 
     private fun show(appearance: Appearance, scale: Float) {
-        val shop = ShopSnapshot(
-            listOf(Category("parts", "Fasteners")), listOf(bolt, nut), 1, appearance,
-            locations = listOf(StorageLocation("shelf", "B3")),
-        )
         compose.setContent {
+            val shop = ShopSnapshot(
+                listOf(Category("parts", "Fasteners")), products.value, 1, appearance,
+                locations = listOf(StorageLocation("shelf", "B3")),
+            )
             CompositionLocalProvider(
                 LocalDensity provides Density(LocalDensity.current.density, scale),
                 LocalShopMembership provides TestShopSession.admin,
@@ -121,6 +123,19 @@ class StockRouteTest {
         compose.onNode(hasText("Stock") and isSelected()).assertIsDisplayed()
         compose.onNodeWithText("Carts").assertIsNotSelected().performClick()
         compose.runOnIdle { assertEquals(Screen.Carts, selected) }
+    }
+
+    @Test fun titleCanReturnWhenTheListEmptiesWhileCollapsed() {
+        show(Appearance.Light, 1f)
+        val title = compose.onNode(hasText("Stock") and !hasClickAction())
+        compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(bolt.title)))
+            .performTouchInput { swipeUp() }
+        title.assertIsNotDisplayed()
+        compose.runOnIdle { products.value = emptyList() }
+        compose.onNode(hasScrollAction()).performTouchInput { swipeDown() }
+        title.assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performTouchInput { swipeUp() }
+        title.assertIsDisplayed()
     }
 
     @Test fun scrollHidesAndRestoresStockTitle() {

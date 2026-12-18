@@ -3,6 +3,7 @@ package com.nadim.bikepart.ui.stock
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Spacer
@@ -44,8 +45,11 @@ internal fun StockRoute(
 ) {
     val showFab = !busy && LocalShopMembership.current.allows(Screen.Create)
     val scroll = rememberScrollState()
+    val barState = rememberTopAppBarState()
     val bar = TopAppBarDefaults.enterAlwaysScrollBehavior(
-        canScroll = { scroll.canScrollForward || scroll.canScrollBackward },
+        state = barState,
+        // Filtering or collapsing can remove the last scrollable pixels. Still allow a pull to reveal the title.
+        canScroll = { barState.heightOffset < 0f || scroll.canScrollForward || scroll.canScrollBackward },
     )
     Scaffold(
         modifier = ShopRouteScaffoldModifier.nestedScroll(bar.nestedScrollConnection),
