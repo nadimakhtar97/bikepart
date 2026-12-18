@@ -45,6 +45,34 @@ configured in Staging, the sign-in screen explains that it is unavailable.
 After provider setup, refresh the SDK config and rebuild. Verify the OAuth
 client belongs to the Staging project. Never reuse a Production client.
 
+### Install directly from Windows
+
+After setting up the Staging JSON and signing files above, use
+**Install Connected Staging** in Android Studio on the authorized Windows machine,
+or run the [same helper](../../tools/install-connected-staging.ps1) from the
+checkout root in PowerShell:
+
+```powershell
+adb devices
+.\tools\install-connected-staging.ps1
+```
+
+Before running either route, leave only the intended, authorized test phone or
+emulator connected. This runs `:app:installStaging` with
+`-PconnectedStaging=true`; it builds and installs the app. Use the
+`assembleStaging` command above if you only need an APK. Do not choose
+**Install Production** for this workflow.
+
+The helper uses both existing Staging signing variables if already set, or
+loads both from the local Windows signing files. It restores the previous
+environment when it exits. Do not save the password in the run configuration.
+To check task selection without building or installing, run
+`.\tools\install-connected-staging.ps1 -DryRun`. The Staging config and signing
+setup are still required. A dry run doesn't verify signing, device install,
+Google Sign-In, or sync.
+
+### Install an APK manually
+
 On a disposable emulator, confirm the serial with `adb devices`. Only if the
 old Staging signature prevents an update, save any needed test data first and
 run `adb -s emulator-5554 uninstall com.nadim.bikepart.staging`. This erases
