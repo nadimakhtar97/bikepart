@@ -10,15 +10,16 @@
 ## Contents
 
 1. [What problem this solves](#1-what-problem-this-solves)
-2. [The model in one picture](#2-the-model-in-one-picture)
-3. [The pieces](#3-the-pieces)
-4. [Vocabulary](#4-vocabulary)
-5. [Lifecycle of one save](#5-lifecycle-of-one-save)
+2. [When it helps](#when-it-helps)
+3. [Follow one edit](#follow-one-edit)
+4. [What crosses between phones?](#what-crosses-between-phones)
+5. [Small glossary](#small-glossary)
 6. [Conflicts and awkward cases](#6-conflicts-and-awkward-cases)
 7. [Trying it safely on emulators](#7-trying-it-safely-on-emulators)
 8. [Production rollout](#8-production-rollout)
 9. [Using it day to day](#9-using-it-day-to-day)
-10. [Safety rules](#10-safety-rules)
+10. [What to improve before widening the rollout](#what-to-improve-before-widening-the-rollout)
+    - [Safety rules](#10-safety-rules)
 11. [Current state](#11-current-state)
 
 ## 1. What problem this solves
@@ -126,15 +127,27 @@ and [Room apply and checkpoint](../../app/src/main/java/com/nadim/bikepart/shop/
 | --- | --- |
 | **Room / Firestore** | The phone's working database / the shared cloud store that carries changes. |
 | **Outbox / inbox** | Saved outgoing work / downloaded changes waiting to be applied. |
-| **Dataset / epoch** | Which set of shop records this is / which activation those changes belong to. |
+| **Dataset ID** (`datasetId`) | The ID of the set of shop records being synced. |
+| **Epoch** (`epoch`) | The ID of the active sync generation for those records, not a counter that changes on every edit. |
 | **Marker / enrollment** | The shop's switch for v2 / this installation's recorded binding to the verified shop and account. |
 | **Operation ID / edit stamp** | The label reused on retries / the ordering label recorded when the edit was made. |
 | **Last-writer-wins (LWW)** | For supported editable fields, keep the value with the later recorded edit stamp. It's deterministic, not proof that an offline device's clock was right. |
 | **Head / commit / checkpoint** | The currently accepted record / a numbered batch of changes / the last batch this phone finished applying. |
 | **Tombstone** | A deletion marker that keeps references and history intact. It isn't the same as archiving. |
 | **Allocation / checkout fence** | Units set aside for the designated offline installation / the safety version checked before an online sale is finalized. |
-|      |               |
-|      |               |
+
+Think of the dataset as the shop's sync notebook and the epoch as the ID on
+the current volume. If you change a supported product description, the server
+can accept it as a new numbered commit in the same volume: the commit revision
+advances, but the dataset ID and epoch stay the same. If a new generation is
+deliberately activated for the dataset, it gets a different epoch. An edit
+already bound to the old epoch cannot be applied as-is to the new generation.
+See the [wire contract](live-protocol.md) for the actual fields.
+
+## 6. Conflicts and awkward cases
+
+| When this happens | What BikePart does |
+| --- | --- |
 | Two people edit the same price | Later edit stamp wins; no Admin prompt. |
 | They edit different fields of the same product | Both survive; LWW is per field. |
 | A device clock is far in the future | Rejected as skew, work retained; it never wins forever. |
@@ -246,6 +259,8 @@ changes** and nothing is replaced silently. See
    origin-only checkout, and that a stale draft can't reopen a sold cart.
    Run the [isolated emulator suites](../../tools/firestore/README.md) first;
    unit checks alone don't establish convergence across two devices.
+
+## 10. Safety rules
 
 1. Stock, sales, allocations and receipts are never last-writer-wins.
 2. Never clear Room, never run a destructive migration, never restore an old backup
