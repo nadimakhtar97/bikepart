@@ -417,8 +417,9 @@ accessible.
 - Follow the project-wide [list guidance](#lists) for shop collections.
 - Use the reference's neutral inverse-surface filled button for the main action;
   outlined buttons are secondary. Buttons grow for wrapped text and have at
-  least 48dp targets. Reuse `ShopPrimaryButton` in `ui/ShopScreens.kt` and the
-  shared page, group, row and field primitives in `ui/ShopLayout.kt`.
+  least 48dp targets. Reuse `ShopPrimaryButton` in `ui/components/ShopButtons.kt`,
+  page and group primitives in `ui/components/ShopLayout.kt`, and rows and
+  fields in `ui/components/ShopCollections.kt`.
 - Sub-screens show their contextual title in the centred app bar with a 48dp
   arrow back button. Generic page headers do not repeat the app bar label; a
   detail screen may repeat the item name it was opened for, because the app bar
