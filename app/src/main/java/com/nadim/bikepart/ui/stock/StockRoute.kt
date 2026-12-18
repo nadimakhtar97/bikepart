@@ -1,5 +1,9 @@
 package com.nadim.bikepart.ui.stock
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.imePadding
@@ -23,6 +27,7 @@ import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StockRoute(
     shop: ShopSnapshot,
@@ -38,9 +43,13 @@ internal fun StockRoute(
     onProductAction: (com.nadim.bikepart.shop.Product, String) -> Unit,
 ) {
     val showFab = !busy && LocalShopMembership.current.allows(Screen.Create)
+    val scroll = rememberScrollState()
+    val bar = TopAppBarDefaults.enterAlwaysScrollBehavior(
+        canScroll = { scroll.canScrollForward || scroll.canScrollBackward },
+    )
     Scaffold(
-        modifier = ShopRouteScaffoldModifier,
-        topBar = { ShopRouteAppBar(title = stringResource(R.string.dest_stock), showBack = false, enabled = !busy) },
+        modifier = ShopRouteScaffoldModifier.nestedScroll(bar.nestedScrollConnection),
+        topBar = { ShopRouteAppBar(title = stringResource(R.string.dest_stock), showBack = false, enabled = !busy, scrollBehavior = bar) },
         floatingActionButton = {
             if (showFab) {
                 ExtendedFloatingActionButton(
@@ -54,7 +63,7 @@ internal fun StockRoute(
             }
         },
     ) { padding ->
-        ShopRouteColumn(contentPadding = padding, bottomSpacing = if (showFab) 72.dp else 0.dp) {
+        ShopRouteColumn(scrollState = scroll, contentPadding = padding, bottomSpacing = if (showFab) 72.dp else 0.dp) {
             stateHolder.SaveableStateProvider("stock:$session") {
                 StockScreen(
                     shop = shop,
