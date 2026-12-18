@@ -755,6 +755,10 @@ model.
   state. Primary Save and Checkout actions remain visible.
 - Stock rows open details on tap. Their labelled three-dot menu offers edit,
   receiving, copying and label shortcuts without removing full detail actions.
+- Sort shows the active order beside Filters and wraps below it as needed.
+  Preserve catalog order by default. Sort all matches before showing a page.
+  Keep a 40dp decorative photo or placeholder and stack it below the amount
+  at large font scales so it cannot compress the product name.
 - Stock-health chips wrap to fit the available width. Filters opens a scrollable
   sheet with Category first. Retain every lookup/decimal filter, active selection
   summaries, validation and explicit clearing.

@@ -363,6 +363,11 @@
     <string name="search_clear">Clear search</string>
     <string name="search_scan_stock">Scan stock</string>
     <string name="search_all_stock">All stock</string>
+    <string name="stock_sort">Sort: %1$s</string>
+    <string name="stock_sort_catalog">Catalog order</string>
+    <string name="stock_sort_name">Name A–Z</string>
+    <string name="stock_sort_quantity">Fewest pieces first</string>
+    <string name="stock_sort_price">Lowest price first</string>
     <string name="search_filters">Filters</string>
     <string name="search_clear_and_filters">Clear search and filters</string>
     <string name="search_catalog_filters">Catalog filters</string>
