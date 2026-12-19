@@ -59,8 +59,32 @@ arguments in that guide. The Android test uses an independent empty fixture.
    JSON key outside the checkout. Stop if credentials or permissions are missing.
    Never paste credentials, identity values or raw output into tickets.
 
+If the key is on Windows, open PowerShell 7 on Windows, not in WSL. Run
+this block by itself. The line ending in `:` is asking for input, not
+reporting an error. In File Explorer, use **Copy as path** on the existing
+Staging service-account JSON, then paste that path into the prompt and
+press Enter. Do not paste the file contents.
+
 ```powershell
-$env:GOOGLE_APPLICATION_CREDENTIALS = Read-Host 'Protected Staging key file path'
+$env:GOOGLE_APPLICATION_CREDENTIALS = (Read-Host 'Protected Staging key file path').Trim().Trim('"')
+if ($env:GOOGLE_APPLICATION_CREDENTIALS) {
+    Test-Path -LiteralPath $env:GOOGLE_APPLICATION_CREDENTIALS -PathType Leaf
+} else {
+    $false
+}
+```
+
+If the check prints `False`, stop and correct the path in this shell. If it
+prints `True`, PowerShell found a file, but that does not verify the key or
+its permissions. `firebase login`, the Android `google-services.json`, and
+the APK signing key (`staging.p12`) are not substitutes. If the dry run
+still reports `reason=credential`, verify locally that the Node dependencies
+were installed and that the file is the existing service-account JSON for
+`bikepart-staging-97`, not Production. Do not print or share the file.
+
+After `True`, run the dry run in the same PowerShell session:
+
+```powershell
 $env:BIKEPART_TEST_ADMIN = Read-Host 'Approved Staging Google email' -MaskInput
 node tools/firestore/bootstrap-staging.mjs --project bikepart-staging-97 --database '(default)'
 ```
