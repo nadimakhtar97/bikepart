@@ -31,6 +31,7 @@ import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.carts.CartEditor
 import com.nadim.bikepart.ui.products.ArchivedProducts
 import com.nadim.bikepart.ui.products.ProductDetails
+import com.nadim.bikepart.ui.products.ProductEditAction
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -89,9 +90,10 @@ class LiveProductLifecycleUiTest(
 
     private fun showDetails(member: ShopMembership = admin, item: Product = product) {
         show(member) {
+            ProductEditAction(item, false) {}
             ProductDetails(
                 shop = shop.copy(products = listOf(item)), product = item,
-                onEdit = {}, onManage = {}, loadPhoto = { null }, busy = false,
+                onManage = {}, loadPhoto = { null }, busy = false,
                 onCopy = {}, onTemplate = {}, onCorrection = {}, onArchive = {},
                 onReceive = {}, onLabels = {},
                 correctionHistory = {},

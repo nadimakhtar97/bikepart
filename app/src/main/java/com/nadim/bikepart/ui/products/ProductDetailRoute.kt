@@ -8,6 +8,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.size
+import com.nadim.bikepart.ui.theme.ShopSpacing
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import com.nadim.bikepart.ui.theme.shopIconPainter
 import com.nadim.bikepart.SalesReadSession
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.StockHistoryReader
@@ -52,14 +61,20 @@ internal fun ProductDetailRoute(
     val generation by stockHistory.shopGeneration.collectAsStateWithLifecycle()
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
-        topBar = { ShopRouteAppBar(title = stringResource(R.string.title_product_details), showBack = true, enabled = !busy) },
+        topBar = {
+            ShopRouteAppBar(
+                title = stringResource(R.string.title_product_details),
+                showBack = true,
+                enabled = !busy,
+                actions = { ProductEditAction(product, busy, onEdit) },
+            )
+        },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             if (product != null) {
                 ProductDetails(
                     shop = shop,
                     product = product,
-                    onEdit = onEdit,
                     onManage = onManageFields,
                     loadPhoto = loadPhoto,
                     busy = busy,
@@ -102,5 +117,18 @@ internal fun ProductDetailRoute(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ProductEditAction(product: Product?, busy: Boolean, onEdit: () -> Unit) {
+    if (product?.availableForSelection != true || !LocalShopMembership.current.allows(Screen.Edit)) return
+    val label = AnnotatedString(stringResource(R.string.product_edit_details))
+    IconButton(
+        onClick = onEdit,
+        enabled = !busy,
+        modifier = Modifier.size(ShopSpacing.touchTarget).semantics { text = label },
+    ) {
+        Icon(shopIconPainter(R.drawable.ic_edit), contentDescription = null)
     }
 }

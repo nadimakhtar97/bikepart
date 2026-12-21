@@ -40,6 +40,7 @@ import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.carts.CartEditor
 import com.nadim.bikepart.ui.carts.CartProductPicker
 import com.nadim.bikepart.ui.products.ProductDetails
+import com.nadim.bikepart.ui.products.ProductEditAction
 import com.nadim.bikepart.ui.receiving.StockArrivalForm
 import com.nadim.bikepart.ui.sales.SaleReceipt
 import com.nadim.bikepart.ui.scanner.BarcodeLinker
@@ -273,7 +274,8 @@ class ProductMetadataVisibilityTest(
     @Test
     fun productDetailsHideIdentifiersButKeepDescriptionAndStock() {
         show {
-            ProductDetails(shop, product, {}, {}, { null }, false, {}, {}, {}, {}, {}, {}, {})
+            ProductEditAction(product, false) {}
+            ProductDetails(shop, product, {}, { null }, false, {}, {}, {}, {}, {}, {}, {})
         }
         compose.onNodeWithText(product.description).assertExists()
         compose.onNodeWithText("5 pieces").assertExists()

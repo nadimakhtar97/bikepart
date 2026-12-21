@@ -121,8 +121,11 @@ internal fun ShopListRow(
     longClickLabel: String? = null,
     metaMaxLines: Int = 2,
     counterRow: Boolean = false,
+    emphasizeMeta: Boolean = false,
 ) {
-    val metaStyle = MaterialTheme.typography.titleMedium
+    val metaStyle = if (emphasizeMeta) {
+        MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    } else MaterialTheme.typography.titleMedium
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxWidth()) {

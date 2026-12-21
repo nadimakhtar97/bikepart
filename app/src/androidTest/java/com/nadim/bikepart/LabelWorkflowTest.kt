@@ -156,7 +156,7 @@ class LabelWorkflowTest : HiltShopTest() {
             compose.onNodeWithText("Shared bin · 70 × 40 mm").assertIsSelected()
             val renamed = "$title renamed with a much longer product title"
             compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
-            click("Edit details")
+            compose.onNodeWithText("Edit details").performClick()
             compose.onNodeWithText("Title (required)").performScrollTo().performTextReplacement(renamed)
             click("Save product"); await(renamed)
             click("Preview product labels"); click("Preview label")

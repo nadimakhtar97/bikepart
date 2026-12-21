@@ -351,12 +351,12 @@
     <string name="arrival_stock_change">%1$s → %2$s pieces</string>
 
     <!-- Stock search -->
+    <string name="stock_search_hint">Search name, SKU, fitment, or location</string>
     <string name="search_products">Search products</string>
     <string name="stock_result_locations">Locations: %1$s</string>
     <string name="stock_result_fitment">Fits: %1$s</string>
     <string name="stock_result_more_findings">%1$s + %2$d more</string>
     <string name="stock_open_product">Open %1$s</string>
-    <string name="search_products_supporting">Title, SKU, description, fields, fitment or location</string>
     <string name="search_exit">Exit search</string>
     <string name="search_finish_editing">Finish editing search</string>
     <string name="search_focus">Focus search</string>
@@ -368,7 +368,7 @@
     <string name="stock_sort_name">Name A–Z</string>
     <string name="stock_sort_quantity">Fewest pieces first</string>
     <string name="stock_sort_price">Lowest price first</string>
-    <string name="search_filters">Filters</string>
+    <string name="search_filters">More filters</string>
     <string name="search_clear_and_filters">Clear search and filters</string>
     <string name="search_catalog_filters">Catalog filters</string>
     <string name="search_clear_filters">Clear filters</string>
@@ -688,6 +688,10 @@
     <string name="exact_barcode">Exact barcode: %1$s</string>
     <string name="current_target">Current target: %1$s</string>
     <string name="pieces_3">%1$s pieces · ₹%2$s</string>
+    <plurals name="stock_result_pieces">
+        <item quantity="one">%1$s piece</item>
+        <item quantity="other">%1$s pieces</item>
+    </plurals>
     <plurals name="stock_row_quantity_price">
         <item quantity="one">On hand: %1$s piece · %2$s</item>
         <item quantity="other">On hand: %1$s pieces · %2$s</item>

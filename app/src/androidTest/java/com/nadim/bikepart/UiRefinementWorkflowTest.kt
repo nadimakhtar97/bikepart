@@ -73,7 +73,7 @@ class UiRefinementWorkflowTest : HiltShopTest() {
                     await("Title (required)")
                     compose.onNodeWithContentDescription("Back").performClick()
                     awaitSearch("Search products")
-                    click("Filters"); await("Catalog filters")
+                    click("More filters"); await("Catalog filters")
                     capture("filters-${mode.name}-$scale")
                     click("Show results"); awaitSearch("Search products")
                     compose.onNodeWithContentDescription("Scan stock").performScrollTo().performClick()

@@ -52,6 +52,7 @@ internal fun ShopSearchField(
     onSearchFocusChanged: (Boolean) -> Unit = {},
     inputModifier: Modifier = Modifier,
     clearOnExit: Boolean = true,
+    placeholder: String = label,
 ) {
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
@@ -87,7 +88,7 @@ internal fun ShopSearchField(
             .semantics { contentDescription = label },
         enabled = enabled,
         singleLine = true,
-        placeholder = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingText = supporting?.let { { Text(it) } },
         shape = MaterialTheme.shapes.extraLarge,
         colors = TextFieldDefaults.colors(
