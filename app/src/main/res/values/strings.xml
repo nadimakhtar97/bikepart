@@ -324,7 +324,7 @@
 
     <!-- Stock corrections -->
     <string name="correction_current_stock">Current stock: %s pieces</string>
-    <string name="correction_physical_count_note">Enter the total pieces counted. The difference is calculated against stock when saved.</string>
+    <string name="correction_physical_count_note">Enter the total pieces physically counted. The app calculates the difference from current stock when you save.</string>
     <string name="correction_remove_note">Enter the pieces to remove for %s.</string>
     <string name="correction_counted_pieces">Counted pieces</string>
     <string name="correction_pieces_to_remove">Pieces to remove</string>
@@ -475,7 +475,7 @@
 
     <!-- Label preview / print -->
     <string name="label_identify_note">Labels identify this product, including a shared loose-item bin. They do not identify individual pieces or locations.</string>
-    <string name="label_media_copies">Media and copies</string>
+    <string name="label_media_copies">Label format and copies</string>
     <string name="label_copies_label">Label copies</string>
     <string name="label_preview_btn">Preview label</string>
     <string name="label_save_preferences">Save label preferences</string>
