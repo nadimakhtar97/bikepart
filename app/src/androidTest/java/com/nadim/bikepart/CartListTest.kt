@@ -54,33 +54,46 @@ class CartListTest {
 
     private fun node(text: String) = compose.onNodeWithText(text)
 
+    @Test fun overflowDeleteRequiresConfirmationAndTargetsOneDraft() {
+        show()
+        compose.onNodeWithContentDescription("Actions for Draft 1").performClick()
+        node("Delete draft").performClick()
+        node("Cancel").performClick()
+        compose.runOnIdle { assertEquals(emptyList<Any>(), deleted) }
+        compose.onNodeWithContentDescription("Actions for Draft 1").performClick()
+        node("Delete draft").performClick()
+        node("Delete").performClick()
+        compose.runOnIdle { assertEquals(listOf(mapOf("a" to 4L)), deleted) }
+        node("Draft 2").assertExists()
+    }
+
     @Test fun savedRowsOpenOnTapAndOnlyConfirmedSelectionIsRemoved() {
         show()
-        node("Ravi").assertTextContains("Cart 1").assertTextContains("2 products \u00b7 7 pieces")
-            .assertTextContains("Cart total\n\u20b9120").performTouchInput { click() }
-        node("Cart 2").assertTextContains("1 product \u00b7 3 pieces")
-        node("Workshop").assertTextContains("1 product \u00b7 1 piece")
+        node("Ravi").assertTextContains("Draft 1").assertTextContains("2 items \u00b7 7 pieces")
+            .assertTextContains("Draft total\n\u20b9120").performTouchInput { click() }
+        node("Draft 2").assertTextContains("1 item \u00b7 3 pieces")
+        node("Workshop").assertTextContains("1 item \u00b7 1 piece")
         node("Select").assertDoesNotExist()
         node("Unfinished").assertDoesNotExist()
         node("Ravi").performTouchInput { longClick() }
         node("Ravi").assertIsSelected()
-        node("New sale").assertDoesNotExist()
-        node("Cart 2").performClick().assertIsSelected()
+        node("New draft").assertDoesNotExist()
+        node("Draft 2").performClick().assertIsSelected()
         node("Workshop").performClick().assertIsSelected().performClick().assertIsNotSelected()
         node("2 selected").assertIsDisplayed()
         node("Delete selected").performClick()
-        node("Delete 2 draft carts?").assertIsDisplayed()
+        node("Delete 2 drafts?").assertIsDisplayed()
         pressBack()
         node("Cancel").performClick()
-        node("New sale").assertIsDisplayed()
+        node("New draft").assertIsDisplayed()
         assertEquals(emptyList<Any>(), deleted)
-        node("Cart 2").performTouchInput { longClick() }
+        node("Draft 2").performTouchInput { longClick() }
         node("Ravi").performClick()
         node("Delete selected").performClick()
         node("Delete").performClick()
         node("Workshop").assertIsDisplayed()
-        node("Cart 1").assertDoesNotExist()
-        node("Cart 2").assertDoesNotExist()
+        node("Draft 1").assertDoesNotExist()
+        node("Draft 2").assertDoesNotExist()
         assertEquals(listOf("a"), opened)
         assertEquals(listOf(mapOf("a" to 4L, "b" to 7L)), deleted)
     }
@@ -88,17 +101,17 @@ class CartListTest {
     @Test fun accessibleSelectionPinsActionsAtDoubleTextSize() {
         carts.value = (1L..40L).map { named.copy(id = "id$it", number = it, customer = "Long workshop customer name $it") }
         show(Appearance.Dark, 2f)
-        val last = node("Cart 40").performScrollTo()
-        assertEquals("Select cart", last.fetchSemanticsNode().config[SemanticsActions.OnLongClick].label)
+        val last = node("Draft 40").performScrollTo()
+        assertEquals("Select draft", last.fetchSemanticsNode().config[SemanticsActions.OnLongClick].label)
         last.performSemanticsAction(SemanticsActions.OnLongClick)
-        node("Cart 1").performScrollTo()
+        node("Draft 1").performScrollTo()
         node("1 selected").assertIsDisplayed()
         node("Cancel").assertIsDisplayed()
         node("Delete selected").assertIsDisplayed().performClick()
-        node("Delete 1 draft cart?").assertIsDisplayed()
+        node("Delete 1 draft?").assertIsDisplayed()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         pressBack()
-        node("New sale").assertIsDisplayed()
+        node("New draft").assertIsDisplayed()
         assertEquals(emptyList<Any>(), deleted)
     }
 
@@ -109,7 +122,7 @@ class CartListTest {
         node("Delete selected").performClick()
         compose.runOnIdle { carts.value = listOf(named.copy(editVersion = 5)) }
         node("Delete").performClick()
-        node("No carts").assertIsDisplayed()
+        node("No drafts").assertIsDisplayed()
         assertEquals(listOf(mapOf("a" to 4L)), deleted)
     }
 }

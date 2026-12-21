@@ -278,9 +278,9 @@ class ScanWorkflowTest : HiltShopTest() {
         var cartId: String? = null
         val scenario = launch()
         try {
-            await("New sale"); click("New sale"); await("Add products")
+            await("New draft"); click("New draft"); await("Add items")
             cartId = snapshot().carts.single { it.id !in priorCartIds }.id
-            click("Add products")
+            click("Add items")
             click("Scan for sale"); await("Scan Barcode")
             await("Substituted camera transport")
             val before = snapshot()
@@ -288,22 +288,22 @@ class ScanWorkflowTest : HiltShopTest() {
             emit(payload); emit(payload)
             await("Recognition paused")
             assertEquals(before, snapshot())
-            click("Add to cart"); await("Cart quantity must be a positive whole number within the supported limit")
+            click("Add to draft"); await("Item quantity must be a positive whole number within the supported limit")
             assertEquals(before, snapshot())
             compose.onNodeWithContentDescription("Pieces to add").performScrollTo().performTextReplacement("5")
             androidx.test.espresso.Espresso.closeSoftKeyboard()
-            click("Add to cart"); await("You can add up to 4 more pieces")
+            click("Add to draft"); await("You can add up to 4 more pieces")
             assertEquals(before, snapshot())
             compose.onNodeWithContentDescription("Pieces to add").performScrollTo().performTextReplacement("3")
             androidx.test.espresso.Espresso.closeSoftKeyboard()
-            click("Add to cart"); await("Saved on this phone")
+            click("Add to draft"); await("Saved on this phone")
             val after = snapshot()
             val cart = after.carts.single { it.lines.any { line -> line.productId == id } }; cartId = cart.id
             assertEquals(3L, cart.lines.single().quantity)
             assertEquals(4L, after.products.single { it.id == id }.quantity)
             compose.runOnIdle { staleFrame(payload) }
             assertEquals(after, snapshot())
-            click("Add products"); click("Scan for sale")
+            click("Add items"); click("Scan for sale")
             await("Recognition paused")
             click("Resume scanning"); await("Substituted camera transport")
             emit("bikepart:2:bad"); await("Unsupported or malformed shop QR. Use manual search.")
@@ -311,10 +311,10 @@ class ScanWorkflowTest : HiltShopTest() {
             compose.onAllNodesWithText("Pieces to add").assertCountEquals(0)
             click("Resume scanning"); await("Substituted camera transport"); emit(templatePayload)
             await("Template codes only prefill new products. They cannot be sold or received.")
-            compose.onAllNodesWithText("Add to cart").assertCountEquals(0)
+            compose.onAllNodesWithText("Add to draft").assertCountEquals(0)
             click("Resume scanning"); await("Substituted camera transport"); emit(payload)
             await("Pieces to add")
-            click("Manual search"); awaitSearch("Search products for cart")
+            click("Manual search"); awaitSearch("Search products for draft")
         } finally {
             scenario.close()
             runBlocking { Shop.open(context).use { shop -> shop.snapshot().carts.filter { it.id == cartId }.forEach { shop.discardCart(it.id, it.editVersion) } } }

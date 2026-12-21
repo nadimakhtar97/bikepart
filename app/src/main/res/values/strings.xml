@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">bikepart</string>
-    <string name="online_checkout_pending">Reconnect and confirm the pending online checkout for this cart.</string>
+    <string name="online_checkout_pending">Reconnect and confirm the pending online checkout for this draft.</string>
     <string name="checkout_wait_for_stock_sync">Sync pending changes for these products before checking out.</string>
     <string name="search_receipts">Search receipts or customer</string>
     <string name="all_time">All time</string>
@@ -29,12 +29,12 @@
         <item quantity="other">%d product lines</item>
     </plurals>
     <plurals name="unfinished_cart_count">
-        <item quantity="one">%s unfinished cart</item>
-        <item quantity="other">%s unfinished carts</item>
+        <item quantity="one">%s draft</item>
+        <item quantity="other">%s drafts</item>
     </plurals>
     <plurals name="cart_line_count">
-        <item quantity="one">%s line</item>
-        <item quantity="other">%s lines</item>
+        <item quantity="one">%s item</item>
+        <item quantity="other">%s items</item>
     </plurals>
     <plurals name="shared_category_field_count">
         <item quantity="one">%s shared field</item>
@@ -80,7 +80,8 @@
     <!-- Navigation destinations (also used as route IDs; keep values stable) -->
     <string name="dest_home">Home</string>
     <string name="dest_stock">Stock</string>
-    <string name="dest_carts">Carts</string>
+    <string name="dest_carts">Sales</string>
+    <string name="sales_completed">Completed</string>
     <string name="dest_more">More</string>
 
     <!-- App bar titles -->
@@ -96,11 +97,11 @@
     <string name="title_product_details">Product details</string>
     <string name="title_edit_details">Edit details</string>
     <string name="title_archived_products">Archived products</string>
-    <string name="title_cash_checkout">Cash checkout</string>
+    <string name="title_cash_checkout">Checkout</string>
     <string name="title_receipt">Receipt</string>
-    <string name="title_sales_history">Sales history</string>
-    <string name="title_unfinished_bill">Unfinished bill</string>
-    <string name="title_add_to_cart">Add to cart</string>
+    <string name="title_sales_history">Completed</string>
+    <string name="title_unfinished_bill">Draft</string>
+    <string name="title_add_to_cart">Add to draft</string>
     <string name="title_shop_backups">Shop backups</string>
     <string name="title_fitment_locations">Fitment and locations</string>
     <string name="title_categories">Categories</string>
@@ -108,11 +109,11 @@
 
     <!-- FAB labels -->
     <string name="fab_add_product">Add product</string>
-    <string name="fab_new_sale">New sale</string>
+    <string name="fab_new_sale">New draft</string>
 
     <!-- Loading / error -->
     <string name="opening_shop">Opening your shop…</string>
-    <string name="cart_unavailable">This cart is no longer available. Return to the cart list.</string>
+    <string name="cart_unavailable">This draft is no longer available. Return to the draft list.</string>
     <string name="receipt_unavailable">Receipt unavailable. Return to Sales history.</string>
 
     <!-- ShopApp scan/template buttons -->
@@ -128,7 +129,7 @@
     <string name="home_receive_stock">Receive stock</string>
     <string name="home_sales_history">Sales history</string>
     <string name="home_shop_overview">Shop overview</string>
-    <string name="home_unfinished_carts">Unfinished carts</string>
+    <string name="home_unfinished_carts">Drafts</string>
     <string name="home_active_products">Active products</string>
     <string name="home_empty_title">Start with your first product</string>
     <string name="home_empty_desc">Record its opening stock and whole-rupee selling price.</string>
@@ -176,7 +177,7 @@
     <string name="product_manage_fields">Manage product fields</string>
     <string name="product_manage_fields_supporting">Custom fields for this product</string>
     <string name="product_archive_section">Archive unused product</string>
-    <string name="product_archive_desc">Requires zero stock and no unfinished carts. Identity, details, stock history and receipts remain readable.</string>
+    <string name="product_archive_desc">Requires zero stock and no drafts. Identity, details, stock history and receipts remain readable.</string>
     <string name="product_archive_btn">Archive product</string>
 
     <!-- Archived products -->
@@ -230,7 +231,7 @@
     <string name="product_buying_price">Buying price: ₹%1$s</string>
     <string name="opening_buying_price">Opening buying price: ₹%1$s per piece</string>
     <string name="form_selling_price_label">Selling price (whole rupees)</string>
-    <string name="form_price_update_note">Selling price changes update this product\'s lines in every unfinished cart.</string>
+    <string name="form_price_update_note">Selling price changes update this product\'s lines in every draft.</string>
     <string name="form_prev_category_note">Previous category values will be retained as historical attributes.</string>
     <string name="form_opening_stock_price">Opening stock and prices</string>
     <string name="form_opening_stock_label">Opening stock (pieces)</string>
@@ -242,17 +243,17 @@
 
     <!-- Carts -->
   <string name="cart_list_header">Drafts</string>
-  <string name="cart_list_subtitle">Carts do not reserve stock. Product price changes update matching lines in every cart.</string>
-  <string name="cart_no_carts_title">No carts</string>
-    <string name="cart_select_row">Select cart</string>
+  <string name="cart_list_subtitle">Drafts do not reserve stock. Product price changes update matching lines in every draft.</string>
+  <string name="cart_no_carts_title">No drafts</string>
+    <string name="cart_select_row">Select draft</string>
     <string name="cart_select_all">Select all</string>
     <string name="cart_deselect_all">Deselect all</string>
     <string name="cart_selection_cancel">Cancel</string>
     <string name="cart_contents">%1$s · %2$s</string>
-    <string name="cart_list_total">Cart total\n₹%1$s</string>
+    <string name="cart_list_total">Draft total\n₹%1$s</string>
     <plurals name="cart_products">
-        <item quantity="one">%1$d product</item>
-        <item quantity="other">%1$d products</item>
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
     </plurals>
     <plurals name="cart_pieces">
         <item quantity="one">%1$d piece</item>
@@ -264,14 +265,14 @@
     </plurals>
     <string name="cart_delete_selected">Delete selected</string>
     <plurals name="cart_delete_drafts">
-        <item quantity="one">Delete %1$d draft cart?</item>
-        <item quantity="other">Delete %1$d draft carts?</item>
+        <item quantity="one">Delete %1$d draft?</item>
+        <item quantity="other">Delete %1$d drafts?</item>
     </plurals>
     <string name="cart_delete_note">This cannot be undone. Stock stays unchanged.</string>
     <string name="cart_delete">Delete</string>
     <string name="cart_no_carts_desc">Start a sale to create an automatically saved customer bill.</string>
     <string name="cart_customer_label">Customer label (optional)</string>
-    <string name="cart_saving">Saving cart…</string>
+    <string name="cart_saving">Saving draft…</string>
     <string name="cart_changes_not_saved">Changes not saved</string>
     <string name="cart_unsaved_changes">Unsaved changes…</string>
     <string name="cart_saved">Saved on this phone</string>
@@ -279,23 +280,23 @@
     <string name="cart_status_saving">Saving</string>
     <string name="cart_status_unsaved">Unsaved</string>
     <string name="cart_status_saved">Saved</string>
-    <string name="cart_retry_saving">Retry saving cart</string>
-    <string name="cart_reload_saved">Reload saved cart</string>
-    <string name="cart_draft_stale_remote_changed">This cart changed on another phone. Your typed changes are kept. Retry saving them over the saved cart, or reload the saved cart.</string>
+    <string name="cart_retry_saving">Retry saving draft</string>
+    <string name="cart_reload_saved">Reload saved draft</string>
+    <string name="cart_draft_stale_remote_changed">This draft changed on another phone. Your typed changes are kept. Retry saving them over the saved draft, or reload the saved draft.</string>
     <string name="cart_draft_stale_status">Changed on another phone</string>
-    <string name="cart_no_products">No products in this cart. Add a product to begin.</string>
+    <string name="cart_no_products">No items in this draft. Add an item to begin.</string>
     <string name="cart_on_hand_pieces">On hand: %s pieces</string>
-    <string name="cart_other_carts_pieces">Other carts: %s pieces</string>
+    <string name="cart_other_carts_pieces">Other drafts: %s pieces</string>
     <string name="cart_quoted_unit_price">Quoted unit price: ₹%s</string>
     <string name="cart_pieces_label">Pieces</string>
     <string name="cart_invalid_quantity">Enter a positive whole-piece quantity.</string>
     <string name="cart_saved_line_total">Saved line total: ₹%s</string>
-    <string name="cart_actions">Cart actions</string>
+    <string name="cart_actions">Draft actions</string>
     <string name="cart_details">Details</string>
     <string name="cart_hide_details">Hide details</string>
     <string name="cart_increase_quantity">Increase quantity of %1$s</string>
     <string name="cart_decrease_quantity">Decrease quantity of %1$s</string>
-    <string name="cart_quantity_nonnegative">Cart quantity must be a nonnegative whole number within the supported limit</string>
+    <string name="cart_quantity_nonnegative">Item quantity must be a nonnegative whole number within the supported limit</string>
     <plurals name="cart_stock_maximum">
         <item quantity="one">Current stock allows up to %1$s piece</item>
         <item quantity="other">Current stock allows up to %1$s pieces</item>
@@ -304,22 +305,22 @@
     <string name="cart_stock_reduced">%1$s reduced to %2$s pieces because stock changed</string>
     <string name="cart_stock_removed">%1$s removed because it went out of stock</string>
     <string name="cart_stock_dismiss">Dismiss stock changes</string>
-    <string name="cart_saved_total">Saved cart total: ₹%s</string>
-    <string name="cart_add_products">Add products</string>
+    <string name="cart_saved_total">Saved draft total: ₹%s</string>
+    <string name="cart_add_products">Add items</string>
     <string name="cart_add_products_supporting">Search or scan another product</string>
     <string name="cart_checkout">Checkout</string>
-    <string name="cart_save_return">Save and return to carts</string>
-    <string name="cart_discard">Discard cart</string>
-    <string name="cart_discard_stock_note">This removes the unfinished bill. Stock stays unchanged.</string>
-    <string name="cart_discard_confirm">Discard</string>
-    <string name="cart_keep">Keep cart</string>
-    <string name="cart_product_picker_search">Search products for cart</string>
+    <string name="cart_save_return">Save and return to drafts</string>
+    <string name="cart_discard">Delete draft</string>
+    <string name="cart_discard_stock_note">This deletes the draft. Stock stays unchanged.</string>
+    <string name="cart_discard_confirm">Delete</string>
+    <string name="cart_keep">Keep draft</string>
+    <string name="cart_product_picker_search">Search products for draft</string>
     <string name="cart_no_matching">No matching products</string>
     <string name="cart_selected_product">Selected product</string>
     <string name="cart_unit_price">Unit price: ₹%s</string>
-    <string name="cart_already_in">Already in this cart: %s pieces</string>
+    <string name="cart_already_in">Already in this draft: %s pieces</string>
     <string name="cart_pieces_to_add">Pieces to add</string>
-    <string name="cart_add_to_cart">Add to cart</string>
+    <string name="cart_add_to_cart">Add to draft</string>
     <string name="cart_show_more">Show more products</string>
 
     <!-- Stock corrections -->
@@ -393,7 +394,7 @@
     <string name="scanner_manual_search">Manual search</string>
     <string name="scanner_recognition_paused">Recognition paused</string>
     <string name="scanner_link_barcode">Link barcode</string>
-    <string name="scanner_add_to_cart">Add to cart</string>
+    <string name="scanner_add_to_cart">Add to draft</string>
     <string name="scanner_enter_qty_cost">Enter quantity and cost</string>
     <string name="scanner_open_existing">Open existing</string>
     <string name="scanner_copy_catalog">Copy catalog details</string>
@@ -612,9 +613,9 @@
     <string name="copy">Copy </string>
     <string name="cash_received">Cash received (₹)</string>
     <string name="exact_amount">Exact amount</string>
-    <string name="edit_cart">Edit cart</string>
+    <string name="edit_cart">Edit draft</string>
     <string name="the_whole_sale_is_saved_on_this">The whole sale is saved on this phone only when every line has enough stock.</string>
-    <string name="sale_saved_on_this_phone">Sale saved on this phone</string>
+    <string name="sale_saved_on_this_phone">Receipt saved on this phone</string>
     <string name="this_receipt_remains_available_offline_in_sales">This receipt remains available offline in Sales history.</string>
     <string name="remove">Remove </string>
     <string name="location">Location: %1$s</string>
@@ -638,11 +639,14 @@
     <string name="cleanup_pauses_if_identity_permissions_or_history">Cleanup pauses if identity, permissions or history are uncertain.</string>
     <string name="up_to_18_whole_and_12_decimal">Up to 18 whole and 12 decimal digits. No exponent.</string>
     <string name="actions_for">Actions for </string>
+    <string name="sales_items">Items</string>
+    <string name="matching_count">%1$d matching</string>
+    <string name="checkout_quantity_price">%1$s × ₹%2$s</string>
     <string name="products">Products</string>
     <string name="scan_for_sale">Scan for sale</string>
     <string name="category_change">Category change</string>
     <string name="no_completed_cash_sales_yet">No completed cash sales yet.</string>
-    <string name="cart">Cart </string>
+    <string name="cart">Draft </string>
     <string name="sale_stock_history">Sale stock history</string>
     <string name="category_fields">Category fields</string>
     <string name="formatted_text">%1$s: %2$s</string>
@@ -656,13 +660,13 @@
     <string name="inspect_previous_output">Inspect previous output: %1$s</string>
     <string name="i_confirm_the_loaded_mm_roll_calibrated">I confirm the loaded %1$s × %2$s mm roll, calibrated TSPL profile and %3$s copies.</string>
     <string name="on_hand_pieces">On hand: %1$s pieces</string>
-    <string name="other_carts_pieces">Other carts: %1$s pieces</string>
+    <string name="other_carts_pieces">Other drafts: %1$s pieces</string>
     <string name="quoted_unit_price">Quoted unit price: ₹%1$s</string>
     <string name="saved_line_total">Saved line total: ₹%1$s</string>
-    <string name="saved_cart_total">Saved cart total: ₹%1$s</string>
-    <string name="discard">Discard %1$s?</string>
+    <string name="saved_cart_total">Saved draft total: ₹%1$s</string>
+    <string name="discard">Delete %1$s?</string>
     <string name="unit_price">Unit price: ₹%1$s</string>
-    <string name="already_in_this_cart_pieces">Already in this cart: %1$s pieces</string>
+    <string name="already_in_this_cart_pieces">Already in this draft: %1$s pieces</string>
     <string name="writer_generation">Writer generation: %1$s</string>
     <string name="remove_custom_field">Remove custom field: %1$s</string>
     <string name="pieces">%1$s pieces</string>
@@ -674,13 +678,13 @@
     <string name="use_template">Use template: %1$s</string>
     <string name="current_stock_pieces">Current stock: %1$s pieces</string>
     <string name="pieces_2">%1$s pieces × ₹%2$s = ₹%3$s</string>
-    <string name="cart_total">Cart total: ₹%1$s</string>
-    <string name="cash_sale_cart">Cash sale · Cart %1$s</string>
+    <string name="cart_total">Draft total: ₹%1$s</string>
+    <string name="cash_sale_cart">Cash sale · Draft %1$s</string>
     <string name="receipt">Receipt: %1$s</string>
     <string name="total">Total: ₹%1$s</string>
     <string name="cash_received_2">Cash received: ₹%1$s</string>
     <string name="change">Change: ₹%1$s</string>
-    <string name="cash_sale_cart_2">Cash sale · Cart %1$s · %2$s</string>
+    <string name="cash_sale_cart_2">Cash sale · Draft %1$s · %2$s</string>
     <string name="removed_pieces_pieces">Removed %1$s pieces · %2$s → %3$s pieces</string>
     <string name="choose_a_folder_for_only_folders_granted">Choose a folder for %1$s. Only folders granted to this app are listed.</string>
     <string name="formatted_text_2">%1$s · %2$s</string>
@@ -719,7 +723,7 @@
     <string name="developer_option">Developer Option</string>
     <string name="developer_fill_dummy_data">Fill app with dummy data</string>
     <string name="developer_add_dummy_data">Add dummy data</string>
-    <string name="developer_dummy_data_details">Add sample products, a template, an unfinished cart, and a completed sale to this shop. Existing records are kept.</string>
+    <string name="developer_dummy_data_details">Add sample products, a template, a draft, and a completed sale to this shop. Existing records are kept.</string>
     <string name="developer_dummy_data_added">Dummy data added.</string>
 
     <string name="trial_input">Trial input</string>
@@ -732,7 +736,7 @@
     <string name="review_replacement_first">Review replacement first.</string>
     <string name="choose_a_phone_action">Choose a phone action.</string>
     <string name="backup_account_changed_reconnect_the_chosen">Backup account changed. Reconnect the chosen account.</string>
-    <string name="save_or_reload_the_unfinished_cart">Save or reload the unfinished cart before replacing the shop.</string>
+    <string name="save_or_reload_the_unfinished_cart">Save or reload the draft before replacing the shop.</string>
     <string name="validate_a_restore_point_first">Validate a restore point first.</string>
     <string name="could_not_reopen_the_restored_shop">Could not reopen the restored shop. Reopen the app to retry: %1$s</string>
     <string name="choose_a_restore_point_first">Choose a restore point first.</string>
@@ -821,16 +825,16 @@
     <string name="uploading_capture">Uploading capture</string>
     <string name="revision_captured">%1$s · revision %2$s · captured %3$s.</string>
     <string name="restore_point_revision">Revision %1$d</string>
-    <string name="restore_point_counts">%1$d products · %2$d sales · %3$d unfinished carts · %4$d photos</string>
+    <string name="restore_point_counts">%1$d products · %2$d sales · %3$d drafts · %4$d photos</string>
     <string name="restore_select_point">select this restore point</string>
     <string name="fitment_unknown">Fitment: Unknown</string>
     <string name="fitment_assigned">Fitment: Assigned</string>
-    <string name="cart_3">Cart %1$s</string>
+    <string name="cart_3">Draft %1$s</string>
     <string name="cart_origin_other_phone">Other phone</string>
-    <string name="cart_origin_checkout_only">This cart was created on another phone. Only that phone can take payment for it. You can still edit and save it.</string>
-    <string name="cart_number_with_origin">Cart %1$d · %2$s</string>
+    <string name="cart_origin_checkout_only">This draft was created on another phone. Only that phone can take payment for it. You can still edit and save it.</string>
+    <string name="cart_number_with_origin">Draft %1$d · %2$s</string>
     <string name="lines_2">%1$s lines</string>
-    <string name="open_receipt_cart">Open receipt · Cart %1$s</string>
+    <string name="open_receipt_cart">Open receipt · Draft %1$s</string>
     <string name="product_label_qr">Product label QR: %1$s</string>
     <string name="usb_access_granted_confirm_media_and">USB access granted. Confirm media and copies, then tap Print confirmed labels.</string>
     <string name="usb_permission_denied_no_labels_sent">USB permission denied. No labels sent. Allow USB access to print.</string>
@@ -898,7 +902,7 @@
     <string name="field_type">Field type</string>
     <string name="photo">Photo</string>
     <string name="correction_quantity">Correction quantity</string>
-    <string name="cart_quantity">Cart quantity</string>
+    <string name="cart_quantity">Item quantity</string>
     <string name="cash_received_3">Cash received</string>
     <string name="arrival_quantity">Arrival quantity</string>
     <string name="buying_price">Buying price</string>
@@ -916,7 +920,7 @@
     <string name="map_fields_with_the_same_text">Map fields with the same text or decimal type and unit; choice fields must be selected explicitly</string>
     <string name="mapping_conflicts_with_the_entered_target">Mapping conflicts with the entered target value</string>
     <string name="cannot_archive_while_stock_remains_stock">Cannot archive while stock remains. Stock must be zero.</string>
-    <string name="cannot_archive_while_an_unfinished_cart">Cannot archive while an unfinished cart contains this product. Remove its line or discard the cart first.</string>
+    <string name="cannot_archive_while_an_unfinished_cart">Cannot archive while a draft contains this product. Remove its line or delete the draft first.</string>
     <string name="that_template_is_retired">That template is retired</string>
     <string name="custom_field_names_must_be_distinct">Custom field names must be distinct</string>
     <string name="enter_a_custom_field_name">Enter a custom field name</string>
@@ -959,12 +963,12 @@
     <string name="enter_a_positive_whole_piece_quantity">Enter a positive whole-piece quantity</string>
     <string name="this_operation_identity_already_belongs_to_2">This operation identity already belongs to a different arrival</string>
     <string name="arrival_exceeds_the_supported_quantity_or">Arrival exceeds the supported quantity or cost limit</string>
-    <string name="add_products_before_checkout">Add products before checkout</string>
-    <string name="cash_received_must_cover_the_whole">Cash received must cover the whole cart total</string>
+    <string name="add_products_before_checkout">Add items before checkout</string>
+    <string name="cash_received_must_cover_the_whole">Cash received must cover the whole draft total</string>
     <string name="this_product_is_archived_choose_an">This product is archived. Choose an active product.</string>
-    <string name="cart_total_exceeds_the_supported_whole">Cart total exceeds the supported whole-rupee limit</string>
-    <string name="cart_quantity_exceeds_the_supported_whole">Cart quantity exceeds the supported whole-number limit</string>
-    <string name="selling_price_makes_an_unfinished_cart">Selling price makes an unfinished cart total exceed the supported whole-rupee limit</string>
+    <string name="cart_total_exceeds_the_supported_whole">Draft total exceeds the supported whole-rupee limit</string>
+    <string name="cart_quantity_exceeds_the_supported_whole">Item quantity exceeds the supported whole-number limit</string>
+    <string name="selling_price_makes_an_unfinished_cart">Selling price makes a draft total exceed the supported whole-rupee limit</string>
     <string name="enter_a_product_title">Enter a product title</string>
     <string name="connect_the_owner_s_account_and">Connect the owner\'s account and backup folder first.</string>
     <string name="this_folder_belongs_to_another_shop">This folder belongs to another shop. Restore the intended shop before activating this phone.</string>
@@ -1025,7 +1029,7 @@
     <string name="the_selected_photo_is_empty">The selected photo is empty</string>
     <string name="stored_photo_failed_verification">Stored photo failed verification</string>
     <string name="a_similar_product_already_exists_open">A similar product already exists. Open it from Stock or save a distinct product.</string>
-    <string name="cart_quantity_must_be_a_positive">Cart quantity must be a positive whole number within the supported limit</string>
+    <string name="cart_quantity_must_be_a_positive">Item quantity must be a positive whole number within the supported limit</string>
     <string name="must_be_a_nonnegative_whole_number">%1$s must be a nonnegative whole number</string>
     <string name="exceeds_the_supported_whole_number_limit">%1$s exceeds the supported whole-number limit</string>
     <string name="label_copies_must_be_a_positive">Label copies must be a positive whole number</string>
@@ -1048,9 +1052,9 @@
     <string name="product_is_unknown_or_archived_use">Product is unknown or archived. Use manual search.</string>
     <string name="template_is_unknown_or_retired_use">Template is unknown or retired. Use manual search.</string>
     <string name="the_shop_was_restored_reopen_it">The shop was restored. Reopen it before continuing.</string>
-    <string name="this_cart_changed_reload_the_saved">This cart changed. Reload the saved cart before editing again.</string>
+    <string name="this_cart_changed_reload_the_saved">This draft changed. Reload the saved draft before editing again.</string>
     <string name="requested_available">%1$s: requested %2$s, available %3$s</string>
-    <string name="nno_sale_saved_edit_the_cart">%1$s\nNo sale saved. Edit the cart quantities explicitly before retrying.</string>
+    <string name="nno_sale_saved_edit_the_cart">%1$s\nNo sale saved. Edit the draft quantities explicitly before retrying.</string>
     <string name="this_barcode_already_belongs_to_another">This barcode already belongs to another target. Confirm reassignment or cancel.</string>
     <string name="enter_a_lookup_name">Enter a lookup name</string>
 
@@ -1095,10 +1099,10 @@
     <string name="duplicate_template_fields">Duplicate template fields.</string>
     <string name="duplicate_template_options">Duplicate template options.</string>
     <string name="invalid_template_field_relationship">Invalid template field relationship.</string>
-    <string name="invalid_cart_sequence">Invalid cart sequence.</string>
-    <string name="invalid_or_reused_cart_number">Invalid or reused cart number.</string>
-    <string name="completed_cart_remains_unfinished_or_has">Completed cart remains unfinished or has an invalid edit version.</string>
-    <string name="invalid_unfinished_cart_line">Invalid unfinished cart line.</string>
+    <string name="invalid_cart_sequence">Invalid draft sequence.</string>
+    <string name="invalid_or_reused_cart_number">Invalid or reused draft number.</string>
+    <string name="completed_cart_remains_unfinished_or_has">Completed draft remains unfinished or has an invalid edit version.</string>
+    <string name="invalid_unfinished_cart_line">Invalid draft line.</string>
     <string name="duplicate_or_invalid_business_event_revision">Duplicate or invalid business event revision.</string>
     <string name="stock_movement_does_not_reconcile">Stock movement does not reconcile.</string>
     <string name="invalid_stock_arrival_quantity_or_cost">Invalid stock arrival quantity or cost.</string>
@@ -1436,7 +1440,7 @@
     <string name="last_7_days">Last 7 days</string>
     <string name="report_now_pieces">Now: %1$s pieces</string>
     <string name="phone_setup_title">Downloading shop data…</string>
-    <string name="phone_setup_body">Checkout and changes stay locked until verification finishes. Unfinished carts from other phones won’t be restored.</string>
+    <string name="phone_setup_body">Checkout and changes stay locked until verification finishes. Drafts from other phones won’t be restored.</string>
     <string name="phone_setup_verify_body">Reconnect and retry, or sign in with the correct account. If verification still fails, ask the shop admin to check access and shop readiness.</string>
     <string name="phone_setup_offline">Setup needs a connection. Reconnect and try again.</string>
     <string name="phone_setup_blocked_title">This phone has unsynced changes</string>
@@ -1447,19 +1451,19 @@
     <string name="phone_setup_retry">Retry setup</string>
     <string name="phone_setup_load_failed_body">The shop data could not be loaded completely, so this phone was not set up. Ask the shop owner for help, then retry. Nothing local was changed.</string>
     <string name="phone_setup_checking">Checking this phone…</string>
-    <string name="phone_setup_ready">Shop ready. Unfinished carts were not restored.</string>
+    <string name="phone_setup_ready">Shop ready. Drafts were not restored.</string>
     <string name="phone_setup_admin_required_title">Ask your shop admin to finish setup</string>
     <string name="phone_setup_admin_required_body">This account can\'t read the full stock history needed to prove this phone matches the shop, so setup stopped here. Nothing was changed and no partial shop was opened. Ask the shop admin to finish setup on this phone, then retry.</string>
     <string name="cart_phone_error">Enter up to 40 characters using digits, spaces, parentheses, dots or hyphens, with an optional leading +.</string>
     <string name="cart_phone">Customer phone (optional)</string>
     <string name="receipt_phone">Customer phone: %1$s</string>
     <string name="editor_price">₹%1$s per piece</string>
-    <string name="editor_product_total">Product total: ₹%1$s</string>
-    <string name="editor_saved_product_total">Saved product total: ₹%1$s</string>
+    <string name="editor_product_total">Item total: ₹%1$s</string>
+    <string name="editor_saved_product_total">Saved item total: ₹%1$s</string>
     <string name="editor_summary">%1$s · %2$s</string>
     <plurals name="editor_products">
-        <item quantity="one">%1$d product</item>
-        <item quantity="other">%1$d products</item>
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
     </plurals>
     <plurals name="editor_pieces">
         <item quantity="one">%1$s piece</item>

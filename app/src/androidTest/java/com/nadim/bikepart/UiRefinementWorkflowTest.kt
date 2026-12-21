@@ -93,10 +93,10 @@ class UiRefinementWorkflowTest : HiltShopTest() {
                     scenario.recreate(); awaitSearch("Search receipts or customer")
                     compose.onNodeWithContentDescription("Search receipts or customer").assertTextContains(sale.id)
                     await("1 completed cash sale")
-                    val receipt = hasText("Cart ${sale.cartNumber}") and hasClickAction()
+                    val receipt = hasText("Draft ${sale.cartNumber}") and hasClickAction()
                     compose.onNode(hasScrollToIndexAction()).performScrollToNode(receipt)
                     compose.onNode(receipt).performClick()
-                    await("Sale saved on this phone")
+                    await("Receipt saved on this phone")
                     runBlocking { Shop.open(context).use { shop ->
                         assertEquals(sale, shop.receipt(sale.cartId))
                         assertEquals(4L, shop.snapshot().products.single { it.id == productId }.quantity)

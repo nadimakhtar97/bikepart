@@ -63,7 +63,7 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    ShopSectionHeader(stringResource(R.string.products), supporting = pluralStringResource(R.plurals.cart_line_count, sale.lines.size, sale.lines.size))
+    ShopSectionHeader(stringResource(R.string.sales_items), supporting = pluralStringResource(R.plurals.cart_line_count, sale.lines.size, sale.lines.size))
     ShopListGroup {
         sale.lines.forEachIndexed { index, line ->
             ShopListRow(

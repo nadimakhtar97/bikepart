@@ -97,7 +97,7 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
     if (cart.lines.isEmpty()) Text(stringResource(R.string.cart_no_products), style = MaterialTheme.typography.bodyMedium)
     else {
         val pieces = cart.lines.sumOf { it.quantity.toBigInteger() }
-        ShopSectionHeader(stringResource(R.string.products), supporting = stringResource(R.string.editor_summary,
+        ShopSectionHeader(stringResource(R.string.sales_items), supporting = stringResource(R.string.editor_summary,
             pluralStringResource(R.plurals.editor_products, cart.lines.size, cart.lines.size),
             pluralStringResource(R.plurals.editor_pieces, if (pieces == BigInteger.ONE) 1 else 2, pieces.toString())))
         ShopListGroup {

@@ -83,7 +83,7 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
         scanLabel = stringResource(R.string.scan_for_sale), onScan = onScan)
     if (results.isEmpty()) Text(stringResource(R.string.manual_no_matching_title), style = MaterialTheme.typography.bodyMedium)
     else {
-        ShopSectionHeader(stringResource(R.string.products), supporting = "${results.size} matching")
+        ShopSectionHeader(stringResource(R.string.products), supporting = stringResource(R.string.matching_count, results.size))
         ShopListGroup {
             results.take(limit).forEachIndexed { index, item ->
                 StockProductRow(shop, item, loadPhoto, enabled = !busy,

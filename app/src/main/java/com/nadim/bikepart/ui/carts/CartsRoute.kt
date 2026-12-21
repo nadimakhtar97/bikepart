@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Arrangement
+import com.nadim.bikepart.ui.components.ShopChoiceChip
+import com.nadim.bikepart.ui.theme.ShopSpacing
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,6 +36,7 @@ internal fun CartsRoute(
     onNewCart: () -> Unit,
     onOpenCart: (String) -> Unit,
     onDeleteCarts: (Map<String, Long>) -> Unit,
+    onCompleted: (() -> Unit)? = null,
 ) {
     val ids = shop.carts.map { it.id }
     var selection by rememberSaveable(shop.datasetId, ids) { mutableStateOf<Set<String>?>(null) }
@@ -64,7 +69,13 @@ internal fun CartsRoute(
                 )
             }
             ShopRouteColumn(bottomSpacing = if (showFab) 72.dp else 0.dp) {
-                CartList(shop, busy, onOpenCart, selection, onSelect = { selection = it })
+                if (selection == null && onCompleted != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                        ShopChoiceChip(stringResource(R.string.cart_list_header), selected = true, onClick = {})
+                        ShopChoiceChip(stringResource(R.string.sales_completed), selected = false, onClick = onCompleted)
+                    }
+                }
+                CartList(shop, busy, onOpenCart, selection, onSelect = { selection = it }, onDelete = onDeleteCarts)
             }
         }
     }

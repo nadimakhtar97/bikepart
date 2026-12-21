@@ -121,7 +121,7 @@ class StockRouteTest {
                 .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }
         compose.onNode(hasText("Stock") and isSelected()).assertIsDisplayed()
-        compose.onNodeWithText("Carts").assertIsNotSelected().performClick()
+        compose.onNodeWithText("Sales").assertIsNotSelected().performClick()
         compose.runOnIdle { assertEquals(Screen.Carts, selected) }
     }
 

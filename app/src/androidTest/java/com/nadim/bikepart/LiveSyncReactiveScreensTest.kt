@@ -83,7 +83,7 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
         val session = LiveSyncSession(runBlocking { shop.snapshot().datasetId }, UUID.randomUUID().toString(), TestShopSession.admin)
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                await("New sale")
+                await("New draft")
                 tab("Stock")
                 await("Synthetic pad initial")
                 applyProduct(shop, session, 1, "Synthetic pad stock update", "Original description")
@@ -118,9 +118,9 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
 
                 compose.onNodeWithContentDescription("Back").performClick()
                 tab("Home")
-                click("New sale")
-                click("Add products")
-                val pickerSearch = compose.onNodeWithContentDescription("Search products for cart")
+                click("New draft")
+                click("Add items")
+                val pickerSearch = compose.onNodeWithContentDescription("Search products for draft")
                 pickerSearch.performTextReplacement("Synthetic pad")
                 pickerSearch.performImeAction()
                 click("Synthetic pad detail update")
@@ -133,7 +133,7 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
                     shop.applyConfirmedStock(session.datasetId, id, 6, 2, UUID.randomUUID().toString())
                 })
                 await("On hand: 6 pieces")
-                click("Add to cart")
+                click("Add to draft")
                 await("Saved on this phone")
                 val cart = runBlocking { shop.snapshot().carts.single() }
                 val attempt = runBlocking { shop.prepareOnlineCheckout(cart.id, cart.editVersion, "100", TestShopSession.admin.uid) }
@@ -146,7 +146,7 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
                     shop.applyConfirmedSale(session.datasetId, attempt.payload, lines,
                         settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = TestShopSession.admin.uid)
                 })
-                await("Sale saved on this phone")
+                await("Receipt saved on this phone")
                 await("Receipt: ${cart.id}")
                 val receipt = runBlocking { shop.receipt(cart.id) }
                 assertNotNull(receipt)

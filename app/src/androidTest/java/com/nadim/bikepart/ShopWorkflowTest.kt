@@ -434,8 +434,8 @@ class ShopWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Save product").performScrollTo().performClick()
                 try { compose.waitUntil(10_000) { compose.onAllNodesWithText("Selling price must be a nonnegative whole number").fetchSemanticsNodes().isNotEmpty() } } catch (failure: Exception) { compose.onRoot().printToLog("ValidationFailure"); throw failure }
                 compose.onNodeWithContentDescription("Back").performClick()
-                compose.onNodeWithText("Carts").performClick()
-                compose.onNodeWithText("No unfinished carts").assertExists()
+                compose.onNodeWithText("Sales").performClick()
+                compose.onNodeWithText("No drafts").assertExists()
             }
             compose.onNodeWithText("More").performClick()
             compose.onNodeWithText("Appearance").performClick()
