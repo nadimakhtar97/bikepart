@@ -213,7 +213,7 @@
 
     <!-- Product form -->
     <string name="form_catalog_only_note">Catalog details only. Enter stock, prices and locations separately for each new product.</string>
-    <string name="form_basic_details">Product details</string>
+    <string name="form_basic_details">Required details</string>
     <string name="form_title_required">Title (required)</string>
     <string name="form_category_required">Category (required)</string>
     <string name="form_search_add_category">Search or add category</string>
@@ -223,7 +223,7 @@
     <string name="lookup_remove_named">Remove %1$s</string>
     <string name="lookup_no_matching_field_options">No matching options for %1$s.</string>
     <string name="category_add">Add category</string>
-    <string name="category_create_title">Create category</string>
+    <string name="category_create_title">New category</string>
     <string name="form_description_label">Description</string>
     <string name="form_prices">Prices</string>
     <string name="form_buying_price_label">Buying price (whole rupees)</string>
@@ -493,7 +493,7 @@
     <string name="catalog_custom_fields">Product custom fields</string>
     <string name="catalog_add_custom_field">Add product custom field</string>
     <string name="catalog_find_definition">Find definition</string>
-    <string name="catalog_add_category_field">Add category field</string>
+    <string name="catalog_add_category_field">Add field</string>
     <string name="catalog_field_name_label">Category field name</string>
     <string name="catalog_promotion_note">If the name conflicts, choose a distinct name and meaning. Promotion never merges fields.</string>
     <string name="catalog_promote_to_category">Promote to category</string>
@@ -514,15 +514,15 @@
     <string name="template_note">Reusable catalog details. Templates have no SKU or stock.</string>
     <string name="template_create">Create template</string>
     <string name="template_search">Search templates</string>
-    <string name="template_active">Active templates</string>
-    <string name="template_retired">Retired templates</string>
+    <string name="template_active">Active</string>
+    <string name="template_retired">Inactive</string>
     <string name="template_no_matching_title">No matching templates</string>
     <string name="template_no_matching_desc">Create a template or try another search.</string>
     <string name="template_open">Open template</string>
     <string name="template_use">Use template</string>
     <string name="template_edit">Edit template</string>
     <string name="template_retire">Retire template</string>
-    <string name="template_retired_label">Retired template · retained for reference</string>
+    <string name="template_retired_label">Inactive template · retained for reference</string>
     <string name="template_product_label">Product template</string>
     <string name="template_catalog_details">Catalog details</string>
     <string name="template_no_description">No description</string>

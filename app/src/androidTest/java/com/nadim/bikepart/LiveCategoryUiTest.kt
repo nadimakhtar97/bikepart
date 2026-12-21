@@ -38,6 +38,7 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.catalog.CategorySettings
+import com.nadim.bikepart.ui.catalog.CategoriesRoute
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -68,7 +69,7 @@ class LiveCategoryUiTest(
         appearance = Appearance.Light, datasetId = "category-ui-fixture",
     )
 
-    private fun show(member: ShopMembership = ShopMembership("sample-admin", ShopRole.Admin, emptySet()), content: @Composable () -> Unit) {
+    private fun show(member: ShopMembership = ShopMembership("sample-admin", ShopRole.Admin, emptySet()), route: Boolean = false, content: @Composable () -> Unit) {
         compose.setContent {
             BikepartTheme(appearance) {
                 CompositionLocalProvider(
@@ -76,7 +77,7 @@ class LiveCategoryUiTest(
                     LocalDensity provides Density(LocalDensity.current.density, fontScale),
                 ) {
                     Surface(Modifier.fillMaxSize()) {
-                        Column(Modifier.verticalScroll(rememberScrollState())) { content() }
+                        if (route) content() else Column(Modifier.verticalScroll(rememberScrollState())) { content() }
                     }
                 }
             }
@@ -84,11 +85,12 @@ class LiveCategoryUiTest(
     }
 
     @Test fun activeCategoryDeletionRequiresConfirmationAndExplainsRetainedData() {
-        show { CategorySettings(shop, false, {}, { _, _ -> }, {}) }
+        show { CategorySettings(shop, false, {}, { _, _ -> }) }
         // Establish useful content before looking for the missing lifecycle action.
         compose.onNodeWithText(category.name).assertExists()
-        compose.onNodeWithContentDescription("Delete ${category.name}")
+        compose.onNodeWithContentDescription("Actions for ${category.name}")
             .performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithText("Delete category?").assertIsDisplayed()
         compose.onNodeWithText(
             "Products, fields, receipts and stock are kept. This category will no longer be available for new products or fields."
@@ -100,10 +102,10 @@ class LiveCategoryUiTest(
 
     @Test fun categoryCreationKeepsRequiredNameLabelAndCallback() {
         var created: String? = null
-        show { CategorySettings(shop, false, {}, { _, _ -> }, { created = it }) }
+        show(route = true) { CategoriesRoute(shop, false, {}, { _, _ -> }, { created = it }) }
         compose.onNodeWithText(category.name).assertExists()
-        compose.onNodeWithText("Add category").performScrollTo().performClick()
-        compose.onNodeWithText("Create category").assertIsDisplayed()
+        compose.onNodeWithText("New category").performClick()
+        compose.onNode(hasText("New category") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         compose.onNodeWithText("Category name").assertIsDisplayed()
             .performTextReplacement("Workshop replacement parts")
         compose.onNode(hasText("Add category") and hasAnyAncestor(isDialog()))
@@ -115,12 +117,12 @@ class LiveCategoryUiTest(
         var opened: String? = null
         show {
             CategorySettings(shop.copy(categories = listOf(category.copy(deleted = true))),
-                false, { opened = it }, { _, _ -> }, {})
+                false, { opened = it }, { _, _ -> })
         }
         compose.onNodeWithText(category.name).assertExists().performScrollTo().performClick()
         compose.runOnIdle { assertEquals(category.id, opened) }
         compose.onNodeWithContentDescription("Rename ${category.name}").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Delete ${category.name}").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Actions for ${category.name}").assertDoesNotExist()
         compose.onNodeWithText("Deleted category", substring = true).assertExists()
         compose.onNodeWithContentDescription("Restore ${category.name}")
             .performScrollTo().assertIsEnabled()
@@ -136,7 +138,7 @@ class LiveCategoryUiTest(
             )
         }
         compose.onNodeWithText(field.name).assertExists()
-        compose.onNodeWithText("Add category field").assertDoesNotExist()
+        compose.onNodeWithText("Add field").assertDoesNotExist()
         compose.onNodeWithText("Make required").assertDoesNotExist()
         compose.onNodeWithText("Retire field").assertDoesNotExist()
         compose.onNodeWithText("Replace field type").assertDoesNotExist()
@@ -146,7 +148,7 @@ class LiveCategoryUiTest(
 
     @Test fun ownerCannotRestoreDeletedCategory() {
         show(ShopMembership("sample-owner", ShopRole.Owner, com.nadim.bikepart.sync.ShopPermission.entries.toSet())) {
-            CategorySettings(shop.copy(categories = listOf(category.copy(deleted = true))), false, {}, { _, _ -> }, {})
+            CategorySettings(shop.copy(categories = listOf(category.copy(deleted = true))), false, {}, { _, _ -> })
         }
         compose.onNodeWithText(category.name).assertExists()
         compose.onNodeWithContentDescription("Restore ${category.name}").assertDoesNotExist()
@@ -154,7 +156,7 @@ class LiveCategoryUiTest(
 
     @Test fun staffCannotRestoreDeletedCategory() {
         show(ShopMembership("sample-staff", ShopRole.Staff, com.nadim.bikepart.sync.ShopPermission.entries.toSet())) {
-            CategorySettings(shop.copy(categories = listOf(category.copy(deleted = true))), false, {}, { _, _ -> }, {})
+            CategorySettings(shop.copy(categories = listOf(category.copy(deleted = true))), false, {}, { _, _ -> })
         }
         compose.onNodeWithText(category.name).assertExists()
         compose.onNodeWithContentDescription("Restore ${category.name}").assertDoesNotExist()
@@ -216,7 +218,7 @@ class LiveCategoryUiTest(
 
     @Test fun categoryRenameKeepsRequiredNameLabelAndStableIdentity() {
         var renamed: Pair<String, String>? = null
-        show { CategorySettings(shop, false, {}, { id, name -> renamed = id to name }, {}) }
+        show { CategorySettings(shop, false, {}, { id, name -> renamed = id to name }) }
         compose.onNodeWithText(category.name).assertExists()
         compose.onNodeWithContentDescription("Rename ${category.name}")
             .performScrollTo().assertIsEnabled().performClick()

@@ -83,7 +83,7 @@ class TemplateWorkflowTest : HiltShopTest() {
         val productTitle = "Independent product $suffix"
         val before = snapshot()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            await("More"); click("More"); click("Product templates"); click("Create template")
+            await("More"); click("More"); click("Product templates"); compose.onNodeWithText("New template").performClick()
             input("Title (required)", title)
             click(before.categories.first().name)
             input("Description", "Workshop catalog description")
@@ -150,10 +150,10 @@ class TemplateWorkflowTest : HiltShopTest() {
             assertEquals(fromProduct, snapshot())
             assertEquals(product, snapshot().products.single { it.id == product.id })
             click("More"); click("Product templates"); compose.onNodeWithContentDescription("Search templates").performScrollTo().performTextReplacement(suffix)
-            click("Open template: $changed"); click("Retire template"); await("Retired template · retained for reference")
+            click("Open template: $changed"); click("Retire template"); await("Inactive template · retained for reference")
             click("Back"); compose.onNodeWithContentDescription("Search templates").performScrollTo().performTextReplacement(suffix)
             compose.onAllNodesWithContentDescription("Use template: $changed").assertCountEquals(0)
-            click("Retired templates"); click("Open template: $changed")
+            click("Inactive"); click("Open template: $changed")
             compose.onNodeWithText("Workshop catalog description").assertExists()
             assertEquals(product, snapshot().products.single { it.id == product.id })
         }

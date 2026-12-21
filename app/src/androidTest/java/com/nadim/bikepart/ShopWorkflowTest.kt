@@ -543,8 +543,8 @@ class ShopWorkflowTest : HiltShopTest() {
         categorySearch.performTextReplacement(category)
         compose.onNode(hasText(category) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText(category).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Add category field") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Add category field").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Add field") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Add field").performScrollTo().performClick()
         compose.onNodeWithText("Field name").performScrollTo().performTextInput("Diameter")
         compose.onNodeWithText("Decimal number", useUnmergedTree = true).performScrollTo().performClick()
         compose.onNodeWithText("Unit label").performScrollTo().performTextInput("mm")

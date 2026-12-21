@@ -105,28 +105,6 @@ internal fun ProductForm(
             stringResource(R.string.form_catalog_only_note),
             style = MaterialTheme.typography.bodyMedium
         )
-        if (canReadBuyingPrices) PhotoField(
-            product?.photo ?: initialCatalog?.photo,
-            photoUris.firstOrNull(),
-            photoRemoved,
-            busy,
-            loadPhoto,
-            select = { selected ->
-                photoUris = ArrayList(if (multiplePhotos) (photoUris + selected).distinct() else selected)
-                if (!multiplePhotos) photoRemoved = false
-                onChange()
-            },
-            remove = {
-                if (!multiplePhotos) photoUris = arrayListOf()
-                photoRemoved = true
-                onChange()
-            },
-            multipleUris = photoUris.takeIf { multiplePhotos },
-            removeSelected = { uri ->
-                photoUris = ArrayList(photoUris - uri)
-                onChange()
-            },
-        )
         ProductTextField(title, { title = it; distinct = false; onChange() }, stringResource(R.string.form_title_required), !busy, error?.takeIf { it.field == ProductField.Title })
         val selectCategory: (String) -> Unit = {
             category = it
@@ -247,6 +225,30 @@ internal fun ProductForm(
             }
         }
         Text(stringResource(if (canReadBuyingPrices) R.string.form_stock_price_note else R.string.form_stock_note), style = MaterialTheme.typography.bodyMedium)
+    }
+    if (canReadBuyingPrices) {
+        PhotoField(
+            product?.photo ?: initialCatalog?.photo,
+            photoUris.firstOrNull(),
+            photoRemoved,
+            busy,
+            loadPhoto,
+            select = { selected ->
+                photoUris = ArrayList(if (multiplePhotos) (photoUris + selected).distinct() else selected)
+                if (!multiplePhotos) photoRemoved = false
+                onChange()
+            },
+            remove = {
+                if (!multiplePhotos) photoUris = arrayListOf()
+                photoRemoved = true
+                onChange()
+            },
+            multipleUris = photoUris.takeIf { multiplePhotos },
+            removeSelected = { uri ->
+                photoUris = ArrayList(photoUris - uri)
+                onChange()
+            },
+        )
     }
     if (error?.similar == true) Row(
         Modifier
