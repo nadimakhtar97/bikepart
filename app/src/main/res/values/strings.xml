@@ -123,7 +123,7 @@
     <string name="home_header">Your parts counter</string>
     <string name="home_subtitle">Work offline. Your stock stays on this phone.</string>
     <string name="home_quick_actions">Quick actions</string>
-    <string name="home_new_sale">New sale</string>
+    <string name="home_new_sale">New draft</string>
     <string name="home_add_product">Add product</string>
     <string name="home_receive_stock">Receive stock</string>
     <string name="home_sales_history">Sales history</string>
@@ -241,7 +241,7 @@
     <string name="form_save_product">Save product</string>
 
     <!-- Carts -->
-  <string name="cart_list_header">Carts</string>
+  <string name="cart_list_header">Drafts</string>
   <string name="cart_list_subtitle">Carts do not reserve stock. Product price changes update matching lines in every cart.</string>
   <string name="cart_no_carts_title">No carts</string>
     <string name="cart_select_row">Select cart</string>
