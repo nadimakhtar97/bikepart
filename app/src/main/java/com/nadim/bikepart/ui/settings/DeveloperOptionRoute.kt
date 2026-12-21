@@ -4,6 +4,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.nadim.bikepart.ui.components.ShopSectionHeader
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,6 +33,10 @@ internal fun DeveloperOptionRoute(busy: Boolean, onFill: (onAdded: () -> Unit) -
         topBar = { ShopRouteAppBar(title, showBack = true, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
+            ShopSectionHeader(
+                stringResource(R.string.developer_restricted),
+                supporting = stringResource(R.string.developer_scope),
+            )
             ShopPrimaryButton(
                 label = stringResource(R.string.developer_fill_dummy_data),
                 enabled = !busy,

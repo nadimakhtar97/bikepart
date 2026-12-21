@@ -29,7 +29,7 @@ class DeveloperOptionWorkflowTest : HiltShopTest() {
 
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithText("More").performClick()
-            val entry = compose.onNode(hasText("Developer Option") and hasClickAction())
+            val entry = compose.onNode(hasText("Developer options") and hasClickAction())
             entry.performScrollTo().performClick()
             compose.onNodeWithText("Fill app with dummy data").performClick()
             compose.onNodeWithText("Cancel").performClick()

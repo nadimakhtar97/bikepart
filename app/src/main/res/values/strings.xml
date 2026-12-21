@@ -720,7 +720,15 @@
     <string name="update_install_invalid">The downloaded update file is missing, invalid or superseded. Please download again.</string>
     <string name="update_install_failed">Could not open the Android installer. Try Install now again.</string>
     <string name="update_install_permission_needed">Install permission needed. Please allow installing unknown apps for Bikepart in Settings, then tap Install now again.</string>
-    <string name="developer_option">Developer Option</string>
+    <string name="developer_option">Developer options</string>
+    <string name="developer_restricted">Restricted access</string>
+    <string name="developer_scope">Internal tools for testing with sample data.</string>
+    <string name="settings_app_sync">App &amp; sync</string>
+    <string name="settings_theme_options">System, Light, or Dark theme</string>
+    <string name="settings_selected">Selected</string>
+    <string name="sync_local_first">Saved on this phone</string>
+    <string name="sync_review_heading">Needs review</string>
+    <string name="sync_queue_heading">Waiting to sync</string>
     <string name="developer_fill_dummy_data">Fill app with dummy data</string>
     <string name="developer_add_dummy_data">Add dummy data</string>
     <string name="developer_dummy_data_details">Add sample products, a template, a draft, and a completed sale to this shop. Existing records are kept.</string>

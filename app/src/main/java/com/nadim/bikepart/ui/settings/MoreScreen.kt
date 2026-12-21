@@ -31,10 +31,12 @@ internal fun MoreScreen(
 ) {
     val access = LocalShopMembership.current
     val showSync = access.allows(Screen.SyncStatus)
+    ShopSectionHeader(stringResource(R.string.settings_app_sync))
     val accountRowCount = if (showSync) 3 else 2
     ShopListGroup {
         ShopListRow(
             title = stringResource(R.string.more_appearance),
+            supporting = stringResource(R.string.settings_theme_options),
             position = ShopListPosition(0, accountRowCount),
             icon = R.drawable.ic_palette,
             enabled = !busy,

@@ -39,11 +39,14 @@ internal fun SyncStatusRoute(
         ShopRouteColumn(contentPadding = padding) {
             ShopGroup(spacing = ShopSpacing.small) {
                 Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    Text(stringResource(R.string.sync_local_first), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.sync_status_automatic_help),
                         style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.sync_queue_heading), style = MaterialTheme.typography.titleMedium)
                     Text(pluralStringResource(R.plurals.stock_sync_pending, stockSync.pending, stockSync.pending))
                     Text(pluralStringResource(R.plurals.stock_sync_offline_sales_pending,
                         stockSync.pendingOfflineSales, stockSync.pendingOfflineSales))
+                    Text(stringResource(R.string.sync_review_heading), style = MaterialTheme.typography.titleMedium)
                     Text(pluralStringResource(R.plurals.stock_sync_conflicts,
                         stockSync.conflicts.size, stockSync.conflicts.size))
                     Text(photoStatusText(photoStatus))
