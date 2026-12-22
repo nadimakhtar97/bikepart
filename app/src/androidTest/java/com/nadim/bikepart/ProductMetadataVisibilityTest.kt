@@ -12,6 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -241,6 +244,31 @@ class ProductMetadataVisibilityTest(
         compose.onNodeWithText(product.title).assertExists()
         compose.onNodeWithText("Current stock: 5 pieces").assertExists()
         assertNoProductIdentifiers()
+    }
+
+    @Test
+    fun pickerDistinguishesSameNumberDraftsAndRechecksStock() {
+        val local = cart.copy(originDeviceId = "local")
+        val foreign = cart.copy(id = "second", originDeviceId = "remote")
+        val target = mutableStateOf(local)
+        val quantity = mutableStateOf(0L)
+        val added = mutableListOf<Pair<String, String>>()
+        show {
+            val snapshot = shop.copy(localOriginDeviceId = "local", carts = listOf(local, foreign),
+                products = listOf(product.copy(quantity = quantity.value)))
+            CartProductPicker(snapshot, target.value, false, null, { null }, {}, { id, count -> added.add(id to count) })
+        }
+        compose.onNodeWithText("Draft 1 · Test customer").assertExists()
+        compose.runOnIdle { target.value = foreign }
+        compose.onNodeWithText("Draft 1 · Other phone · Test customer").assertExists()
+        compose.onNodeWithText(product.title).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Add to draft").assertDoesNotExist()
+        compose.runOnIdle { quantity.value = 5 }
+        compose.onNodeWithText(product.title).performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Add to draft").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { quantity.value = 0 }
+        compose.onNodeWithText("Add to draft").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf(product.id to "1"), added) }
     }
 
     @Test

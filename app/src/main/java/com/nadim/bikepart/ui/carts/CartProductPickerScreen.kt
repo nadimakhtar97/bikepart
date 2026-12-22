@@ -48,7 +48,7 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
     ShopSectionHeader(
         stringResource(R.string.draft_destination),
         supporting = listOfNotNull(
-            stringResource(R.string.cart_3, cart.number),
+            draftNumber(cart, shop.localOriginDeviceId),
             cart.customer.takeIf { it.isNotBlank() },
         ).joinToString(" · "),
     )
@@ -67,6 +67,7 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
         Text(
             shop.categories.single { it.id == product.categoryId }.name,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val canAdd = !busy && product.quantity > 0
         StockHealthIndicator(product)
         Text(stringResource(R.string.on_hand_pieces, indianNumber(product.quantity)))
         Text(stringResource(R.string.other_carts_pieces, shop.otherCartDemand(cart.id, product.id)))
@@ -79,12 +80,14 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
             quantity,
             { quantity = it; onChange() },
             stringResource(R.string.scanner_pieces_to_add),
-            enabled = !busy,
+            enabled = canAdd,
             error = error?.takeIf { it.field == ProductField.CartQuantity }?.message,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
         )
         if (error != null && error.field != ProductField.CartQuantity) Text(error.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        ShopPrimaryButton(stringResource(R.string.scanner_add_to_cart), enabled = !busy, onClick = { add(product.id, quantity) })
+        ShopPrimaryButton(stringResource(R.string.scanner_add_to_cart), enabled = canAdd) {
+            if (canAdd) add(product.id, quantity)
+        }
     } }
     ShopSearchField(query, { query = it; selected = null; onChange() }, stringResource(R.string.cart_product_picker_search), enabled = !busy,
         scanLabel = stringResource(R.string.scan_for_sale), onScan = onScan)
@@ -93,8 +96,15 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
         ShopSectionHeader(stringResource(R.string.products), supporting = stringResource(R.string.matching_count, results.size))
         ShopListGroup {
             results.take(limit).forEachIndexed { index, item ->
-                StockProductRow(shop, item, loadPhoto, enabled = !busy,
-                    position = ShopListPosition(index, minOf(results.size, limit))) { selected = item.id; quantity = "1"; onChange() }
+                val selectable = !busy && item.quantity > 0
+                StockProductRow(shop, item, loadPhoto, enabled = selectable,
+                    position = ShopListPosition(index, minOf(results.size, limit))) {
+                    if (selectable) {
+                        selected = item.id
+                        quantity = "1"
+                        onChange()
+                    }
+                }
             }
         }
     }

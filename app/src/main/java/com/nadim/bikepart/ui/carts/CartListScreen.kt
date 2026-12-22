@@ -54,14 +54,7 @@ internal fun CartList(
     }
     ShopListGroup {
         shop.carts.forEachIndexed { index, cart ->
-            val number = if (cart.isForeignOrigin(shop.localOriginDeviceId)) {
-                stringResource(
-                    R.string.cart_number_with_origin, cart.number,
-                    stringResource(R.string.cart_origin_other_phone),
-                )
-            } else {
-                stringResource(R.string.cart_3, cart.number)
-            }
+            val number = draftNumber(cart, shop.localOriginDeviceId)
             val selected = selection?.contains(cart.id)
             val products = cart.lines.size // One saved line per product in a cart.
             val pieces = cart.lines.sumOf { it.quantity.toBigInteger() }
@@ -179,3 +172,11 @@ private fun ConfirmDraftDeletion(
         },
     )
 }
+
+@Composable
+internal fun draftNumber(cart: Cart, localOriginDeviceId: String): String =
+    if (cart.isForeignOrigin(localOriginDeviceId)) {
+        stringResource(R.string.cart_number_with_origin, cart.number, stringResource(R.string.cart_origin_other_phone))
+    } else {
+        stringResource(R.string.cart_3, cart.number)
+    }
