@@ -50,6 +50,7 @@ class StockDetailsReviewTest {
                 LocalShopRouteBack provides { details.value = false },
             ) {
                 BikepartTheme(mode.value) {
+                    val stockState = rememberSaveableStateHolder()
                     Box(Modifier.width(width.value.dp).imePadding()) {
                         if (details.value) {
                             ProductDetailRoute(
@@ -60,7 +61,7 @@ class StockDetailsReviewTest {
                             )
                         } else {
                             StockRoute(
-                                shop, false, rememberSaveableStateHolder(), 0, null, "",
+                                shop, false, stockState, 0, null, "",
                                 loadPhoto = { null }, onAdd = {}, onOpen = { details.value = true },
                                 onScan = {}, onProductAction = { _, _ -> },
                             )
@@ -81,7 +82,16 @@ class StockDetailsReviewTest {
                 compose.waitUntil(15_000) { compose.onAllNodesWithText(part.title).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(part.title).performScrollTo().assertIsDisplayed()
                 capture("stock-$variant")
-                compose.onNodeWithText(part.title).performClick()
+                val exerciseFilters = dp == 360 && appearance == Appearance.Light && font == 1f
+                if (exerciseFilters) {
+                    compose.onNodeWithContentDescription("Search products").performTextReplacement("brake")
+                    compose.onNodeWithContentDescription("Finish editing search").performClick()
+                    compose.onNodeWithText("In stock").performScrollTo().performClick()
+                    compose.onNodeWithText("Sort: Catalog order").performScrollTo().performClick()
+                    compose.onNodeWithText("Fewest pieces first").performClick()
+                    compose.waitUntil(15_000) { compose.onAllNodesWithText(part.title).fetchSemanticsNodes().isNotEmpty() }
+                }
+                compose.onNodeWithText(part.title).performScrollTo().performClick()
                 compose.onNodeWithText("Edit details").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
                 compose.onNodeWithText("20 pieces").assertExists()
                 capture("details-$variant")
@@ -89,7 +99,15 @@ class StockDetailsReviewTest {
                 compose.runOnIdle { assertTrue(edited) }
                 compose.onNodeWithContentDescription("Back").performClick()
                 val search = compose.onNodeWithContentDescription("Search products")
-                search.performTextReplacement("nonexistent")
+                if (exerciseFilters) {
+                    search.assertTextContains("brake")
+                    compose.onNodeWithText("In stock").assertIsSelected()
+                    compose.onNodeWithText("Sort: Fewest pieces first").assertExists()
+                    compose.onNodeWithText("Clear search and filters").performScrollTo().performClick()
+                    compose.onNodeWithText("Sort: Fewest pieces first").performScrollTo().performClick()
+                    compose.onNodeWithText("Catalog order").performClick()
+                }
+                search.performScrollTo().performTextReplacement("nonexistent")
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("No matching products").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("No matching products").performScrollTo().assertIsDisplayed()
                 capture("empty-$variant")

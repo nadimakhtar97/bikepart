@@ -58,7 +58,7 @@ class ScanWorkflowTest : HiltShopTest() {
     }
     private fun click(text: String) {
         val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
-        if (text !in listOf("Back", "Stock", "Home", "More", "Carts", "Scan stock")) node.performScrollTo()
+        if (text !in listOf("Back", "Stock", "Home", "More", "Sales", "Scan stock")) node.performScrollTo()
         node.performClick()
     }
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }

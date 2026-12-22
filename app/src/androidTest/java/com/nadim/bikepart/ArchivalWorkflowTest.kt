@@ -66,7 +66,7 @@ class ArchivalWorkflowTest : HiltShopTest() {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
                 scenario = ActivityScenario.launch(MainActivity::class.java)
-                await("More"); click("More"); click("Archived products")
+                await("More"); click("More"); click("Inactive products")
                 awaitSearch("Search archived products")
                 compose.onNodeWithContentDescription("Search archived products").performTextReplacement("No archived match ${System.nanoTime()}")
                 compose.onNodeWithText("No matching archived products").performScrollTo().assertIsDisplayed()
@@ -116,7 +116,7 @@ class ArchivalWorkflowTest : HiltShopTest() {
             click("Back"); click("Stock")
             compose.onNodeWithText(title).assertDoesNotExist()
             scenario!!.close(); scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("More"); click("More"); click("Archived products"); await(title); click(title)
+            await("More"); click("More"); click("Inactive products"); await(title); click(title)
             await("Archived product")
             compose.onNodeWithText("No pieces remain", substring = true).performScrollTo().assertIsDisplayed()
             runBlocking { Shop.open(context).use { assertTrue(it.snapshot().products.single { row -> row.id == product }.archived) } }

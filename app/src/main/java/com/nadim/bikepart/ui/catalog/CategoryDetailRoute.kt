@@ -23,8 +23,7 @@ internal fun CategoryDetailRoute(
         modifier = ShopRouteScaffoldModifier,
         topBar = {
             ShopRouteAppBar(
-                title = shop.categories.firstOrNull { it.id == categoryId }?.name
-                    ?: stringResource(R.string.category_fields), showBack = true, enabled = !busy
+                title = stringResource(R.string.category_details_title), showBack = true, enabled = !busy
             )
         },
     ) { padding ->

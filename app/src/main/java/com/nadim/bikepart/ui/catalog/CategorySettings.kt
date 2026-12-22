@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
@@ -62,7 +63,10 @@ internal fun CategorySettings(
                 ShopListRow(
                     category.name,
                     supporting = if (category.deleted) stringResource(R.string.category_lifecycle_deleted)
-                        else stringResource(R.string.active_products_shared_fields, productCount, fieldCount),
+                        else listOf(
+                            pluralStringResource(R.plurals.category_active_products, productCount, productCount),
+                            pluralStringResource(R.plurals.category_shared_fields, fieldCount, fieldCount),
+                        ).joinToString(" · "),
                     icon = R.drawable.ic_category,
                     trailing = {
                         Column {

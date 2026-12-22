@@ -198,7 +198,11 @@ internal fun ReportsScreen(
                     )
                     ShopStatCard(
                         stringResource(R.string.report_units_sold),
-                        groupedRupees(report.sales.unitsSold),
+                        androidx.compose.ui.res.pluralStringResource(
+                            R.plurals.editor_pieces,
+                            if (report.sales.unitsSold == java.math.BigInteger.ONE) 1 else 2,
+                            groupedRupees(report.sales.unitsSold),
+                        ),
                         R.drawable.ic_inventory,
                         modifier = tile,
                     )

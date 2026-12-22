@@ -1,5 +1,9 @@
 package com.nadim.bikepart.ui.scanner
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -100,7 +104,8 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
     if (running) {
         Box(Modifier
             .weight(1f)
-            .fillMaxWidth()) {
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.scrim)) {
             key(attempt) {
                 val currentAttempt = attempt
                 camera({ value ->
@@ -109,6 +114,7 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
                     if (running && attempt == currentAttempt) { running = false; transportError = message; raw = null }
                 })
             }
+            ScannerGuide(Modifier.matchParentSize())
         }
         Box(Modifier
             .fillMaxWidth()
@@ -181,5 +187,31 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
         }
         }
     }
+    }
+}
+
+/** The frame guides alignment only. Recognition still uses the complete camera image. */
+@Composable
+private fun ScannerGuide(modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(modifier) {
+        Canvas(Modifier.matchParentSize()) {
+            val radius = size.minDimension * 0.30f
+            val arm = radius * 0.30f
+            for (x in listOf(-1f, 1f)) for (y in listOf(-1f, 1f)) {
+                val corner = center + Offset(x * radius, y * radius)
+                for (end in listOf(corner - Offset(x * arm, 0f), corner - Offset(0f, y * arm))) {
+                    drawLine(colors.primaryContainer, corner, end, 5.dp.toPx())
+                    drawLine(colors.onPrimaryContainer, corner, end, 3.dp.toPx())
+                }
+            }
+        }
+        Text(
+            stringResource(R.string.scanner_position_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.inverseOnSurface,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
+                .background(colors.inverseSurface, MaterialTheme.shapes.small).padding(8.dp),
+        )
     }
 }

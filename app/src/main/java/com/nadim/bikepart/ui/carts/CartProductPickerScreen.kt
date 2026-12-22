@@ -45,6 +45,13 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 @Composable
 internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, error: ShopError?, loadPhoto: PhotoLoader,
     onChange: () -> Unit, add: (String, String) -> Unit, onScan: () -> Unit = {}) {
+    ShopSectionHeader(
+        stringResource(R.string.draft_destination),
+        supporting = listOfNotNull(
+            stringResource(R.string.cart_3, cart.number),
+            cart.customer.takeIf { it.isNotBlank() },
+        ).joinToString(" · "),
+    )
     var query by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var quantity by rememberSaveable { mutableStateOf("1") }
@@ -79,7 +86,7 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
         if (error != null && error.field != ProductField.CartQuantity) Text(error.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         ShopPrimaryButton(stringResource(R.string.scanner_add_to_cart), enabled = !busy, onClick = { add(product.id, quantity) })
     } }
-    ShopSearchField(query, { query = it; selected = null; onChange() }, "Search products for cart", enabled = !busy,
+    ShopSearchField(query, { query = it; selected = null; onChange() }, stringResource(R.string.cart_product_picker_search), enabled = !busy,
         scanLabel = stringResource(R.string.scan_for_sale), onScan = onScan)
     if (results.isEmpty()) Text(stringResource(R.string.manual_no_matching_title), style = MaterialTheme.typography.bodyMedium)
     else {

@@ -17,16 +17,16 @@
     <string name="clear_sales_filters">Clear sales filters</string>
     <string name="load_older_sales">Load older sales</string>
   <plurals name="completed_sales">
-        <item quantity="one">%d completed cash sale</item>
-        <item quantity="other">%d completed cash sales</item>
+        <item quantity="one">%d completed receipt</item>
+        <item quantity="other">%d completed receipts</item>
     </plurals>
     <plurals name="sales_day_summary">
         <item quantity="one">%1$d sale · ₹%2$s</item>
         <item quantity="other">%1$d sales · ₹%2$s</item>
     </plurals>
     <plurals name="product_lines">
-        <item quantity="one">%d product line</item>
-        <item quantity="other">%d product lines</item>
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
     </plurals>
     <plurals name="unfinished_cart_count">
         <item quantity="one">%s draft</item>
@@ -90,13 +90,15 @@
     <string name="title_receive_stock">Receive stock</string>
     <string name="title_find_catalog">Find catalog details</string>
     <string name="title_product_templates">Product templates</string>
+    <string name="template_details_title">Template details</string>
+    <string name="category_details_title">Category details</string>
     <string name="title_template_fallback">Template</string>
     <string name="title_new_template">New template</string>
     <string name="title_edit_template">Edit template</string>
     <string name="title_new_product">New product</string>
     <string name="title_product_details">Product details</string>
     <string name="title_edit_details">Edit details</string>
-    <string name="title_archived_products">Archived products</string>
+    <string name="title_archived_products">Inactive products</string>
     <string name="title_cash_checkout">Checkout</string>
     <string name="title_receipt">Receipt</string>
     <string name="title_sales_history">Completed</string>
@@ -181,7 +183,7 @@
     <string name="product_archive_btn">Archive product</string>
 
     <!-- Archived products -->
-    <string name="archived_no_products_title">No archived products</string>
+    <string name="archived_no_products_title">No inactive products</string>
     <string name="archived_no_products_desc">Products archived at zero stock remain here with their details and history.</string>
     <string name="archived_search_placeholder">Search archived products</string>
     <string name="archived_title_or_sku">Title or permanent SKU</string>
@@ -199,7 +201,7 @@
     <string name="more_sales_history_supporting">Completed cash sales and receipts</string>
     <string name="more_product_templates">Product templates</string>
     <string name="more_product_templates_supporting">Reusable catalog details</string>
-    <string name="more_archived_products">Archived products</string>
+    <string name="more_archived_products">Inactive products</string>
     <string name="more_archived_products_supporting">Retained details and history</string>
     <string name="more_backup_recovery">Backup and recovery</string>
     <string name="more_shop_backups">Shop backups</string>
@@ -391,6 +393,7 @@
     <string name="manual_show_more">Show more results</string>
 
     <!-- Contextual scanner -->
+    <string name="scanner_position_hint">Position barcode within the frame</string>
     <string name="scanner_manual_search">Manual search</string>
     <string name="scanner_recognition_paused">Recognition paused</string>
     <string name="scanner_link_barcode">Link barcode</string>
@@ -458,7 +461,7 @@
     <string name="finding_no_models">No models added</string>
     <string name="finding_no_locations">No locations added</string>
     <string name="finding_find_lookup">Find make, model or location</string>
-    <string name="finding_retired_names_note">Retired names stay readable on existing products and cannot be newly selected.</string>
+    <string name="finding_retired_names_note">Inactive names stay readable on existing products and cannot be newly selected.</string>
 
     <!-- Product photos -->
     <string name="photos_section">Product photos (optional)</string>
@@ -639,6 +642,7 @@
     <string name="cleanup_pauses_if_identity_permissions_or_history">Cleanup pauses if identity, permissions or history are uncertain.</string>
     <string name="up_to_18_whole_and_12_decimal">Up to 18 whole and 12 decimal digits. No exponent.</string>
     <string name="actions_for">Actions for </string>
+    <string name="draft_destination">Destination draft</string>
     <string name="sales_items">Items</string>
     <string name="matching_count">%1$d matching</string>
     <string name="checkout_quantity_price">%1$s × ₹%2$s</string>
@@ -755,7 +759,7 @@
     <string name="could_not_save_try_again">Could not save. Try again.</string>
     <string name="could_not_capture_local_backup_check">Could not capture local backup. Check phone storage and product photos, then try again.</string>
     <string name="could_not_save_the_copy_the">Could not save the copy. The verified local capture is still on this phone. Try another destination.</string>
-    <string name="archived_products">%1$s archived products</string>
+    <string name="archived_products">%1$s inactive products</string>
     <string name="bytes">%1$s bytes</string>
     <string name="continue_reviewed_cleanup">Continue reviewed cleanup</string>
     <string name="remove_eligible_older_backups">Remove eligible older backups</string>
@@ -801,7 +805,14 @@
     <string name="add_option">Add option</string>
     <string name="not_provided">Not provided</string>
     <string name="open_a_category_to_manage_its">Open a category to manage its shared fields and choice options.</string>
-    <string name="active_products_shared_fields">%1$s active products · %2$s shared fields</string>
+    <plurals name="category_active_products">
+        <item quantity="one">%d active product</item>
+        <item quantity="other">%d active products</item>
+    </plurals>
+    <plurals name="category_shared_fields">
+        <item quantity="one">%d shared field</item>
+        <item quantity="other">%d shared fields</item>
+    </plurals>
     <string name="manage_fields_for">Manage fields for %1$s</string>
     <string name="review_the_quoted_lines_then_record">Review the quoted lines, then record the cash received.</string>
     <string name="cash_payment">Cash payment</string>
@@ -1420,7 +1431,7 @@
     <string name="report_sales_amount">Sales amount</string>
     <string name="report_receipts">Receipts</string>
     <string name="report_units_sold">Units sold</string>
-    <string name="report_average_sale">Average sale</string>
+    <string name="report_average_sale">Average receipt</string>
     <string name="report_not_available">Not available</string>
     <string name="report_best_sellers">Best-selling products</string>
     <string name="report_by_units">By units</string>

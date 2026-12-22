@@ -850,7 +850,7 @@ class LiveProductOutboundTest : HiltShopTest() {
                 // B's shipped screen reads B's Room (the listener has already written the row).
                 shopSession.databaseName = receiverName
                 ActivityScenario.launch(MainActivity::class.java).use {
-                    await("New sale")
+                    await("New draft")
                     tab("Stock")
                     await(propagated)
                     compose.onNodeWithText(propagated).assertExists()

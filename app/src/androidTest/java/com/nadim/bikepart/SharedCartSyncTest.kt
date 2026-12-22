@@ -543,7 +543,7 @@ class SharedCartDraftTest : HiltShopTest() {
             compose.onNodeWithText("Saved draft total: ₹25").assertExists()
             assertEquals(1L, requireNotNull(viewModel.cartDraft.value).cart.editVersion)
 
-            compose.onNodeWithTag("draft-draft-retry").performScrollTo().performClick()
+            compose.onNodeWithTag("cart-draft-retry").performScrollTo().performClick()
             try {
                 compose.waitUntil(15_000) {
                     runBlocking {

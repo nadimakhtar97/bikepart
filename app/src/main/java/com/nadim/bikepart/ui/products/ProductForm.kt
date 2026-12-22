@@ -144,46 +144,6 @@ internal fun ProductForm(
         }
         ProductTextField(description, { description = it; onChange() }, stringResource(R.string.form_description_label), !busy)
     }
-    if (templateMode && initialCatalog != null && initialCatalog.categoryId.isNotEmpty() && category != initialCatalog.categoryId) Text(stringResource(R.string.form_prev_category_note), style = MaterialTheme.typography.bodyMedium)
-    if (category.isNotEmpty()) {
-        val categoryName = shop.categories.firstOrNull { it.id == category }?.name ?: stringResource(R.string.category)
-        ShopSecondaryButton(
-            onClick = { onManageCategory(category) },
-            enabled = !busy,
-            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
-        ) { Text(stringResource(R.string.manage_fields_in_more, categoryName)) }
-        CategoryFields(
-            shop,
-            category,
-            values,
-            busy,
-            error,
-            lookups,
-            if (product != null) product.id else "catalog-draft",
-            useDropdown = product == null && !templateMode,
-            onValue = { id, value ->
-                values = values.toMutableMap()
-                    .apply { if (value == null) remove(id) else put(id, value) }; onChange()
-            })
-    }
-    if (product != null && category != product.categoryId) CategoryMapping(
-        shop,
-        product,
-        category,
-        mappings,
-        busy
-    ) { mappings = it }
-    FindingFields(
-        shop,
-        product,
-        models,
-        locations,
-        busy,
-        findingError ?: error,
-        assigned,
-        useDropdown = product == null && !templateMode,
-        onAssigned = { assigned = it; findingError = null; onChange() },
-        onModels = { models = it; findingError = null; onChange() }, onLocations = { locations = it; onChange() }, showLocations = !templateMode)
     val buyingPriceField: @Composable () -> Unit = {
         ProductTextField(
             buyingPrice, { buyingPrice = it; onChange() },
@@ -226,6 +186,46 @@ internal fun ProductForm(
         }
         Text(stringResource(if (canReadBuyingPrices) R.string.form_stock_price_note else R.string.form_stock_note), style = MaterialTheme.typography.bodyMedium)
     }
+    if (templateMode && initialCatalog != null && initialCatalog.categoryId.isNotEmpty() && category != initialCatalog.categoryId) Text(stringResource(R.string.form_prev_category_note), style = MaterialTheme.typography.bodyMedium)
+    if (category.isNotEmpty()) {
+        val categoryName = shop.categories.firstOrNull { it.id == category }?.name ?: stringResource(R.string.category)
+        ShopSecondaryButton(
+            onClick = { onManageCategory(category) },
+            enabled = !busy,
+            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
+        ) { Text(stringResource(R.string.manage_fields_in_more, categoryName)) }
+        CategoryFields(
+            shop,
+            category,
+            values,
+            busy,
+            error,
+            lookups,
+            if (product != null) product.id else "catalog-draft",
+            useDropdown = product == null && !templateMode,
+            onValue = { id, value ->
+                values = values.toMutableMap()
+                    .apply { if (value == null) remove(id) else put(id, value) }; onChange()
+            })
+    }
+    if (product != null && category != product.categoryId) CategoryMapping(
+        shop,
+        product,
+        category,
+        mappings,
+        busy
+    ) { mappings = it }
+    FindingFields(
+        shop,
+        product,
+        models,
+        locations,
+        busy,
+        findingError ?: error,
+        assigned,
+        useDropdown = product == null && !templateMode,
+        onAssigned = { assigned = it; findingError = null; onChange() },
+        onModels = { models = it; findingError = null; onChange() }, onLocations = { locations = it; onChange() }, showLocations = !templateMode)
     if (canReadBuyingPrices) {
         PhotoField(
             product?.photo ?: initialCatalog?.photo,

@@ -116,7 +116,7 @@ class StockRouteTest {
     @Test fun narrowBarExposesSelectionAndFullSizeTargets() {
         show(Appearance.Dark, 2f)
         capture("tabs")
-        for (label in listOf("Home", "Stock", "Carts", "More")) {
+        for (label in listOf("Home", "Stock", "Sales", "More")) {
             compose.onNode(hasText(label) and hasClickAction()).assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }

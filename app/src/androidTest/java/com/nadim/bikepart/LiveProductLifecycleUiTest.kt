@@ -144,7 +144,7 @@ class LiveProductLifecycleUiTest(
         compose.onNodeWithContentDescription("Increase quantity of ${product.title}")
             .performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText(
-            "This product was deleted. Remove it from this cart or replace it before checkout."
+            "This product was deleted. Remove it from this draft or replace it before checkout."
         ).performScrollTo().assertIsDisplayed()
     }
 

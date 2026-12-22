@@ -79,7 +79,10 @@ internal fun ShopTileGrid(content: @Composable (Modifier) -> Unit) {
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = if (maxWidth >= 320.dp && fontScale < 1.5f) 2 else 1
-        val tileWidth = (maxWidth - ShopSpacing.medium * (columns - 1)) / columns
+        // Round down in pixels so two tiles and their gap never wrap by one pixel.
+        val tileWidth = with(LocalDensity.current) {
+            ((constraints.maxWidth - ShopSpacing.medium.roundToPx() * (columns - 1)) / columns).toDp()
+        }
         FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = columns,
             horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium),
             verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
