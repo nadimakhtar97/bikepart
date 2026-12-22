@@ -140,7 +140,7 @@ class LiveCategoryUiTest(
         compose.onNodeWithText(field.name).assertExists()
         compose.onNodeWithText("Add field").assertDoesNotExist()
         compose.onNodeWithText("Make required").assertDoesNotExist()
-        compose.onNodeWithText("Retire field").assertDoesNotExist()
+        compose.onNodeWithText("Mark field inactive").assertDoesNotExist()
         compose.onNodeWithText("Replace field type").assertDoesNotExist()
         compose.onNodeWithText("Add option").assertDoesNotExist()
         compose.onNodeWithText("Deleted category", substring = true).assertExists()

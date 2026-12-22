@@ -136,7 +136,7 @@
     <string name="home_empty_title">Start with your first product</string>
     <string name="home_empty_desc">Record its opening stock and whole-rupee selling price.</string>
     <string name="home_no_active_title">No active products</string>
-    <string name="home_no_active_desc">Add a product for current work. Archived products and their history are available under More.</string>
+    <string name="home_no_active_desc">Add a product for current work. Inactive products and their history are available under More.</string>
     <string name="home_stock_attention">Stock attention</string>
     <string name="home_nothing_needs_attention">Nothing needs attention today</string>
     <string name="home_counts_at_threshold">Counts at or below your thresholds</string>
@@ -155,7 +155,7 @@
     <!-- Product details -->
     <string name="product_pieces">%s pieces</string>
     <string name="product_selling_price">Selling price: ₹%s</string>
-    <string name="product_archived_label">Archived product</string>
+    <string name="product_archived_label">Inactive product</string>
     <string name="product_edit_details">Edit details</string>
     <string name="product_catalog_incomplete">Catalog incomplete · complete required fields when editing. Stock and selling price remain available.</string>
     <string name="product_correct_stock">Correct stock</string>
@@ -184,12 +184,12 @@
 
     <!-- Archived products -->
     <string name="archived_no_products_title">No inactive products</string>
-    <string name="archived_no_products_desc">Products archived at zero stock remain here with their details and history.</string>
-    <string name="archived_search_placeholder">Search archived products</string>
+    <string name="archived_no_products_desc">Inactive products keep their details and history.</string>
+    <string name="archived_search_placeholder">Search inactive products</string>
     <string name="archived_title_or_sku">Title or permanent SKU</string>
-    <string name="archived_no_matching_title">No matching archived products</string>
+    <string name="archived_no_matching_title">No matching inactive products</string>
     <string name="archived_no_matching_desc">Try a title or permanent SKU.</string>
-    <string name="archived_show_more">Show more archived products</string>
+    <string name="archived_show_more">Show more inactive products</string>
 
     <!-- More screen -->
     <string name="more_subtitle">Catalog, appearance and recovery.</string>
@@ -501,9 +501,9 @@
     <string name="catalog_field_name_label">Category field name</string>
     <string name="catalog_promotion_note">If the name conflicts, choose a distinct name and meaning. Promotion never merges fields.</string>
     <string name="catalog_promote_to_category">Promote to category</string>
-    <string name="catalog_retire_field">Retire field</string>
+    <string name="catalog_retire_field">Mark field inactive</string>
     <string name="catalog_replace_field_type">Replace field type</string>
-    <string name="catalog_replace_note">Use a distinct name and a new type. The original field is retired and its values remain unchanged.</string>
+    <string name="catalog_replace_note">Use a distinct name and a new type. The original field is inactive and its values remain unchanged.</string>
 
     <!-- Category fields -->
     <string name="field_search">Search fields</string>
@@ -525,7 +525,7 @@
     <string name="template_open">Open template</string>
     <string name="template_use">Use template</string>
     <string name="template_edit">Edit template</string>
-    <string name="template_retire">Retire template</string>
+    <string name="template_retire">Mark template inactive</string>
     <string name="template_retired_label">Inactive template · retained for reference</string>
     <string name="template_product_label">Product template</string>
     <string name="template_catalog_details">Catalog details</string>
@@ -603,7 +603,7 @@
     <string name="shared_close">Close</string>
     <string name="shared_save">Save %s</string>
     <string name="shared_paid">Paid</string>
-    <string name="shared_archived">Archived</string>
+    <string name="shared_archived">Inactive</string>
     <string name="shared_catalog_incomplete">Catalog incomplete</string>
     <string name="shared_low_stock_alert_set">Threshold: %s pieces</string>
     <string name="no_matching_choices">No matching choices</string>
@@ -622,9 +622,9 @@
     <string name="this_receipt_remains_available_offline_in_sales">This receipt remains available offline in Sales history.</string>
     <string name="remove">Remove </string>
     <string name="location">Location: %1$s</string>
-    <string name="location_retired">Location: %1$s (retired)</string>
+    <string name="location_retired">Location: %1$s (inactive)</string>
     <string name="no_finding_locations_assigned">No finding locations assigned</string>
-    <string name="retire">Retire: %1$s</string>
+    <string name="retire">Mark inactive: %1$s</string>
     <string name="shop_changes_are_waiting_for_backup_changes">Shop changes are waiting for backup. Changes held only on a lost phone cannot be recovered.</string>
     <string name="newer_shop_changes_are_waiting_for_another">Newer shop changes are waiting for another backup.</string>
     <string name="shop_restored_a_local_recovery_copy_is">Shop restored. A local recovery copy is saved. A new backup is pending; replacement-phone activation may be required before publication.</string>
@@ -713,7 +713,7 @@
     <string name="saved_default_copies">Saved default: %1$s · %2$s copies</string>
     <string name="copies">%1$s · %2$s copies</string>
     <string name="custom_fields_belong_only_to_promote_a">Custom fields belong only to %1$s. Promote a field explicitly to share it with this category.</string>
-    <string name="retire_option">Retire option: %1$s</string>
+    <string name="retire_option">Mark option inactive: %1$s</string>
     <string name="update_dialog_title">Update available</string>
     <string name="update_dialog_version_size">Version %1$s • %2$s MB</string>
     <string name="update_dialog_update">Update</string>
@@ -778,10 +778,10 @@
     <string name="shared_category_fields_and_their_options">Shared category fields and their options are managed in More. These fields belong only to %1$s.</string>
     <string name="category_field">Category field</string>
     <string name="product_custom_field">Product custom field</string>
-    <string name="retired">" · retired"</string>
+    <string name="retired">" · inactive"</string>
     <string name="manage">Manage %1$s</string>
     <string name="manage_custom">Manage custom %1$s</string>
-    <string name="retired_suffix">" (retired)"</string>
+    <string name="retired_suffix">" (inactive)"</string>
     <string name="category_unavailable">Category unavailable</string>
   <string name="product_unavailable">Product unavailable</string>
   <string name="template_unavailable">Template unavailable</string>
@@ -794,13 +794,13 @@
     <string name="required">Required</string>
     <string name="optional">Optional</string>
     <string name="middle_dot_separator">" · %1$s"</string>
-    <string name="retired_retained_for_existing_product_details">Retired · retained for existing product details</string>
+    <string name="retired_retained_for_existing_product_details">Inactive · retained for existing product details</string>
     <string name="cancel_replacement">Cancel replacement</string>
     <string name="options">Options</string>
     <string name="options_belong_to">Options belong to %1$s.</string>
     <string name="no_options_yet">No options yet</string>
-    <string name="retired_kept_for_existing_product_values">Retired · kept for existing product values</string>
-    <string name="retire_option_2">Retire option %1$s</string>
+    <string name="retired_kept_for_existing_product_values">Inactive · kept for existing product values</string>
+    <string name="retire_option_2">Mark %1$s inactive</string>
     <string name="new_option_for">New option for %1$s</string>
     <string name="add_option">Add option</string>
     <string name="not_provided">Not provided</string>
@@ -940,7 +940,7 @@
     <string name="mapping_conflicts_with_the_entered_target">Mapping conflicts with the entered target value</string>
     <string name="cannot_archive_while_stock_remains_stock">Cannot archive while stock remains. Stock must be zero.</string>
     <string name="cannot_archive_while_an_unfinished_cart">Cannot archive while a draft contains this product. Remove its line or delete the draft first.</string>
-    <string name="that_template_is_retired">That template is retired</string>
+    <string name="that_template_is_retired">That template is inactive</string>
     <string name="custom_field_names_must_be_distinct">Custom field names must be distinct</string>
     <string name="enter_a_custom_field_name">Enter a custom field name</string>
     <string name="choose_valid_custom_options">Choose valid custom options</string>
@@ -948,17 +948,17 @@
     <string name="only_choice_fields_have_options">Only choice fields have options</string>
     <string name="custom_fields_must_be_independently_owned">Custom fields must be independently owned</string>
     <string name="choose_active_motorcycle_models">Choose active motorcycle models</string>
-    <string name="that_make_is_retired_choose_another">That make is retired; choose another name</string>
+    <string name="that_make_is_retired_choose_another">That make is inactive; choose another name</string>
     <string name="choose_an_active_make">Choose an active make</string>
-    <string name="that_model_is_retired_choose_another">That model is retired; choose another name</string>
-    <string name="that_location_is_retired_choose_another">That location is retired; choose another name</string>
-    <string name="choose_active_motorcycle_models_retired_fitment">Choose active motorcycle models; retired fitment may only be retained</string>
-    <string name="choose_active_locations_retired_locations_may">Choose active locations; retired locations may only be retained</string>
+    <string name="that_model_is_retired_choose_another">That model is inactive; choose another name</string>
+    <string name="that_location_is_retired_choose_another">That location is inactive; choose another name</string>
+    <string name="choose_active_motorcycle_models_retired_fitment">Choose active motorcycle models; inactive fitment may only be retained</string>
+    <string name="choose_active_locations_retired_locations_may">Choose active locations; inactive locations may only be retained</string>
     <string name="enter_a_category_name">Enter a category name</string>
     <string name="that_category_already_exists">That category already exists</string>
     <string name="choose_a_category">Choose a category</string>
     <string name="enter_a_field_name">Enter a field name</string>
-    <string name="that_field_is_retired">That field is retired</string>
+    <string name="that_field_is_retired">That field is inactive</string>
     <string name="choose_a_new_field_type_for">Choose a new field type for replacement</string>
     <string name="enter_a_replacement_name">Enter a replacement name</string>
     <string name="choose_a_distinct_replacement_name_the">Choose a distinct replacement name; the original meaning is retained</string>
@@ -967,9 +967,9 @@
     <string name="that_category_field_already_exists_choose">That category field already exists. Choose a distinct name and meaning; fields are never merged.</string>
     <string name="choose_a_choice_field">Choose a choice field</string>
     <string name="enter_an_option_name">Enter an option name</string>
-    <string name="that_option_is_retired_choose_another">That option is retired; choose another name</string>
+    <string name="that_option_is_retired_choose_another">That option is inactive; choose another name</string>
     <string name="choose_fields_from_the_selected_category">Choose fields from the selected category</string>
-    <string name="retired_field_cannot_be_newly_selected">Retired field cannot be newly selected or changed</string>
+    <string name="retired_field_cannot_be_newly_selected">Inactive field cannot be newly selected or changed</string>
     <string name="enter_the_correct_field_type">Enter the correct field type</string>
     <string name="choose_one_option">Choose one option</string>
     <string name="choose_options_from_this_field">Choose options from this field</string>
@@ -984,7 +984,7 @@
     <string name="arrival_exceeds_the_supported_quantity_or">Arrival exceeds the supported quantity or cost limit</string>
     <string name="add_products_before_checkout">Add items before checkout</string>
     <string name="cash_received_must_cover_the_whole">Cash received must cover the whole draft total</string>
-    <string name="this_product_is_archived_choose_an">This product is archived. Choose an active product.</string>
+    <string name="this_product_is_archived_choose_an">This product is inactive. Choose an active product.</string>
     <string name="cart_total_exceeds_the_supported_whole">Draft total exceeds the supported whole-rupee limit</string>
     <string name="cart_quantity_exceeds_the_supported_whole">Item quantity exceeds the supported whole-number limit</string>
     <string name="selling_price_makes_an_unfinished_cart">Selling price makes a draft total exceed the supported whole-rupee limit</string>
@@ -1062,14 +1062,14 @@
     <string name="optional_2">optional</string>
     <string name="copy_only">%1$s · copy only</string>
     <string name="product_only">%1$s · product only</string>
-    <string name="retired_2">%1$s (retired): %2$s</string>
+    <string name="retired_2">%1$s (inactive): %2$s</string>
     <string name="search_or_add_option">Search or add %1$s option</string>
     <string name="search_options">Search %1$s options</string>
     <string name="unsupported_or_malformed_shop_qr_use">Unsupported or malformed shop QR. Use manual search.</string>
     <string name="unknown_barcode_use_manual_search_or">Unknown barcode. Use manual search or explicitly link it.</string>
     <string name="this_qr_belongs_to_another_shop">This QR belongs to another shop dataset. Use manual search.</string>
-    <string name="product_is_unknown_or_archived_use">Product is unknown or archived. Use manual search.</string>
-    <string name="template_is_unknown_or_retired_use">Template is unknown or retired. Use manual search.</string>
+    <string name="product_is_unknown_or_archived_use">Product is unknown or inactive. Use manual search.</string>
+    <string name="template_is_unknown_or_retired_use">Template is unknown or inactive. Use manual search.</string>
     <string name="the_shop_was_restored_reopen_it">The shop was restored. Reopen it before continuing.</string>
     <string name="this_cart_changed_reload_the_saved">This draft changed. Reload the saved draft before editing again.</string>
     <string name="requested_available">%1$s: requested %2$s, available %3$s</string>
@@ -1154,7 +1154,7 @@
     <string name="another_label_send_is_stopping_wait">Another label send is stopping. Wait and inspect output.</string>
     <string name="inspect_previous_output_before_printing_again">Inspect previous output before printing again.</string>
     <string name="cancelled_before_sending">Cancelled before sending.</string>
-    <string name="retired_suffix_2">%1$s (retired)</string>
+    <string name="retired_suffix_2">%1$s (inactive)</string>
 
     <string name="phone_activation_is_uncertain_use_check_2">Phone activation is uncertain. Use Check active phone before backing up. Recovery history is preserved.</string>
     <string name="this_installation_is_retired_stop_using">This installation is retired. Stop using it for shop work; uninstall it or clear its app data after checking the replacement.</string>
@@ -1162,7 +1162,7 @@
     <string name="active_phone_marker_is_missing_repair">Active-phone marker is missing. Repair the folder.</string>
     <string name="active_phone_identity_is_uncertain_repair">Active-phone identity is uncertain. Repair the folder before backup or cleanup.</string>
     <string name="a_required_file_was_omitted_or">A required file was omitted or changed. Cleanup is paused.</string>
-    <string name="a_field_with_that_name_has">A field with that name has different settings or is retired. Choose a distinct name.</string>
+    <string name="a_field_with_that_name_has">A field with that name has different settings or is inactive. Choose a distinct name.</string>
     <string name="a_correction_operation_identity_is_required">A correction operation identity is required</string>
     <string name="usb_permission_is_required_allow_access">USB permission is required. Allow access, then confirm printing again.</string>
     <string name="te244_unavailable_reconnect_usb_otg_and">TE244 unavailable. Reconnect USB/OTG and check permission.</string>
@@ -1360,7 +1360,7 @@
     <string name="stock_sync_conflict_permission_revoked">Stock upload access was removed</string>
     <string name="stock_sync_conflict_invalid_receipt">The saved receipt could not be checked</string>
     <string name="stock_sync_conflict_offline_device_unavailable">The offline checkout phone was changed</string>
-    <string name="stock_sync_conflict_product_lifecycle_changed">A product in this sale was archived or changed</string>
+    <string name="stock_sync_conflict_product_lifecycle_changed">A product in this sale became inactive or changed</string>
     <string name="stock_sync_conflict_stock_held">Stock is held by another checkout</string>
     <string name="stock_sync_conflict_remote_changed">Stock changed on another phone</string>
     <string name="stock_sync_conflict_help">Local changes and sale receipts stay on this phone while you review the remote stock and decide how to reconcile it.</string>
@@ -1429,7 +1429,7 @@
     <string name="catalog_compare_barcode">Barcode</string>
     <string name="catalog_compare_product">Product</string>
     <string name="catalog_compare_attribute">Attribute</string>
-    <string name="catalog_compare_status">Archived or retired</string>
+    <string name="catalog_compare_status">Inactive</string>
     <string name="catalog_compare_barcode_target">Barcode target type</string>
     <string name="catalog_compare_unit">Unit</string>
     <string name="catalog_value_empty">None</string>

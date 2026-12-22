@@ -150,7 +150,7 @@ class TemplateWorkflowTest : HiltShopTest() {
             assertEquals(fromProduct, snapshot())
             assertEquals(product, snapshot().products.single { it.id == product.id })
             click("More"); click("Product templates"); compose.onNodeWithContentDescription("Search templates").performScrollTo().performTextReplacement(suffix)
-            click("Open template: $changed"); click("Retire template"); await("Inactive template · retained for reference")
+            click("Open template: $changed"); click("Mark template inactive"); await("Inactive template · retained for reference")
             click("Back"); compose.onNodeWithContentDescription("Search templates").performScrollTo().performTextReplacement(suffix)
             compose.onAllNodesWithContentDescription("Use template: $changed").assertCountEquals(0)
             click("Inactive"); click("Open template: $changed")

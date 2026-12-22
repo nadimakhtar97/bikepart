@@ -215,10 +215,10 @@ class ScanWorkflowTest : HiltShopTest() {
         launch().use {
             await("Receive stock"); click("Receive stock"); click("Scan for receiving")
             await("Substituted camera transport"); emit(codes.first())
-            await("Product is unknown or archived. Use manual search.")
+            await("Product is unknown or inactive. Use manual search.")
             compose.onAllNodesWithText("Enter quantity and cost").assertCountEquals(0)
             click("Resume scanning"); await("Substituted camera transport"); emit(codes.last())
-            await("Template is unknown or retired. Use manual search.")
+            await("Template is unknown or inactive. Use manual search.")
             click("Manual search"); awaitSearch("Search products manually")
             assertEquals(before, snapshot())
         }
