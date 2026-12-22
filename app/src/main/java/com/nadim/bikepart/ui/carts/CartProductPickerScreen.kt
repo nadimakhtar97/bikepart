@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import com.nadim.bikepart.shop.availableForDraftPicker
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
@@ -67,7 +68,7 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
         Text(
             shop.categories.single { it.id == product.categoryId }.name,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val canAdd = !busy && product.quantity > 0
+        val canAdd = !busy && product.availableForDraftPicker
         StockHealthIndicator(product)
         Text(stringResource(R.string.on_hand_pieces, indianNumber(product.quantity)))
         Text(stringResource(R.string.other_carts_pieces, shop.otherCartDemand(cart.id, product.id)))
@@ -96,7 +97,7 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
         ShopSectionHeader(stringResource(R.string.products), supporting = stringResource(R.string.matching_count, results.size))
         ShopListGroup {
             results.take(limit).forEachIndexed { index, item ->
-                val selectable = !busy && item.quantity > 0
+                val selectable = !busy && item.availableForDraftPicker
                 StockProductRow(shop, item, loadPhoto, enabled = selectable,
                     position = ShopListPosition(index, minOf(results.size, limit))) {
                     if (selectable) {
