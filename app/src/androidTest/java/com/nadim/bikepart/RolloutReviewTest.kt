@@ -51,6 +51,69 @@ class RolloutReviewTest {
         context.deleteDatabase(database)
     }
 
+    @Test fun createProductFitmentAndPhotoVariants() {
+        val bitmap = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
+        val paint = android.graphics.Paint().apply {
+            color = android.graphics.Color.GRAY
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 14f
+        }
+        android.graphics.Canvas(bitmap).drawCircle(48f, 48f, 34f, paint)
+        val bytes = java.io.ByteArrayOutputStream().use {
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            it.toByteArray()
+        }
+        bitmap.recycle()
+        val catalog = CatalogDraft("Brake disc", "parts", modelIds = setOf("touring"),
+            photo = PhotoReference(LocalBackup.hash(bytes), bytes.size.toLong()))
+        var width by mutableIntStateOf(360)
+        var theme by mutableStateOf(Appearance.Light)
+        var prefilled by mutableStateOf(false)
+        compose.setContent {
+            val shop = ShopSnapshot(listOf(Category("parts", "Brakes")), emptyList(), 1, theme,
+                makes = listOf(MotorcycleMake("make", "Sample")),
+                models = listOf(MotorcycleModel("touring", "make", "Touring")))
+            CompositionLocalProvider(
+                LocalShopMembership provides TestShopSession.admin,
+                LocalDensity provides Density(LocalDensity.current.density, if (width == 360) 1f else 1.5f),
+            ) {
+                BikepartTheme(theme) {
+                    Box(Modifier.width(width.dp)) {
+                        key(width, theme, prefilled) {
+                            val form = ProductFormRouteContext(shop, null, false, null,
+                                rememberSaveableStateHolder(), "form", "route", ProductLookups { _, _, _ -> },
+                                { bytes }, {}, {}, { _, _ -> })
+                            CreateProductRoute(form, catalog.takeIf { prefilled })
+                        }
+                    }
+                }
+            }
+        }
+        fun capture(variant: String) {
+            val image = compose.onRoot().captureToImage().asAndroidBitmap()
+            File(context.getExternalFilesDir(null), "route-9-$variant-$width-$theme.png").outputStream().use {
+                image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        for (dp in listOf(360, 412)) for (mode in listOf(Appearance.Light, Appearance.Dark)) {
+            compose.runOnIdle { width = dp; theme = mode; prefilled = false }
+            compose.onNodeWithText("Assigned fitment").performScrollTo().performClick()
+            compose.onNodeWithText("Assigned fitment").assertIsSelected()
+            compose.onNodeWithText("Select at least one motorcycle model. Compatibility is assigned by staff.")
+                .performScrollTo().assertIsDisplayed()
+            capture("assigned")
+            compose.runOnIdle { prefilled = true }
+            compose.onNodeWithText("Sample · Touring").performScrollTo().assertIsDisplayed()
+            capture("model")
+            compose.onNodeWithContentDescription("Remove photo 1").performScrollTo().assertHasClickAction()
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithContentDescription("Product photo").fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithContentDescription("Product photo").assertIsDisplayed()
+            capture("photo")
+        }
+    }
+
     @Test fun syntheticRouteCaptures() {
         val session = runBlocking {
             val shop = Shop.open(context, database)
