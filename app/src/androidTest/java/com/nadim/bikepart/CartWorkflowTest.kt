@@ -16,7 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class CartWorkflowTest : HiltShopTest() {
+class CartWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private fun await(text: String) {

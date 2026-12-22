@@ -29,7 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class ArchivalWorkflowTest : HiltShopTest() {
+class ArchivalWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     private fun awaitSearch(label: String) = compose.waitUntil(20_000) {

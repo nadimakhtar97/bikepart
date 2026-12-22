@@ -20,7 +20,7 @@ import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class DeveloperOptionWorkflowTest : HiltShopTest() {
+class DeveloperOptionWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun addsDemoRecordsThroughMore() {

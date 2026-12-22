@@ -17,7 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class SearchWorkflowTest : HiltShopTest() {
+class SearchWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @org.junit.Before fun prepareStockSearch() = grantNotificationPermission()
@@ -219,6 +219,7 @@ class SearchWorkflowTest : HiltShopTest() {
                 compose.onNodeWithContentDescription("Back").performClick()
                 await("Sort: Fewest pieces first")
                 compose.onNodeWithContentDescription("Search products").assertTextContains("$token 8.000")
+                compose.onNodeWithText("Category: $categoryName").performScrollTo().assertIsDisplayed()
                 await("1 matching product")
                 compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
                 scenario.close()

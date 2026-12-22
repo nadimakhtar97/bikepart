@@ -18,7 +18,7 @@ import org.junit.Test
 
 /** Exercises the shipped MainActivity with its real Room store. */
 @HiltAndroidTest
-class AppearanceWorkflowTest : HiltShopTest() {
+class AppearanceWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun appearanceSurvivesReopeningAndPrimaryActionUsesTheme() {
