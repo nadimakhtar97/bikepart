@@ -2,7 +2,37 @@
 
 One draft against develop, based on 0a727b65. The source is the editable Remix of BikePart Android Design System, project 211086259614179764. The private snapshot retains DESIGN.md, the Canvas files and renderings, and 74 individually retrieved IDs. The 28 uploaded PNGs, six JPEGs, original notes and component references are separate from generated screens.
 
-## What to review
+## Review follow-up after fb56d48
+
+The comparison sheets below predate these corrections. They show the earlier rollout, not the result of this follow-up. No new device screenshots were captured.
+
+| Surface | Before | Revised behavior and regression coverage |
+|---|---|---|
+| 14 Add to draft | The destination omitted the origin. An active product with zero pieces could be selected. | List and picker share a number label. A foreign draft reads “Draft 1 · Other phone · Test customer” while its local counterpart omits “Other phone”. The cart ID remains the target. Zero-stock results keep their stock label, but cannot be selected. A selected item that runs out keeps its quantity visible with the field and Add disabled. ProductMetadataVisibilityTest covers both origins, taps, positive stock and a live drop to zero. |
+| 20 Sync status | The zero-count review section included healthy photo and live connection messages. Held edits implied phone setup was incomplete. | Connection and local saves have separate text. Waiting distinguishes unsent, queued and awaiting-result edits. Review shows stock conflicts, photo issues and verified rejections. SyncStatusAccessibilityTest covers healthy, waiting, rejected and conflicting states. LiveEditCountsTest checks member, dataset and enrollment boundaries. |
+| 23–26 and 30–32 | Search, empty results, retained values and some actions still used archived or retired terminology. | Active and Inactive describe availability. Deleted products remain explicitly labeled. Delete product, Archive product, restore permissions and device retirement remain distinct. LiveProductLifecycleUiTest and ArchivalWorkflowTest check the actual search and retained details. |
+| 09 Create Product | The capture loop opened the blank form only. | RolloutReviewTest now exercises Assigned fitment, a prefilled model and a synthetic catalog photo with a labeled removal control in Light and Dark at 360dp and 412dp. This does not exercise the camera or system picker. |
+
+### Sync evidence and limits
+
+For [#236](https://github.com/nadimakhtar97/bikepart/issues/236), the summary reads the existing outbox. It counts unbound awaiting-enrollment rows separately from pending and awaiting-result rows. Only rejected and rejected-awaiting-apply count as rejections. Bound rows must match the local enrollment epoch. No payload, raw error code, identifier or new retry control is shown. The queue also holds draft edits, so the copy says “edits”. Acknowledgement removes rows, including superseded edits. Neither an empty queue nor an active marker proves that an individual edit synced. The overview cannot report a confirmed-edit history. No persistence, transport, authorization or checkout rules changed.
+
+### Activity startup and reproduction
+
+The original develop and PR startup failures are recorded below. Source comparison between 0a727b65 and fb56d48 showed the same phone check and Hilt fixture. The fixture supplied a fixed Admin identity without matching Firebase Auth or a verified shop reader. VerifiedActivityTest uses Debug loopback clients, an anonymous synthetic member, a unique emulator shop and a marker for the test database. The app still checks the signed-in UID, membership and dataset. A failed setup fails the test.
+
+Follow [Debug setup](../../../SETUP.md#clean-checkout-and-pull-request-checks) with a disposable Android emulator, the exact Debug fixture, both adb reverse mappings and Auth and Firestore running for demo-bikepart-ci. The existing named-client PhoneSetupEmulatorTest still uses its own [integration setup](../../../tools/firestore/README.md). Run the Activity workflows only with these synthetic fixtures. SearchWorkflowTest checks the query, sort and category after Details → Back. CheckoutWorkflowTest exercises Sales → Draft → Checkout → Receipt, stale changes and receipt recovery. The Admin, Owner and Staff action guards have separate coverage in LiveProductLifecycleUiTest.
+
+### Verification for this follow-up
+
+- Used a detached worktree at fb56d48 and the checked-in synthetic Debug configuration. Verified that the five startup files (ShopViewModel, ShopSession, PhoneSetup, VerifiedShopReader and HiltShopTest) had no changes between develop and the reviewed head. The earlier 13 failures were not reproduced here.
+- Checked the previous captures for 09, 14 and 20. The 09 sheet shows the blank form, not the added variants. Parsed Android resource XML and checked search, empty results, template, draft origin, device retirement and separate Archive and Delete action labels.
+- A host-side smoke test using the local Auth emulator for demo-bikepart-ci created two independent anonymous synthetic users. The full Auth and Firestore check stopped before seeding because the official Firestore emulator 1.23.0 JAR download returned HTTP 403. Membership rules and server verification remain untested here.
+- ADB listed no device. Android Emulator 37.4.5 with a disposable API 33 image required 7,373 MB for userdata with about 3,921 MB available even after requesting a smaller partition. Hardware acceleration was unavailable (no KVM or vmx/svm). No on-device tests, TalkBack checks, navigation traces or new screenshots ran. Recheck the 13 Activity cases, role guards, stock and sales navigation, picker, sync and the 09 variants on a device before sign-off.
+- Ran `:app:assembleDebug`, `:app:assembleDebugAndroidTest`, `:app:testDebugUnitTest` and `:app:lintDebug` with JDK 25, SDK 37.1 and Build Tools 37.0.0. Both APKs built. Lint completed with 0 errors, 219 warnings and 1 hint. All 113 JVM tests passed, including DraftPickerTest and LiveEditCountsTest, with none skipped. Two earlier builds overlapped edits and failed on stale resource symbols and the newly added picker extension respectively. Rebuilding the updated sources resolved both failures.
+- `:app:connectedDebugAndroidTest` stopped with `DeviceException: No connected devices!` before executing any of the selected classes. The selection covered ProductMetadataVisibilityTest, SyncStatusAccessibilityTest, StockRouteTest, StockDetailsReviewTest, CartListTest, CartWorkflowTest, CheckoutWorkflowTest, SearchWorkflowTest, AppearanceWorkflowTest, DeveloperOptionWorkflowTest, ArchivalWorkflowTest, LiveCategoryUiTest, LiveProductLifecycleUiTest, LiveSyncReactiveScreensTest and RolloutReviewTest.
+
+## Original comparison sheets
 
 The comparison sheets use synthetic Android data. Each row shows Light before and after at 360dp and Dark before and after at the emulator’s nominal 412dp. Large text is 150% on the wider fixtures. Screens 02 and 03 also have independent normal and large text runs. Fixture captures omit the application shell unless the route supplies it. These checks do not establish full app navigation or hardware behavior.
 
@@ -19,7 +49,7 @@ The comparison sheets use synthetic Android data. Each row shows Light before an
 
 [Empty Stock and keyboard checkout](states.png) shows the app viewport. Both checkout captures use 360dp and normal text. The keyboard is outside the captured Compose root. Some Stock captures also have a reduced viewport while search has focus.
 
-## Verification
+## Original verification at fb56d48
 
 Debug APK, Android test APK, lint and all 110 JVM tests passed. The emulator used synthetic data. The focused device runs used connectedDebugAndroidTest and direct instrumentation. 133 focused tests passed counting repeats once.
 
