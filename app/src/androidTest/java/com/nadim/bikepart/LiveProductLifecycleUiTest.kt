@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.Cart
@@ -165,6 +166,11 @@ class LiveProductLifecycleUiTest(
     @Test fun deletedProductsAreReachableAlongsideArchivedProducts() {
         var opened: String? = null
         show { ArchivedProducts(shop, { null }) { opened = it } }
+        val search = compose.onNodeWithContentDescription("Search inactive products")
+        compose.onNodeWithText("Inactive products (1)").assertExists()
+        search.performScrollTo().performTextReplacement("No such part")
+        compose.onNodeWithText("No matching inactive products").performScrollTo().assertIsDisplayed()
+        search.performScrollTo().performTextReplacement("")
         compose.onNodeWithText(product.title).performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(product.id, opened) }
         compose.onNodeWithText("Deleted product", substring = true).assertExists()
