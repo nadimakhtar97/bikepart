@@ -19,10 +19,12 @@ import org.junit.Before
 
 /** Uses DebugFirebaseInitializer's loopback clients and the same server verification as MainActivity. */
 abstract class VerifiedActivityTest : HiltShopTest() {
+    protected open val fixtureDatabase = "shop.db"
     private var fixtureAuth: FirebaseAuth? = null
 
     @Before fun prepareVerifiedPhone() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        shopSession.databaseName = fixtureDatabase
         val app = FirebaseApp.getInstance()
         check(context.packageName == "com.nadim.bikepart.debug" && app.options.projectId == "demo-bikepart-ci")
         val auth = FirebaseAuth.getInstance(app)

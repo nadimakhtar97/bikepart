@@ -23,6 +23,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -261,13 +263,14 @@ class ProductMetadataVisibilityTest(
         compose.onNodeWithText("Draft 1 · Test customer").assertExists()
         compose.runOnIdle { target.value = foreign }
         compose.onNodeWithText("Draft 1 · Other phone · Test customer").assertExists()
-        compose.onNodeWithText(product.title).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText(product.title).performScrollTo().assertIsNotEnabled().performTouchInput { click() }
+        compose.onNodeWithText("Out of stock").assertExists()
         compose.onNodeWithText("Add to draft").assertDoesNotExist()
         compose.runOnIdle { quantity.value = 5 }
         compose.onNodeWithText(product.title).performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithText("Add to draft").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { quantity.value = 0 }
-        compose.onNodeWithText("Add to draft").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Add to draft").performScrollTo().assertIsNotEnabled().performTouchInput { click() }
         compose.runOnIdle { org.junit.Assert.assertEquals(listOf(product.id to "1"), added) }
     }
 
