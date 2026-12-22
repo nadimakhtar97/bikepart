@@ -183,7 +183,7 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
                 compose.onNodeWithText("More").performClick()
                 await("Sync status")
                 compose.onNodeWithText("Sync status").performScrollTo().performClick()
-                await("Live sync is not active yet.")
+                await("This phone has not confirmed live sync for the shop.")
                 compose.onNodeWithText("This phone is not enrolled for live product edits.").assertExists()
             }
         } finally {

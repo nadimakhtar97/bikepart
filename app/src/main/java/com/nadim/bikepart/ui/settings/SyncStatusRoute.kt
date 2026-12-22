@@ -42,19 +42,35 @@ internal fun SyncStatusRoute(
                     Text(stringResource(R.string.sync_local_first), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.sync_status_automatic_help),
                         style = MaterialTheme.typography.bodySmall)
-                    Text(stringResource(R.string.sync_queue_heading), style = MaterialTheme.typography.titleMedium)
-                    Text(pluralStringResource(R.plurals.stock_sync_pending, stockSync.pending, stockSync.pending))
-                    Text(pluralStringResource(R.plurals.stock_sync_offline_sales_pending,
-                        stockSync.pendingOfflineSales, stockSync.pendingOfflineSales))
-                    Text(stringResource(R.string.sync_review_heading), style = MaterialTheme.typography.titleMedium)
-                    Text(pluralStringResource(R.plurals.stock_sync_conflicts,
-                        stockSync.conflicts.size, stockSync.conflicts.size))
-                    Text(photoStatusText(photoStatus))
+                    Text(stringResource(R.string.sync_connection_heading), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(if (liveSync.active) R.string.live_sync_active else R.string.live_sync_inactive))
                     Text(stringResource(if (liveSync.enrolled) R.string.live_sync_enrolled else R.string.live_sync_not_enrolled))
-                    if (liveSync.heldIntents > 0) {
-                        Text(pluralStringResource(R.plurals.live_sync_held_intents,
-                            liveSync.heldIntents, liveSync.heldIntents))
+                    Text(stringResource(R.string.sync_confirmation_limit))
+                    val photoReview = photoStatus != ProductPhotoSyncStatus.Ready &&
+                        photoStatus != ProductPhotoSyncStatus.Syncing
+                    if (!photoReview) Text(photoStatusText(photoStatus))
+
+                    val edits = liveSync.edits
+                    // The offline-sale total also guards reconciliation and includes conflicted sales.
+                    val sales = stockSync.pendingOfflineSales - stockSync.conflicts.count { it.kind == "sale" }
+                    val stock = stockSync.pending - sales
+                    if (stockSync.pending > 0 || edits.held > 0 || edits.queued > 0 || edits.awaitingResult > 0) {
+                        Text(stringResource(R.string.sync_queue_heading), style = MaterialTheme.typography.titleMedium)
+                        SyncCount(R.plurals.stock_sync_pending, stock)
+                        SyncCount(R.plurals.stock_sync_offline_sales_pending, sales)
+                        SyncCount(R.plurals.live_sync_held_intents, edits.held)
+                        SyncCount(R.plurals.live_sync_queued, edits.queued)
+                        SyncCount(R.plurals.live_sync_awaiting_result, edits.awaitingResult)
+                    }
+                    if (stockSync.conflicts.isNotEmpty() || photoReview || edits.rejected > 0) {
+                        Text(stringResource(R.string.sync_review_heading), style = MaterialTheme.typography.titleMedium)
+                        SyncCount(R.plurals.stock_sync_conflicts, stockSync.conflicts.size)
+                        if (photoReview) Text(photoStatusText(photoStatus))
+                        if (edits.rejected > 0) {
+                            SyncCount(R.plurals.live_sync_rejected, edits.rejected)
+                            if (edits.unsupportedRuntime) Text(stringResource(R.string.sync_unsupported_runtime))
+                            Text(stringResource(R.string.sync_rejection_help))
+                        }
                     }
                 }
             }
@@ -81,3 +97,8 @@ private fun photoStatusText(status: ProductPhotoSyncStatus): String = stringReso
     ProductPhotoSyncStatus.Retry -> R.string.private_photo_retry
     ProductPhotoSyncStatus.Conflict -> R.string.private_photo_conflict
 })
+
+@Composable
+private fun SyncCount(@androidx.annotation.PluralsRes label: Int, count: Int) {
+    if (count > 0) Text(pluralStringResource(label, count, count))
+}

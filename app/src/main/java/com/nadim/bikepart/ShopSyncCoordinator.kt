@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import com.nadim.bikepart.shop.LiveEditCounts
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.DriveTransportFactory
@@ -43,7 +44,7 @@ internal data class StockSyncOverview(
 internal data class LiveSyncOverview(
     val active: Boolean = false,
     val enrolled: Boolean = false,
-    val heldIntents: Int = 0,
+    val edits: LiveEditCounts = LiveEditCounts(),
 )
 
 /** Runs the live sync paths for the foreground shop and applies their outcomes to the active generation. */
@@ -127,7 +128,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         val held = shop.observeHeldLiveProductIntents()
         held.combine(shop.snapshots.map { it.datasetId }.distinctUntilChanged()) { count, datasetId ->
             count to datasetId
-        }.collectLatest { (count, datasetId) ->
+        }.collectLatest { (_, datasetId) ->
             if (!active()) return@collectLatest
             val marker = try {
                 session.liveMarker(datasetId)
@@ -137,11 +138,9 @@ internal class ShopSyncCoordinator @Inject constructor(
                 null
             }
             val enrolled = session.hasLiveProductEnrollment(shop, actorUid)
-            _liveSync.value = LiveSyncOverview(
-                active = marker != null,
-                enrolled = enrolled,
-                heldIntents = count,
-            )
+            shop.observeLiveEditCounts(datasetId, actorUid).collect { edits ->
+                if (active()) _liveSync.value = LiveSyncOverview(marker != null, enrolled, edits)
+            }
         }
     }
 

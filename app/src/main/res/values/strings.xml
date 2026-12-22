@@ -1306,9 +1306,25 @@
     <string name="live_sync_inactive">This phone has not confirmed live sync for the shop.</string>
     <string name="live_sync_enrolled">This phone is connected to send product edits.</string>
     <string name="live_sync_not_enrolled">This phone is not set up to send product edits yet.</string>
+    <string name="sync_connection_heading">Connection</string>
+    <string name="sync_confirmation_limit">A connection does not confirm that an edit synced. This screen has no history of confirmed edits.</string>
+    <string name="sync_unsupported_runtime">The server could not process text in at least one edit.</string>
+    <string name="sync_rejection_help">Ask an Admin to compare the saved changes with the shared shop before editing again.</string>
+    <plurals name="live_sync_queued">
+        <item quantity="one">%d edit queued to send</item>
+        <item quantity="other">%d edits queued to send</item>
+    </plurals>
+    <plurals name="live_sync_awaiting_result">
+        <item quantity="one">%d edit awaiting a server result</item>
+        <item quantity="other">%d edits awaiting a server result</item>
+    </plurals>
+    <plurals name="live_sync_rejected">
+        <item quantity="one">The server rejected %d edit</item>
+        <item quantity="other">The server rejected %d edits</item>
+    </plurals>
     <plurals name="live_sync_held_intents">
-        <item quantity="one">%d product edit saved on this phone, waiting for setup</item>
-        <item quantity="other">%d product edits saved on this phone, waiting for setup</item>
+        <item quantity="one">%d edit saved on this phone, not sent</item>
+        <item quantity="other">%d edits saved on this phone, not sent</item>
     </plurals>
     <string name="more_sync_status_supporting">Automatic; open only to check progress</string>
     <plurals name="catalog_pending_changes">
