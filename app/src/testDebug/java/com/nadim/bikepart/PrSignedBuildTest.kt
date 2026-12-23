@@ -20,7 +20,7 @@ class PrSignedBuildTest {
                          channel: String = "pr-test-signed") = """
         {"formatVersion":1,"channel":"$channel","packageId":"com.nadim.bikepart.debug","pullRequest":252,
         "headSha":"$commit","baseSha":"$base","testedMergeSha":"$merge","runId":42,"runAttempt":1,
-        "apkFileName":"app-debug.apk","versionCode":$code,"versionName":"1.0","minSdk":33,
+        "apkFileName":"app-debug.apk","versionCode":$code,"versionName":"1.0-pr-252-cccccccccccc","minSdk":33,
         "sizeBytes":12345,"sha256":"$hash","signerSha256":"$certificate"}
     """.trimIndent()
 

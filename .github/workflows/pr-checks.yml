@@ -61,9 +61,15 @@ jobs:
 
       - name: Run JVM tests, lint, and assemble debug and device-test APKs
         run: |
-          code=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
-          test "$GITHUB_RUN_ATTEMPT" -lt 100
-          bash ./gradlew --no-daemon --no-configuration-cache "-PprTestVersionCode=$code" :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            pr=$(jq -er '.number' "$GITHUB_EVENT_PATH")
+            [[ "$pr" =~ ^[1-9][0-9]{0,8}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+            code=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+            test "$GITHUB_RUN_ATTEMPT" -lt 100
+            args+=("-PprTestVersionCode=$code" "-PprTestVersionName=1.0-pr-$pr-${GITHUB_SHA:0:12}")
+          fi
+          bash ./gradlew --no-daemon --no-configuration-cache "${args[@]}" :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 
       - name: Check Debug identity and Firebase startup in the APK
         shell: bash
@@ -119,11 +125,16 @@ jobs:
         shell: bash
         run: |
           install -D -m 600 tools/ci/firebase-staging-fixture.json app/src/staging/google-services.json
-          bash ./gradlew --no-daemon --no-configuration-cache :app:assembleStaging
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            pr=$(jq -er '.number' "$GITHUB_EVENT_PATH")
+            args+=("-PprTestVersionCode=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" "-PprTestVersionName=1.0-pr-$pr-${GITHUB_SHA:0:12}")
+          fi
+          bash ./gradlew --no-daemon --no-configuration-cache "${args[@]}" :app:assembleStaging
           apk=app/build/outputs/apk/staging/app-staging.apk
           aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
           "$aapt" dump badging "$apk" > staging-badging.txt
-          grep -F "package: name='com.nadim.bikepart.staging'" staging-badging.txt
+          grep -F "package: name='com.nadim.bikepart.staging' versionCode='1' versionName='1.0-staging'" staging-badging.txt
           grep -Fx "application-label:'BikePart Staging'" staging-badging.txt
           "$aapt" dump --values resources "$apk" | grep -F '"demo-bikepart-staging"'
           "$aapt" dump permissions "$apk" > staging-permissions.txt

@@ -23,9 +23,9 @@ class SigningGateTest(unittest.TestCase):
             manifest = {"formatVersion": 1, "channel": "pr-test-manual", "pullRequest": 252,
                         "headSha": head, "baseSha": base, "testedMergeSha": merge,
                         "runId": 42, "runAttempt": 1, "packageId": PACKAGE, "apkFileName": apk.name,
-                        "versionCode": 301, "versionName": "1.0", "minSdk": 33,
+                        "versionCode": 301, "versionName": "1.0-pr-252-cccccccccccc", "minSdk": 33,
                         "sizeBytes": apk.stat().st_size, "sha256": hashlib.sha256(apk.read_bytes()).hexdigest()}
-            badging = f"package: name='{PACKAGE}' versionCode='301' versionName='1.0'\nsdkVersion:'33'"
+            badging = f"package: name='{PACKAGE}' versionCode='301' versionName='1.0-pr-252-cccccccccccc'\nsdkVersion:'33'"
             validate(run, pr, manifest, apk, badging)
             for bad_run in (dict(run, conclusion="failure"), dict(run, head_sha=base),
                             dict(run, run_number=2), dict(run, run_number=21_000_000), dict(run, run_attempt=100), dict(run, path=".github/workflows/other.yml"),

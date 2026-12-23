@@ -62,7 +62,11 @@ Provision the dedicated PKCS12 outside the repository with alias
 environment variable `BIKEPART_PR_CERT_SHA256` with the public lowercase
 certificate fingerprint. Never commit or share the private key or password.
 
-After this workflow is present on trusted develop and setup is approved, dispatch
+GitHub only permits manual dispatch when the workflow file exists on the default
+branch (verified repository default: `main`). First promote this reviewed
+workflow through the normal approved path to both main and protected develop.
+This PR targets develop only; it does not change main. After both branches
+contain the reviewed definition and setup is approved, dispatch
 **Approve signed PR test APK** on develop with the PR number and successful
 current run ID. The workflow validates PR provenance and the APK independently,
 then signs in the protected job without executing PR code. The default
@@ -74,7 +78,7 @@ The workflow has not been dispatched and no key/configuration is provisioned her
 The first install must be the manually downloaded APK signed with the dedicated
 test certificate. Existing temporary-signed installs are not upgradable to the
 dedicated key; preserve any needed test data and ask before replacing existing
-installation. Never uninstall a normal shop app. Debug CI version sequence is
+installation. Never uninstall a normal shop app. PR Debug version names contain PR number and first twelve characters of the actual tested merge SHA, not the raw head. Staging and Release retain their ordinary versions. Debug CI version sequence is
 `run_number * 100 + run_attempt`; an older PR needs a new check run with a newer
 sequence (not a rerun of an old check) before switching. Add the repository label
 `pr-test-rebuild` to the desired open PR; remove it first if already present.

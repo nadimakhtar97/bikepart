@@ -35,7 +35,7 @@ def make_metadata(event, expected_merge, checked_out, run_id, attempt, apk, badg
         raise ValueError("Expected the exact checked-out PR merge commit")
     match = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
     minimum = re.search(r"^sdkVersion:'([0-9]+)'", badging, re.M)
-    if not match or not minimum or match.group(1) != PACKAGE or not match.group(3).strip():
+    if not match or not minimum or match.group(1) != PACKAGE or match.group(3) != f"1.0-pr-{number}-{tested[:12]}":
         raise ValueError("Unexpected Debug APK identity")
     if apk.name != "app-debug.apk" or apk.stat().st_size <= 0:
         raise ValueError("Expected the Debug APK file")

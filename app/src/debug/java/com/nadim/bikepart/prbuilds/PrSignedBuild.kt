@@ -45,7 +45,7 @@ internal object PrSignedBuild {
         val size = num("sizeBytes")
         require(size in 1..268_435_456L)
         val version = str("versionName")
-        require(version.isNotBlank() && version.length <= 100 && version.none { it.isISOControl() })
+        require(version == "1.0-pr-${info.number}-${tested.take(12)}")
         AvailableUpdate(num("runId"), code, version, size, "PR ${info.number}, tested merge $tested",
             "$root/app-debug.apk", checksum, minSdk.toInt())
     } catch (_: Exception) {

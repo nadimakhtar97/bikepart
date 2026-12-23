@@ -10,7 +10,7 @@ HEAD = "a" * 40
 BASE = "b" * 40
 MERGE = "c" * 40
 CERT = "d" * 64
-BADGING = "package: name='com.nadim.bikepart.debug' versionCode='1' versionName='1.0'\nsdkVersion:'33'\n"
+BADGING = "package: name='com.nadim.bikepart.debug' versionCode='1' versionName='1.0-pr-251-cccccccccccc'\nsdkVersion:'33'\n"
 
 
 def event():
@@ -35,6 +35,7 @@ class PrBuildMetadataTest(unittest.TestCase):
             self.assertEqual(result["apkFileName"], apk.name)
             self.assertEqual(result["packageId"], "com.nadim.bikepart.debug")
             self.assertEqual(result["versionCode"], 1)
+            self.assertEqual(result["versionName"], "1.0-pr-251-cccccccccccc")
             self.assertEqual(result["sizeBytes"], 7)
             self.assertEqual(result["sha256"], hashlib.sha256(b"fixture").hexdigest())
             self.assertEqual(result["signerSha256"], CERT)
@@ -53,6 +54,7 @@ class PrBuildMetadataTest(unittest.TestCase):
                 (event(), MERGE, HEAD, BADGING, CERT),
                 (event(), MERGE, MERGE, BADGING.replace(".debug", ""), CERT),
                 (event(), MERGE, MERGE, BADGING, "not-a-certificate"),
+                (event(), MERGE, MERGE, BADGING.replace("cccccccccccc", "aaaaaaaaaaaa"), CERT),
             ]
             for e, expected, checked_out, badging, signer in cases:
                 with self.subTest(event=e, checked_out=checked_out, badging=badging):

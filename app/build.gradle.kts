@@ -186,11 +186,17 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("staging
 
 // PR test CI uses an increasing build sequence only for the Debug APK.
 val prTestVersion = providers.gradleProperty("prTestVersionCode").orNull
-if (prTestVersion != null) {
+val prTestName = providers.gradleProperty("prTestVersionName").orNull
+check((prTestVersion == null) == (prTestName == null)) { "PR test version code and name must be supplied together" }
+if (prTestVersion != null && prTestName != null) {
     val code = prTestVersion.toInt()
+    check(Regex("1[.]0-pr-[1-9][0-9]{0,8}-[0-9a-f]{12}").matches(prTestName)) { "Invalid PR test version name" }
     check(code in 2..2_100_000_000) { "Invalid PR test build sequence" }
     androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
-        variant.outputs.forEach { output -> output.versionCode.set(code) }
+        variant.outputs.forEach { output ->
+            output.versionCode.set(code)
+            output.versionName.set(prTestName)
+        }
     }
 }
 

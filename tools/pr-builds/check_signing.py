@@ -35,7 +35,7 @@ def validate(run, pr, metadata, apk, badging):
     match = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
     minimum = re.search(r"^sdkVersion:'([0-9]+)'", badging, re.M)
     assert match and minimum and match.group(1) == PACKAGE and int(match.group(2)) == version
-    assert match.group(3) == metadata["versionName"] and int(minimum.group(1)) == metadata["minSdk"]
+    assert match.group(3) == metadata["versionName"] == f"1.0-pr-{number}-{merge[:12]}" and int(minimum.group(1)) == metadata["minSdk"]
 
 
 def main():
