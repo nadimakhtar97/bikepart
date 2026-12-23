@@ -144,7 +144,10 @@ jobs:
           fi
 
       - name: Test PR build metadata contract
-        run: cd tools/pr-builds && python -m unittest -v test_metadata.py test_signing.py
+        run: |
+          cd tools/pr-builds
+          python -m unittest -v test_metadata.py test_signing.py
+          java --class-path "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" VerifiedSigner.java --self-test
 
       - name: Inspect checked Debug PR test APK
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
@@ -157,6 +160,7 @@ jobs:
             "$(git rev-parse HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
             pr-test-build/app-debug.apk "$build_tools/aapt" "$build_tools/apksigner" \
             pr-test-build/pr-build.json
+          cat pr-test-build/pr-build.json
 
       - name: Upload checked Debug PR test APK
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'

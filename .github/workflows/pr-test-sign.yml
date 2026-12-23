@@ -93,8 +93,7 @@ jobs:
           mkdir signed-output
           signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias bikepart-pr-debug --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out signed-output/app-debug.apk unsigned-input/app-debug.apk
-          "$signer" verify --print-certs signed-output/app-debug.apk > signer.txt
-          cert=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' signer.txt)
+          cert=$(java --class-path "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" tools/pr-builds/VerifiedSigner.java signed-output/app-debug.apk)
           test "$cert" = "$PINNED_SIGNER"
           aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
           "$aapt" dump badging unsigned-input/app-debug.apk | grep -E '^(package:|sdkVersion:)' > identity-before.txt

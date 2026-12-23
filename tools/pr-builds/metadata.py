@@ -74,13 +74,14 @@ def main():
     parser.add_argument("output", type=pathlib.Path)
     args = parser.parse_args()
     badging = subprocess.check_output([args.aapt, "dump", "badging", str(args.apk)], text=True)
-    verified = subprocess.check_output([args.apksigner, "verify", "--print-certs", str(args.apk)], text=True)
-    signers = re.findall(r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]+)\s*$", verified, re.M)
-    if len(signers) != 1:
-        raise ValueError("Expected exactly one verified APK signing certificate")
+    # SDK apksig's structured verifier avoids parsing variable CLI certificate labels.
+    jar = pathlib.Path(args.apksigner).resolve().parent / "lib" / "apksigner.jar"
+    source = pathlib.Path(__file__).with_name("VerifiedSigner.java")
+    signer = sha(subprocess.check_output(
+        ["java", "--class-path", str(jar), str(source), str(args.apk)], text=True).strip(), 64)
     event = json.loads(args.event.read_text(encoding="utf-8"))
     data = make_metadata(event, args.expected_merge, args.checked_out, args.run_id, args.attempt,
-                         args.apk, badging, signers[0])
+                         args.apk, badging, signer)
     args.output.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
