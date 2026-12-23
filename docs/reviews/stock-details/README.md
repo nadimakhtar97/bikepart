@@ -151,3 +151,57 @@ Status describes the native implementation. A rendered fixture alone does not co
 | 09 New Product — Photos Added (Dark) | node_6793380628434619627 | CreateProductRoute.kt | 2 | Implemented |
 | 09 New Product — Model Selected (Light) | node_14492223846023772256 | CreateProductRoute.kt | 2 | Implemented |
 | 09 New Product — Model Selected (Dark) | node_8506260784994614637 | CreateProductRoute.kt | 2 | Implemented |
+
+## Debug launcher follow-up
+
+[Build and launch instructions for Android Studio and PowerShell](../../../SETUP.md#open-the-offline-demo-shop)
+
+Only Debug replaces the launcher. **Open emulator mode** starts MainActivity
+without arguments and retains normal account verification, membership and phone setup.
+**Open demo shop** creates a new temporary Room database in private no-backup storage
+and seeds it with Shop.addDummyData. The demo does not register this database with
+the account repository, sync workers or backup. The Staff fixture is limited to
+the local UI and sales reader. It cannot authorize an account. Existing Room cart
+and checkout operations handle changes. The Debug application still initializes
+its usual loopback-only Firebase clients independently.
+
+Look for `step=demo_open outcome=ready` or `step=demo_open outcome=failed reason=local_storage`.
+Rotation retains the visit. Exit cancels pending work, closes the shop and requests
+database deletion. An abrupt process kill can leave a private temporary file behind.
+The next visit creates a fresh database and never looks up previous files.
+
+Use DemoLauncherTest on a fresh signed-out installation to check the launcher,
+Staff restrictions, Stock search and return, draft checkout, receipt recreation,
+reset, unchanged normal shop and the separate sign-in screen. DemoIsolationTest
+checks the source boundary. Device validation should also cover 360 and 412 dp,
+both themes and TalkBack. Create Product, photo administration and real phone
+setup remain in the regular gated flow.
+
+### Verification of the Debug entry
+
+- Both new JVM isolation assertions failed before implementation and passed after it.
+- A temporary Robolectric 4.18.1 API 35 Compose probe passed with 360 dp/night
+  and 412 dp/day configurations. It checked launcher resolution, Home, Stock
+  search for brake pads, Details without Edit, Back preserving the query, Sales,
+  pending draft, exact cash checkout, receipt recreation and fresh sample data
+  after exit. Firebase Auth stayed signed out. Normal Room snapshots and sales
+  matched before and after. The emulator button's intent opened MainActivity
+  at Google sign-in without showing Home.
+- The first host run failed because Robolectric skipped AndroidX Startup. A
+  plain Application isolated the route check. The final probes explicitly ran
+  DebugFirebaseInitializer before the real ShopApplication.onCreate and used
+  the synthetic Debug fixture without a Firebase server. The temporary harness
+  and dependencies were outside the repository. These were semantic checks,
+  not screenshots, real Google sign-in or device startup evidence.
+- All 115 Debug JVM tests passed. Debug and instrumentation APKs assembled.
+  aapt found just the demo launcher alongside MainActivity and the Debug
+  Firebase initializer. The first lint run flagged the missing explicit
+  exported attribute on the Debug MainActivity override. It now matches main.
+  The repeat lintDebug run passed with 0 errors, 221 warnings and 1 hint.
+- The focused connectedDebugAndroidTest invocation in SETUP failed with
+  `DeviceException: No connected devices!` before executing any tests. The
+  API 33 AVD required 7372.80 MB for userdata with 3176.73 MB available.
+  KVM was unavailable. Cold device startup, real provider order, TalkBack,
+  screenshots, online emulator sign-in and authenticated workflows remain
+  unverified. Connected Staging and Release were checked by source separation
+  only. Neither variant includes src/debug, and neither was built or run.

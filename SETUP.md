@@ -53,8 +53,42 @@ if (-not (Test-Path app/src/debug/google-services.json)) {
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. Keep the fixture
 installed for local testing. Debug uses only loopback Auth and Firestore.
 It has no working Google sign-in credentials or Firebase Messaging. With
-no emulator listening, Firebase operations fail or stay offline and local
-inventory remains available.
+no emulator listening, Firebase operations fail or stay offline.
+
+### Open the offline demo shop
+
+Use a disposable Android device or AVD with sample data only. After installing
+the Debug fixture above, sync Gradle in Android Studio, choose **debug** for
+**app** in Build Variants, select the test device and run **app** with Launch
+set to **Default Activity**. A run configuration targeting MainActivity directly
+opens account setup instead.
+
+Alternatively, from the repo root in PowerShell with ANDROID_HOME set, use the
+serial printed by devices in place of emulator-5554.
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+if ($LASTEXITCODE) { throw 'Debug build failed' }
+$adb = "$env:ANDROID_HOME\platform-tools\adb.exe"
+& $adb devices
+$serial = 'emulator-5554'
+& $adb -s $serial install -r .\app\build\outputs\apk\debug\app-debug.apk
+if ($LASTEXITCODE) { throw 'Debug install failed' }
+& $adb -s $serial shell am start -n com.nadim.bikepart.debug/com.nadim.bikepart.demo.DemoLauncherActivity
+```
+
+With networking off and no Firebase emulators running, tap **Open demo shop**.
+Expect Home with **Offline demo · Staff**. Search Stock for `brake`, open the
+pads and go back to the search. In Sales open the pending customer draft,
+choose Checkout, Exact amount and Complete cash sale. Check the receipt.
+**Exit demo** and reopen to reset the sample stock, draft and receipt.
+Use manual product search. Scanning, admin edits and connected services are
+outside the demo. Never enter real customer information.
+
+### Debug Firebase emulator mode
+
+Choose **Open emulator mode** to enter the usual sign-in and phone setup flow.
+Demo data and permissions do not carry over.
 
 For a disposable Android emulator, run `adb devices` and confirm the serial.
 Before forwarding ports, test startup with Firebase stopped and a fresh Debug
@@ -62,7 +96,7 @@ install. Connect only the test emulator for this Gradle command.
 
 ```sh
 ./gradlew :app:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.DebugFirebaseTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.DemoLauncherTest,com.nadim.bikepart.DebugFirebaseTest \
   -Pandroid.testInstrumentationRunnerArguments.offlineDebug=true
 ```
 
