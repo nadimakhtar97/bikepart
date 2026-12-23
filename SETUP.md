@@ -77,13 +77,26 @@ if ($LASTEXITCODE) { throw 'Debug install failed' }
 & $adb -s $serial shell am start -n com.nadim.bikepart.debug/com.nadim.bikepart.demo.DemoLauncherActivity
 ```
 
-With networking off and no Firebase emulators running, tap **Open demo shop**.
+With networking off and no Firebase emulators running, leave **Staff** selected
+and tap **Open demo shop**.
 Expect Home with **Offline demo · Staff**. Search Stock for `brake`, open the
 pads and go back to the search. In Sales open the pending customer draft,
 choose Checkout, Exact amount and Complete cash sale. Check the receipt.
 **Exit demo** and reopen to reset the sample stock, draft and receipt.
-Use manual product search. Scanning, admin edits and connected services are
-outside the demo. Never enter real customer information.
+
+For catalog review choose **Admin** on the launcher and tap **Open demo shop**.
+Expect **Offline demo · Admin** and a list of catalog and stock tools. Add a
+category in Categories, then choose New product. Set a title, select that
+category, choose Assigned fitment, the sample make and Road 125. Try buying
+price 80, selling price 120, opening stock 3 and Use sample image. Save and
+open Edit details. Return to the saved product, receive 2 pieces and record
+a physical count of 4 with a sample reason. Expect stock to go from 3 to 5
+to 4. Exit and reopen to discard changes or switch workspaces.
+
+Admin is a temporary local workspace with no account privileges. The image
+is a bundled icon held in memory. The phone picker, camera, scanning,
+connected services and account-only administration are unavailable. Use
+manual product search and never enter real customer information.
 
 ### Debug Firebase emulator mode
 

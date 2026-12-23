@@ -174,10 +174,10 @@ Use DemoLauncherTest on a fresh signed-out installation to check the launcher,
 Staff restrictions, Stock search and return, draft checkout, receipt recreation,
 reset, unchanged normal shop and the separate sign-in screen. DemoIsolationTest
 checks the source boundary. Device validation should also cover 360 and 412 dp,
-both themes and TalkBack. Create Product, photo administration and real phone
-setup remain in the regular gated flow.
+both themes and TalkBack. Device photo administration and real phone setup
+remain in the regular gated flow.
 
-### Verification of the Debug entry
+### Initial Staff verification at 01c9d7f
 
 - Both new JVM isolation assertions failed before implementation and passed after it.
 - A temporary Robolectric 4.18.1 API 35 Compose probe passed with 360 dp/night
@@ -206,33 +206,78 @@ setup remain in the regular gated flow.
   unverified. Connected Staging and Release were checked by source separation
   only. Neither variant includes src/debug, and neither was built or run.
 
-### Scope of the offline walkthrough
+### Staff and Admin workspaces
 
-The only fixture is Staff with ReadSales and Checkout. The reachable screens
-are Home, Stock, product details, drafts, the product picker, cash checkout,
-receipt, sales history and More. More contains Appearance and Inactive products.
-Scanning explains how to use manual search. Reports, stock administration,
-catalog editing, labels, account management, backup, sync and Developer Options
-are outside this walkthrough. The offline Staging APK was built with the CI
-fixture. Its launcher was MainActivity and its DEX files contained no demo package.
+Choose a workspace before opening the demo. Each visit has a separate sample
+database. Exit and start a new visit to change workspaces. Follow the
+[walkthrough](../../../SETUP.md#open-the-offline-demo-shop) for both paths.
 
-An Admin selector would expose unsupported actions in Home, Stock and Details.
-The permission checks currently hide them. In particular, the shared product
-form opens the system photo picker, and ShopApp binds its create, edit and
-template submissions to ShopViewModel.writeProduct with an account actor.
-The demo cannot import arbitrary phone photos, use the signed-in repository
-or provide a verified actor. Before offering Admin, separate the reusable
-product submission mapping from account authorization, provide synthetic media
-and local lookup handling, and limit visible actions to wired routes. Exercise
-the Create Product variants and verify that edits stay in the temporary shop.
-Do not infer Admin or full-screen coverage from the Staff tests.
+| Workspace | Available for review |
+|---|---|
+| Staff (default) | Home, Stock, product details, drafts, picker, cash checkout, receipts, sales history, Appearance and Inactive products |
+| Admin | Local tool list, active product summary, New product, Edit details, category creation and field management, fitment and locations, stock receipts, physical counts, damage, loss and Appearance |
 
-For [#252](https://github.com/nadimakhtar97/bikepart/pull/252), once compatible,
-the Debug-only integration point is the Screen.More column in DemoRoutes in
-DemoLauncherActivity.kt. Place the standalone PrTestBuilds(busy) composable
-there, separate from the account-gated DeveloperOptionRoute and its data actions.
-Keep the normal Developer Options gate intact. The demo must open without
-network access. Only an explicit build check should contact the update service.
-Verify signed-out discovery, offline error handling, package and signature
-checks and installer consent on a disposable device. No PR build updater ships with
-this change.
+Admin names the tools shown. It creates no Admin membership, verified account
+or remote actor. The Admin route list is separate from the Staff routes.
+CreateProductRoute and EditProductRoute use the regular ProductForm and its
+ProductFormInput mapping. A header slot, empty by default, provides the
+demo price field and sample icon. Their position and the Admin list and
+summary differ from the authenticated UI. The sample image is a per-visit
+selection held in memory. No device URI, camera, photo import, upload or
+photo persistence is involved. The local adapter sends form values to
+Shop.createFromCatalog, editProduct, receiveStock and correctStock. Stock
+transactions keep their existing validation and operation identities.
+
+This does not cover the entire redesign. Templates, lifecycle administration,
+stock history, labels, scanners, reports, accounts, backup, sync and the
+gated Developer Options screen are outside these demo paths.
+
+### Workspace regression checks
+
+- The new Admin probe first failed because the launcher lacked an Admin choice.
+  The temporary API 35 Robolectric probe described above then ran each workspace
+  in its own test process to avoid duplicate Firebase initialization. Both
+  passed with 360 dp/night and 412 dp/day. These were Compose semantic checks.
+- Admin opened fitment settings, added Demo gears, opened category details,
+  returned to a partially filled form, assigned Road 125 and created a product
+  with a sample icon. Edit retained the icon, buying price and fitment. Renaming,
+  receiving two pieces and correcting the physical count gave balances of 3,
+  5 and 4. More opened without login. The first attempt at saving an imported
+  icon failed on the host. The final fixture uses only a visit-local selection.
+  The probe did not test real photo storage, damage or loss.
+- Staff repeated Stock search, Details and Back, draft checkout, receipt
+  recreation, reset and emulator-mode sign-in screen checks. Both probes
+  confirmed signed-out Auth and unchanged normal Room snapshots and sales.
+- All 116 Debug JVM tests passed. Debug and instrumentation APKs assembled.
+  Debug lint passed with 0 errors, 221 warnings and 1 hint. Offline Staging
+  assembled, launched from MainActivity per aapt and contained no demo DEX classes.
+  The focused DemoLauncherTest and DebugFirebaseTest connected run stopped
+  before any tests with `DeviceException: No connected devices!`. Device
+  startup, TalkBack and actual display review remain outstanding.
+
+### Handoff for PR Test Builds
+
+The [one-file patch](after-252.patch) targets the shared Debug More screen.
+It is intentionally unapplied. It was checked with `git apply --check` and
+compared with the standalone Debug composable in
+[#252 at e987659](https://github.com/nadimakhtar97/bikepart/blob/e9876595f417f6f0d8a0e7b19f8aee49cbc89499/app/src/debug/java/com/nadim/bikepart/ui/settings/PrTestBuilds.kt).
+After both changes are present, from the repository root run
+
+```sh
+git apply --check docs/reviews/stock-details/after-252.patch
+git apply docs/reviews/stock-details/after-252.patch
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+```
+
+Acceptance test on a disposable signed-out Debug installation after integration
+
+1. Stop Firebase emulators and disable networking. Open Staff → Open demo shop
+   → More. Expect PR Test Builds, Pull request number and a disabled Check build.
+   No sign-in prompt, account tools or update request should appear on entry.
+2. Enter 251. Check build should enable. Tap it and expect “Could not check
+   build metadata” while offline. No browser or installer should launch by itself.
+3. Exit and repeat with Admin → Open demo shop → More. Verify the normal
+   emulator-mode sign-in gate still applies and Auth remains signed out.
+4. Run #252's update tests, including package, version, signature and installer
+   consent checks. Verify neither Staging nor Release exposes the demo.
+   The integration has not been built or run on this branch.
