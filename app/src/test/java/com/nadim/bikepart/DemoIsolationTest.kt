@@ -1,0 +1,32 @@
+package com.nadim.bikepart
+
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+
+class DemoIsolationTest {
+    private val src = File("src").takeIf { it.resolve("main/AndroidManifest.xml").exists() } ?: File("app/src")
+
+    @Test fun onlyDebugMayLaunchTheDemo() {
+        val manifest = src.resolve("debug/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains(".DemoLauncherActivity"))
+        assertTrue(manifest.contains("android.intent.category.LAUNCHER"))
+        assertTrue(manifest.contains("DebugFirebaseInitializer"))
+        for (variant in listOf("main", "release", "staging", "connectedStaging")) {
+            src.resolve(variant).walkTopDown().filter { it.extension in setOf("xml", "kt") }.forEach {
+                assertFalse(it.path, it.readText().contains("DemoLauncherActivity"))
+            }
+        }
+    }
+
+    @Test fun demoHasNoRemoteOrAuthenticatedShopDependencies() {
+        val demo = src.resolve("debug/java/com/nadim/bikepart/demo")
+        val code = demo.walkTopDown().filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
+        assertTrue(code.contains("addDummyData()"))
+        assertTrue(code.contains("checkoutNew("))
+        for (name in listOf("com.google.firebase", "ShopRepository", "ShopSession", "ShopViewModel",
+            "Status.Verified", "PhoneSetup", "ShopRole.Admin", "DriveBackup", "shop.db")) {
+            assertFalse(name, code.contains(name))
+        }
+    }
+}
