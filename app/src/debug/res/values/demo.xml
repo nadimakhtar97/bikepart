@@ -1,0 +1,12 @@
+<resources>
+    <string name="demo_title">BikePart Debug</string>
+    <string name="demo_description">Explore Stock and Sales offline as demo staff. Use sample details only. Each visit starts with fresh products, drafts and receipts. Exiting discards your changes.</string>
+    <string name="demo_open">Open demo shop</string>
+    <string name="demo_opening">Opening demo shop…</string>
+    <string name="demo_failed">Could not open the sample database. Check available storage and try again.</string>
+    <string name="demo_emulator_hint">Testing accounts and phone setup? Connect the local Firebase emulators first.</string>
+    <string name="demo_emulator">Open emulator mode</string>
+    <string name="demo_banner">Offline demo · Staff</string>
+    <string name="demo_exit">Exit demo</string>
+    <string name="demo_manual">Scanning is unavailable in the demo. Search by product name.</string>
+</resources>

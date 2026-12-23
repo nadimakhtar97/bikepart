@@ -12,7 +12,7 @@ class DemoIsolationTest {
         assertTrue(manifest.contains(".DemoLauncherActivity"))
         assertTrue(manifest.contains("android.intent.category.LAUNCHER"))
         assertTrue(manifest.contains("DebugFirebaseInitializer"))
-        for (variant in listOf("main", "release", "staging", "connectedStaging")) {
+        for (variant in listOf("main", "nonRelease", "release", "staging", "connectedStaging")) {
             src.resolve(variant).walkTopDown().filter { it.extension in setOf("xml", "kt") }.forEach {
                 assertFalse(it.path, it.readText().contains("DemoLauncherActivity"))
             }
@@ -24,6 +24,10 @@ class DemoIsolationTest {
         val code = demo.walkTopDown().filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
         assertTrue(code.contains("addDummyData()"))
         assertTrue(code.contains("checkoutNew("))
+        assertTrue(code.contains("app.noBackupFilesDir"))
+        assertTrue(code.contains("Shop.open(app, file.absolutePath)"))
+        assertTrue(code.contains("SQLiteDatabase.deleteDatabase"))
+        assertTrue(code.contains("ShopRole.Staff"))
         for (name in listOf("com.google.firebase", "ShopRepository", "ShopSession", "ShopViewModel",
             "Status.Verified", "PhoneSetup", "ShopRole.Admin", "DriveBackup", "shop.db")) {
             assertFalse(name, code.contains(name))

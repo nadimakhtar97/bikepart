@@ -24,7 +24,22 @@ class DemoLauncherTest : HiltShopTest() {
         }
     }
 
+    @Test fun emulatorOptionStillRequiresSignIn() {
+        assertNull("Use a fresh signed-out Debug install", FirebaseAuth.getInstance().currentUser)
+        shopSession.setTestAccess(com.nadim.bikepart.sync.ShopAccess())
+        val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+        ActivityScenario.launch<android.app.Activity>(intent).use {
+            compose.onNodeWithText("Open emulator mode").performClick()
+            await("Sign in with Google")
+            compose.onNodeWithText("Sign in with Google").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Quick actions").assertDoesNotExist()
+            androidx.test.espresso.Espresso.pressBack()
+            await("Open demo shop")
+        }
+    }
+
     @Test fun signedOutLauncherKeepsSalesAndStockInTheDemo() {
+        shopSession.setTestAccess(com.nadim.bikepart.sync.ShopAccess())
         val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
         assertEquals("com.nadim.bikepart.demo.DemoLauncherActivity", intent.component?.className)
         val auth = FirebaseAuth.getInstance()
@@ -34,9 +49,11 @@ class DemoLauncherTest : HiltShopTest() {
             compose.onNodeWithText("Sign in with Google").assertDoesNotExist()
             compose.onNodeWithText("Open demo shop").performClick()
             await("Quick actions")
+            compose.onNodeWithText("Offline demo · Staff").assertIsDisplayed()
             compose.onNodeWithText("Stock").performClick()
             compose.onNodeWithContentDescription("Search products").performTextInput("brake")
             androidx.test.espresso.Espresso.closeSoftKeyboard()
+            await("brake pads")
             compose.onNodeWithText("brake pads", substring = true).performScrollTo().performClick()
             await("Product details")
             compose.onNodeWithText("Edit details").assertDoesNotExist()
