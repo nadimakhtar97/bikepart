@@ -43,6 +43,7 @@ internal fun DeveloperOptionRoute(busy: Boolean, onFill: (onAdded: () -> Unit) -
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
+            PrTestBuilds(busy)
         }
     }
     if (confirm) {

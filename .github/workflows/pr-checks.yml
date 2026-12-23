@@ -127,6 +127,30 @@ jobs:
             exit 1
           fi
 
+      - name: Test PR build metadata contract
+        run: cd tools/pr-builds && python -m unittest -v test_metadata.py
+
+      - name: Inspect checked Debug PR test APK
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
+        shell: bash
+        run: |
+          mkdir -p pr-test-build
+          cp app/build/outputs/apk/debug/app-debug.apk pr-test-build/
+          build_tools="$ANDROID_HOME/build-tools/37.0.0"
+          python tools/pr-builds/metadata.py "$GITHUB_EVENT_PATH" "$GITHUB_SHA" \
+            "$(git rev-parse HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            pr-test-build/app-debug.apk "$build_tools/aapt" "$build_tools/apksigner" \
+            pr-test-build/pr-build.json
+
+      - name: Upload checked Debug PR test APK
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bikepart-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: pr-test-build/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload the checked offline Staging APK
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
         uses: actions/upload-artifact@v4

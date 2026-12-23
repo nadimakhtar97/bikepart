@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">BikePart Debug</string>
+
+    <string name="pr_test_builds">PR Test Builds</string>
+    <string name="pr_test_builds_intro">Check a BikePart pull request for a Debug APK. Download in GitHub using your own signed-in browser. No GitHub account or token is needed inside BikePart.</string>
+    <string name="pr_test_number">Pull request number</string>
+    <string name="pr_test_check">Check build</string>
+    <string name="pr_test_checking">Checking build…</string>
+    <string name="pr_test_check_failed">Could not check build metadata. Open GitHub checks to review manually.</string>
+    <string name="pr_test_head">PR %1$d · Head %2$s</string>
+    <string name="pr_test_not_eligible">Only open same-repository pull requests to develop are supported.</string>
+    <string name="pr_test_ready">Checks passed. A non-expired Debug APK is available for this run. The artifact metadata identifies the exact tested merge commit.</string>
+    <string name="pr_test_checks_failed">Latest matching checks did not pass.</string>
+    <string name="pr_test_no_artifact">Checks passed, but the current Debug APK is missing or expired.</string>
+    <string name="pr_test_pending">Current checks are not complete.</string>
+    <string name="pr_test_no_current_run">No checks matching the current head and base were found.</string>
+    <string name="pr_test_open_download">Open APK download in GitHub</string>
+    <string name="pr_test_open_checks">Open PR checks in GitHub</string>
+    <string name="pr_test_browser_failed">Could not open the browser.</string>
+    <string name="pr_test_install_warning">Test phone only. Extract the APK from the downloaded ZIP and review its build metadata. CI uses temporary Debug signing, so Android may reject updates to an existing installation. This is not a production update.</string>
 </resources>
