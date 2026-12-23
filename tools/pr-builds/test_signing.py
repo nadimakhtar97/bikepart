@@ -28,7 +28,8 @@ class SigningGateTest(unittest.TestCase):
             badging = f"package: name='{PACKAGE}' versionCode='301' versionName='1.0'\nsdkVersion:'33'"
             validate(run, pr, manifest, apk, badging)
             for bad_run in (dict(run, conclusion="failure"), dict(run, head_sha=base),
-                            dict(run, run_number=2), dict(run, path=".github/workflows/other.yml")):
+                            dict(run, run_number=2), dict(run, run_number=21_000_000), dict(run, run_attempt=100), dict(run, path=".github/workflows/other.yml"),
+                            dict(run, display_title="Ignored label activity")):
                 with self.assertRaises(AssertionError):
                     validate(bad_run, pr, manifest, apk, badging)
             with self.assertRaises(AssertionError):

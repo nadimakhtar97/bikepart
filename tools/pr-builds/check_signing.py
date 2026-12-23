@@ -18,6 +18,7 @@ def validate(run, pr, metadata, apk, badging):
     assert pr["head"]["repo"]["full_name"] == pr["base"]["repo"]["full_name"] == REPOSITORY
     assert run["event"] == "pull_request" and run["status"] == "completed" and run["conclusion"] == "success"
     assert run["path"].split("@")[0] == ".github/workflows/pr-checks.yml"
+    assert run.get("display_title") != "Ignored label activity"
     assert run["head_repository"]["full_name"] == REPOSITORY and run["head_sha"] == head
     assert any(x["number"] == number and x["head"]["sha"] == head and
                x["base"]["sha"] == base and x["base"]["ref"] == "develop" for x in run["pull_requests"])

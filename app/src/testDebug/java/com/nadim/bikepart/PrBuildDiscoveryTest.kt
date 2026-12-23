@@ -40,6 +40,20 @@ class PrBuildDiscoveryTest {
         assertTrue(requests[1].contains(head))
     }
 
+    @Test fun unrelatedLabelActivityDoesNotHideTheLatestRequestedBuild() = runBlocking {
+        val good = runs().substringAfter("\"workflow_runs\":[").dropLast(2)
+        val ignored = good.replace("\"id\":123", "\"id\":124,\"display_title\":\"Ignored label activity\"")
+        val discovery = PrBuildDiscovery { path ->
+            when {
+                path == "/pulls/251" -> pr()
+                path.contains("/runs?") -> """{"total_count":2,"workflow_runs":[$good,$ignored]}"""
+                path == "/actions/runs/123/artifacts?per_page=100" -> artifacts()
+                else -> error("Unexpected request")
+            }
+        }
+        assertTrue(discovery.find(251).artifactAvailable)
+    }
+
     @Test fun staleBaseAndExpiredArtifactAreNotOffered() = runBlocking {
         val stale = PrBuildDiscovery { path ->
             if (path == "/pulls/251") pr() else runs(runBase = tested)

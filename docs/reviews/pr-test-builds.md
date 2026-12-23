@@ -76,7 +76,13 @@ test certificate. Existing temporary-signed installs are not upgradable to the
 dedicated key; preserve any needed test data and ask before replacing existing
 installation. Never uninstall a normal shop app. Debug CI version sequence is
 `run_number * 100 + run_attempt`; an older PR needs a new check run with a newer
-sequence (not a rerun of an old check) before switching. Android will reject a
+sequence (not a rerun of an old check) before switching. Add the repository label
+`pr-test-rebuild` to the desired open PR; remove it first if already present.
+That label activity starts fresh ordinary PR checks without changing its code or
+head SHA. The repository label must be created by the owner if not available.
+Other label activity does not build or cancel current checks. The version is
+explicitly bounded to Android’s maximum 2,100,000,000. A rerun of an earlier
+workflow number does not create a newer sequence after a later PR was installed. Android will reject a
 downgrade or different signer, and the app does not work around this check.
 The same test package is used across PRs, so use synthetic disposable data and
 consider schema compatibility before switching. Do not treat an APK checksum

@@ -45,7 +45,7 @@ internal class PrBuildDiscovery(private val get: suspend (String) -> String) {
         // Avoid silently choosing an older run if the result is incomplete.
         if ((response.num("total_count") ?: Long.MAX_VALUE) > runs.size) return info
         val run = runs.filterIsInstance<JsonObject>().filter {
-            it.str("event") == "pull_request" && it.str("head_sha") == head &&
+            it.str("event") == "pull_request" && it.str("display_title") != "Ignored label activity" && it.str("head_sha") == head &&
                 it.obj("head_repository").str("full_name") == PR_BUILD_REPOSITORY &&
                 it.arr("pull_requests").filterIsInstance<JsonObject>().any { assoc ->
                     assoc.num("number") == number.toLong() && assoc.obj("head").str("sha") == head &&
