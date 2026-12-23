@@ -205,3 +205,34 @@ setup remain in the regular gated flow.
   screenshots, online emulator sign-in and authenticated workflows remain
   unverified. Connected Staging and Release were checked by source separation
   only. Neither variant includes src/debug, and neither was built or run.
+
+### Scope of the offline walkthrough
+
+The only fixture is Staff with ReadSales and Checkout. The reachable screens
+are Home, Stock, product details, drafts, the product picker, cash checkout,
+receipt, sales history and More. More contains Appearance and Inactive products.
+Scanning explains how to use manual search. Reports, stock administration,
+catalog editing, labels, account management, backup, sync and Developer Options
+are outside this walkthrough. The offline Staging APK was built with the CI
+fixture. Its launcher was MainActivity and its DEX files contained no demo package.
+
+An Admin selector would expose unsupported actions in Home, Stock and Details.
+The permission checks currently hide them. In particular, the shared product
+form opens the system photo picker, and ShopApp binds its create, edit and
+template submissions to ShopViewModel.writeProduct with an account actor.
+The demo cannot import arbitrary phone photos, use the signed-in repository
+or provide a verified actor. Before offering Admin, separate the reusable
+product submission mapping from account authorization, provide synthetic media
+and local lookup handling, and limit visible actions to wired routes. Exercise
+the Create Product variants and verify that edits stay in the temporary shop.
+Do not infer Admin or full-screen coverage from the Staff tests.
+
+For [#252](https://github.com/nadimakhtar97/bikepart/pull/252), once compatible,
+the Debug-only integration point is the Screen.More column in DemoRoutes in
+DemoLauncherActivity.kt. Place the standalone PrTestBuilds(busy) composable
+there, separate from the account-gated DeveloperOptionRoute and its data actions.
+Keep the normal Developer Options gate intact. The demo must open without
+network access. Only an explicit build check should contact the update service.
+Verify signed-out discovery, offline error handling, package and signature
+checks and installer consent on a disposable device. No PR build updater ships with
+this change.
