@@ -19,6 +19,21 @@ class DemoIsolationTest {
         }
     }
 
+    @Test fun adminToolsStayLocalAndNeverOpenDeviceMedia() {
+        val demo = src.resolve("debug/java/com/nadim/bikepart/demo")
+        val code = demo.walkTopDown().filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
+        for (route in listOf("CreateProductRoute", "EditProductRoute", "CategoryDetailRoute", "FindingLookupsRoute",
+            "ArrivalRoute", "CorrectionRoute", "createFromCatalog(", "editProduct(", "receiveStock(", "correctStock(")) {
+            assertTrue(route, code.contains(route))
+        }
+        assertTrue(code.contains("check(admin)"))
+        assertTrue(code.contains("input.photoUris.isEmpty()"))
+        for (name in listOf("contentResolver", "PickVisualMedia", "TakePicture", "PhotoChange.Import",
+            "photoActorUid", "actorUid =", "DeveloperOptionRoute(")) {
+            assertFalse(name, code.contains(name))
+        }
+    }
+
     @Test fun demoHasNoRemoteOrAuthenticatedShopDependencies() {
         val demo = src.resolve("debug/java/com/nadim/bikepart/demo")
         val code = demo.walkTopDown().filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
