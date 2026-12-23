@@ -65,6 +65,7 @@ class DemoLauncherActivity : ComponentActivity() {
 
 @Composable
 private fun Welcome(model: DemoModel, emulator: () -> Unit) {
+    var admin by rememberSaveable { mutableStateOf(false) }
     Column(
         Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(ShopSpacing.content, Alignment.CenterVertically),
@@ -74,9 +75,17 @@ private fun Welcome(model: DemoModel, emulator: () -> Unit) {
             Icon(shopIconVector(R.drawable.ic_stock_filled), null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
             Text(stringResource(R.string.demo_title), style = MaterialTheme.typography.headlineLarge)
             Text(stringResource(R.string.demo_description), style = MaterialTheme.typography.bodyLarge)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf(R.string.demo_staff, R.string.demo_admin).forEachIndexed { index, label ->
+                    SegmentedButton(
+                        selected = admin == (index == 1), enabled = !model.opening,
+                        onClick = { admin = index == 1 }, shape = SegmentedButtonDefaults.itemShape(index, 2),
+                    ) { Text(stringResource(label)) }
+                }
+            }
             if (model.failed) Text(stringResource(R.string.demo_failed), color = MaterialTheme.colorScheme.error)
             ShopPrimaryButton(stringResource(if (model.opening) R.string.demo_opening else R.string.demo_open),
-                enabled = !model.opening, onClick = model::open)
+                enabled = !model.opening, onClick = { model.open(admin) })
             HorizontalDivider()
             Text(stringResource(R.string.demo_emulator_hint), style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = emulator, enabled = !model.opening, modifier = Modifier.fillMaxWidth()) {
@@ -92,17 +101,17 @@ private fun DemoCounter(demo: DemoShop, exit: () -> Unit) {
     val root = screen in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More)
     val back = { if (screen == Screen.Home) exit() else demo.back() }
     BackHandler { if (!demo.busy) back() }
-    CompositionLocalProvider(LocalShopMembership provides demo.staff, LocalShopRouteBack provides back) {
+    CompositionLocalProvider(LocalShopMembership provides (if (demo.admin) null else demo.staff), LocalShopRouteBack provides back) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.demo_banner), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(if (demo.admin) R.string.demo_admin_banner else R.string.demo_banner), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                     TextButton(enabled = !demo.busy, onClick = exit) { Text(stringResource(R.string.demo_exit)) }
                 }
             }
-            if (root) demo.error?.let { Text(it.message, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error) }
+            if (root || demo.admin) demo.error?.let { Text(it.message, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error) }
             Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) { DemoRoutes(demo) }
-            if (root) ShopBottomBar(demo.staff, screen, demo.busy) {
+            if (root && !demo.admin) ShopBottomBar(demo.staff, screen, demo.busy) {
                 if (it == Screen.Stock) demo.stock(null) else demo.tab(it)
             }
         }
@@ -111,7 +120,28 @@ private fun DemoCounter(demo: DemoShop, exit: () -> Unit) {
 
 @Composable
 private fun DemoRoutes(demo: DemoShop) {
-    val holder = rememberSaveableStateHolder()
+    val holder = key(demo.form.key) { rememberSaveableStateHolder() }
+    when (demo.screen) {
+        Screen.More -> {
+            Column(Modifier.navigationBarsPadding().padding(16.dp).verticalScroll(rememberScrollState())) {
+                if (demo.admin) ShopRouteAppBar(stringResource(R.string.dest_more), showBack = true)
+                else Text(stringResource(R.string.dest_more), style = MaterialTheme.typography.headlineMedium)
+                ShopListRow(stringResource(R.string.more_appearance), onClick = { demo.go(Screen.AppearanceSettings) })
+                if (!demo.admin) ShopListRow(stringResource(R.string.more_archived_products), onClick = { demo.go(Screen.ArchivedProducts) })
+                Text(stringResource(R.string.demo_description))
+            }
+            return
+        }
+        Screen.AppearanceSettings -> {
+            AppearanceRoute(demo.snapshot.appearance, demo.busy, demo::appearance)
+            return
+        }
+        else -> Unit
+    }
+    if (demo.admin) {
+        AdminRoutes(demo, holder)
+        return
+    }
     val data = remember(demo.snapshot) { requireNotNull(demo.snapshot.visibleTo(demo.staff)) }
     val busy = demo.busy
     val clear = { demo.error = null }
@@ -156,13 +186,6 @@ private fun DemoRoutes(demo: DemoShop) {
         Screen.Checkout -> CheckoutRoute(data, demo.draft?.cart, null, busy, demo.error, clear, demo::complete, history)
         Screen.Sales -> SalesRoute(demo.sales, onOpenReceipt = demo::showReceipt)
         Screen.Receipt -> ReceiptRoute(demo.receipt, onOpenSales = { demo.tab(Screen.Carts); history() })
-        Screen.More -> Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
-            Text(stringResource(R.string.dest_more), style = MaterialTheme.typography.headlineMedium)
-            ShopListRow(stringResource(R.string.more_appearance), onClick = { demo.go(Screen.AppearanceSettings) })
-            ShopListRow(stringResource(R.string.more_archived_products), onClick = { demo.go(Screen.ArchivedProducts) })
-            Text(stringResource(R.string.demo_description))
-        }
-        Screen.AppearanceSettings -> AppearanceRoute(data.appearance, busy, demo::appearance)
         Screen.ArchivedProducts -> ArchivedProductsRoute(data, { null }, detail)
         else -> error("Unsupported demo screen")
     }

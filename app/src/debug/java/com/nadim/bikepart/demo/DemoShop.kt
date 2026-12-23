@@ -29,7 +29,7 @@ internal class DemoModel(private val app: Application) : AndroidViewModel(app) {
         private set
     private var visit: Job? = null
 
-    fun open() {
+    fun open(admin: Boolean) {
         if (opening || demo != null) return
         check(BuildConfig.BUILD_TYPE == "debug" && app.packageName == "com.nadim.bikepart.debug")
         opening = true
@@ -42,7 +42,7 @@ internal class DemoModel(private val app: Application) : AndroidViewModel(app) {
                 Shop.open(app, file.absolutePath).use { local ->
                     local.addDummyData()
                     coroutineScope {
-                        demo = DemoShop(local, local.snapshot(), this, app.getString(R.string.could_not_save_try_again))
+                        demo = DemoShop(local, local.snapshot(), this, app.getString(R.string.could_not_save_try_again), admin)
                         opening = false
                         Timber.d("step=demo_open outcome=ready")
                         awaitCancellation()
@@ -56,7 +56,9 @@ internal class DemoModel(private val app: Application) : AndroidViewModel(app) {
                 opening = false
                 demo = null
             } finally {
-                owned?.let { SQLiteDatabase.deleteDatabase(it) }
+                withContext(NonCancellable + Dispatchers.IO) {
+                    owned?.let { SQLiteDatabase.deleteDatabase(it) }
+                }
             }
         }
     }
@@ -73,9 +75,13 @@ internal class DemoShop(
     initial: ShopSnapshot,
     private val scope: CoroutineScope,
     private val saveFailure: String,
+    val admin: Boolean,
 ) {
-    val staff = ShopMembership("demo-staff", ShopRole.Staff, setOf(ShopPermission.ReadSales, ShopPermission.Checkout))
-    val sales = SalesReadSession(local, staff)
+    val staff by lazy {
+        check(!admin)
+        ShopMembership("demo-staff", ShopRole.Staff, setOf(ShopPermission.ReadSales, ShopPermission.Checkout))
+    }
+    val sales by lazy { SalesReadSession(local, staff) }
     var snapshot by mutableStateOf(initial)
         private set
     var busy by mutableStateOf(false)
@@ -99,7 +105,14 @@ internal class DemoShop(
         error = null
     }
 
+    var form by mutableStateOf(SampleFields(null))
+        private set
+
     fun go(target: Screen) {
+        if (admin && (target == Screen.Create || target == Screen.Edit)) {
+            val item = if (target == Screen.Edit) snapshot.products.single { it.id == productId } else null
+            form = SampleFields(item, item != null && hasImage(item.id))
+        }
         stack.add(target)
         error = null
     }
@@ -133,6 +146,8 @@ internal class DemoShop(
                 local.block()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (failure: SimilarProduct) {
+                error = ShopError(failure.message ?: saveFailure, similar = true)
             } catch (failure: ShopValidation) {
                 error = ShopError(failure.message ?: saveFailure, failure.field, definitionId = failure.definitionId)
             } catch (failure: IllegalArgumentException) {
@@ -144,6 +159,31 @@ internal class DemoShop(
                 busy = false
             }
         }
+    }
+
+    /** Only the Admin workspace can dispatch catalog and stock writes to this visit's local handle. */
+    fun change(done: () -> Unit = {}, write: suspend Shop.() -> Unit) {
+        check(admin)
+        runLocal {
+            write()
+            snapshot = local.snapshot()
+            done()
+        }
+    }
+
+    // Preview only. No photo references, files or sync operations are created.
+    private val images = mutableSetOf<String>()
+    fun hasImage(id: String) = id in images
+
+    fun saved(id: String) {
+        if (form.image) images.add(id) else images.remove(id)
+        showProduct(id)
+    }
+
+    fun showProduct(id: String) {
+        productId = id
+        tab(Screen.Home)
+        go(Screen.Detail)
     }
 
     fun openCart(id: String) {
