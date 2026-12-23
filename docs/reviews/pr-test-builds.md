@@ -44,26 +44,43 @@ do not follow redirects. The installer is not launched automatically.
 
 [GitHub artifact download documentation](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
-## Important limit: not yet an install-over-existing-app updater
+## Dedicated signed channel (setup required; disabled by default)
 
-CI uses the normal temporary Debug signing key. Android rejects an update signed
-with a different key; switching PRs may also conflict with the version code or
-database compatibility. This PR **does not promise a seamless reinstall or
-in-app installation**. If Android refuses the APK, stop. Preserve test data
-and consult the owner before replacing any existing installation; never
-uninstall the actual shop app. An artifact's checksum is not a signing identity.
+The checked artifact uses temporary CI signing. The Debug-only screen can also
+offer **Download signed test build** and **Install test build** after an approved
+signed prerelease exists for the current successful PR check run. It compares its
+metadata against the current PR/head/base/run, its checksum/size, and the
+installed signing certificate, package, version and minimum API. The APK is
+then separately verified by the existing downloader and Android installer flow;
+the current PR is checked again before handoff. No download can install itself.
 
-The next phase needs explicit setup and approval for a persistent **test-only**
-signing certificate, first installation using that certificate, monotonic
-Debug-only build versions (including re-builds when switching to an older PR),
-and an authenticated distribution/download channel. Never give signing keys or a
-GitHub access token to arbitrary PR code, never use a privileged PR-triggered
-workflow to run untrusted code, and never commit them or package them in the APK.
-Use a trusted signing job after successful checks with an approval boundary. Provision the dedicated PKCS12 outside the repository with alias `bikepart-pr-debug`; configure a protected GitHub environment named `bikepart-pr-test` with environment secrets `BIKEPART_PR_KEYSTORE_BASE64` and `BIKEPART_PR_KEYSTORE_PASSWORD` (same store/key password for PKCS12). Pin the public signing certificate SHA-256 separately. This PR intentionally neither provisions these secrets nor uses them in PR checks. The next workflow must be dispatched only from a trusted develop/default ref and must never execute downloaded PR code in the signing job. An approved signed artifact can then be served via a distinct test-only distribution channel; do not put it in stable release discovery.
-Before showing Install in the Debug app, verify artifact size/hash, actual APK
-identity and version, exact signer set against the installed Debug app, and
-minimum Android API; then ask the system installer for confirmation. Keep
-test artifacts and stable production update discovery completely separate.
+Provision the dedicated PKCS12 outside the repository with alias
+`bikepart-pr-debug`. Configure the protected GitHub environment
+`bikepart-pr-test`, require manual reviewers, and restrict deployments to trusted
+`develop`. Add environment secrets `BIKEPART_PR_KEYSTORE_BASE64` and
+`BIKEPART_PR_KEYSTORE_PASSWORD` (same store/key password for PKCS12), and
+environment variable `BIKEPART_PR_CERT_SHA256` with the public lowercase
+certificate fingerprint. Never commit or share the private key or password.
+
+After this workflow is present on trusted develop and setup is approved, dispatch
+**Approve signed PR test APK** on develop with the PR number and successful
+current run ID. The workflow validates PR provenance and the APK independently,
+then signs in the protected job without executing PR code. The default
+`publish=false` retains only the signed Actions artifact; use explicit
+`publish=true` only when approved to publish a public, non-latest prerelease.
+The stable updater rejects prereleases and the test tag uses a different channel.
+The workflow has not been dispatched and no key/configuration is provisioned here.
+
+The first install must be the manually downloaded APK signed with the dedicated
+test certificate. Existing temporary-signed installs are not upgradable to the
+dedicated key; preserve any needed test data and ask before replacing existing
+installation. Never uninstall a normal shop app. Debug CI version sequence is
+`run_number * 100 + run_attempt`; an older PR needs a new check run with a newer
+sequence (not a rerun of an old check) before switching. Android will reject a
+downgrade or different signer, and the app does not work around this check.
+The same test package is used across PRs, so use synthetic disposable data and
+consider schema compatibility before switching. Do not treat an APK checksum
+as a signing identity.
 
 [Android app signing and updates](https://developer.android.com/studio/publish/app-signing)
 · [GitHub secure use](https://docs.github.com/en/actions/reference/security/secure-use)
@@ -78,5 +95,4 @@ test artifacts and stable production update discovery completely separate.
 - PR checks run Android JVM tests, lint, Debug and test APK assembly, and
   Firebase Functions unit tests. A successful APK assembly is not device
   testing. Device install/signature and UI tests must still be run on a
-  dedicated test device. The optional install-over-existing-app signing flow
-  described above is not implemented or configured.
+  dedicated test device. The approved signing workflow and in-app signed path are not live until separately configured and approved; signed installation and protected workflow execution are not yet device/workflow verified.

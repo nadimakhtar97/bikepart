@@ -13,6 +13,9 @@ internal data class PrBuildInfo(
     val number: Int,
     val headSha: String,
     val eligible: Boolean,
+    val baseSha: String,
+    val runId: Long? = null,
+    val runAttempt: Long? = null,
     val status: String? = null,
     val conclusion: String? = null,
     val runUrl: String? = null,
@@ -35,7 +38,7 @@ internal class PrBuildDiscovery(private val get: suspend (String) -> String) {
             pr.obj("head").obj("repo").str("full_name") == PR_BUILD_REPOSITORY &&
             pr.obj("base").obj("repo").str("full_name") == PR_BUILD_REPOSITORY &&
             pr.obj("base").str("ref") == "develop"
-        val info = PrBuildInfo(number, head, eligible)
+        val info = PrBuildInfo(number, head, eligible, base)
         if (!eligible) return info
         val response = parse(get("/actions/workflows/pr-checks.yml/runs?event=pull_request&head_sha=$head&per_page=100"))
         val runs = response.arr("workflow_runs")
@@ -55,7 +58,7 @@ internal class PrBuildDiscovery(private val get: suspend (String) -> String) {
         val conclusion = run.str("conclusion").takeIf {
             it in setOf("success", "failure", "cancelled", "timed_out", "neutral", "skipped", "action_required", "startup_failure", "stale")
         }
-        val result = info.copy(status = status, conclusion = conclusion,
+        val result = info.copy(status = status, conclusion = conclusion, runId = id, runAttempt = attempt,
             runUrl = "https://github.com/$PR_BUILD_REPOSITORY/actions/runs/$id")
         if (status != "completed" || conclusion != "success") return result
         val artifacts = parse(get("/actions/runs/$id/artifacts?per_page=100")).arr("artifacts")

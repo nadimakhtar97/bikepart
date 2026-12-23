@@ -1,0 +1,133 @@
+name: Approve signed PR test APK
+# Enable the environment protection before dispatching. Never trigger from PR events.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Open same-repository PR number to develop"
+        required: true
+        type: number
+      run_id:
+        description: "Successful Pull request checks run ID"
+        required: true
+        type: number
+      publish:
+        description: "Explicitly publish signed Debug test prerelease (public repo)"
+        required: true
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: bikepart-pr-test-signing
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    # The trusted definition and validation script must already be merged to develop.
+    if: github.ref == 'refs/heads/develop' && github.repository == 'nadimakhtar97/bikepart'
+    runs-on: ubuntu-latest
+    environment: bikepart-pr-test
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.review.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'build-tools;37.0.0'
+      - name: Verify successful current PR run and select exact artifact
+        id: review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          RUN: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[1-9][0-9]{0,8}$ && "$RUN" =~ ^[1-9][0-9]{0,15}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > pr.json
+          head=$(jq -er '.head.sha' pr.json)
+          attempt=$(jq -er '.run_attempt' run.json)
+          [[ "$head" =~ ^[0-9a-f]{40}$ && "$attempt" =~ ^[1-9][0-9]?$ ]]
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo and .base.repo.full_name == $repo and .base.ref == "develop"' pr.json >/dev/null
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg head "$head" '.event == "pull_request" and .status == "completed" and .conclusion == "success" and .head_repository.full_name == $repo and .head_sha == $head and (.path|split("@")[0]) == ".github/workflows/pr-checks.yml"' run.json >/dev/null
+          name="bikepart-pr-$PR-$head-$attempt"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100" > artifacts.json
+          jq -e --arg name "$name" '[.artifacts[]|select(.name==$name and .expired==false)]|length==1' artifacts.json >/dev/null
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+          echo "tag=pr-test-$PR-$RUN-$attempt" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.review.outputs.artifact }}
+          path: unsigned-input
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+      - name: Inspect metadata and APK (no PR code execution)
+        shell: bash
+        run: python tools/pr-builds/check_signing.py run.json pr.json unsigned-input "$ANDROID_HOME/build-tools/37.0.0/aapt"
+      - name: Sign approved APK and produce checked signed manifest
+        env:
+          STORE_BASE64: ${{ secrets.BIKEPART_PR_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.BIKEPART_PR_KEYSTORE_PASSWORD }}
+          PINNED_SIGNER: ${{ vars.BIKEPART_PR_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PINNED_SIGNER" =~ ^[0-9a-f]{64}$ ]]
+          test -n "$STORE_BASE64" && test -n "$STORE_PASSWORD"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/pr-test.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$STORE_BASE64" | base64 --decode > "$key"
+          mkdir signed-output
+          signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias bikepart-pr-debug --ks-pass env:STORE_PASSWORD --key-pass env:STORE_PASSWORD --out signed-output/app-debug.apk unsigned-input/app-debug.apk
+          "$signer" verify --print-certs signed-output/app-debug.apk > signer.txt
+          cert=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' signer.txt)
+          test "$cert" = "$PINNED_SIGNER"
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          "$aapt" dump badging unsigned-input/app-debug.apk | grep -E '^(package:|sdkVersion:)' > identity-before.txt
+          "$aapt" dump badging signed-output/app-debug.apk | grep -E '^(package:|sdkVersion:)' > identity-after.txt
+          diff -u identity-before.txt identity-after.txt
+          digest=$(sha256sum signed-output/app-debug.apk | cut -d' ' -f1)
+          size=$(stat -c %s signed-output/app-debug.apk)
+          jq --arg digest "$digest" --arg cert "$cert" --argjson size "$size" '.channel="pr-test-signed"|.sha256=$digest|.signerSha256=$cert|.sizeBytes=$size' unsigned-input/pr-build.json > signed-output/pr-build.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: approved-signed-pr-test
+          path: signed-output/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    # Separate job; no keystore or signing secrets. Additional explicit opt-in.
+    needs: sign
+    if: inputs.publish == true && github.ref == 'refs/heads/develop' && github.repository == 'nadimakhtar97/bikepart'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: approved-signed-pr-test
+          path: signed-output
+      - name: Publish non-latest test-only prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.sign.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^pr-test-[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*$ ]]
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "BikePart Debug $TAG" --notes "Approved test-only APK. See pr-build.json for exact tested merge and signer. Never install on a production shop device." signed-output/app-debug.apk signed-output/pr-build.json

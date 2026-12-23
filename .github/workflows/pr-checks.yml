@@ -58,7 +58,10 @@ jobs:
         run: install -D -m 600 tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
 
       - name: Run JVM tests, lint, and assemble debug and device-test APKs
-        run: bash ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+        run: |
+          code=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+          test "$GITHUB_RUN_ATTEMPT" -lt 100
+          bash ./gradlew --no-daemon --no-configuration-cache "-PprTestVersionCode=$code" :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 
       - name: Check Debug identity and Firebase startup in the APK
         shell: bash
@@ -128,7 +131,7 @@ jobs:
           fi
 
       - name: Test PR build metadata contract
-        run: cd tools/pr-builds && python -m unittest -v test_metadata.py
+        run: cd tools/pr-builds && python -m unittest -v test_metadata.py test_signing.py
 
       - name: Inspect checked Debug PR test APK
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'

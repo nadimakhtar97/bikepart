@@ -19,4 +19,14 @@
     <string name="pr_test_open_checks">Open PR checks in GitHub</string>
     <string name="pr_test_browser_failed">Could not open the browser.</string>
     <string name="pr_test_install_warning">Test phone only. Extract the APK from the downloaded ZIP and review its build metadata. CI uses temporary Debug signing, so Android may reject updates to an existing installation. This is not a production update.</string>
+    <string name="pr_test_signed_ready">Approved signed test build matches this installed Debug certificate and is newer.</string>
+    <string name="pr_test_download">Download signed test build</string>
+    <string name="pr_test_downloading">Downloading %1$d%%</string>
+    <string name="pr_test_verifying">Verifying APK identity and checksum…</string>
+    <string name="pr_test_install">Install test build</string>
+    <string name="pr_test_cancel">Cancel download</string>
+    <string name="pr_test_download_failed">Download or verification failed. The APK cannot be installed.</string>
+    <string name="pr_test_installer_opened">Review and confirm installation in Android.</string>
+    <string name="pr_test_permission_required">Allow installation from BikePart Debug in Android settings, then tap Install again.</string>
+    <string name="pr_test_install_failed">Could not verify or open this build. Check the current PR again.</string>
 </resources>

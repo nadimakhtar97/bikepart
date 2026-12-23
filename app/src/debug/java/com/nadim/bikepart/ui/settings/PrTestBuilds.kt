@@ -2,6 +2,10 @@ package com.nadim.bikepart.ui.settings
 
 import android.content.Intent
 import android.net.Uri
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +27,17 @@ import com.nadim.bikepart.prbuilds.PR_BUILD_REPOSITORY
 import com.nadim.bikepart.prbuilds.PrBuildDiscovery
 import com.nadim.bikepart.prbuilds.PrBuildHttp
 import com.nadim.bikepart.prbuilds.PrBuildInfo
+import com.nadim.bikepart.prbuilds.PrSignedBuild
+import com.nadim.bikepart.updates.AndroidAppInstaller
+import com.nadim.bikepart.updates.AvailableUpdate
+import com.nadim.bikepart.updates.DownloadState
+import com.nadim.bikepart.updates.InstallResult
+import com.nadim.bikepart.updates.InstalledApp
+import com.nadim.bikepart.updates.PackageManagerApkInspector
+import com.nadim.bikepart.updates.UpdateDownloads
+import com.nadim.bikepart.updates.UpdateHttp
+import com.nadim.bikepart.updates.signingDigests
+import java.io.File
 import com.nadim.bikepart.ui.components.ShopGroup
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
@@ -38,11 +53,33 @@ internal fun PrTestBuilds(busy: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val discovery = remember { PrBuildDiscovery(PrBuildHttp()::get) }
+    val installed = remember(context) {
+        val own = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        InstalledApp(context.packageName, own.longVersionCode, own.versionName.orEmpty(), Build.VERSION.SDK_INT, signingDigests(own))
+    }
+    val http = remember { UpdateHttp() }
+    val inspector = remember(context) { PackageManagerApkInspector(context) }
+    val downloads = remember(context) {
+        UpdateDownloads(File(context.filesDir, "app-updates/pr-tests"), installed, inspector, transfer = http::download)
+    }
+    val installer = remember(context) { AndroidAppInstaller(context, installed, inspector) }
+    val download by downloads.state.collectAsState()
+    DisposableEffect(downloads) { onDispose { downloads.close() } }
+    var signed by remember { mutableStateOf<AvailableUpdate?>(null) }
+    var installing by remember { mutableStateOf(false) }
+    var installResult by remember { mutableStateOf<InstallResult?>(null) }
+    suspend fun signedCandidate(info: PrBuildInfo): AvailableUpdate? {
+        val url = PrSignedBuild.path(info) ?: return null
+        val response = http.get("$url/pr-build.json")
+        return if (response.status == 200) PrSignedBuild.candidate(info, installed, response.body) else null
+    }
     var input by rememberSaveable { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<PrBuildInfo?>(null) }
     var failure by remember { mutableStateOf(false) }
     var browserFailure by remember { mutableStateOf(false) }
+    val transferring = download is DownloadState.Downloading || download is DownloadState.Verifying
+    val locked = busy || checking || transferring || installing
     val number = input.toIntOrNull()?.takeIf { it in 1..999_999_999 }
 
     fun open(url: String) {
@@ -60,19 +97,28 @@ internal fun PrTestBuilds(busy: Boolean) {
         ShopTextField(input, {
             input = it.filter { c -> c in '0'..'9' }.take(9)
             result = null
+            signed = null
+            installResult = null
             failure = false
             browserFailure = false
-        }, label = stringResource(R.string.pr_test_number), enabled = !checking && !busy,
+        }, label = stringResource(R.string.pr_test_number), enabled = !locked,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         ShopPrimaryButton(stringResource(if (checking) R.string.pr_test_checking else R.string.pr_test_check),
-            enabled = number != null && !checking && !busy, onClick = {
+            enabled = number != null && !locked, onClick = {
                 val requested = number ?: return@ShopPrimaryButton
                 checking = true
                 result = null
+                signed = null
+                installResult = null
                 failure = false
                 scope.launch {
                     try {
-                        result = discovery.find(requested)
+                        val info = discovery.find(requested)
+                        result = info
+                        signed = try { signedCandidate(info) } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) { null }
+                        downloads.reconcile(signed)
                         Timber.d("step=pr_build_check outcome=complete")
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -101,8 +147,47 @@ internal fun PrTestBuilds(busy: Boolean) {
                     enabled = !busy && !checking, onClick = { open(info.runUrl) })
             }
         }
+        signed?.let { available ->
+            Text(available.summary)
+            Text(stringResource(R.string.pr_test_signed_ready))
+            val current = download.takeIf { it.release == available }
+            when (current) {
+                is DownloadState.Downloading -> Text(stringResource(R.string.pr_test_downloading,
+                    (current.fraction * 100).toInt()))
+                is DownloadState.Verifying -> Text(stringResource(R.string.pr_test_verifying))
+                is DownloadState.Ready -> ShopPrimaryButton(stringResource(R.string.pr_test_install),
+                    enabled = !locked, onClick = {
+                        val requested = number ?: return@ShopPrimaryButton
+                        installing = true
+                        scope.launch {
+                            try {
+                                val latest = signedCandidate(discovery.find(requested))
+                                installResult = if (latest == available) installer.install(current.apk, available)
+                                    else InstallResult.InvalidApk
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                installResult = InstallResult.Failed
+                            } finally { installing = false }
+                        }
+                    })
+                else -> ShopPrimaryButton(stringResource(R.string.pr_test_download),
+                    enabled = !locked, onClick = { downloads.start(available) })
+            }
+            if (current is DownloadState.Failed) Text(stringResource(R.string.pr_test_download_failed))
+            if (transferring) ShopSecondaryButton(onClick = downloads::cancel) {
+                Text(stringResource(R.string.pr_test_cancel))
+            }
+            installResult?.let { outcome ->
+                Text(stringResource(when (outcome) {
+                    InstallResult.Success -> R.string.pr_test_installer_opened
+                    InstallResult.PermissionRequired -> R.string.pr_test_permission_required
+                    else -> R.string.pr_test_install_failed
+                }))
+            }
+        }
         if (number != null) ShopSecondaryButton(
-            enabled = !checking && !busy,
+            enabled = !locked,
             onClick = { open("https://github.com/$PR_BUILD_REPOSITORY/pull/$number/checks") },
         ) { Text(stringResource(R.string.pr_test_open_checks)) }
         if (browserFailure) Text(stringResource(R.string.pr_test_browser_failed), modifier = liveStatus)
