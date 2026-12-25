@@ -1,8 +1,0 @@
---- a/app/src/debug/java/com/nadim/bikepart/demo/DemoLauncherActivity.kt
-+++ b/app/src/debug/java/com/nadim/bikepart/demo/DemoLauncherActivity.kt
-@@ -130,4 +130,5 @@
-                 if (!demo.admin) ShopListRow(stringResource(R.string.more_archived_products), onClick = { demo.go(Screen.ArchivedProducts) })
-                 Text(stringResource(R.string.demo_description))
-+                com.nadim.bikepart.ui.settings.PrTestBuilds(demo.busy)
-             }
-             return

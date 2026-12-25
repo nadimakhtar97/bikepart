@@ -95,7 +95,7 @@ to 4. Exit and reopen to discard changes or switch workspaces.
 
 Admin is a temporary local workspace with no account privileges. The image
 is a bundled icon held in memory. The phone picker, camera, scanning,
-connected services and account-only administration are unavailable. Use
+shop sync and account-only administration are unavailable. Use
 manual product search and never enter real customer information.
 
 ### Debug Firebase emulator mode
@@ -138,8 +138,11 @@ After testing, remove the two forwards with `adb -s emulator-5554 reverse
 ## PR test APKs on a phone
 
 Same-repository pull requests to `develop` retain the checked Debug APK and
-exact build identity. In Debug, use More > Developer Option > PR Test Builds
-or open the PR checks directly in a signed-in GitHub browser. Read the
+exact build identity. In Debug, choose Staff or Admin → Open demo shop →
+More → PR Test Builds. Enter the PR number and tap Check build. Opening
+the demo works offline. Checking metadata and downloading require a network.
+The gated app also offers More → Developer Option → PR Test Builds.
+GitHub artifact downloads require a signed-in browser. Read the
 [phone-only PR test-build runbook](docs/reviews/pr-test-builds.md) for download,
 test-only installation and the current signing limitations.
 

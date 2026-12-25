@@ -24,6 +24,16 @@ class DemoLauncherTest : HiltShopTest() {
         }
     }
 
+    private fun verifyDemoBuilds() = with(compose) {
+        onNodeWithText("PR Test Builds").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Sign in with Google").assertDoesNotExist()
+        onNodeWithText("Check build").assertIsNotEnabled()
+        onNodeWithContentDescription("Pull request number").performScrollTo().performTextInput("251")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        onNodeWithText("Check build").performScrollTo().assertIsEnabled()
+        onNodeWithText("Open PR checks in GitHub").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun emulatorOptionStillRequiresSignIn() {
         assertNull("Use a fresh signed-out Debug install", FirebaseAuth.getInstance().currentUser)
         shopSession.setTestAccess(com.nadim.bikepart.sync.ShopAccess())
@@ -50,6 +60,8 @@ class DemoLauncherTest : HiltShopTest() {
             compose.onNodeWithText("Open demo shop").performClick()
             await("Quick actions")
             compose.onNodeWithText("Offline demo · Staff").assertIsDisplayed()
+            compose.onNodeWithText("More").performClick()
+            verifyDemoBuilds()
             compose.onNodeWithText("Stock").performClick()
             compose.onNodeWithContentDescription("Search products").performTextInput("brake")
             androidx.test.espresso.Espresso.closeSoftKeyboard()
@@ -148,7 +160,8 @@ class DemoLauncherTest : HiltShopTest() {
         onNodeWithContentDescription("Back").performClick()
         onNodeWithText("More").performScrollTo().performClick()
         onNodeWithText("Appearance").assertExists()
-        onNodeWithContentDescription("Back").performClick()
+        verifyDemoBuilds()
+        onNodeWithContentDescription("Back").performScrollTo().performClick()
         onNodeWithText("Exit demo").performClick()
         await("Open demo shop")
     }

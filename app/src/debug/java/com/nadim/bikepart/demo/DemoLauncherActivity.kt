@@ -35,6 +35,7 @@ import com.nadim.bikepart.ui.products.ProductDetailRoute
 import com.nadim.bikepart.ui.sales.ReceiptRoute
 import com.nadim.bikepart.ui.sales.SalesRoute
 import com.nadim.bikepart.ui.settings.AppearanceRoute
+import com.nadim.bikepart.ui.settings.PrTestBuilds
 import com.nadim.bikepart.ui.stock.StockRoute
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import com.nadim.bikepart.ui.theme.ShopSpacing
@@ -129,6 +130,7 @@ private fun DemoRoutes(demo: DemoShop) {
                 ShopListRow(stringResource(R.string.more_appearance), onClick = { demo.go(Screen.AppearanceSettings) })
                 if (!demo.admin) ShopListRow(stringResource(R.string.more_archived_products), onClick = { demo.go(Screen.ArchivedProducts) })
                 Text(stringResource(R.string.demo_description))
+                PrTestBuilds(demo.busy)
             }
             return
         }

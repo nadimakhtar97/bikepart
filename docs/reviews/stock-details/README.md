@@ -255,29 +255,25 @@ gated Developer Options screen are outside these demo paths.
   before any tests with `DeviceException: No connected devices!`. Device
   startup, TalkBack and actual display review remain outstanding.
 
-### Handoff for PR Test Builds
+### Signed-out PR Test Builds
 
-The [one-file patch](after-252.patch) targets the shared Debug More screen.
-It is intentionally unapplied. It was checked with `git apply --check` and
-compared with the standalone Debug composable in
-[#252 at e987659](https://github.com/nadimakhtar97/bikepart/blob/e9876595f417f6f0d8a0e7b19f8aee49cbc89499/app/src/debug/java/com/nadim/bikepart/ui/settings/PrTestBuilds.kt).
-After both changes are present, from the repository root run
+The shared Debug More screen now embeds the same PrTestBuilds component as
+Developer Option. Both demo workspaces can check a build without signing in to
+BikePart. The launcher and sample shop work offline. Metadata checks require
+network access and GitHub handles browser authentication. The shared client
+retains its package, signer, version and consent checks. See the
+[phone walkthrough](../pr-test-builds.md).
 
-```sh
-git apply --check docs/reviews/stock-details/after-252.patch
-git apply docs/reviews/stock-details/after-252.patch
-./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
-```
+On a signed-out Debug install open each workspace and tap More. Check build
+starts disabled. Enter 251 to enable it and reveal Open PR checks in GitHub.
+When offline, pressing Check build should report unavailable metadata without
+opening a browser or installer automatically. The ordinary emulator-mode
+sign-in and Developer Option gates still apply outside the demo.
 
-Acceptance test on a disposable signed-out Debug installation after integration
-
-1. Stop Firebase emulators and disable networking. Open Staff → Open demo shop
-   → More. Expect PR Test Builds, Pull request number and a disabled Check build.
-   No sign-in prompt, account tools or update request should appear on entry.
-2. Enter 251. Check build should enable. Tap it and expect “Could not check
-   build metadata” while offline. No browser or installer should launch by itself.
-3. Exit and repeat with Admin → Open demo shop → More. Verify the normal
-   emulator-mode sign-in gate still applies and Auth remains signed out.
-4. Run #252's update tests, including package, version, signature and installer
-   consent checks. Verify neither Staging nor Release exposes the demo.
-   The integration has not been built or run on this branch.
+The API 35 Robolectric launcher probes passed in both workspaces at 360 dp
+night and 412 dp day. They checked the number field, disabled and enabled
+states and GitHub fallback link. With HTTPS routed to an unavailable loopback
+proxy at 412 dp, Check build showed the metadata error without offering a
+download. Auth remained signed out and the normal shop was unchanged. These
+checks did not install an APK or exercise a live signed download. ADB had no
+connected device. The temporary host probes ran outside the repository.
