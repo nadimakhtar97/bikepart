@@ -135,6 +135,14 @@ anonymous Auth and expects the local rules to deny a read outside the shop.
 After testing, remove the two forwards with `adb -s emulator-5554 reverse
 --remove tcp:9099` and `adb -s emulator-5554 reverse --remove tcp:8080`.
 
+## PR test APKs on a phone
+
+Same-repository pull requests to `develop` retain the checked Debug APK and
+exact build identity. In Debug, use More > Developer Option > PR Test Builds
+or open the PR checks directly in a signed-in GitHub browser. Read the
+[phone-only PR test-build runbook](docs/reviews/pr-test-builds.md) for download,
+test-only installation and the current signing limitations.
+
 ## Connected Staging APK
 
 Use the [connected Staging runbook](docs/sync/connected-staging.md) for the

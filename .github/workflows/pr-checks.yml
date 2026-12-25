@@ -1,20 +1,22 @@
 name: Pull request checks
+run-name: "${{ github.event.action == 'labeled' && !(github.event.label.name == 'pr-test-rebuild' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop') && 'Ignored label activity' || 'Pull request checks' }}"
 
 on:
   pull_request:
     branches: [develop, main]
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number || github.run_id }}
+  group: pr-checks-${{ github.event.action == 'labeled' && !(github.event.label.name == 'pr-test-rebuild' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop') && github.run_id || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   android:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/develop'
+    if: (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/develop') && (github.event.action != 'labeled' || (github.event.label.name == 'pr-test-rebuild' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'))
     name: Android debug checks
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -58,7 +60,16 @@ jobs:
         run: install -D -m 600 tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
 
       - name: Run JVM tests, lint, and assemble debug and device-test APKs
-        run: bash ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            pr=$(jq -er '.number' "$GITHUB_EVENT_PATH")
+            [[ "$pr" =~ ^[1-9][0-9]{0,8}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+            code=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+            test "$GITHUB_RUN_ATTEMPT" -lt 100
+            args+=("-PprTestVersionCode=$code" "-PprTestVersionName=1.0-pr-$pr-${GITHUB_SHA:0:12}")
+          fi
+          bash ./gradlew --no-daemon --no-configuration-cache "${args[@]}" :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 
       - name: Check Debug identity and Firebase startup in the APK
         shell: bash
@@ -114,11 +125,16 @@ jobs:
         shell: bash
         run: |
           install -D -m 600 tools/ci/firebase-staging-fixture.json app/src/staging/google-services.json
-          bash ./gradlew --no-daemon --no-configuration-cache :app:assembleStaging
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            pr=$(jq -er '.number' "$GITHUB_EVENT_PATH")
+            args+=("-PprTestVersionCode=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" "-PprTestVersionName=1.0-pr-$pr-${GITHUB_SHA:0:12}")
+          fi
+          bash ./gradlew --no-daemon --no-configuration-cache "${args[@]}" :app:assembleStaging
           apk=app/build/outputs/apk/staging/app-staging.apk
           aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
           "$aapt" dump badging "$apk" > staging-badging.txt
-          grep -F "package: name='com.nadim.bikepart.staging'" staging-badging.txt
+          grep -F "package: name='com.nadim.bikepart.staging' versionCode='1' versionName='1.0-staging'" staging-badging.txt
           grep -Fx "application-label:'BikePart Staging'" staging-badging.txt
           "$aapt" dump --values resources "$apk" | grep -F '"demo-bikepart-staging"'
           "$aapt" dump permissions "$apk" > staging-permissions.txt
@@ -126,6 +142,34 @@ jobs:
             echo "Unexpected network or updater install permission in offline staging"
             exit 1
           fi
+
+      - name: Test PR build metadata contract
+        run: |
+          cd tools/pr-builds
+          python -m unittest -v test_metadata.py test_signing.py
+          java --class-path "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" VerifiedSigner.java --self-test
+
+      - name: Inspect checked Debug PR test APK
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
+        shell: bash
+        run: |
+          mkdir -p pr-test-build
+          cp app/build/outputs/apk/debug/app-debug.apk pr-test-build/
+          build_tools="$ANDROID_HOME/build-tools/37.0.0"
+          python tools/pr-builds/metadata.py "$GITHUB_EVENT_PATH" "$GITHUB_SHA" \
+            "$(git rev-parse HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            pr-test-build/app-debug.apk "$build_tools/aapt" "$build_tools/apksigner" \
+            pr-test-build/pr-build.json
+          cat pr-test-build/pr-build.json
+
+      - name: Upload checked Debug PR test APK
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bikepart-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: pr-test-build/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload the checked offline Staging APK
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
@@ -137,7 +181,7 @@ jobs:
           retention-days: 7
 
   backend:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/develop'
+    if: (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/develop') && (github.event.action != 'labeled' || (github.event.label.name == 'pr-test-rebuild' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'))
     name: Firebase Functions unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
