@@ -175,12 +175,15 @@ class ReportsQueryTest {
             product(dao, "e", "E pads", 100, threshold = 3, qty = 0)
             product(dao, "f", "F pads", 100, threshold = 1, qty = 1, archived = true)
             product(dao, "g", "G pads", 100, threshold = null, qty = 0, deleted = true)
+            product(dao, "h", "H pads", 100, threshold = null, qty = 1)
+            product(dao, "i", "I pads", 100, threshold = 0, qty = 1)
             dao.insertCartRow(CartRow("cart-a", 1, "", 1))
             dao.insertCartLines(listOf(CartLineRow("cart-a", "a", 5, 100)))
 
             val inventory = shop.observeReports(reader, zone, ReportRange(day, day)).first().inventory
-            assertEquals(listOf("a"), inventory.lowStock.map { it.productId })
-            assertEquals(5L, inventory.lowStock.single().quantityNow) // cart line must not reserve stock
+            assertEquals(listOf("h", "i", "a"), inventory.lowStock.map { it.productId })
+            assertEquals(listOf(1L, 1L, 5L), inventory.lowStock.map { it.threshold })
+            assertEquals(5L, inventory.lowStock.single { it.productId == "a" }.quantityNow) // cart line must not reserve stock
             assertEquals(listOf("c", "e"), inventory.outOfStock.map { it.productId })
         }
     }

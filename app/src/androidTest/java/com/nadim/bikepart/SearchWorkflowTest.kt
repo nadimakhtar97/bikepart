@@ -206,7 +206,13 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
                 click(title)
                 await("Low-stock threshold")
-                compose.onNodeWithContentDescription("Low-stock threshold").performScrollTo().performTextInput("-1")
+                await("Threshold: 1 piece")
+                val threshold = compose.onNodeWithContentDescription("Low-stock threshold")
+                val showsOne = SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.EditableText,
+                    androidx.compose.ui.text.AnnotatedString("1"),
+                )
+                threshold.performScrollTo().assert(showsOne).performTextReplacement("-1")
                 click("Save threshold"); await("Low-stock threshold must be a nonnegative whole number")
                 compose.onNodeWithContentDescription("Low-stock threshold").performScrollTo().performTextReplacement("5")
                 compose.onNodeWithText("Save threshold").performScrollTo().assertHeightIsAtLeast(48.dp)
@@ -239,7 +245,8 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextInput(token)
                 await("1 matching product"); click(title)
                 compose.onNodeWithContentDescription("Low-stock threshold").performScrollTo().performTextClearance()
-                click("Save threshold"); await("Threshold: Not set")
+                click("Save threshold"); await("Threshold: 1 piece")
+                threshold.assert(showsOne)
                 compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Back") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription("Back").performClick(); awaitSearch("Search products")
                 click("Clear search and filters")

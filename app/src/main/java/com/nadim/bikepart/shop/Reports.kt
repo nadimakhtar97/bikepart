@@ -121,17 +121,14 @@ internal class ReportsQuery(
             .filter { !it.archived && !it.deleted }
             .mapNotNull { product ->
                 val quantity = balances[product.id]?.quantity ?: return@mapNotNull null
-                val health = when {
-                    quantity == 0L -> StockHealth.OutOfStock
-                    product.lowStockThreshold?.let { quantity <= it } == true -> StockHealth.LowStock
-                    else -> return@mapNotNull null
-                }
+                val health = stockHealth(quantity, product.lowStockThreshold)
+                if (health == StockHealth.InStock) return@mapNotNull null
                 val entry = RestockEntry(
                     productId = product.id,
                     title = product.title,
                     categoryName = categories[product.categoryId]?.name.orEmpty(),
                     quantityNow = quantity,
-                    threshold = product.lowStockThreshold,
+                    threshold = effectiveLowStockThreshold(product.lowStockThreshold),
                     shelfLabels = locationsByProduct[product.id].orEmpty()
                         .mapNotNull { locations[it.locationId]?.name }.sorted(),
                     fitmentLabels = fitmentsByProduct[product.id].orEmpty()
@@ -170,7 +167,7 @@ internal data class DayTotal(
 /** Current-projection restock row. Quantities are "Now" (balances), never range-derived. */
 internal data class RestockEntry(
     val productId: String, val title: String, val categoryName: String,
-    val quantityNow: Long, val threshold: Long?,
+    val quantityNow: Long, val threshold: Long,
     val shelfLabels: List<String>, val fitmentLabels: List<String>,
     val soldPieces: Long, val arrivedPieces: Long,
     val correctionNetPieces: Long, val correctionEvents: Long,
