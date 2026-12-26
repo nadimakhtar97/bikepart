@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,6 +45,9 @@ import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
 import com.nadim.bikepart.ui.catalog.attributeDisplay
+import com.nadim.bikepart.shop.DraftPhoto
+import com.nadim.bikepart.ui.components.ProductPhotoViewer
+import com.nadim.bikepart.ui.components.viewPhoto
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.ProductPhoto
 import com.nadim.bikepart.ui.components.ShopListGroup
@@ -85,6 +88,10 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onManage: () -
                 modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.cancel)) }
         },
     )
+    val photos = (listOfNotNull(product.photo) + product.additionalPhotos).map { DraftPhoto(reference = it) }
+    var viewing by rememberSaveable(product.id) { mutableStateOf<Int?>(null) }
+    viewing?.let { ProductPhotoViewer(photos, it, loadPhoto, close = { viewing = null }) }
+    val primary = if (product.photo == null) Modifier else Modifier.viewPhoto(0) { viewing = it }
     val colors = MaterialTheme.colorScheme
     // At large system text the photo would squeeze the title into a narrow column.
     val stackHeader = LocalDensity.current.fontScale >= 1.5f
@@ -108,20 +115,20 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onManage: () -
             .fillMaxWidth()
             .padding(ShopSpacing.content),
             verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-            ProductPhoto(product.photo, loadPhoto, Modifier.size(96.dp))
+            ProductPhoto(product.photo, loadPhoto, primary.size(96.dp))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp), content = summary)
         } else Row(Modifier
             .fillMaxWidth()
             .padding(ShopSpacing.content), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
-            ProductPhoto(product.photo, loadPhoto, Modifier.size(104.dp))
+            ProductPhoto(product.photo, loadPhoto, primary.size(104.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), content = summary)
         }
     }
     if (product.additionalPhotos.isNotEmpty()) {
         ShopSection(stringResource(R.string.photos_gallery)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                items(listOfNotNull(product.photo) + product.additionalPhotos) { reference ->
-                    ProductPhoto(reference, loadPhoto, Modifier.size(160.dp))
+                itemsIndexed(photos) { index, photo ->
+                    ProductPhoto(photo.reference, loadPhoto, Modifier.size(160.dp).viewPhoto(index) { viewing = it })
                 }
             }
         }

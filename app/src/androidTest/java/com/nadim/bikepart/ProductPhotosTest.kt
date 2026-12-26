@@ -9,6 +9,57 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProductPhotosTest {
+    @Test fun editPublishesOnlyCommittedOrderedReferencesAndRejectsStaleDrafts() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "photo-edit-${java.util.UUID.randomUUID()}.db"
+        fun source(value: String) = PhotoChange.Import { value.byteInputStream() }
+        try {
+            val expected = Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val id = shop.createFromCatalog(CatalogDraft("Pads", category), "2", "80",
+                    photo = source("a"), additionalPhotos = listOf(source("b"), source("c")))
+                val before = shop.snapshot()
+                val product = before.products.single()
+                val original = listOfNotNull(product.photo) + product.additionalPhotos
+                val draft = ProductPhotoDraft(original)
+                suspend fun save(change: ProductPhotoDraft, title: String = "Pads") {
+                    shop.editProduct(id, title, category, "", photoActorUid = "admin",
+                        photoEdit = ProductPhotoEdit(change, ::source))
+                }
+                suspend fun pending() = shop.pendingProductPhotos(before.datasetId, id, "admin")
+                save(draft)
+                assertNull(pending())
+                val unchanged = shop.snapshot()
+                val change = draft.replace(1, "d").add(listOf("e"))
+                for (invalid in listOf(change.replace(3, ""), change.replace(1, "c"))) {
+                    assertTrue(runCatching { save(invalid) }.exceptionOrNull() is ShopValidation)
+                }
+                assertTrue(runCatching { save(change, "") }.isFailure)
+                assertEquals(unchanged, shop.snapshot())
+                assertNull(pending())
+                save(change)
+                val committed = requireNotNull(pending())
+                assertEquals(original.first(), committed.references.first())
+                assertEquals(original.last(), committed.references[2])
+                assertEquals(listOf("a", "d", "c", "e"), committed.references.map { shop.readPhoto(it)!!.decodeToString() })
+                assertTrue(runCatching { save(draft.remove(0)) }.exceptionOrNull() is ShopValidation)
+                assertEquals(committed, pending())
+                // Staff with edit access submit a catalog-only update without a private photo draft.
+                shop.editProduct(id, "Pads", category, "Updated")
+                assertEquals(committed, pending())
+                val backup = LocalBackup.read(context, shop.captureLocalBackup().file)
+                assertEquals(committed.references.map { it.sha256 }.toSet(), backup.blobs.keys)
+                val rows = backup.tables.getValue("product_photos").records.sortedBy { it["position"]?.toInt() }
+                assertEquals(committed.references.map { it.sha256 }, rows.map { it["sha256"] })
+                committed.references
+            }
+            Shop.open(context, name).use { shop ->
+                val product = shop.snapshot().products.single()
+                assertEquals(expected, listOfNotNull(product.photo) + product.additionalPhotos)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun interruptedImportsAndRevisionFailuresLeaveTheCommittedPhotoAndStockIntact() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "photo-interruption-${java.util.UUID.randomUUID()}.db"

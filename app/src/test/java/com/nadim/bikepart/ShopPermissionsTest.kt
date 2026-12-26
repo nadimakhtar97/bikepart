@@ -1,6 +1,7 @@
 package com.nadim.bikepart
 
 import com.nadim.bikepart.shop.Appearance
+import com.nadim.bikepart.shop.PhotoReference
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.sync.ShopMember
@@ -19,6 +20,20 @@ class ShopPermissionsTest {
         emptyList(), listOf(Product("product", "sku", "Brake pads", "category", "", 100, 2, buyingPriceRupees = 65)),
         1, Appearance.System,
     )
+
+    @Test fun editPermissionDoesNotGrantPrivatePhotoAccess() {
+        val product = shop.products.single().copy(photo = PhotoReference("a".repeat(64), 1),
+            additionalPhotos = listOf(PhotoReference("b".repeat(64), 2)))
+        val catalog = shop.copy(products = listOf(product))
+        val admin = ShopMembership("admin", ShopRole.Admin, emptySet())
+        val staff = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.EditProducts))
+        assertEquals(product, catalog.visibleTo(admin)!!.products.single())
+        assertTrue(staff.allows(Screen.Edit))
+        assertFalse(staff.copy(permissions = emptySet()).allows(Screen.Edit))
+        val visible = catalog.visibleTo(staff)!!.products.single()
+        assertNull(visible.photo)
+        assertTrue(visible.additionalPhotos.isEmpty())
+    }
 
     @Test fun restrictedMembershipCannotReadPriorReceiptOrBuyingPrice() {
         val staff = ShopMembership("staff", ShopRole.Staff, emptySet())
