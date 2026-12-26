@@ -406,7 +406,7 @@ private fun AuthorizedShopApp(
         model.error.value = null
         route = backStack.lastOrNull() ?: target
     }
-    fun newCart() { model.write(ShopPermission.Checkout, { selectedId = createCart() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
+    fun newCart() { model.write(ShopPermission.Checkout, { selectedId = createSaleDraft() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
     fun formStateKey(screen: Screen) = "form:$formSession:$screen:$selectedId:$catalogPayload"
     // A fresh Edit must not restore a discarded or previously saved draft.
     fun editProductDetails() {

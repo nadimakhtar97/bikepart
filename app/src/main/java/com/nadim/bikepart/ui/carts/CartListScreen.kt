@@ -52,9 +52,11 @@ internal fun CartList(
     if (onDelete != null) pending?.let { versions ->
         ConfirmDraftDeletion(versions, busy, onDismiss = { pending = null }, onDelete = onDelete)
     }
+    val occurrences = shop.carts.groupingBy { it.displayNumber }.eachCount()
     ShopListGroup {
         shop.carts.forEachIndexed { index, cart ->
             val number = draftNumber(cart, shop.localOriginDeviceId)
+            val date = cart.displayDay?.takeIf { occurrences.getValue(cart.displayNumber) > 1 }
             val selected = selection?.contains(cart.id)
             val products = cart.lines.size // One saved line per product in a cart.
             val pieces = cart.lines.sumOf { it.quantity.toBigInteger() }
@@ -69,7 +71,10 @@ internal fun CartList(
                 counterRow = true,
                 title = cart.customer.ifBlank { number },
                 supporting = number.takeIf { cart.customer.isNotBlank() },
-                status = { Text(summary, style = MaterialTheme.typography.bodyMedium) },
+                status = {
+                    Text(if (date == null) summary else stringResource(R.string.dated_draft_summary, date, summary),
+                        style = MaterialTheme.typography.bodyMedium)
+                },
                 meta = stringResource(R.string.cart_list_total, indianNumber(cart.totalRupees)),
                 metaMaxLines = Int.MAX_VALUE,
                 trailing = {
@@ -176,7 +181,7 @@ private fun ConfirmDraftDeletion(
 @Composable
 internal fun draftNumber(cart: Cart, localOriginDeviceId: String): String =
     if (cart.isForeignOrigin(localOriginDeviceId)) {
-        stringResource(R.string.cart_number_with_origin, cart.number, stringResource(R.string.cart_origin_other_phone))
+        stringResource(R.string.cart_number_with_origin, cart.displayNumber, stringResource(R.string.cart_origin_other_phone))
     } else {
-        stringResource(R.string.cart_3, cart.number)
+        stringResource(R.string.cart_3, cart.displayNumber)
     }

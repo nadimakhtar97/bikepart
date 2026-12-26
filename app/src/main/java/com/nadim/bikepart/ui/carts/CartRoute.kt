@@ -57,9 +57,9 @@ internal fun CartRoute(
     var confirmDiscard by rememberSaveable(cart?.id) { mutableStateOf(false) }
     val cartTitle = cart?.let {
         if (it.isForeignOrigin(shop.localOriginDeviceId)) {
-            stringResource(R.string.cart_number_with_origin, it.number, stringResource(R.string.cart_origin_other_phone))
+            stringResource(R.string.cart_number_with_origin, it.displayNumber, stringResource(R.string.cart_origin_other_phone))
         } else {
-            stringResource(R.string.cart_3, it.number)
+            stringResource(R.string.cart_3, it.displayNumber)
         }
     }
     val footer: @Composable () -> Unit = {
@@ -116,7 +116,7 @@ internal fun CartRoute(
     if (confirmDiscard && cart != null) {
         AlertDialog(
             onDismissRequest = { if (!busy) confirmDiscard = false },
-            title = { Text(stringResource(R.string.discard, cartTitle ?: stringResource(R.string.cart_3, cart.number))) },
+            title = { Text(stringResource(R.string.discard, cartTitle ?: stringResource(R.string.cart_3, cart.displayNumber))) },
             text = { Text(stringResource(R.string.cart_discard_stock_note)) },
             confirmButton = {
                 TextButton(

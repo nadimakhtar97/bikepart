@@ -23,6 +23,7 @@ internal suspend fun ShopDao.queueLiveCartEdit(
     actorUid: String,
     operation: String,
     groups: Set<String>? = null,
+    firstSave: Boolean = false,
 ) {
     require(actorUid.isNotBlank())
     val fields = JSONObject()
@@ -44,7 +45,7 @@ internal suspend fun ShopDao.queueLiveCartEdit(
         .put("fields", fields).put("dependencies", JSONArray())
     if (groups != null) change.put("groups", JSONArray(groups.sorted()))
     val changes = JSONArray().put(change)
-    val kind = if (terminal) "delete" else if (editVersion == 0L) "create" else "edit"
+    val kind = if (terminal) "delete" else if (firstSave || editVersion == 0L) "create" else "edit"
     initializeLiveSyncClock(LiveSyncClockRow(deviceId = UUID.randomUUID().toString()))
     val clock = requireNotNull(liveSyncClock())
     val (stamp, nextClock) = issueLiveEditStamp(

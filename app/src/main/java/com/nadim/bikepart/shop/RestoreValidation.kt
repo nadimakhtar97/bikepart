@@ -240,6 +240,20 @@ internal object RestoreValidation {
         }
         val carts = dao.carts()
         val sales = history.sales
+        val cartLines = dao.cartLines()
+        val byId = carts.associateBy { it.id }
+        tables.getValue("draft_numbers").forEach { row ->
+            require(!row["origin"].isNullOrBlank() && validDraftDay(requireNotNull(row["day"])))
+            val cart = byId[row["cartId"]]
+            val ordinal = row["ordinal"]
+            if (ordinal == null) {
+                require(cart != null && cart.editVersion == 0L && cart.customer.isBlank() &&
+                    cart.customerPhone.isBlank() && cartLines.none { it.cartId == cart.id })
+            } else {
+                require(ordinal.toLong() in 1 until Long.MAX_VALUE)
+            }
+            if (cart != null) require(cart.originDeviceId == row["origin"])
+        }
         val sequence = dao.cartSequence()
         require(tables.getValue("cart_sequence").size == (if (sequence == null) 0 else 1) &&
             (sequence == null || sequence.id == 1 && sequence.lastNumber in 0..state.revision)) { context.getString(R.string.invalid_cart_sequence) }
@@ -251,7 +265,6 @@ internal object RestoreValidation {
         }
         require(numbered.map { it.first to it.second }.distinct().size == numbered.size) { context.getString(R.string.invalid_or_reused_cart_number) }
         require(carts.none { cart -> sales.any { it.cartId == cart.id } } && carts.all { it.editVersion in 0..state.revision }) { context.getString(R.string.completed_cart_remains_unfinished_or_has) }
-        val cartLines = dao.cartLines()
         carts.forEach { cart ->
             require(cart.readStockReductions().keys.all { it in products }) { "Invalid product in cart stock changes." }
             cartLines.filter { it.cartId == cart.id }.fold(0L) { total, line ->

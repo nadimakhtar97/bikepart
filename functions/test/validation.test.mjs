@@ -115,6 +115,7 @@ test('cart wire shape accepts a complete aggregate and rejects totals and malfor
   assert.doesNotThrow(() => validateRequest(cartRequestFor(valid), 2000))
   for (const fields of [
     { ...valid, total: '50' },
+    { ...valid, draftDisplay: { version: 1, day: "2028-02-29", ordinal: "1" } },
     { ...valid, totalRupees: '50' },
     { ...valid, unknown: true },
     { ...valid, lines: [cartLineFor(product, '2', '25'), cartLineFor(randomUUID(), '1', '10')].sort((a, b) => b.productId.localeCompare(a.productId)) },

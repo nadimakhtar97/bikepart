@@ -111,14 +111,41 @@ internal data class OfflineSaleRow(
     val revision: Long,
 )
 
+// Read-only projections and filters must resolve the same label. Never update sales.cartNumber.
+private const val SALE_DISPLAY_NUMBER =
+    "COALESCE((SELECT ordinal FROM draft_numbers WHERE draft_numbers.cartId = sales.cartId), sales.cartNumber)"
+
 private const val SALES_FILTER = """
     (:from IS NULL OR recordedAt >= :from) AND (:before IS NULL OR recordedAt < :before)
     AND (:pattern IS NULL OR id GLOB :pattern OR customer GLOB :pattern
-         OR (:prefix || cartNumber || :suffix) GLOB :pattern)
+         OR (:prefix || $SALE_DISPLAY_NUMBER || :suffix) GLOB :pattern)
 """
 
 @Dao
 internal interface ShopDao {
+    @Insert suspend fun insertDraftNumber(row: DraftNumberRow)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun importDraftNumber(row: DraftNumberRow): Long
+
+    @Query("SELECT * FROM draft_numbers WHERE cartId = :id")
+    suspend fun draftNumber(id: String): DraftNumberRow?
+
+    @Query("SELECT MAX(ordinal) FROM draft_numbers WHERE origin = :origin AND day = :day")
+    suspend fun lastDraftNumber(origin: String, day: String): Long?
+
+    @Query("UPDATE draft_numbers SET ordinal = :ordinal WHERE cartId = :id AND ordinal IS NULL")
+    suspend fun assignDraftNumber(id: String, ordinal: Long): Int
+
+    @Query("DELETE FROM draft_numbers WHERE cartId = :id AND ordinal IS NULL")
+    suspend fun removePreview(id: String): Int
+
+    @Query("""SELECT d.cartId, d.origin, d.day, COALESCE(d.ordinal,
+        (SELECT COALESCE(MAX(n.ordinal), 0) + 1 FROM draft_numbers n
+         WHERE n.origin = d.origin AND n.day = d.day)) AS ordinal
+        FROM carts c JOIN draft_numbers d ON d.cartId = c.id""")
+    suspend fun activeDraftNumbers(): List<DraftNumberRow>
+
     @Query("SELECT * FROM live_sync_enrollments WHERE datasetId = :datasetId AND actorUid = :actorUid")
     suspend fun liveSyncEnrollment(datasetId: String, actorUid: String): LiveSyncEnrollmentRow?
     @Query("SELECT EXISTS (SELECT 1 FROM live_sync_enrollments WHERE datasetId = :datasetId)")
@@ -248,14 +275,14 @@ internal interface ShopDao {
     suspend fun receiptLines(id: String): List<SaleLineRow>
 
     @Query("""
-        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+        SELECT id, cartId, $SALE_DISPLAY_NUMBER AS cartNumber, customer, recordedAt, totalRupees,
                (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
         FROM sales ORDER BY recordedAt DESC, revision DESC, id LIMIT 3
     """)
     fun recentSales(): Flow<List<SaleListEntry>>
 
     @Query("""
-        SELECT sales.id, sales.cartNumber, sales.recordedAt,
+        SELECT sales.id, $SALE_DISPLAY_NUMBER AS cartNumber, sales.recordedAt,
                sale_lines.quantity, sale_lines.previousBalance, sale_lines.resultingBalance
         FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
         WHERE sale_lines.productId = :productId
@@ -264,7 +291,7 @@ internal interface ShopDao {
     suspend fun productSaleWindow(productId: String, limit: Int, offset: Long): List<ProductSaleEntry>
 
     @Query("""
-        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+        SELECT id, cartId, $SALE_DISPLAY_NUMBER AS cartNumber, customer, recordedAt, totalRupees,
                (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
         FROM sales WHERE
     """ + SALES_FILTER + """
@@ -487,9 +514,9 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
     updatedAtMillis = updatedAtMillis,
 )
 
-internal const val SHOP_SCHEMA_VERSION = 27
+internal const val SHOP_SCHEMA_VERSION = 28
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

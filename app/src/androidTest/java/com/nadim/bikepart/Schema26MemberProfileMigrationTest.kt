@@ -88,7 +88,7 @@ class Schema26MemberProfileMigrationTest {
 
         val tables = SQLiteDatabase.openDatabase(
             context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READONLY).use { raw ->
-            assertEquals("migrated database version", 27, raw.version)
+            assertEquals("migrated database version", 28, raw.version)
             raw.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { c ->
                 buildSet { while (c.moveToNext()) add(c.getString(0)) }
             }

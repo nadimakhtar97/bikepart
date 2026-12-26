@@ -46,7 +46,7 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
             .padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(R.string.sale_saved_on_this_phone), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            Text(stringResource(R.string.cash_sale_cart, sale.cartNumber), style = MaterialTheme.typography.bodySmall,
+            Text(stringResource(R.string.cash_sale_cart, sale.displayNumber), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(saleDate(sale.recordedAt), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

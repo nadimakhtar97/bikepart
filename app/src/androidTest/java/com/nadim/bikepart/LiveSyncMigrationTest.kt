@@ -99,7 +99,7 @@ class LiveSyncMigrationTest {
     }
 
     @Test fun upgradeEverySupportedSchemaAndRestoreKeepsIdentities() = runBlocking {
-        for (version in (1..7).toList() + (17..27).toList()) {
+        for (version in (1..7).toList() + (17..28).toList()) {
             val archive = java.io.File(context.cacheDir, "source-$version-${UUID.randomUUID()}.zip")
             try {
             fixture(version, source = { db, schema -> historicalCapture(db, schema, archive) }) { database ->
