@@ -17,6 +17,11 @@ class DailyDraftTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private val midnight = Instant.parse("2028-02-29T18:30:00Z").toEpochMilli()
 
+    private suspend fun withDatabase(name: String, block: suspend (ShopDatabase) -> Unit) {
+        val db = Shop.openDatabase(context, name)
+        try { block(db) } finally { db.close() }
+    }
+
     @Test fun previewRestartRolloverAndReceipt() = runBlocking {
         val name = "daily-${UUID.randomUUID()}.db"
         try {
@@ -24,13 +29,13 @@ class DailyDraftTest {
                 shop.withCartActor("cashier") {
                     val empty = createDailyDraft(midnight - 1)
                     discardCart(empty, 0)
-                    Shop.openDatabase(context, name).use { assertTrue(it.dao().liveSyncOutbox().isEmpty()) }
+                    withDatabase(name) { assertTrue(it.dao().liveSyncOutbox().isEmpty()) }
                     val first = createDailyDraft(midnight - 1)
                     assertNotEquals(empty, first)
                     assertEquals(2L, snapshot().carts.single().number)
                     assertEquals(1L, snapshot().carts.single().displayNumber)
                     saveCart(first, 0, "", emptyMap(), customerPhone = "123")
-                    Shop.openDatabase(context, name).use { assertEquals("create", it.dao().liveSyncOutbox().single().kind) }
+                    withDatabase(name) { assertEquals("create", it.dao().liveSyncOutbox().single().kind) }
                     val next = createDailyDraft(midnight - 1)
                     saveCart(next, 0, "Customer", emptyMap())
                     discardCart(next, 1)
@@ -51,7 +56,7 @@ class DailyDraftTest {
                 assertEquals(1L, sale.displayNumber)
                 assertEquals(sale, shop.checkout(kept, 2, "20"))
                 assertEquals(4L, shop.snapshot().products.single().quantity)
-                Shop.openDatabase(context, name).use { db ->
+                withDatabase(name) { db ->
                     val filter = SalesFilter(ZoneId.of("Asia/Kolkata"), query = "Draft 1", cartPrefix = "Draft ")
                     assertEquals(1L, SalesHistoryQuery(db.dao(), filter).read(null, null).matchCount)
                     assertEquals(0L, SalesHistoryQuery(db.dao(), filter.copy(query = "Draft 2")).read(null, null).matchCount)
@@ -59,7 +64,7 @@ class DailyDraftTest {
                 val backup = shop.captureLocalBackup()
                 shop.validateLocalRestore(backup.file).use { restored ->
                     assertEquals(3L, restored.snapshot.carts.single { it.id == yesterday }.displayNumber)
-                    Shop.openDatabase(context, java.io.File(restored.directory, "shop.db").absolutePath).use {
+                    withDatabase(java.io.File(restored.directory, "shop.db").absolutePath) {
                         assertEquals(1L, it.dao().draftNumber(kept)?.ordinal)
                     }
                 }

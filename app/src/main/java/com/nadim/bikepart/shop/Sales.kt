@@ -14,6 +14,6 @@ data class Sale(val id: String, val cartId: String, val cartNumber: Long, val cu
 data class StockShortage(val productId: String, val title: String, val requested: Long, val available: Long)
 class CheckoutShortage(val shortages: List<StockShortage>, message: String) : IllegalArgumentException(message)
 
-internal fun SaleRow.toSale(lines: List<SaleLineRow>, displayNumber: Long) = Sale(id, cartId, cartNumber, customer, recordedAt, revision,
+internal fun SaleRow.toSale(lines: List<SaleLineRow>, displayNumber: Long = cartNumber) = Sale(id, cartId, cartNumber, customer, recordedAt, revision,
     totalRupees, cashRupees, changeRupees, lines.map { SaleLine(it.productId, it.sku, it.title, it.category,
         it.description, it.fitment, it.quantity, it.quotedPriceRupees, it.previousBalance, it.resultingBalance, it.movement) }, customerPhone, displayNumber)
