@@ -536,7 +536,7 @@ internal class StockSync(
             when (result) {
                 is SaleUploadResult.Confirmed -> RemoteSale(draft.datasetId, draft.actorUid, result.payload, result.saleLines)
                 is SaleUploadResult.Conflict -> {
-                    Timber.w("step=submit outcome=conflict reason=stock_changed")
+                    reportOnlineCheckoutConflict(result.reason)
                     shop.acknowledgeStockSync(draft.operationId)
                     error("Stock changed before checkout. Review the cart and try again.")
                 }
@@ -637,4 +637,21 @@ internal class StockSync(
         const val RETRY_DELAY = 15_000L
         const val MAX_BALANCES_PER_ALLOCATION = 450
     }
+}
+
+/** Report only fixed checkout categories; server conflict details must never reach Logcat. */
+internal fun reportOnlineCheckoutConflict(reason: String) {
+    val code = when (reason) {
+        "invalid-receipt" -> "invalid_receipt"
+        "insufficient-unallocated-stock" -> "insufficient_unallocated_stock"
+        "stock-held" -> "stock_held"
+        "missing-stock-head" -> "missing_stock_head"
+        "product-lifecycle-changed" -> "product_lifecycle_changed"
+        "different-dataset" -> "different_dataset"
+        "offline-device-unavailable" -> "offline_device_unavailable"
+        "allocation-designation-changed" -> "allocation_designation_changed"
+        "allocation-exhausted" -> "allocation_exhausted"
+        else -> "unknown"
+    }
+    Timber.w("step=submit outcome=conflict reason=$code")
 }
