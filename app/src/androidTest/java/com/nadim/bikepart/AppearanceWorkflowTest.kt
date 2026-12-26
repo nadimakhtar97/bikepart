@@ -50,7 +50,7 @@ class AppearanceWorkflowTest : VerifiedActivityTest() {
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithText("Stock").performClick(); await("Add product")
             compose.onNodeWithText("Add product").performClick(); await("Save product")
-            val action = compose.onNodeWithText("Save product").performScrollTo()
+            val action = compose.onNodeWithText("Save product").assertIsDisplayed()
             action.assertHasClickAction().assertIsEnabled().assertHeightIsAtLeast(48.dp)
             val pixels = action.captureToImage().toPixelMap()
             assertTrue("Primary action uses the BikePart light primary role", (0 until pixels.height).any { y ->
@@ -127,7 +127,7 @@ class AppearanceWorkflowTest : VerifiedActivityTest() {
                     capture("pilot-more-${mode.name.lowercase()}-$font")
                     compose.onNodeWithText("Stock").performClick(); await("Add product")
                     compose.onNodeWithText("Add product").performClick(); await("Save product")
-                    val action = compose.onNodeWithText("Save product").performScrollTo()
+                    val action = compose.onNodeWithText("Save product").assertIsDisplayed()
                     action.assertHeightIsAtLeast(48.dp).assertHasClickAction()
                     // Android enters keyboard mode after a physical navigation key.
                     shell("input keyevent 61")
@@ -135,6 +135,8 @@ class AppearanceWorkflowTest : VerifiedActivityTest() {
                     action.assertIsFocused()
                     capture("pilot-button-focus-${mode.name.lowercase()}-$font")
                     action.performClick(); await("Enter a product title")
+                    val error = compose.onNodeWithTag("shop-error-snackbar").assertIsDisplayed()
+                    assertTrue(error.getUnclippedBoundsInRoot().bottom <= action.getUnclippedBoundsInRoot().top)
                     val field = compose.onNodeWithText("Title (required)").performScrollTo()
                     field.performClick().performTextInput("Workshop brake pad with a long product description")
                     compose.waitUntil(20_000) {
@@ -144,6 +146,8 @@ class AppearanceWorkflowTest : VerifiedActivityTest() {
                         shown
                     }
                     field.assertIsFocused().assertIsDisplayed()
+                    action.assertIsDisplayed().assertIsEnabled()
+                    assertTrue(field.getUnclippedBoundsInRoot().bottom <= action.getUnclippedBoundsInRoot().top)
                     capture("pilot-keyboard-${mode.name.lowercase()}-$font")
                 }
             }

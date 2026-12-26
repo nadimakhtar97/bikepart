@@ -335,7 +335,7 @@ class ScanWorkflowTest : HiltShopTest() {
                 .performScrollTo().performTextReplacement("4")
             buying.performScrollTo().assertIsDisplayed().assertTextContains("0").performTextReplacement("45")
             selling.performScrollTo().assertIsDisplayed().performTextReplacement("80")
-            click("Save product")
+            compose.onNodeWithText("Save product").assertIsDisplayed().performClick()
             await("Buying price: ₹45")
             compose.onNodeWithText("Edit details").performClick()
             buying.performScrollTo().assertIsDisplayed().assertTextContains("45").performTextReplacement("0")

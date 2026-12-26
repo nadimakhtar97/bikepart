@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import androidx.compose.ui.test.assertIsDisplayed
 import dagger.hilt.android.testing.HiltAndroidTest
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
@@ -185,7 +186,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             compose.onNodeWithText("Choose from gallery").performClick()
             awaitDescription("Product photo")
             scenario.recreate()
-            click("Save product")
+            compose.onNodeWithText("Save product").assertIsDisplayed().performClick()
             await("Edit details")
             val saved = runBlocking { Shop.open(context).use { it.snapshot().products.single { it.title == title } } }
             val first = saved.photo!!
@@ -262,7 +263,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             compose.onNodeWithText("Take photo").performClick()
             awaitDescription("Product photo")
             scenario.recreate()
-            click("Save product")
+            compose.onNodeWithText("Save product").assertIsDisplayed().performClick()
             await("Edit details")
             runBlocking { Shop.open(context).use { shop ->
                 val product = shop.snapshot().products.single { it.title == title }

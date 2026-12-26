@@ -1,7 +1,11 @@
 package com.nadim.bikepart.ui.products
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -31,7 +35,6 @@ import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.catalog.LookupSelector
 import com.nadim.bikepart.ui.components.SelectedLookupChips
-import com.nadim.bikepart.ui.components.ShopChoiceChip
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
@@ -56,22 +59,27 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
     LaunchedEffect(fitmentError) {
         if (fitmentError != null) fitmentHint.bringIntoView()
     }
-    ShopSection(if (showLocations) stringResource(R.string.title_fitment_locations) else stringResource(R.string.finding_fitment_only)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-            ShopChoiceChip(
-                label = stringResource(R.string.finding_unknown_fitment),
-                selected = !assigned,
-                enabled = !busy,
-                onClick = {
-                    if (useDropdown) make = ""
-                    onAssigned(false)
-                    onModels(emptySet())
-                })
-            ShopChoiceChip(
-                label = stringResource(R.string.finding_assigned_fitment),
-                selected = assigned,
-                enabled = !busy,
-                onClick = { onAssigned(true) })
+    ShopSection(stringResource(R.string.finding_fitment_only)) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf(false, true).forEachIndexed { index, assign ->
+                val name = stringResource(
+                    if (assign) R.string.finding_assigned_fitment else R.string.finding_unknown_fitment
+                )
+                SegmentedButton(
+                    selected = assigned == assign,
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = ShopSpacing.touchTarget).semantics { contentDescription = name },
+                    shape = SegmentedButtonDefaults.itemShape(index, 2),
+                    contentPadding = PaddingValues(horizontal = ShopSpacing.small, vertical = ShopSpacing.small),
+                    onClick = {
+                        if (!assign && useDropdown) make = ""
+                        onAssigned(assign)
+                        if (!assign) onModels(emptySet())
+                    },
+                ) {
+                    Text(stringResource(if (assign) R.string.finding_assigned else R.string.finding_unknown))
+                }
+            }
         }
         if (assigned) {
             Text(stringResource(R.string.finding_select_model_note), style = MaterialTheme.typography.bodyMedium)
@@ -139,7 +147,9 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
                 )
             }
         }
-        if (showLocations) {
+    }
+    if (showLocations) {
+        ShopSection(stringResource(R.string.finding_locations)) {
             Text(stringResource(R.string.finding_locations_note), style = MaterialTheme.typography.bodyMedium)
             LookupSelector(
                 label = stringResource(R.string.finding_search_location),

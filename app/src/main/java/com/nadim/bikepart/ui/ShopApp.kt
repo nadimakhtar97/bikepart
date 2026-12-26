@@ -482,8 +482,10 @@ private fun AuthorizedShopApp(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         ErrorSnackbarHost(route) {
-                            // The editor keeps the error and recovery actions together above the products.
-                            val displayedError = shopOpenError ?: error.takeUnless { route == Screen.Cart && cartDraft != null }
+                            // New product hosts errors above Save. The cart editor shows its own recovery actions.
+                            val displayedError = shopOpenError ?: error.takeUnless {
+                                (route == Screen.Create && state != null) || (route == Screen.Cart && cartDraft != null)
+                            }
                             ErrorSnackbar(displayedError?.message, blocking = state == null, attempt = displayedError)
                             val shop = state
                             if (shop == null) {

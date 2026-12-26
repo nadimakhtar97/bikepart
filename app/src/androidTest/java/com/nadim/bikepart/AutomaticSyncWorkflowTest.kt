@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -115,7 +116,7 @@ class AutomaticSyncWorkflowTest : HiltShopTest() {
             compose.onNodeWithContentDescription("Search categories").performScrollTo().performClick()
             await("Brake pads")
             compose.onNodeWithText("Brake pads").performClick()
-            compose.onNodeWithText("Save product").performScrollTo().performClick()
+            compose.onNodeWithText("Save product").assertIsDisplayed().performClick()
 
             await("Edit details")
             await(productTitle)

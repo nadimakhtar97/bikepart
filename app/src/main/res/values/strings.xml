@@ -228,6 +228,7 @@
     <string name="category_add">Add category</string>
     <string name="category_create_title">New category</string>
     <string name="form_description_label">Description</string>
+    <string name="form_description_optional">Description (optional)</string>
     <string name="form_prices">Prices</string>
     <string name="form_buying_price_label">Buying price (whole rupees)</string>
     <string name="product_buying_price">Buying price: ₹%1$s</string>
@@ -428,6 +429,9 @@
     <!-- Fitment and locations -->
     <string name="finding_fitment_locations">Fitment and locations</string>
     <string name="finding_fitment_only">Fitment</string>
+    <string name="finding_unknown">Unknown</string>
+    <string name="finding_assigned">Assigned</string>
+    <string name="finding_locations">Locations</string>
     <string name="finding_unknown_fitment">Unknown fitment</string>
     <string name="finding_assigned_fitment">Assigned fitment</string>
     <string name="finding_select_model_note">Select at least one motorcycle model. Compatibility is assigned by staff.</string>

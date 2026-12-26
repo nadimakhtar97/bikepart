@@ -18,6 +18,10 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import com.nadim.bikepart.sync.ShopRole
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -49,6 +53,62 @@ class RolloutReviewTest {
     @After fun closeSales() {
         salesShop?.close()
         context.deleteDatabase(database)
+    }
+
+    @Test fun staffDraftRestoresFitmentAndDescriptionWithSaveOutsideScroll() {
+        val restoration = StateRestorationTester(compose)
+        var busy by mutableStateOf(false)
+        var saved: ProductFormInput? = null
+        restoration.setContent {
+            CompositionLocalProvider(
+                LocalShopMembership provides TestShopSession.admin.copy(role = ShopRole.Staff),
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                BikepartTheme(Appearance.Light) {
+                    Box(Modifier.width(360.dp).imePadding()) {
+                        val form = ProductFormRouteContext(
+                            ShopSnapshot(listOf(Category("parts", "Brakes")), emptyList(), 1, Appearance.Light),
+                            null, busy, null, rememberSaveableStateHolder(), "draft", "new",
+                            ProductLookups { _, _, _ -> }, { null }, {}, {}, { _, input -> saved = input },
+                        )
+                        CreateProductRoute(form, CatalogDraft("Brake disc", "parts"))
+                    }
+                }
+            }
+        }
+        val save = compose.onNodeWithText("Save product")
+        save.assertIsDisplayed().assert(!hasAnyAncestor(hasScrollAction()))
+        compose.onNodeWithText("Buying price (whole rupees)").assertDoesNotExist()
+        compose.onNodeWithText("Add photos").assertDoesNotExist()
+        val price = compose.onNodeWithText("Selling price (whole rupees)")
+        val description = compose.onNodeWithText("Description (optional)")
+        assertTrue(price.getUnclippedBoundsInRoot().bottom <= description.getUnclippedBoundsInRoot().top)
+        compose.onNodeWithText("Opening stock (pieces)").performScrollTo().performTextReplacement("3")
+        price.performScrollTo().performTextReplacement("75")
+        description.performScrollTo().performClick().performTextInput("Synthetic disc")
+        save.assertIsDisplayed()
+        val unknown = compose.onNodeWithContentDescription("Unknown fitment")
+        val assigned = compose.onNodeWithContentDescription("Assigned fitment")
+        unknown.assertIsSelected().assertHeightIsAtLeast(48.dp)
+        assigned.performScrollTo().assertIsNotSelected().assertHeightIsAtLeast(48.dp).performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        assigned.assertIsSelected()
+        unknown.assertIsNotSelected()
+        save.assertIsDisplayed().performClick()
+        compose.onNodeWithText("Choose at least one motorcycle model").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(null, saved) }
+        unknown.performScrollTo().performClick()
+        compose.onNodeWithText("Locations").performScrollTo().assertIsDisplayed()
+        save.assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals("Synthetic disc", saved?.catalog?.description)
+            assertEquals(emptySet<String>(), saved?.catalog?.modelIds)
+            assertEquals("75", saved?.priceRupees)
+            busy = true
+        }
+        compose.onNodeWithText("Saving…").assertIsNotEnabled()
+        assigned.assertIsNotEnabled()
+        unknown.assertIsNotEnabled()
     }
 
     @Test fun createProductFitmentAndPhotoVariants() {
@@ -97,8 +157,10 @@ class RolloutReviewTest {
         }
         for (dp in listOf(360, 412)) for (mode in listOf(Appearance.Light, Appearance.Dark)) {
             compose.runOnIdle { width = dp; theme = mode; prefilled = false }
-            compose.onNodeWithText("Assigned fitment").performScrollTo().performClick()
-            compose.onNodeWithText("Assigned fitment").assertIsSelected()
+            val save = compose.onNodeWithText("Save product").assertIsDisplayed()
+            val actionTop = save.getUnclippedBoundsInRoot().top
+            compose.onNodeWithContentDescription("Assigned fitment").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Assigned fitment").assertIsSelected()
             compose.onNodeWithText("Select at least one motorcycle model. Compatibility is assigned by staff.")
                 .performScrollTo().assertIsDisplayed()
             capture("assigned")
@@ -110,6 +172,7 @@ class RolloutReviewTest {
                 compose.onAllNodesWithContentDescription("Product photo").fetchSemanticsNodes().size == 1
             }
             compose.onNodeWithContentDescription("Product photo").assertIsDisplayed()
+            assertEquals(actionTop, save.assertIsDisplayed().getUnclippedBoundsInRoot().top)
             capture("photo")
         }
     }

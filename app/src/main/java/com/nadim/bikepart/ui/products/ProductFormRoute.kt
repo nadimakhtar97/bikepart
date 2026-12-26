@@ -43,6 +43,7 @@ internal fun ProductFormRoute(
     context: ProductFormRouteContext,
     mode: ProductFormMode,
     initialCatalog: CatalogDraft? = null,
+    layout: ProductFormLayout = inlineProductForm,
 ) {
     Column(
         Modifier.fillMaxWidth(),
@@ -50,7 +51,7 @@ internal fun ProductFormRoute(
     ) {
         context.stateHolder.SaveableStateProvider(context.stateKey) {
             key(context.routeKey) {
-                context.header?.invoke()
+                if (mode != ProductFormMode.Create) context.header?.invoke()
                 ProductForm(
                     shop = context.shop,
                     product = if (mode == ProductFormMode.Edit) context.product else null,
@@ -62,6 +63,7 @@ internal fun ProductFormRoute(
                     onManageCategory = context.onManageCategory,
                     initialCatalog = if (mode == ProductFormMode.Edit) null else initialCatalog,
                     templateMode = mode == ProductFormMode.Template,
+                    layout = layout,
                     save = { context.onSave(mode, it) },
                 )
             }
