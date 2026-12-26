@@ -31,6 +31,8 @@ class CartListTest {
     private val opened = mutableListOf<String>()
     private val deleted = mutableListOf<Map<String, Long>>()
 
+    private val canReadSales = mutableStateOf(false)
+
     private fun show(appearance: Appearance = Appearance.Light, scale: Float = 1f) {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
@@ -39,6 +41,9 @@ class CartListTest {
                         CartsRoute(
                             ShopSnapshot(emptyList(), emptyList(), 1, appearance, carts = carts.value),
                             busy = false,
+                            completedContent = if (canReadSales.value) {
+                                { androidx.compose.material3.Text("Receipt history") }
+                            } else null,
                             onNewCart = {},
                             onOpenCart = { opened.add(it) },
                             onDeleteCarts = { versions ->
@@ -53,6 +58,26 @@ class CartListTest {
     }
 
     private fun node(text: String) = compose.onNodeWithText(text)
+
+    @Test fun losingHistoryAccessReturnsToDraftsAndSelectionOwnsBack() {
+        show()
+        node("Completed").assertDoesNotExist()
+        compose.runOnIdle { canReadSales.value = true }
+        node("Completed").performClick()
+        node("Receipt history").assertIsDisplayed()
+        node("Ravi").assertDoesNotExist()
+        compose.runOnIdle { canReadSales.value = false }
+        node("Completed").assertDoesNotExist()
+        node("Receipt history").assertDoesNotExist()
+        node("New draft").assertIsDisplayed()
+        compose.runOnIdle { canReadSales.value = true }
+        node("Drafts").assertIsSelected()
+        node("Ravi").performTouchInput { longClick() }
+        node("Completed").assertDoesNotExist()
+        pressBack()
+        node("Drafts").assertIsSelected()
+        node("New draft").assertIsDisplayed()
+    }
 
     @Test fun overflowDeleteRequiresConfirmationAndTargetsOneDraft() {
         show()

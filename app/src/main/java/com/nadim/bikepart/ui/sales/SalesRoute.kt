@@ -30,16 +30,27 @@ internal fun SalesRoute(
         modifier = ShopRouteScaffoldModifier,
         topBar = { ShopRouteAppBar(title = stringResource(R.string.title_sales_history), showBack = true) },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
-            if (session != null) key(session) {
-                SalesHistory(
-                    session = session,
-                    modifier = Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth(),
-                    initialFrom = initialFrom,
-                    initialUntil = initialUntil,
-                    open = onOpenReceipt,
-                )
-            }
+        SalesHistoryContent(session, Modifier.padding(padding).consumeWindowInsets(padding), initialFrom, initialUntil, onOpenReceipt)
+    }
+}
+
+@Composable
+internal fun SalesHistoryContent(
+    session: SalesReadSession?,
+    modifier: Modifier = Modifier,
+    initialFrom: LocalDate? = null,
+    initialUntil: LocalDate? = null,
+    onOpenReceipt: (String) -> Unit,
+) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        if (session != null) key(session) {
+            SalesHistory(
+                session = session,
+                modifier = Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth(),
+                initialFrom = initialFrom,
+                initialUntil = initialUntil,
+                open = onOpenReceipt,
+            )
         }
     }
 }
