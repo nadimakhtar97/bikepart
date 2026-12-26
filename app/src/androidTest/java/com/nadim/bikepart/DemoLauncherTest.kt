@@ -90,6 +90,39 @@ class DemoLauncherTest : HiltShopTest() {
         assertEquals(before, runBlocking { Shop.open(context).use { it.snapshot() to it.salesForTest() } })
     }
 
+    @Test fun salesTabsKeepSearchAcrossRecreationAndReceiptBack() {
+        shopSession.setTestAccess(com.nadim.bikepart.sync.ShopAccess())
+        val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+        ActivityScenario.launch<android.app.Activity>(intent).use { scenario ->
+            compose.onNodeWithText("Open demo shop").performClick()
+            await("Quick actions")
+            compose.onNode(hasText("Sales") and hasClickAction()).performClick()
+            await("Drafts")
+            compose.onNodeWithText("Drafts").assertIsSelected()
+            compose.onNodeWithText("Completed").performClick()
+            compose.onNode(hasText("Sales") and hasClickAction()).assertIsSelected()
+            compose.onNodeWithText("New draft").assertDoesNotExist()
+            val search = compose.onNodeWithContentDescription("Search receipts or customer")
+            search.performTextInput("cash")
+            androidx.test.espresso.Espresso.closeSoftKeyboard()
+            compose.onNodeWithText("Completed").performClick()
+            compose.onNodeWithText("Drafts").performClick()
+            compose.onNodeWithText("Completed").performClick()
+            search.assertTextContains("cash")
+            scenario.recreate()
+            await("Completed")
+            compose.onNodeWithText("Completed").assertIsSelected()
+            search.assertTextContains("cash")
+            await("cash customer")
+            compose.onNodeWithText("cash customer", substring = true).performScrollTo().performClick()
+            await("Receipt saved on this phone")
+            androidx.test.espresso.Espresso.pressBack()
+            await("Completed")
+            compose.onNodeWithText("Completed").assertIsSelected()
+            search.assertTextContains("cash")
+        }
+    }
+
     @Test fun adminToolsUseOnlySampleStockAndMedia() {
         shopSession.setTestAccess(com.nadim.bikepart.sync.ShopAccess())
         val auth = FirebaseAuth.getInstance()

@@ -58,6 +58,17 @@ class ShopPermissionsTest {
         assertTrue(granted.allows(Screen.Receipt))
     }
 
+    @Test fun checkoutKeepsDraftsButLosingReadSalesClosesAllHistoryRoutes() {
+        val cashier = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.Checkout))
+        val reader = cashier.copy(permissions = cashier.permissions + ShopPermission.ReadSales)
+        assertTrue(reader.allows(Screen.Carts))
+        assertTrue(cashier.allows(Screen.Carts))
+        for (route in listOf(Screen.Sales, Screen.Receipt, Screen.SalesForRange("2026-01-01", "2026-01-02"))) {
+            assertTrue(reader.allows(route))
+            assertFalse(cashier.allows(route))
+        }
+    }
+
     @Test fun pendingApprovalMembershipGrantsNothing() {
         val pending = ShopMembership("pending", ShopRole.PendingApproval, emptySet())
         assertEquals("pendingApproval", ShopRole.PendingApproval.wireName)

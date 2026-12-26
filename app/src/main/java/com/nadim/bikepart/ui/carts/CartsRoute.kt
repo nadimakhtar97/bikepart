@@ -3,21 +3,21 @@ package com.nadim.bikepart.ui.carts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Arrangement
-import com.nadim.bikepart.ui.components.ShopChoiceChip
-import com.nadim.bikepart.ui.theme.ShopSpacing
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -36,11 +36,13 @@ internal fun CartsRoute(
     onNewCart: () -> Unit,
     onOpenCart: (String) -> Unit,
     onDeleteCarts: (Map<String, Long>) -> Unit,
-    onCompleted: (() -> Unit)? = null,
+    completedContent: (@Composable () -> Unit)? = null,
 ) {
     val ids = shop.carts.map { it.id }
     var selection by rememberSaveable(shop.datasetId, ids) { mutableStateOf<Set<String>?>(null) }
-    val showFab = !busy && selection == null
+    var completed by rememberSaveable(shop.datasetId, completedContent != null) { mutableStateOf(false) }
+    val showCompleted = completedContent != null && completed && selection == null
+    val showFab = !busy && selection == null && !showCompleted
     BackHandler(enabled = selection != null) { selection = null }
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -58,7 +60,31 @@ internal fun CartsRoute(
             }
         },
     ) { padding ->
-        Column(Modifier.padding(padding)) {
+        Column(Modifier.padding(padding).consumeWindowInsets(padding)) {
+            if (completedContent != null) {
+                // Keep search and dates without collecting receipt data on Drafts.
+                val history = rememberSaveableStateHolder()
+                if (selection == null) {
+                    PrimaryTabRow(selectedTabIndex = if (showCompleted) 1 else 0) {
+                        Tab(
+                            selected = !showCompleted,
+                            enabled = !busy,
+                            onClick = { completed = false },
+                            text = { Text(stringResource(R.string.cart_list_header)) },
+                        )
+                        Tab(
+                            selected = showCompleted,
+                            enabled = !busy,
+                            onClick = { completed = true },
+                            text = { Text(stringResource(R.string.sales_completed)) },
+                        )
+                    }
+                }
+                if (showCompleted) {
+                    history.SaveableStateProvider("history", completedContent)
+                    return@Column
+                }
+            }
             selection?.let { selected ->
                 CartSelectionActions(
                     selected = selected,
@@ -69,12 +95,6 @@ internal fun CartsRoute(
                 )
             }
             ShopRouteColumn(bottomSpacing = if (showFab) 72.dp else 0.dp) {
-                if (selection == null && onCompleted != null) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                        ShopChoiceChip(stringResource(R.string.cart_list_header), selected = true, onClick = {})
-                        ShopChoiceChip(stringResource(R.string.sales_completed), selected = false, onClick = onCompleted)
-                    }
-                }
                 CartList(shop, busy, onOpenCart, selection, onSelect = { selection = it }, onDelete = onDeleteCarts)
             }
         }

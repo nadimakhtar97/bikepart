@@ -118,6 +118,7 @@ import com.nadim.bikepart.ui.receiving.ArrivalRoute
 import com.nadim.bikepart.ui.receiving.ReceiveProductsRoute
 import com.nadim.bikepart.ui.reports.ReportsRoute
 import com.nadim.bikepart.ui.sales.ReceiptRoute
+import com.nadim.bikepart.ui.sales.SalesHistoryContent
 import com.nadim.bikepart.ui.sales.SalesRoute
 import com.nadim.bikepart.ui.scanner.ScanCamera
 import com.nadim.bikepart.ui.scanner.ScanCameraContent
@@ -304,6 +305,10 @@ private fun AuthorizedShopApp(
         if (backStack.lastOrNull() != targetRoute) {
             backStack.add(targetRoute)
         }
+    }
+    fun openHistoryReceipt(cartId: String) {
+        selectedId = cartId
+        navigateTo(Screen.Receipt)
     }
     LaunchedEffect(openMemberReview, membership.role) {
         if (openMemberReview && membership.role == ShopRole.Admin) {
@@ -694,8 +699,8 @@ private fun AuthorizedShopApp(
                                                 shop = shop,
                                                 busy = busy,
                                                 onNewCart = ::newCart,
-                                                onCompleted = if (membership.allows(Screen.Sales) && !busy) {
-                                                    { navigateTo(Screen.Sales) }
+                                                completedContent = if (membership.allows(Screen.Sales)) {
+                                                    { SalesHistoryContent(salesSession, onOpenReceipt = ::openHistoryReceipt) }
                                                 } else null,
                                                 onOpenCart = { cartId ->
                                                     newCartId = ""
@@ -997,11 +1002,8 @@ private fun AuthorizedShopApp(
                                                 session = salesSession,
                                                 initialFrom = range?.from?.let(java.time.LocalDate::parse),
                                                 initialUntil = range?.until?.let(java.time.LocalDate::parse),
-                                            ) {
-                                                selectedId = it
-                                                model.error.value = null
-                                                navigateTo(Screen.Receipt)
-                                            }
+                                                onOpenReceipt = ::openHistoryReceipt,
+                                            )
                                         }
                                         is Screen.Reports -> {
                                             ReportsRoute(

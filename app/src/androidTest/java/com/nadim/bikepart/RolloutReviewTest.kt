@@ -164,7 +164,7 @@ class RolloutReviewTest {
                                 10 -> ScanRoute(shop, ScanPurpose.Receiving, false, null, { _, _ -> },
                                     {}, {}, { _, _ -> }, {}, {}, {}, null, history, { _, _, _, _ -> })
                                 11 -> CatalogSearchRoute(shop, false, { null }, {}, {}, {}, {})
-                                12 -> CartsRoute(shop, false, {}, {}, {}, onCompleted = {})
+                                12 -> CartsRoute(shop, false, {}, {}, {}) { SalesHistoryContent(session) {} }
                                 13 -> CartRoute(shop, CartDraft(cart), false, null, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {})
                                 14 -> CartProductsRoute(shop, CartDraft(cart), false, null, { null }, {}, {}, { _, _ -> })
                                 15 -> CheckoutRoute(shop, cart, null, false, null, {}, { _, _ -> }, {})
