@@ -38,6 +38,30 @@ class LabelPrintingTest {
         assertTrue(bytes.toString(Charsets.ISO_8859_1).endsWith("\r\nPRINT 1,1\r\n"))
     }
 
+    @Test fun usbAccessLossReportsCompletedTransfersAndKeepsInspectionGate() {
+        var marker: String? = null
+        val printer = LabelPrinter(object : PrintJournal {
+            override fun pending() = marker
+            override fun record(description: String) { marker = description }
+            override fun clear() { marker = null }
+        })
+        var attempts = 0
+        val transport = CopyTransport {
+            attempts++
+            if (attempts == 2) throw SecurityException("USB access lost")
+        }
+
+        val result = printer.send("SKU · 3 copies", 3, byteArrayOf(1), transport) { false }
+
+        assertEquals(2, attempts)
+        assertEquals(R.string.usb_access_was_lost_output_may, result.messageRes)
+        assertEquals(1L, result.copiesSent)
+        assertNotNull(marker)
+        val blocked = printer.send("Remaining copies", 2, byteArrayOf(1), transport) { false }
+        assertEquals(R.string.inspect_previous_output_before_printing_again, blocked.messageRes)
+        assertEquals(2, attempts)
+    }
+
     @Test fun interruptedOutputBlocksResendingUntilStaffInspectAndChooseRemainingCopies() {
         var marker: String? = null
         val printer = LabelPrinter(object : PrintJournal {
