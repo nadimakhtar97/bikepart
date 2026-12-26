@@ -61,7 +61,9 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.MAX_PHOTO_BYTES
+import com.nadim.bikepart.shop.MAX_PRODUCT_PHOTOS
 import com.nadim.bikepart.shop.PhotoReference
+import com.nadim.bikepart.shop.ProductPhotoDraft
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -120,15 +122,31 @@ internal fun ProductPhoto(
 @Composable
 internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boolean, busy: Boolean,
     load: PhotoLoader, select: (List<String>) -> Unit, remove: () -> Unit,
-    multipleUris: List<String>?, removeSelected: (String) -> Unit) {
+    multipleUris: List<String>?, removeSelected: (String) -> Unit,
+    editDraft: ProductPhotoDraft? = null, updateDraft: (ProductPhotoDraft) -> Unit = {},
+) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val picker = rememberLauncherForActivityResult(PickVisualMedia()) { selected -> selected?.let { select(listOf(it.toString())) } }
+    var replacing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var viewing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var selectionError by remember { mutableStateOf<String?>(null) }
+    fun accept(selected: List<String>) {
+        val index = replacing
+        replacing = null
+        if (editDraft == null) select(selected)
+        else if (index != null) updateDraft(editDraft.replace(index, selected.single()))
+        else {
+            val next = editDraft.add(selected)
+            if (next.items.size > MAX_PRODUCT_PHOTOS) {
+                selectionError = resources.getString(R.string.photos_limit, MAX_PRODUCT_PHOTOS)
+            } else updateDraft(next)
+        }
+    }
+    val picker = rememberLauncherForActivityResult(PickVisualMedia()) { selected -> selected?.let { accept(listOf(it.toString())) } }
     val multiplePicker = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { selected ->
-        if (selected.isNotEmpty()) select(selected.map(Uri::toString))
+        if (selected.isNotEmpty()) accept(selected.map(Uri::toString))
     }
     var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var cameraError by remember { mutableStateOf<String?>(null) }
     var showSourceDialog by remember { mutableStateOf(false) }
 
     val cameraLauncher = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
@@ -169,17 +187,17 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         }
 
         if (selectedUri != null) {
-            cameraError = null
-            select(listOf(selectedUri.toString()))
+            selectionError = null
+            accept(listOf(selectedUri.toString()))
         } else {
             file?.delete()
-            cameraError = "The camera didn't return a photo. Try again or choose from gallery."
+            selectionError = "The camera didn't return a photo. Try again or choose from gallery."
         }
     }
 
     fun launchCamera() {
         try {
-            cameraError = null
+            selectionError = null
             val directory = File(context.cacheDir, "camera_photos").apply { mkdirs() }
             val file = File(directory, "photo_${System.currentTimeMillis()}.jpg")
             pendingCameraPath = file.absolutePath
@@ -196,7 +214,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             }
             cameraLauncher.launch(intent)
         } catch (e: Exception) {
-            cameraError = resources.getString(R.string.could_not_open_camera, e.localizedMessage ?: resources.getString(R.string.unknown_error))
+            selectionError = resources.getString(R.string.could_not_open_camera, e.localizedMessage ?: resources.getString(R.string.unknown_error))
         }
     }
 
@@ -204,7 +222,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         if (granted) {
             launchCamera()
         } else {
-            cameraError = resources.getString(R.string.camera_permission_is_required_to_take)
+            selectionError = resources.getString(R.string.camera_permission_is_required_to_take)
         }
     }
 
@@ -214,22 +232,46 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         val hasPhoto = uri != null || (!removed && reference != null)
         val description = stringResource(R.string.photo_description)
         if (multipleUris != null) {
-            val inheritedPhoto = reference.takeUnless { removed }
-            if (inheritedPhoto != null || multipleUris.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                    if (inheritedPhoto != null) {
-                        item { DraftPhotoPreview(inheritedPhoto, null, 1, load, busy, remove) }
+            if (editDraft != null) {
+                val items = editDraft.items
+                if (items.isEmpty()) ProductPhoto(null, load, Modifier.size(ShopSpacing.touchTarget))
+                else LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    itemsIndexed(items) { index, item ->
+                        DraftPhotoPreview(
+                            item.reference, item.uri, index + 1, load, busy,
+                            view = { viewing = index },
+                            replace = { replacing = index; showSourceDialog = true },
+                            remove = { updateDraft(editDraft.remove(index)) },
+                        )
                     }
-                    itemsIndexed(multipleUris, key = { _, selected -> selected }) { index, selected ->
-                        val number = index + if (inheritedPhoto == null) 1 else 2
-                        DraftPhotoPreview(null, selected, number, load, busy) { removeSelected(selected) }
+                }
+                viewing?.let { start ->
+                    ProductPhotoViewer(items, start, load, close = { viewing = null }, delete = { index ->
+                        if (!busy) {
+                            val next = editDraft.remove(index)
+                            viewing = if (next.items.isEmpty()) null else minOf(index, next.items.lastIndex)
+                            updateDraft(next)
+                        }
+                    })
+                }
+            } else {
+                val inheritedPhoto = reference.takeUnless { removed }
+                if (inheritedPhoto != null || multipleUris.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                        if (inheritedPhoto != null) {
+                            item { DraftPhotoPreview(inheritedPhoto, null, 1, load, busy, remove = remove) }
+                        }
+                        itemsIndexed(multipleUris, key = { _, selected -> selected }) { index, selected ->
+                            val number = index + if (inheritedPhoto == null) 1 else 2
+                            DraftPhotoPreview(null, selected, number, load, busy) { removeSelected(selected) }
+                        }
                     }
                 }
             }
             Text(stringResource(R.string.photos_description), style = MaterialTheme.typography.bodyMedium)
             ShopSecondaryButton(
-                enabled = !busy,
-                onClick = { showSourceDialog = true },
+                enabled = !busy && (editDraft == null || editDraft.items.size < MAX_PRODUCT_PHOTOS),
+                onClick = { replacing = null; showSourceDialog = true },
                 modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
             ) {
                 Text(addLabel)
@@ -302,7 +344,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                 Text(stringResource(R.string.photo_choose))
             }
         }
-        ErrorSnackbar(cameraError)
+        ErrorSnackbar(selectionError)
     }
 
     if (showSourceDialog) {
@@ -311,14 +353,21 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         // disabled) per the M3 dialog spec — not full-width buttons in text.
         AlertDialog(
             onDismissRequest = { showSourceDialog = false },
-            title = { Text(if (multiple) addLabel else stringResource(if (uri != null || (!removed && reference != null)) R.string.photo_replace else R.string.photo_choose)) },
+            title = {
+                Text(when {
+                    replacing != null -> stringResource(R.string.photo_replace)
+                    multiple -> addLabel
+                    uri != null || (!removed && reference != null) -> stringResource(R.string.photo_replace)
+                    else -> stringResource(R.string.photo_choose)
+                })
+            },
             confirmButton = {
                 TextButton(
                     enabled = !busy,
                     onClick = {
                         showSourceDialog = false
                         val request = PickVisualMediaRequest(PickVisualMedia.ImageOnly)
-                        if (multiple) multiplePicker.launch(request) else picker.launch(request)
+                        if (multiple && replacing == null) multiplePicker.launch(request) else picker.launch(request)
                     },
                 ) {
                     Text(stringResource(R.string.photo_choose_gallery))
@@ -356,10 +405,19 @@ private fun DraftPhotoPreview(
     number: Int,
     load: PhotoLoader,
     busy: Boolean,
+    view: (() -> Unit)? = null,
+    replace: (() -> Unit)? = null,
     remove: () -> Unit,
 ) {
     Box(Modifier.size(DraftPhotoThumbnailSize)) {
-        ProductPhoto(reference, load, Modifier.fillMaxSize(), selectedUri = uri)
+        val preview = Modifier.fillMaxSize()
+        ProductPhoto(reference, load, if (view == null) preview else preview.viewPhoto(number - 1) { view() }, selectedUri = uri)
+        if (replace != null) FilledIconButton(
+            onClick = replace, enabled = !busy,
+            modifier = Modifier.align(Alignment.BottomStart),
+        ) {
+            Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.photos_replace, number))
+        }
         FilledIconButton(
             onClick = remove,
             enabled = !busy,

@@ -44,6 +44,7 @@ import com.nadim.bikepart.ui.catalog.LookupSelector
 import com.nadim.bikepart.ui.catalog.ProductLookups
 import com.nadim.bikepart.ui.catalog.attributeDraftSaver
 import com.nadim.bikepart.ui.catalog.mappingDraftSaver
+import com.nadim.bikepart.shop.ProductPhotoDraft
 import com.nadim.bikepart.ui.components.PhotoField
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.SearchLookupDropdown
@@ -58,6 +59,7 @@ internal data class ProductFormInput(
     val allowSimilar: Boolean, val categoryMappings: Map<String, String>, val locationIds: Set<String>,
     val photoUris: List<String>, val photoRemoved: Boolean,
     val sellingPriceEditRupees: String?,
+    val photoDraft: ProductPhotoDraft?,
 )
 
 @Composable
@@ -81,7 +83,12 @@ internal fun ProductForm(
     val canReadBuyingPrices = LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin
     val fitmentRequired = stringResource(R.string.choose_at_least_one_motorcycle_model)
     var photoUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    val multiplePhotos = product == null && !templateMode
+    val multiplePhotos = !templateMode
+    var draft by rememberSaveable(product?.id, canReadBuyingPrices) {
+        mutableStateOf(product?.takeIf { canReadBuyingPrices }?.let {
+            ProductPhotoDraft(listOfNotNull(it.photo) + it.additionalPhotos)
+        })
+    }
     var photoRemoved by rememberSaveable { mutableStateOf(false) }
     var models by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(product?.modelIds ?: initialCatalog?.modelIds ?: emptySet()) }
     var locations by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(product?.locationIds ?: emptySet()) }
@@ -228,11 +235,13 @@ internal fun ProductForm(
         onModels = { models = it; findingError = null; onChange() }, onLocations = { locations = it; onChange() }, showLocations = !templateMode)
     if (canReadBuyingPrices) {
         PhotoField(
-            product?.photo ?: initialCatalog?.photo,
+            initialCatalog?.photo,
             photoUris.firstOrNull(),
             photoRemoved,
             busy,
             loadPhoto,
+            editDraft = draft,
+            updateDraft = { draft = it; onChange() },
             select = { selected ->
                 photoUris = ArrayList(if (multiplePhotos) (photoUris + selected).distinct() else selected)
                 if (!multiplePhotos) photoRemoved = false
@@ -280,7 +289,7 @@ internal fun ProductForm(
         }
         save(ProductFormInput(CatalogDraft(title, category, description, applicable, customFields, models, initialCatalog?.photo),
             quantity, price, buyingPrice, distinct, mappings, locations, photoUris, photoRemoved,
-            sellingPriceEditOrNull(initialSellingPrice, price)))
+            sellingPriceEditOrNull(initialSellingPrice, price), draft))
     }
 }
 

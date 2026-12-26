@@ -407,6 +407,12 @@ private fun AuthorizedShopApp(
         route = backStack.lastOrNull() ?: target
     }
     fun newCart() { model.write(ShopPermission.Checkout, { selectedId = createCart() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
+    fun formStateKey(screen: Screen) = "form:$formSession:$screen:$selectedId:$catalogPayload"
+    // A fresh Edit must not restore a discarded or previously saved draft.
+    fun editProductDetails() {
+        stockState.removeState(formStateKey(Screen.Edit))
+        navigateTo(Screen.Edit)
+    }
     fun addProduct() { catalogPayload = null; formSession++; navigateTo(Screen.Create) }
     fun openStock(health: StockHealth?, query: String = "") {
         stockState.removeState("stock:$stockSession")
@@ -520,7 +526,7 @@ private fun AuthorizedShopApp(
                                 busy = busy,
                                 error = error,
                                 stateHolder = stockState,
-                                stateKey = "form:$formSession:$route:$selectedId:$catalogPayload",
+                                stateKey = formStateKey(route),
                                 routeKey = "$route:$selectedId:$catalogPayload",
                                 lookups = ProductLookups(
                                     option = { definition, name, selected ->
@@ -536,7 +542,7 @@ private fun AuthorizedShopApp(
                                 onSave = { mode, input ->
                                     val editing =
                                         if (mode == ProductFormMode.Edit) product else null
-                                    val selectedPhotos = input.photoUris.map { uri ->
+                                    val importPhoto = { uri: String ->
                                         com.nadim.bikepart.shop.PhotoChange.Import {
                                             resolver.openInputStream(uri.toUri())
                                                 ?: throw com.nadim.bikepart.shop.ShopValidation(
@@ -545,6 +551,7 @@ private fun AuthorizedShopApp(
                                                 )
                                         }
                                     }
+                                    val selectedPhotos = input.photoUris.map(importPhoto)
                                     val keepCatalogPhoto = input.catalog.photo != null && !input.photoRemoved
                                     val photo = if (mode == ProductFormMode.Create && keepCatalogPhoto) {
                                         com.nadim.bikepart.shop.PhotoChange.Keep
@@ -579,6 +586,9 @@ private fun AuthorizedShopApp(
                                                         buyingPriceRupees = input.buyingPriceRupees.takeIf { actor.role == ShopRole.Admin },
                                                         sellingPriceRupees = input.sellingPriceEditRupees,
                                                         photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
+                                                        photoEdit = input.photoDraft?.takeIf { actor.role == ShopRole.Admin }?.let {
+                                                            com.nadim.bikepart.shop.ProductPhotoEdit(it, importPhoto)
+                                                        },
                                                     )
                                                 }
 
@@ -598,6 +608,9 @@ private fun AuthorizedShopApp(
                                             }
                                         },
                                         {
+                                            if (mode == ProductFormMode.Edit && backStack.lastOrNull() == Screen.Edit) {
+                                                backStack.removeLastOrNull()
+                                            }
                                             navigateTo(
                                                 if (mode == ProductFormMode.Template) {
                                                     Screen.TemplateDetail
@@ -664,7 +677,7 @@ private fun AuthorizedShopApp(
                                                     selectedId = item.id
                                                     model.error.value = null
                                                     when (action) {
-                                                        "edit" -> navigateTo(Screen.Edit)
+                                                        "edit" -> editProductDetails()
                                                         "copy" -> beginCatalog(
                                                             shop.copyCatalog(item.id),
                                                             Screen.Create
@@ -1170,7 +1183,7 @@ private fun AuthorizedShopApp(
                                                 error = error,
                                                 loadPhoto = model::readPhoto,
                                                 stockHistory = model.stockHistory,
-                                                onEdit = { navigateTo(Screen.Edit) },
+                                                onEdit = ::editProductDetails,
                                                 onManageFields = { navigateTo(Screen.Fields) },
                                                 onCopy = {
                                                     product?.let {

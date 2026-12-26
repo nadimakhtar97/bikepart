@@ -466,6 +466,13 @@
     <!-- Product photos -->
     <string name="photos_section">Product photos (optional)</string>
     <string name="photos_remove">Remove photo %1$d</string>
+    <string name="photos_replace">Replace photo %1$d</string>
+    <string name="photos_view">View photo %1$d</string>
+    <string name="photos_position">%1$d / %2$d</string>
+    <string name="photos_delete">Delete photo</string>
+    <string name="photos_changed">Photos changed on another device. Reopen the product to edit the latest photos.</string>
+    <string name="photos_limit">Choose up to %1$d photos per product.</string>
+    <string name="photos_duplicate">This photo is already on the product. Choose a different photo or remove the duplicate.</string>
     <string name="photos_add">Add photos</string>
     <string name="photos_description">Choose photos from your phone or take a new one. The first photo appears in stock search. Maximum 20 MB per photo.</string>
     <string name="photos_gallery">Product photos</string>

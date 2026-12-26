@@ -235,7 +235,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         requireStableId(operationId)
         val product = dao.product(productId) ?: throw IllegalArgumentException("unknown-product")
         require(!product.deleted) { "product-deleted" }
-        require(photos.size in 0..20) { "invalid-photos" }
+        require(photos.size in 0..MAX_PRODUCT_PHOTOS) { "invalid-photos" }
         val fileIds = hashSetOf<String>()
         val hashes = hashSetOf<String>()
         photos.forEach { photo ->
@@ -551,7 +551,16 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      * to another category field only through an explicit compatible mapping, since similar
      * labels alone cannot establish that the fields have the same meaning.
      */
-    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, photoActorUid: String? = null) {
+    suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, photoActorUid: String? = null,
+        photoEdit: ProductPhotoEdit? = null) {
+        val edit = photoEdit?.takeIf { it.draft.changed }
+        val resolved = edit?.let {
+            require(photoActorUid != null && photo == PhotoChange.Keep)
+            if (it.draft.items.size > MAX_PRODUCT_PHOTOS) {
+                throw ShopValidation(ProductField.Photo, context.getString(R.string.photos_limit, MAX_PRODUCT_PHOTOS))
+            }
+            it.draft.resolve { uri -> photos.import(it.source(uri)) }
+        }
         val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
         activeTransaction {
             validateProduct(title, categoryId, id)
@@ -580,7 +589,23 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             saveFindingDetails(id, modelIds ?: dao.fitments().filter { it.productId == id }.map { it.modelId }.toSet(), locationIds ?: dao.productLocations().filter { it.productId == id }.map { it.locationId }.toSet())
             dao.deleteValues(id)
             dao.insertValues(historical + values.map { it.copy(productId = id) })
-            when (photo) {
+            if (edit != null && resolved != null) {
+                val current = dao.photosForProduct(id).map { PhotoReference(it.sha256, it.sizeBytes) }
+                if (current != edit.draft.original) {
+                    throw ShopValidation(ProductField.Photo, context.getString(R.string.photos_changed))
+                }
+                if (resolved != current) {
+                    // Reject a duplicate replacement instead of silently dropping a retained photo.
+                    if (resolved.distinct().size != resolved.size) {
+                        throw ShopValidation(ProductField.Photo, context.getString(R.string.photos_duplicate))
+                    }
+                    dao.deleteAllProductPhotos(id)
+                    resolved.forEachIndexed { position, ref ->
+                        dao.putPhoto(ProductPhotoRow(id, ref.sha256, ref.sizeBytes, position))
+                    }
+                    dao.queueProductPhotos(id, requireNotNull(photoActorUid))
+                }
+            } else when (photo) {
                 PhotoChange.Keep -> Unit
                 PhotoChange.Remove -> dao.deletePhoto(id)
                 is PhotoChange.Import -> {
