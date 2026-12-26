@@ -17,7 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class SearchWorkflowTest : HiltShopTest() {
+class SearchWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @org.junit.Before fun prepareStockSearch() = grantNotificationPermission()
@@ -57,7 +57,8 @@ class SearchWorkflowTest : HiltShopTest() {
             }
             search.assertTextContains(token)
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("On hand: 1 piece · ₹100 per piece", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("1 piece", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("₹100", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
             search.performClick().assertIsFocused()
             compose.onNodeWithContentDescription("Finish editing search").performClick()
@@ -160,15 +161,15 @@ class SearchWorkflowTest : HiltShopTest() {
                 val rows = compose.onAllNodes(hasClickAction() and hasText(token, substring = true) and !hasSetTextAction())
                 rows.onFirst().assertTextContains("Empty companion $token")
                 capture("search-controls-${appearance.name.lowercase()}-$scale")
-                compose.onNodeWithText("Filters").performScrollTo().assertHeightIsAtLeast(48.dp)
-                click("Filters")
+                compose.onNodeWithText("More filters").performScrollTo().assertHeightIsAtLeast(48.dp)
+                click("More filters")
                 choose("Category", categoryName)
                 click("Show results")
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("Catalog filters").fetchSemanticsNodes().isEmpty() }
                 compose.onNodeWithText("Category: $categoryName").performScrollTo().assertIsDisplayed()
                 await("1 matching product")
                 compose.onNodeWithText("Sort: Fewest pieces first").assertExists()
-                click("Filters")
+                click("More filters")
                 compose.onNode(hasText("Category: $categoryName") and hasClickAction()).performScrollTo().performClick()
                 click("Any Category")
                 click("Show results")
@@ -184,7 +185,7 @@ class SearchWorkflowTest : HiltShopTest() {
                     .performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText(sku, substring = true, useUnmergedTree = true).assertDoesNotExist()
                 capture("search-row-${appearance.name.lowercase()}-$scale")
-                click("Filters")
+                click("More filters")
                 choose("Category", categoryName)
                 choose("Make", makeName)
                 choose("Model", "$makeName · Touring")
@@ -196,7 +197,7 @@ class SearchWorkflowTest : HiltShopTest() {
                 androidx.test.espresso.Espresso.pressBack()
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("Catalog filters").fetchSemanticsNodes().isEmpty() }
                 await("Enter a plain exact decimal, without grouping or exponent")
-                click("Filters")
+                click("More filters")
                 awaitSearch("Exact decimal value")
                 compose.onNodeWithContentDescription("Exact decimal value").performScrollTo().performTextReplacement("8.000")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
@@ -215,6 +216,12 @@ class SearchWorkflowTest : HiltShopTest() {
                 await("Threshold: 5 pieces")
                 compose.onNodeWithText("Low stock").performScrollTo().assertIsDisplayed()
                 capture("threshold-saved-${appearance.name.lowercase()}-$scale")
+                compose.onNodeWithContentDescription("Back").performClick()
+                await("Sort: Fewest pieces first")
+                compose.onNodeWithContentDescription("Search products").assertTextContains("$token 8.000")
+                compose.onNodeWithText("Category: $categoryName").performScrollTo().assertIsDisplayed()
+                await("1 matching product")
+                compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
                 scenario.close()
                 scenario = ActivityScenario.launch(MainActivity::class.java)
                 await("Stock attention")
@@ -241,7 +248,8 @@ class SearchWorkflowTest : HiltShopTest() {
                 await("1 matching product")
                 compose.onNodeWithText("Empty companion $token").performScrollTo().assertIsDisplayed()
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
-                compose.onNodeWithText("On hand: 0 pieces · ₹80 per piece", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("₹80", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("0 pieces", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("No location assigned", useUnmergedTree = true).assertDoesNotExist()
                 compose.onNodeWithText("Unknown fitment", useUnmergedTree = true).assertDoesNotExist()
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextReplacement("no-such-part-$token")

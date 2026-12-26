@@ -31,6 +31,8 @@ import com.nadim.bikepart.ui.components.ShopEmptyState
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
+import com.nadim.bikepart.ui.components.ShopOverflowMenu
+import com.nadim.bikepart.ui.components.ShopMenuAction
 import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
@@ -40,21 +42,19 @@ internal fun CartList(
     onOpen: (String) -> Unit,
     selection: Set<String>?,
     onSelect: (Set<String>) -> Unit,
+    onDelete: ((Map<String, Long>) -> Unit)? = null,
 ) {
     if (shop.carts.isEmpty()) {
         ShopEmptyState(stringResource(R.string.cart_no_carts_title), "", R.drawable.ic_carts)
         return
     }
+    var pending by remember(shop.datasetId) { mutableStateOf<Map<String, Long>?>(null) }
+    if (onDelete != null) pending?.let { versions ->
+        ConfirmDraftDeletion(versions, busy, onDismiss = { pending = null }, onDelete = onDelete)
+    }
     ShopListGroup {
         shop.carts.forEachIndexed { index, cart ->
-            val number = if (cart.isForeignOrigin(shop.localOriginDeviceId)) {
-                stringResource(
-                    R.string.cart_number_with_origin, cart.number,
-                    stringResource(R.string.cart_origin_other_phone),
-                )
-            } else {
-                stringResource(R.string.cart_3, cart.number)
-            }
+            val number = draftNumber(cart, shop.localOriginDeviceId)
             val selected = selection?.contains(cart.id)
             val products = cart.lines.size // One saved line per product in a cart.
             val pieces = cart.lines.sumOf { it.quantity.toBigInteger() }
@@ -72,7 +72,16 @@ internal fun CartList(
                 status = { Text(summary, style = MaterialTheme.typography.bodyMedium) },
                 meta = stringResource(R.string.cart_list_total, indianNumber(cart.totalRupees)),
                 metaMaxLines = Int.MAX_VALUE,
-                trailing = selected?.let { { Checkbox(checked = it, onCheckedChange = null, enabled = !busy) } },
+                trailing = {
+                    if (selected != null) Checkbox(checked = selected, onCheckedChange = null, enabled = !busy)
+                    else if (onDelete != null) ShopOverflowMenu(
+                        label = stringResource(R.string.actions_for_2, number),
+                        actions = listOf(ShopMenuAction(stringResource(R.string.cart_discard), R.drawable.ic_close) {
+                            pending = mapOf(cart.id to cart.editVersion)
+                        }),
+                        enabled = !busy,
+                    )
+                },
                 position = ShopListPosition(index, shop.carts.size),
                 selected = selected,
                 enabled = !busy,
@@ -128,24 +137,46 @@ internal fun CartSelectionActions(
     }
 
     pending?.let { versions ->
-        AlertDialog(
-            onDismissRequest = { pending = null },
-            title = { Text(pluralStringResource(R.plurals.cart_delete_drafts, versions.size, versions.size)) },
-            text = { Text(stringResource(R.string.cart_delete_note)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pending = null
-                        onSelect(null)
-                        onDelete(versions)
-                    },
-                    enabled = !busy,
-                    colors = danger,
-                ) { Text(stringResource(R.string.cart_delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pending = null }) { Text(stringResource(R.string.cart_selection_cancel)) }
-            },
-        )
+        ConfirmDraftDeletion(versions, busy, onDismiss = { pending = null }) {
+            onSelect(null)
+            onDelete(it)
+        }
     }
 }
+
+/** Keep the versions selected before confirmation so a concurrent edit cannot be deleted. */
+@Composable
+private fun ConfirmDraftDeletion(
+    versions: Map<String, Long>,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onDelete: (Map<String, Long>) -> Unit,
+) {
+    val danger = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+    AlertDialog(
+        onDismissRequest = { onDismiss() },
+        title = { Text(pluralStringResource(R.plurals.cart_delete_drafts, versions.size, versions.size)) },
+        text = { Text(stringResource(R.string.cart_delete_note)) },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    onDelete(versions)
+                },
+                enabled = !busy,
+                colors = danger,
+            ) { Text(stringResource(R.string.cart_delete)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { onDismiss() }) { Text(stringResource(R.string.cart_selection_cancel)) }
+        },
+    )
+}
+
+@Composable
+internal fun draftNumber(cart: Cart, localOriginDeviceId: String): String =
+    if (cart.isForeignOrigin(localOriginDeviceId)) {
+        stringResource(R.string.cart_number_with_origin, cart.number, stringResource(R.string.cart_origin_other_phone))
+    } else {
+        stringResource(R.string.cart_3, cart.number)
+    }

@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.Category
+import com.nadim.bikepart.shop.LiveEditCounts
 import com.nadim.bikepart.shop.OfflineStockAllocation
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
@@ -139,11 +140,14 @@ class SyncStatusAccessibilityTest(
     }
 
     @Composable
-    private fun SyncStatus() {
+    private fun SyncStatus(
+        stock: StockSyncOverview = stockSync,
+        live: LiveSyncOverview = LiveSyncOverview(edits = LiveEditCounts(held = 3)),
+    ) {
         SyncStatusRoute(
             shop = shop,
-            liveSync = LiveSyncOverview(heldIntents = 3),
-            stockSync = stockSync,
+            liveSync = live,
+            stockSync = stock,
             photoStatus = ProductPhotoSyncStatus.Ready,
             busy = false,
             deviceDesignationId = "phone-code-sentinel",
@@ -227,15 +231,42 @@ class SyncStatusAccessibilityTest(
     }
 
     @Test
+    fun connectionAndWaitingAreSeparateFromRejectedEdits() {
+        val edits = mutableStateOf(LiveEditCounts())
+        render(scrollable = false) {
+            SyncStatus(StockSyncOverview(), LiveSyncOverview(active = true, enrolled = true, edits = edits.value))
+        }
+        compose.onNodeWithText("Photo sync is connected.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Live sync is active.").assertExists()
+        compose.onNodeWithText("Waiting to sync").assertDoesNotExist()
+        compose.onNodeWithText("Needs review").assertDoesNotExist()
+        compose.runOnIdle { edits.value = LiveEditCounts(held = 1, queued = 2, awaitingResult = 3) }
+        compose.onNodeWithText("Waiting to sync").assertExists()
+        compose.onNodeWithText("1 edit saved on this phone, not sent").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("2 edits queued to send").assertExists()
+        compose.onNodeWithText("3 edits awaiting a server result").assertExists()
+        compose.onNodeWithText("Needs review").assertDoesNotExist()
+        compose.runOnIdle { edits.value = edits.value.copy(rejected = 1) }
+        compose.onNodeWithText("Needs review").assertExists()
+        compose.onNodeWithText("The server rejected 1 edit").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1 edit saved on this phone, not sent").assertExists()
+        assertNoManualSyncControls()
+    }
+
+    @Test
     fun statusRemainsAccessibleAcrossThemesAndLargeText() {
         render(scrollable = false) { SyncStatus() }
+        compose.onNodeWithText("Needs review").assertExists()
+        compose.onNodeWithText("1 stock change needs review").assertExists()
+        compose.onNodeWithText("1 stock change waiting to sync").assertExists()
+        compose.onNodeWithText("1 offline sale waiting to sync").assertExists()
         val resources = context.resources
         compose.onNodeWithText(resources.getString(R.string.sync_status)).assertIsDisplayed()
         compose.onNodeWithText("This phone has not confirmed live sync for the shop.")
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("This phone is not set up to send product edits yet.")
             .performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("3 product edits saved on this phone, waiting for setup")
+        compose.onNodeWithText("3 edits saved on this phone, not sent")
             .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("${product.title}:", substring = true)
             .performScrollTo()

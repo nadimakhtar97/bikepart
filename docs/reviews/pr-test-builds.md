@@ -9,7 +9,9 @@ Fork PRs and PRs targeting main do not publish this artifact. No new workflow
 credentials, release publication, production signing, Firebase configuration,
 deployments or Android permissions are involved.
 
-The Debug-only section in More > Developer Option > PR Test Builds accepts a PR
+In Debug, open either demo workspace and select More > PR Test Builds without
+signing in to BikePart. The account-gated app retains More > Developer Option >
+PR Test Builds. Both entry points use the same component. It accepts a PR
 number and looks up the current PR head and base, matching PR checks and artifact.
 It offers **Open APK download in GitHub** only for a completed successful run
 with a matching unexpired artifact from that run attempt. If no matching result
@@ -37,7 +39,7 @@ Staging nor Release contains the PR discovery client or the screen.
    Do not replace the normal shop application.
 
 If a trusted Debug build containing this section is already installed, start from
-**More > Developer Option > PR Test Builds** instead. The browser is deliberately
+**More > PR Test Builds** in the demo instead. The browser is deliberately
 used for authentication; no GitHub token is asked for, embedded or transmitted
 by BikePart. Public metadata requests use only the repository's GitHub API and
 do not follow redirects. The installer is not launched automatically.

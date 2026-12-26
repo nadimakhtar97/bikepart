@@ -225,7 +225,7 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
         }
     }
     ShopSearchField(query, { query = it }, stringResource(R.string.search_products),
-        enabled = !busy, supporting = if (query.isEmpty()) stringResource(R.string.search_products_supporting) else null,
+        enabled = !busy, placeholder = stringResource(R.string.stock_search_hint),
         scanLabel = stringResource(R.string.search_scan_stock), onScan = onScan,
         clearOnExit = false)
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
@@ -354,18 +354,20 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
         .toList()
     val stackPhoto = LocalDensity.current.fontScale >= 1.5f
     val photo: @Composable () -> Unit = {
-        ProductPhoto(product.photo, loadPhoto, Modifier.size(40.dp).clearAndSetSemantics {}, decodeSize = 160)
+        ProductPhoto(product.photo, loadPhoto, Modifier.size(if (compact) 48.dp else 40.dp).clearAndSetSemantics {}, decodeSize = 160)
     }
     ShopListRow(
         title = product.title,
         position = position,
         counterRow = true,
+        emphasizeMeta = compact,
+        meta = if (compact) stringResource(R.string.rupee_amount, indianNumber(product.priceRupees)) else null,
         leading = if (stackPhoto) null else photo,
         status = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     pluralStringResource(
-                        R.plurals.stock_row_quantity_price,
+                        if (compact) R.plurals.stock_result_pieces else R.plurals.stock_row_quantity_price,
                         product.quantity.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
                         indianNumber(product.quantity),
                         stringResource(R.string.editor_price, indianNumber(product.priceRupees)),

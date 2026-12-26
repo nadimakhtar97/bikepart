@@ -12,6 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -20,6 +23,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -40,6 +45,7 @@ import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.carts.CartEditor
 import com.nadim.bikepart.ui.carts.CartProductPicker
 import com.nadim.bikepart.ui.products.ProductDetails
+import com.nadim.bikepart.ui.products.ProductEditAction
 import com.nadim.bikepart.ui.receiving.StockArrivalForm
 import com.nadim.bikepart.ui.sales.SaleReceipt
 import com.nadim.bikepart.ui.scanner.BarcodeLinker
@@ -243,6 +249,32 @@ class ProductMetadataVisibilityTest(
     }
 
     @Test
+    fun pickerDistinguishesSameNumberDraftsAndRechecksStock() {
+        val local = cart.copy(originDeviceId = "local")
+        val foreign = cart.copy(id = "second", originDeviceId = "remote")
+        val target = mutableStateOf(local)
+        val quantity = mutableStateOf(0L)
+        val added = mutableListOf<Pair<String, String>>()
+        show {
+            val snapshot = shop.copy(localOriginDeviceId = "local", carts = listOf(local, foreign),
+                products = listOf(product.copy(quantity = quantity.value)))
+            CartProductPicker(snapshot, target.value, false, null, { null }, {}, { id, count -> added.add(id to count) })
+        }
+        compose.onNodeWithText("Draft 1 · Test customer").assertExists()
+        compose.runOnIdle { target.value = foreign }
+        compose.onNodeWithText("Draft 1 · Other phone · Test customer").assertExists()
+        compose.onNodeWithText(product.title).performScrollTo().assertIsNotEnabled().performTouchInput { click() }
+        compose.onNodeWithText("Out of stock").assertExists()
+        compose.onNodeWithText("Add to draft").assertDoesNotExist()
+        compose.runOnIdle { quantity.value = 5 }
+        compose.onNodeWithText(product.title).performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Add to draft").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { quantity.value = 0 }
+        compose.onNodeWithText("Add to draft").performScrollTo().assertIsNotEnabled().performTouchInput { click() }
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf(product.id to "1"), added) }
+    }
+
+    @Test
     fun selectedCartProductShowsCategoryWithoutSku() {
         show { CartProductPicker(shop, cart, false, null, { null }, {}, { _, _ -> }) }
         compose.onNodeWithText(product.title).performClick()
@@ -273,7 +305,8 @@ class ProductMetadataVisibilityTest(
     @Test
     fun productDetailsHideIdentifiersButKeepDescriptionAndStock() {
         show {
-            ProductDetails(shop, product, {}, {}, { null }, false, {}, {}, {}, {}, {}, {}, {})
+            ProductEditAction(product, false) {}
+            ProductDetails(shop, product, {}, { null }, false, {}, {}, {}, {}, {}, {}, {})
         }
         compose.onNodeWithText(product.description).assertExists()
         compose.onNodeWithText("5 pieces").assertExists()

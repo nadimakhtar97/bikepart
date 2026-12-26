@@ -7,7 +7,9 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -43,7 +45,9 @@ internal fun StockRoute(
     onScan: () -> Unit,
     onProductAction: (com.nadim.bikepart.shop.Product, String) -> Unit,
 ) {
-    val showFab = !busy && LocalShopMembership.current.allows(Screen.Create)
+    // A raised extended FAB covers the empty result and product actions above the keyboard.
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val showFab = !keyboardOpen && !busy && LocalShopMembership.current.allows(Screen.Create)
     val scroll = rememberScrollState()
     val barState = rememberTopAppBarState()
     val bar = TopAppBarDefaults.enterAlwaysScrollBehavior(
@@ -58,7 +62,6 @@ internal fun StockRoute(
             if (showFab) {
                 ExtendedFloatingActionButton(
                     onClick = onAdd,
-                    modifier = Modifier.imePadding(),
                 ) {
                     Icon(shopIconVector(R.drawable.ic_add), contentDescription = null)
                     Spacer(Modifier.width(8.dp))

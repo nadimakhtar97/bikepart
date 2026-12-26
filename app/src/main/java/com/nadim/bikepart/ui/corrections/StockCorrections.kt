@@ -37,8 +37,8 @@ internal fun StockCorrectionForm(product: Product, kind: CorrectionKind, busy: B
     var reason by rememberSaveable { mutableStateOf("") }
     // The app bar already names the correction, so the group starts with the product.
     ShopGroup {
-        Text(product.title, style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(R.string.current_stock_pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.bodyMedium)
+        Text(product.title, style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(R.string.current_stock_pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.titleMedium)
         Text(if (kind == CorrectionKind.PhysicalCount) stringResource(R.string.correction_physical_count_note) else stringResource(R.string.correction_remove_note, stringResource(kind.label).lowercase()), style = MaterialTheme.typography.bodyMedium)
         ShopTextField(
             quantity,

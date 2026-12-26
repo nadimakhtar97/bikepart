@@ -19,9 +19,10 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-/** Inbound Room -> actual ViewModel/navigation/screens. No Firestore or refresh callback in this fixture. */
+/** Inbound Room -> actual ViewModel/navigation/screens. Only phone verification uses the emulators. */
 @HiltAndroidTest
-class LiveSyncReactiveScreensTest : HiltShopTest() {
+class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
+    override val fixtureDatabase = "live-reactive-${UUID.randomUUID()}.db"
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
 
@@ -73,17 +74,16 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
     }
 
     @Test fun stockSearchDetailsPickerAndReceiptObserveRoomChanges() {
-        val name = "live-reactive-${UUID.randomUUID()}.db"
-        shopSession.databaseName = name
+        val name = fixtureDatabase
         val shop = runBlocking { repository.currentShop() }
         val id = runBlocking {
             shop.createProduct("Synthetic pad initial", shop.snapshot().categories.first().id,
                 "Original description", "3", "80")
         }
-        val session = LiveSyncSession(runBlocking { shop.snapshot().datasetId }, UUID.randomUUID().toString(), TestShopSession.admin)
+        val session = LiveSyncSession(runBlocking { shop.snapshot().datasetId }, UUID.randomUUID().toString(), TestShopSession.admin.copy(uid = requireNotNull(shopSession.actorUid())))
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                await("New sale")
+                await("New draft")
                 tab("Stock")
                 await("Synthetic pad initial")
                 applyProduct(shop, session, 1, "Synthetic pad stock update", "Original description")
@@ -118,9 +118,9 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
 
                 compose.onNodeWithContentDescription("Back").performClick()
                 tab("Home")
-                click("New sale")
-                click("Add products")
-                val pickerSearch = compose.onNodeWithContentDescription("Search products for cart")
+                click("New draft")
+                click("Add items")
+                val pickerSearch = compose.onNodeWithContentDescription("Search products for draft")
                 pickerSearch.performTextReplacement("Synthetic pad")
                 pickerSearch.performImeAction()
                 click("Synthetic pad detail update")
@@ -133,10 +133,10 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
                     shop.applyConfirmedStock(session.datasetId, id, 6, 2, UUID.randomUUID().toString())
                 })
                 await("On hand: 6 pieces")
-                click("Add to cart")
+                click("Add to draft")
                 await("Saved on this phone")
                 val cart = runBlocking { shop.snapshot().carts.single() }
-                val attempt = runBlocking { shop.prepareOnlineCheckout(cart.id, cart.editVersion, "100", TestShopSession.admin.uid) }
+                val attempt = runBlocking { shop.prepareOnlineCheckout(cart.id, cart.editVersion, "100", session.member.uid) }
                 compose.onNodeWithText("Synthetic pad picker update").assertExists()
 
                 // An already-open cart's historical-receipt subscription recovers the new receipt.
@@ -144,9 +144,9 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
                     "resultBalance" to 5L, "resultRevision" to 3L))
                 assertTrue(runBlocking {
                     shop.applyConfirmedSale(session.datasetId, attempt.payload, lines,
-                        settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = TestShopSession.admin.uid)
+                        settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = session.member.uid)
                 })
-                await("Sale saved on this phone")
+                await("Receipt saved on this phone")
                 await("Receipt: ${cart.id}")
                 val receipt = runBlocking { shop.receipt(cart.id) }
                 assertNotNull(receipt)
@@ -173,8 +173,7 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
     }
 
     @Test fun syncStatusShowsInactiveStateFromShippedActivity() {
-        val name = "live-status-inactive-${UUID.randomUUID()}.db"
-        shopSession.databaseName = name
+        val name = fixtureDatabase
         shopSession.liveMarkerOverride = null
         shopSession.liveEnrollmentOverride = null
         try {
@@ -183,8 +182,8 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
                 compose.onNodeWithText("More").performClick()
                 await("Sync status")
                 compose.onNodeWithText("Sync status").performScrollTo().performClick()
-                await("Live sync is not active yet.")
-                compose.onNodeWithText("This phone is not enrolled for live product edits.").assertExists()
+                await("This phone has not confirmed live sync for the shop.")
+                compose.onNodeWithText("This phone is not set up to send product edits yet.").assertExists()
             }
         } finally {
             context.deleteDatabase(name)
@@ -192,8 +191,7 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
     }
 
     @Test fun syncStatusShowsLiveEnrollmentFromShippedActivity() {
-        val name = "live-status-${UUID.randomUUID()}.db"
-        shopSession.databaseName = name
+        val name = fixtureDatabase
         shopSession.liveMarkerOverride = LiveMarker(UUID.randomUUID().toString(), 0L)
         shopSession.liveEnrollmentOverride = true
         try {
@@ -203,9 +201,9 @@ class LiveSyncReactiveScreensTest : HiltShopTest() {
                 await("Sync status")
                 compose.onNodeWithText("Sync status").performScrollTo().performClick()
                 await("Live sync is active.")
-                compose.onNodeWithText("This phone is enrolled for live product edits.").assertExists()
-                compose.onNodeWithText("Legacy catalog and photo writers are blocked.").assertExists()
-                compose.onNodeWithText("0 pending changes on this phone").assertExists()
+                compose.onNodeWithText("This phone is connected to send product edits.").assertExists()
+                compose.onNodeWithText("A connection does not confirm that an edit synced. This screen has no history of confirmed edits.").assertExists()
+                compose.onNodeWithText("Waiting to sync").assertDoesNotExist()
             }
         } finally {
             shopSession.liveMarkerOverride = null

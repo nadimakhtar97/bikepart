@@ -1,5 +1,7 @@
 # Fresh-phone setup
 
+In Debug, choose **Open emulator mode** to exercise this flow. The [offline demo](../../../SETUP.md#open-the-offline-demo-shop) uses a separate temporary sample shop. It cannot establish membership, activate a dataset or supply evidence of setup.
+
 [Setup on a new or reset phone](../../sync/fresh-phone-setup.md) downloads the configured shop into an untouched installation. [Drive restore](../../restore-preview.md) replaces a shop from a selected backup. Live sync handles subsequent changes.
 
 1. [ShopViewModel.refreshPhoneSetup](../../../app/src/main/java/com/nadim/bikepart/ShopViewModel.kt) checks the phone after sign-in. [VerifiedShopReader](../../../app/src/main/java/com/nadim/bikepart/sync/VerifiedShopReader.kt) reads the live marker and membership together. A matching dataset can open. A different dataset with local work blocks replacement. With cached membership or a marker transaction that loses connectivity after membership verification (UNAVAILABLE or DEADLINE_EXCEEDED), [classification](../../../app/src/main/java/com/nadim/bikepart/sync/PhoneSetup.kt) requires evidence of prior setup to reopen offline. Denied, missing or invalid server evidence cannot use this fallback. Recheck the session after Room reads. Offline reopening supplies no marker for download or enrollment.

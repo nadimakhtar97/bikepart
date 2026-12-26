@@ -450,12 +450,12 @@ class SharedCartSyncTest {
             }
         }
 
-        compose.onNodeWithText("Cart 1", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("Cart 1 · Other phone", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Draft 1", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Draft 1 · Other phone", useUnmergedTree = true).assertIsDisplayed()
 
-        compose.onNode(hasText("Cart 1") and hasClickAction()).performClick()
+        compose.onNode(hasText("Draft 1") and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals("local-uuid", opened) }
-        compose.onNode(hasText("Cart 1 · Other phone") and hasClickAction()).performClick()
+        compose.onNode(hasText("Draft 1 · Other phone") and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals("remote-uuid", opened) }
     }
 }
@@ -482,7 +482,7 @@ class SharedCartDraftTest : HiltShopTest() {
     }
 
     private fun click(text: String) {
-        val target = if (text == "Carts") {
+        val target = if (text == "Sales") {
             hasText(text) and hasClickAction() and
                 SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         } else {
@@ -513,10 +513,10 @@ class SharedCartDraftTest : HiltShopTest() {
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { model = ViewModelProvider(it)[ShopViewModel::class.java] }
-            await("Carts")
-            click("Carts")
-            await("Cart 1")
-            click("Cart 1")
+            await("Sales")
+            click("Sales")
+            await("Draft 1")
+            click("Draft 1")
             compose.waitUntil(15_000) { compose.onAllNodes(quantityMatcher).fetchSemanticsNodes().isNotEmpty() }
 
             compose.onNode(quantityMatcher).performScrollTo().assertIsDisplayed()
@@ -540,7 +540,7 @@ class SharedCartDraftTest : HiltShopTest() {
             }
             compose.onNodeWithText("3").assertExists()
             compose.onNode(customerMatcher).assert(!hasText("Remote customer"))
-            compose.onNodeWithText("Saved cart total: ₹25").assertExists()
+            compose.onNodeWithText("Saved draft total: ₹25").assertExists()
             assertEquals(1L, requireNotNull(viewModel.cartDraft.value).cart.editVersion)
 
             compose.onNodeWithTag("cart-draft-retry").performScrollTo().performClick()

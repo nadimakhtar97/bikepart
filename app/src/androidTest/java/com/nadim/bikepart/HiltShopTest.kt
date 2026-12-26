@@ -69,6 +69,10 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     var stockOutboxRemote: StockOutboxRemote? = null
     var liveProductRemote: LiveProductOutboxDrain? = null
     override fun liveProductOutboxRemote() = liveProductRemote
+    var verifiedShopReader: com.nadim.bikepart.sync.VerifiedShopReader? = null
+    override suspend fun verifiedShop(member: ShopMembership, current: () -> Boolean) =
+        verifiedShopReader?.verifiedShop(member, current)
+
     var liveMarkerOverride: LiveMarker? = null
     var liveMarkerReader: (suspend (String) -> LiveMarker?)? = null
     var liveEnrollmentOverride: Boolean? = null

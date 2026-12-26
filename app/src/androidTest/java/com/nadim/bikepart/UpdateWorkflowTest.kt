@@ -188,7 +188,7 @@ class UpdateWorkflowTest : HiltShopTest() {
         val before = snapshot()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { ShopApp(updater = { updater }, reminders = { reminders }) } }
-            await("Stock"); click("Stock"); click("Filters"); click("Category: Any")
+            await("Stock"); click("Stock"); click("More filters"); click("Category: Any")
             compose.onNodeWithContentDescription("Find Category").performTextInput("brake")
             compose.runOnIdle { visible.value = UpdateState.Available(release) }
             compose.waitForIdle()

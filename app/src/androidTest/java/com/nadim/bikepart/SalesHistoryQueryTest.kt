@@ -92,11 +92,11 @@ class SalesHistoryQueryTest {
             compose.setContent { BikepartTheme { SalesHistory(session) {} } }
             val list = compose.onNode(hasScrollToIndexAction())
             compose.waitUntil(10_000) {
-                compose.onAllNodes(androidx.compose.ui.test.hasText("35 completed cash sales"))
+                compose.onAllNodes(androidx.compose.ui.test.hasText("35 completed receipts"))
                     .fetchSemanticsNodes().isNotEmpty()
             }
             list.performScrollToKey("sale:receipt-25")
-            val anchor = compose.onNodeWithText("Cart 26")
+            val anchor = compose.onNodeWithText("Draft 26")
             val before = anchor.getUnclippedBoundsInRoot().top
             fun position() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
             val initialPosition = position()

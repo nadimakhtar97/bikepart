@@ -139,8 +139,9 @@ private fun LookupRetirement(
     retire: () -> Unit,
 ) {
     ShopListRow(
-        if (retired) name + stringResource(R.string.retired_suffix) else name,
-        supporting = if (retired) stringResource(R.string.retired) else stringResource(R.string.retire_option, name),
+        name,
+        supporting = if (retired) null else stringResource(R.string.retire_option, name),
+        meta = stringResource(if (retired) R.string.template_retired else R.string.template_active),
         enabled = !busy && !retired,
         onClick = if (retired) null else retire,
         position = position,

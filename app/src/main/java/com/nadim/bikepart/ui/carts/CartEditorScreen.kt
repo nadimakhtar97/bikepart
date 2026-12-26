@@ -46,6 +46,40 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
     editPhone: (String) -> Unit, step: (String, Int) -> Unit) {
     val errorView = remember { BringIntoViewRequester() }
     LaunchedEffect(error) { if (error != null) errorView.bringIntoView() }
+    if (cart.lines.isEmpty()) Text(stringResource(R.string.cart_no_products), style = MaterialTheme.typography.bodyMedium)
+    else {
+        val pieces = cart.lines.sumOf { it.quantity.toBigInteger() }
+        ShopSectionHeader(stringResource(R.string.sales_items), supporting = stringResource(R.string.editor_summary,
+            pluralStringResource(R.plurals.editor_products, cart.lines.size, cart.lines.size),
+            pluralStringResource(R.plurals.editor_pieces, if (pieces == BigInteger.ONE) 1 else 2, pieces.toString())))
+        ShopListGroup {
+            cart.lines.forEachIndexed { index, line ->
+                key(line.productId) {
+                    val product = shop.products.single { it.id == line.productId }
+                    val quantity = draft.quantities[product.id]?.toLongOrNull() ?: line.quantity
+                    ShopListPanel(ShopListPosition(index, cart.lines.size)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                            Text(product.title, style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(R.string.editor_price, indianNumber(line.quotedPriceRupees)))
+                            if (product.deleted) Text(stringResource(R.string.product_lifecycle_cart_deleted),
+                                color = MaterialTheme.colorScheme.error)
+                            ShopQuantityStepper(product.title, quantity, product.availableForSelection) { delta ->
+                                step(product.id, delta)
+                            }
+                            Text(stringResource(
+                                if (quantity == line.quantity) R.string.editor_product_total else R.string.editor_saved_product_total,
+                                indianNumber(line.totalRupees)), style = MaterialTheme.typography.titleSmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ShopListGroup {
+        ShopListRow(stringResource(R.string.cart_add_products),
+            supporting = stringResource(R.string.cart_add_products_supporting), icon = R.drawable.ic_add,
+            enabled = !busy && !draft.dirty, onClick = add)
+    }
     ShopGroup {
         // Autosave buffers typing while a commit is pending; structural actions wait.
         ShopTextField(draft.customer, edit, stringResource(R.string.cart_customer_label))
@@ -93,39 +127,5 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
                 TextButton(onClick = reload, enabled = !busy) { Text(stringResource(R.string.cart_reload_saved)) }
             }
         }
-    }
-    if (cart.lines.isEmpty()) Text(stringResource(R.string.cart_no_products), style = MaterialTheme.typography.bodyMedium)
-    else {
-        val pieces = cart.lines.sumOf { it.quantity.toBigInteger() }
-        ShopSectionHeader(stringResource(R.string.products), supporting = stringResource(R.string.editor_summary,
-            pluralStringResource(R.plurals.editor_products, cart.lines.size, cart.lines.size),
-            pluralStringResource(R.plurals.editor_pieces, if (pieces == BigInteger.ONE) 1 else 2, pieces.toString())))
-        ShopListGroup {
-            cart.lines.forEachIndexed { index, line ->
-                key(line.productId) {
-                    val product = shop.products.single { it.id == line.productId }
-                    val quantity = draft.quantities[product.id]?.toLongOrNull() ?: line.quantity
-                    ShopListPanel(ShopListPosition(index, cart.lines.size)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                            Text(product.title, style = MaterialTheme.typography.titleMedium)
-                            Text(stringResource(R.string.editor_price, indianNumber(line.quotedPriceRupees)))
-                            if (product.deleted) Text(stringResource(R.string.product_lifecycle_cart_deleted),
-                                color = MaterialTheme.colorScheme.error)
-                            ShopQuantityStepper(product.title, quantity, product.availableForSelection) { delta ->
-                                step(product.id, delta)
-                            }
-                            Text(stringResource(
-                                if (quantity == line.quantity) R.string.editor_product_total else R.string.editor_saved_product_total,
-                                indianNumber(line.totalRupees)), style = MaterialTheme.typography.titleSmall)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    ShopListGroup {
-        ShopListRow(stringResource(R.string.cart_add_products),
-            supporting = stringResource(R.string.cart_add_products_supporting), icon = R.drawable.ic_add,
-            enabled = !busy && !draft.dirty, onClick = add)
     }
 }

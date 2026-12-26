@@ -316,6 +316,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         rows.filter { it.epoch != null && it.state in setOf("pending", "awaiting-result", "rejected-awaiting-apply") }.map { it.operationId }
     }.distinctUntilChanged()
 
+    internal fun observeLiveEditCounts(datasetId: String, actorUid: String) = dao.observeLiveSyncOutbox().map { rows ->
+        checkActive()
+        liveEditCounts(rows, datasetId, actorUid, dao.liveSyncEnrollment(datasetId, actorUid)?.epoch)
+    }.distinctUntilChanged()
+
     internal fun observeHeldLiveProductIntents() = dao.observeLiveSyncOutbox().map { rows ->
         checkActive()
         rows.count { it.epoch == null && it.state == "awaiting-enrollment" }

@@ -67,7 +67,7 @@ class StockRouteTest {
             }
         }
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("2 matching products").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("${products.value.size} matching products").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -106,7 +106,7 @@ class StockRouteTest {
         compose.onAllNodesWithText("Locations: B3", useUnmergedTree = true).onFirst().performScrollTo()
         capture("dark")
         val row = compose.onNodeWithText(bolt.title)
-        row.assertTextContains("On hand: 20 pieces · ₹1,200 per piece")
+        row.assertTextContains("20 pieces").assertTextContains("₹1,200")
             .assertTextContains("Locations: B3")
         compose.onNodeWithText(bolt.title, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Locations: B3", useUnmergedTree = true).onFirst()
@@ -116,16 +116,20 @@ class StockRouteTest {
     @Test fun narrowBarExposesSelectionAndFullSizeTargets() {
         show(Appearance.Dark, 2f)
         capture("tabs")
-        for (label in listOf("Home", "Stock", "Carts", "More")) {
+        for (label in listOf("Home", "Stock", "Sales", "More")) {
             compose.onNode(hasText(label) and hasClickAction()).assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }
         compose.onNode(hasText("Stock") and isSelected()).assertIsDisplayed()
-        compose.onNodeWithText("Carts").assertIsNotSelected().performClick()
+        compose.onNodeWithText("Sales").assertIsNotSelected().performClick()
         compose.runOnIdle { assertEquals(Screen.Carts, selected) }
     }
 
+    // Two compact rows can fit above the fold on tall phones.
+    private fun scrollableCatalog() = listOf(bolt) + List(8) { nut.copy(id = "nut-$it", sku = "N-$it") }
+
     @Test fun titleCanReturnWhenTheListEmptiesWhileCollapsed() {
+        products.value = scrollableCatalog()
         show(Appearance.Light, 1f)
         val title = compose.onNode(hasText("Stock") and !hasClickAction())
         compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(bolt.title)))
@@ -139,6 +143,7 @@ class StockRouteTest {
     }
 
     @Test fun scrollHidesAndRestoresStockTitle() {
+        products.value = scrollableCatalog()
         show(Appearance.Light, 1f)
         val list = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(bolt.title)))
         compose.onNode(hasText("Stock") and !hasClickAction()).assertIsDisplayed()

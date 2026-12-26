@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import com.nadim.bikepart.shop.availableForDraftPicker
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
@@ -45,6 +46,13 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 @Composable
 internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, error: ShopError?, loadPhoto: PhotoLoader,
     onChange: () -> Unit, add: (String, String) -> Unit, onScan: () -> Unit = {}) {
+    ShopSectionHeader(
+        stringResource(R.string.draft_destination),
+        supporting = listOfNotNull(
+            draftNumber(cart, shop.localOriginDeviceId),
+            cart.customer.takeIf { it.isNotBlank() },
+        ).joinToString(" · "),
+    )
     var query by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var quantity by rememberSaveable { mutableStateOf("1") }
@@ -60,6 +68,7 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
         Text(
             shop.categories.single { it.id == product.categoryId }.name,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val canAdd = !busy && product.availableForDraftPicker
         StockHealthIndicator(product)
         Text(stringResource(R.string.on_hand_pieces, indianNumber(product.quantity)))
         Text(stringResource(R.string.other_carts_pieces, shop.otherCartDemand(cart.id, product.id)))
@@ -72,22 +81,31 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
             quantity,
             { quantity = it; onChange() },
             stringResource(R.string.scanner_pieces_to_add),
-            enabled = !busy,
+            enabled = canAdd,
             error = error?.takeIf { it.field == ProductField.CartQuantity }?.message,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
         )
         if (error != null && error.field != ProductField.CartQuantity) Text(error.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        ShopPrimaryButton(stringResource(R.string.scanner_add_to_cart), enabled = !busy, onClick = { add(product.id, quantity) })
+        ShopPrimaryButton(stringResource(R.string.scanner_add_to_cart), enabled = canAdd) {
+            if (canAdd) add(product.id, quantity)
+        }
     } }
-    ShopSearchField(query, { query = it; selected = null; onChange() }, "Search products for cart", enabled = !busy,
+    ShopSearchField(query, { query = it; selected = null; onChange() }, stringResource(R.string.cart_product_picker_search), enabled = !busy,
         scanLabel = stringResource(R.string.scan_for_sale), onScan = onScan)
     if (results.isEmpty()) Text(stringResource(R.string.manual_no_matching_title), style = MaterialTheme.typography.bodyMedium)
     else {
-        ShopSectionHeader(stringResource(R.string.products), supporting = "${results.size} matching")
+        ShopSectionHeader(stringResource(R.string.products), supporting = stringResource(R.string.matching_count, results.size))
         ShopListGroup {
             results.take(limit).forEachIndexed { index, item ->
-                StockProductRow(shop, item, loadPhoto, enabled = !busy,
-                    position = ShopListPosition(index, minOf(results.size, limit))) { selected = item.id; quantity = "1"; onChange() }
+                val selectable = !busy && item.availableForDraftPicker
+                StockProductRow(shop, item, loadPhoto, enabled = selectable,
+                    position = ShopListPosition(index, minOf(results.size, limit))) {
+                    if (selectable) {
+                        selected = item.id
+                        quantity = "1"
+                        onChange()
+                    }
+                }
             }
         }
     }

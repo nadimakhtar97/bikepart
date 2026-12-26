@@ -28,7 +28,6 @@ import androidx.compose.runtime.setValue
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.sync.ShopRole
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -51,7 +50,6 @@ import com.nadim.bikepart.ui.components.ProductPhoto
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopSectionHeader
@@ -59,7 +57,7 @@ import com.nadim.bikepart.ui.stock.StockHealthIndicator
 import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
-internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> Unit, onManage: () -> Unit, loadPhoto: PhotoLoader,
+internal fun ProductDetails(shop: ShopSnapshot, product: Product, onManage: () -> Unit, loadPhoto: PhotoLoader,
     busy: Boolean, onCopy: () -> Unit, onTemplate: () -> Unit, onCorrection: (CorrectionKind) -> Unit, onArchive: () -> Unit,
     onReceive: () -> Unit, onLabels: () -> Unit,
     correctionHistory: @Composable () -> Unit,
@@ -96,8 +94,8 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             color = colors.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Text(stringResource(R.string.pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.headlineSmall)
-        if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.selling_price, indianNumber(product.priceRupees)), style = MaterialTheme.typography.titleMedium)
+        if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(2.dp))
         if (product.deleted) Text(stringResource(R.string.product_lifecycle_deleted), style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -105,7 +103,7 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         else StockHealthIndicator(product)
     }
-    Surface(shape = MaterialTheme.shapes.medium, color = colors.primary.copy(alpha = .08f).compositeOver(colors.surface)) {
+    Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceContainerLow) {
         if (stackHeader) Column(Modifier
             .fillMaxWidth()
             .padding(ShopSpacing.content),
@@ -128,7 +126,6 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             }
         }
     }
-    if (product.availableForSelection && canEdit) ShopPrimaryButton(stringResource(R.string.product_edit_details), enabled = !busy, onClick = onEdit)
     if (shop.missingRequired(product.id).isNotEmpty()) Text(stringResource(R.string.product_catalog_incomplete), style = MaterialTheme.typography.bodyMedium)
     if (product.availableForSelection && access.allows(Screen.Correction)) {
         ShopSectionHeader(stringResource(R.string.product_correct_stock))

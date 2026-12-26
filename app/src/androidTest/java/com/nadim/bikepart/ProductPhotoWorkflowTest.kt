@@ -78,7 +78,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").assertExists()
                 screenshot("photo-fallback-${mode.name}-$scale")
                 runBlocking { Shop.open(context).use { assertEquals(before, it.snapshot()) } }
-                click("Edit details")
+                compose.onNodeWithText("Edit details").performClick()
                 compose.onNodeWithContentDescription("Photo unavailable").performScrollTo()
                     .assertHeightIsAtLeast(48.dp)
                 compose.onNodeWithContentDescription("Remove photo").performScrollTo()
@@ -147,7 +147,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             click(title)
             await("Product photos")
             awaitDescription("Product photo")
-            click("Edit details")
+            compose.onNodeWithText("Edit details").performClick()
             awaitDescription("Product photo")
             Intents.intending(hasAction(MediaStore.ACTION_PICK_IMAGES)).respondWith(ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(replacement))))
             clickDescription("Product photo")
@@ -157,7 +157,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             await("Edit details")
             runBlocking { Shop.open(context).use { shop -> assertNotEquals(first, shop.snapshot().products.single { it.title == title }.photo) } }
             assertTrue(replacement.delete())
-            click("Edit details")
+            compose.onNodeWithText("Edit details").performClick()
             clickDescription("Remove photo")
             click("Save product")
             await("Edit details")

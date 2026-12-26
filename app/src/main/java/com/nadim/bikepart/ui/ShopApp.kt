@@ -681,6 +681,9 @@ private fun AuthorizedShopApp(
                                                 shop = shop,
                                                 busy = busy,
                                                 onNewCart = ::newCart,
+                                                onCompleted = if (membership.allows(Screen.Sales) && !busy) {
+                                                    { navigateTo(Screen.Sales) }
+                                                } else null,
                                                 onOpenCart = { cartId ->
                                                     newCartId = ""
                                                     selectedId = cartId

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.Cart
@@ -31,6 +32,7 @@ import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.carts.CartEditor
 import com.nadim.bikepart.ui.products.ArchivedProducts
 import com.nadim.bikepart.ui.products.ProductDetails
+import com.nadim.bikepart.ui.products.ProductEditAction
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -89,9 +91,10 @@ class LiveProductLifecycleUiTest(
 
     private fun showDetails(member: ShopMembership = admin, item: Product = product) {
         show(member) {
+            ProductEditAction(item, false) {}
             ProductDetails(
                 shop = shop.copy(products = listOf(item)), product = item,
-                onEdit = {}, onManage = {}, loadPhoto = { null }, busy = false,
+                onManage = {}, loadPhoto = { null }, busy = false,
                 onCopy = {}, onTemplate = {}, onCorrection = {}, onArchive = {},
                 onReceive = {}, onLabels = {},
                 correctionHistory = {},
@@ -142,7 +145,7 @@ class LiveProductLifecycleUiTest(
         compose.onNodeWithContentDescription("Increase quantity of ${product.title}")
             .performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText(
-            "This product was deleted. Remove it from this cart or replace it before checkout."
+            "This product was deleted. Remove it from this draft or replace it before checkout."
         ).performScrollTo().assertIsDisplayed()
     }
 
@@ -163,6 +166,11 @@ class LiveProductLifecycleUiTest(
     @Test fun deletedProductsAreReachableAlongsideArchivedProducts() {
         var opened: String? = null
         show { ArchivedProducts(shop, { null }) { opened = it } }
+        val search = compose.onNodeWithContentDescription("Search inactive products")
+        compose.onNodeWithText("Inactive products (1)").assertExists()
+        search.performScrollTo().performTextReplacement("No such part")
+        compose.onNodeWithText("No matching inactive products").performScrollTo().assertIsDisplayed()
+        search.performScrollTo().performTextReplacement("")
         compose.onNodeWithText(product.title).performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(product.id, opened) }
         compose.onNodeWithText("Deleted product", substring = true).assertExists()

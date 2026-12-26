@@ -43,12 +43,12 @@ class LiveProductLifecycleWorkflowTest : HiltShopTest() {
         }
         val label = snapshot().carts.single().name
         try { ActivityScenario.launch(MainActivity::class.java).use {
-            await("New sale")
-            compose.onNode(hasText("Carts") and SemanticsMatcher.expectValue(
+            await("New draft")
+            compose.onNode(hasText("Sales") and SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)).performClick()
             await(label)
             compose.onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
-            await("This product was deleted. Remove it from this cart or replace it before checkout.")
+            await("This product was deleted. Remove it from this draft or replace it before checkout.")
             compose.onNodeWithContentDescription("Remove Synthetic deleted brake pad").performScrollTo().performClick()
             compose.waitUntil(15_000) { snapshot().carts.single().lines.size == 1 }
             assertEquals(second, snapshot().carts.single().lines.single().productId)
@@ -74,7 +74,7 @@ class LiveProductLifecycleWorkflowTest : HiltShopTest() {
         }
         val cartId = receipt.cartId
         try { ActivityScenario.launch(MainActivity::class.java).use {
-            await("New sale")
+            await("New draft")
             compose.onNodeWithText("Stock").performClick()
             await("Synthetic retained brake pad")
             compose.onNode(hasText("Synthetic retained brake pad") and hasClickAction()).performScrollTo().performClick()

@@ -30,6 +30,7 @@ internal data class ProductFormRouteContext(
     val onManageCategory: (String) -> Unit,
     val onChange: () -> Unit,
     val onSave: (ProductFormMode, ProductFormInput) -> Unit,
+    val header: (@Composable () -> Unit)? = null,
 )
 
 /**
@@ -49,6 +50,7 @@ internal fun ProductFormRoute(
     ) {
         context.stateHolder.SaveableStateProvider(context.stateKey) {
             key(context.routeKey) {
+                context.header?.invoke()
                 ProductForm(
                     shop = context.shop,
                     product = if (mode == ProductFormMode.Edit) context.product else null,

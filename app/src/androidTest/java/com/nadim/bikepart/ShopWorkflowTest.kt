@@ -62,11 +62,11 @@ class ShopWorkflowTest : HiltShopTest() {
         androidx.test.espresso.Espresso.closeSoftKeyboard()
         compose.onNode(hasText("Add location") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
 
-        val retire = "Retire option: $name"
+        val retire = "Mark option inactive: $name"
         compose.waitUntil(5_000) { compose.onAllNodesWithText(retire).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(retire).performScrollTo().performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("$name (retired)").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("$name (inactive)").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText(retire).assertDoesNotExist()
     }
@@ -213,10 +213,10 @@ class ShopWorkflowTest : HiltShopTest() {
             compose.onNodeWithText("More").performClick()
             compose.onNodeWithText("Manage fitment and locations").performScrollTo().performClick()
             compose.onNodeWithContentDescription("Find make, model or location").performTextInput(suffix)
-            compose.onNodeWithText("Retire option: $make").performScrollTo().performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("$make (retired)").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Retire option: $location").performScrollTo().performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("$location (retired)").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Mark option inactive: $make").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("$make (inactive)").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Mark option inactive: $location").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("$location (inactive)").fetchSemanticsNodes().isNotEmpty() }
         } finally { shell("settings put system font_scale $original") }
     }
 
@@ -258,7 +258,7 @@ class ShopWorkflowTest : HiltShopTest() {
         click("Save product")
         await("12 pieces")
         compose.onNodeWithText("$make · Model A $suffix").performScrollTo().assertExists()
-        click("Edit details")
+        compose.onNodeWithText("Edit details").performClick()
         click("Unknown fitment")
         click("Shelf B $suffix")
         click("Save product")
@@ -361,7 +361,7 @@ class ShopWorkflowTest : HiltShopTest() {
             throw AssertionError(compose.onRoot().printToString(), failure)
         }
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Edit details").performScrollTo().performClick()
+        compose.onNodeWithText("Edit details").performClick()
         compose.onNodeWithText("Finish (optional) · product only").performScrollTo().performTextInput("Special")
         activate("Save product")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Finish: Special").fetchSemanticsNodes().isNotEmpty() }
@@ -378,23 +378,23 @@ class ShopWorkflowTest : HiltShopTest() {
         awaitLabel("Manage Special finish")
         activate("Make required")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Make optional").fetchSemanticsNodes().isNotEmpty() }
-        activate("Retire field")
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Category field · Text · retired").fetchSemanticsNodes().isNotEmpty() }
+        activate("Mark field inactive")
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Category field · Text · inactive").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Manage Finish").performScrollTo().performClick()
         activate("Make required")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Make optional").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Special finish (retired): Special").performScrollTo().assertExists()
+        compose.onNodeWithText("Special finish (inactive): Special").performScrollTo().assertExists()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("Catalog incomplete", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("12 pieces").performScrollTo().assertExists()
-        compose.onNodeWithText("Edit details").performScrollTo().performClick()
+        compose.onNodeWithText("Edit details").performClick()
         activate("Save product")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Finish: Required").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Finish (required)").performScrollTo().performTextInput("Zinc")
         activate("Save product")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Finish: Zinc").fetchSemanticsNodes().isNotEmpty() }
         scenario.recreate()
-        compose.onNodeWithText("Special finish (retired): Special").performScrollTo().assertExists()
+        compose.onNodeWithText("Special finish (inactive): Special").performScrollTo().assertExists()
     }
 
     @Test fun labelledControlsAndValidationRemainUsableInBothThemesAtDoubleTextSize() {
@@ -434,8 +434,8 @@ class ShopWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Save product").performScrollTo().performClick()
                 try { compose.waitUntil(10_000) { compose.onAllNodesWithText("Selling price must be a nonnegative whole number").fetchSemanticsNodes().isNotEmpty() } } catch (failure: Exception) { compose.onRoot().printToLog("ValidationFailure"); throw failure }
                 compose.onNodeWithContentDescription("Back").performClick()
-                compose.onNodeWithText("Carts").performClick()
-                compose.onNodeWithText("No unfinished carts").assertExists()
+                compose.onNodeWithText("Sales").performClick()
+                compose.onNodeWithText("No drafts").assertExists()
             }
             compose.onNodeWithText("More").performClick()
             compose.onNodeWithText("Appearance").performClick()
@@ -518,7 +518,7 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.onNodeWithText("Size: 10.2500").performScrollTo().assertExists()
         compose.onNodeWithText("Shade: Black").performScrollTo().assertExists()
         compose.onNodeWithText("Treatments: Oil, Zinc").performScrollTo().assertExists()
-        compose.onNodeWithText("Edit details").performScrollTo().performClick()
+        compose.onNodeWithText("Edit details").performClick()
         compose.onNodeWithText("Size (optional)").performScrollTo().performTextReplacement("2.500")
         androidx.test.espresso.Espresso.closeSoftKeyboard()
         compose.onNodeWithText("Save product").performScrollTo().assertIsEnabled().performClick()
@@ -543,8 +543,8 @@ class ShopWorkflowTest : HiltShopTest() {
         categorySearch.performTextReplacement(category)
         compose.onNode(hasText(category) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText(category).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Add category field") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Add category field").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Add field") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Add field").performScrollTo().performClick()
         compose.onNodeWithText("Field name").performScrollTo().performTextInput("Diameter")
         compose.onNodeWithText("Decimal number", useUnmergedTree = true).performScrollTo().performClick()
         compose.onNodeWithText("Unit label").performScrollTo().performTextInput("mm")
@@ -587,7 +587,7 @@ class ShopWorkflowTest : HiltShopTest() {
                 it.snapshot().products.single { p -> p.title == title }.sku
             }
         }
-        compose.onNodeWithText("Edit details").performScrollTo().performClick()
+        compose.onNodeWithText("Edit details").performClick()
         compose.onNodeWithText("Description").performScrollTo().performTextInput("Zinc finish")
         compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextReplacement("180")
         compose.onNodeWithText("Save product").performScrollTo().performClick()
