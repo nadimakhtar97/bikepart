@@ -545,9 +545,9 @@
 
     <!-- Threshold form -->
     <string name="threshold_section">Low-stock alert</string>
-    <string name="threshold_not_set">Threshold: Not set</string>
+    <string name="threshold_one">Threshold: 1 piece</string>
     <string name="threshold_value">Threshold: %s pieces</string>
-    <string name="threshold_note">Positive stock at or below this threshold is low. Zero is always out of stock. Leave blank to clear.</string>
+    <string name="threshold_note">Positive stock at or below this threshold is low. Zero is always out of stock. The minimum is 1 piece. Save a blank or 0 to reset to 1.</string>
     <string name="threshold_field_label">Low-stock threshold</string>
     <string name="threshold_save">Save threshold</string>
 

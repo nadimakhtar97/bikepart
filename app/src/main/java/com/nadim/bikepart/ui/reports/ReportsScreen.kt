@@ -37,6 +37,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nadim.bikepart.R
 import com.nadim.bikepart.SalesReadSession
+import com.nadim.bikepart.ui.products.thresholdLabel
 import com.nadim.bikepart.shop.DayTotal
 import com.nadim.bikepart.shop.ProductRank
 import com.nadim.bikepart.shop.ReportData
@@ -454,9 +455,7 @@ private fun ProductRankRow(rank: ProductRank, index: Int, count: Int) {
 
 @Composable
 private fun RestockRow(entry: RestockEntry, health: StockHealth, onClick: () -> Unit) {
-    val threshold = entry.threshold?.let {
-        stringResource(R.string.threshold_value, indianNumber(it))
-    } ?: stringResource(R.string.threshold_not_set)
+    val threshold = thresholdLabel(entry.threshold)
     val shelf = if (entry.shelfLabels.isEmpty()) {
         stringResource(R.string.no_finding_locations_assigned)
     } else {
