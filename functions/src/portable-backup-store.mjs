@@ -1,9 +1,11 @@
+import {createHash} from 'node:crypto'
 import {digest} from './commit.mjs'
 import {authorizeManagedPhoto,verifyManagedPhotoToken} from './managed-photo-auth.mjs'
 import {
   validatePortableBackupPlan, requiredBackupObjects, requiredBackupObject, verifyPortableBackupPin,
   validatePortableBackupPin, acceptPortableBackupPin, buildPortableBackupManifest,
   verifyPortableBackupCompletion, validatePortableBackupMarker, normalizePortableRestoreSelection, preparePortableRestore,
+  encodePortableBackupManifest, PORTABLE_CHUNK_MAX_BYTES,
 } from './portable-backup.mjs'
 
 // INTERNAL ONLY. These shop-level collections intentionally do not depend on
@@ -48,6 +50,7 @@ async function gate(tx,options,{source,destination},uid,mode) {
   if(account?.schemaVersion!==VERSION||account.projectId!==source.projectId||account.shopId!==source.shopId||
     account.purpose!=='backup'||account.enabled!==true||account.provider!==destination.provider||
     account.folderKey!==destination.folderKey||!positive(account.authorizationRevision))fail('denied')
+  if(options.expectedBackupAccountRevision!==undefined&&account.authorizationRevision!==options.expectedBackupAccountRevision)fail('session-changed')
   return {shop,accountRevision:account.authorizationRevision}
 }
 
@@ -301,4 +304,103 @@ export async function prepareStoredPortableRestore(options,value,staging,limits)
     },
     openRead:options.openRead,staging,
   },limits)
+}
+
+
+// Provider IDs are reserved before any write and never replaced after an
+// uncertain response. An unreferenced or corrupt object is retained for
+// explicit investigation, never silently overwritten or automatically deleted.
+async function reservedUpload(options,plan,descriptor,uid,expected,limits,accountRevision) {
+  const adapter=options.adapter
+  if(typeof adapter?.allocateObjectKey!=='function'||typeof adapter?.putIfAbsent!=='function'||typeof adapter?.openRead!=='function')fail('denied')
+  const identity={schemaVersion:VERSION,backupScope:scopeFor(plan),kind:descriptor.kind,reference:descriptor.reference}
+  const reservationId=descriptor.objectId??digest(['portable-backup-manifest-v1',plan.planDigest])
+  async function read(tx,proposed) {
+    const selected=await captureState(tx,options,plan,uid,expected,limits,accountRevision)
+    const ref=selected.shop.collection('portableBackupUploads').doc(reservationId)
+    const prior=(await tx.get(ref)).data()
+    if(prior){
+      const {objectKey,...stored}=prior
+      if(!same(stored,identity)||!token(objectKey))fail('backup-object-conflict')
+      return objectKey
+    }
+    if(selected.capture.state==='complete')fail('backup-verification-failed')
+    if(proposed){tx.create(ref,{...identity,objectKey:proposed});return proposed}
+    return null
+  }
+  const previous=await options.db.runTransaction(tx=>read(tx))
+  if(previous)return previous
+  await stillActor(options,uid)
+  const proposed=await adapter.allocateObjectKey({backupScope:scopeFor(plan),kind:descriptor.kind,reference:descriptor.reference})
+  if(!token(proposed))fail('backup-verification-failed')
+  await stillActor(options,uid)
+  return options.db.runTransaction(tx=>read(tx,proposed))
+}
+
+// Source is a trusted immutable staged object and may be opened repeatedly.
+// Validate before provider creation, and during upload too. Never materialize
+// a large object into a single buffer. Whole-object retry, not byte-offset
+// continuation; completed objects remain reusable after interruption.
+async function* verifiedSource(open,ref) {
+  const stream=await open(),hash=createHash('sha256');let size=0
+  if(!stream||(!stream[Symbol.iterator]&&!stream[Symbol.asyncIterator]))fail('backup-verification-failed')
+  for await(const chunk of stream){
+    if(!(chunk instanceof Uint8Array)||chunk.byteLength<1||chunk.byteLength>PORTABLE_CHUNK_MAX_BYTES||chunk.byteLength>ref.sizeBytes-size)fail('backup-verification-failed')
+    const bytes=Buffer.from(chunk);size+=bytes.length;hash.update(bytes);yield bytes
+  }
+  if(size!==ref.sizeBytes||hash.digest('hex')!==ref.sha256)fail('backup-verification-failed')
+}
+async function uploadFence(options,plan,uid,expected,limits,accountRevision) {
+  await stillActor(options,uid)
+  await options.db.runTransaction(tx=>captureState(tx,options,plan,uid,expected,limits,accountRevision))
+}
+async function putReserved(options,plan,descriptor,open,uid,expected,limits,accountRevision){
+  if(typeof open!=='function')fail('invalid-portable-backup')
+  // Preflight the immutable producer before allocating/uploading a provider ID.
+  for await(const unused of verifiedSource(open,descriptor.reference)){}
+  await uploadFence(options,plan,uid,expected,limits,accountRevision)
+  const objectKey=await reservedUpload(options,plan,descriptor,uid,expected,limits,accountRevision)
+  const location={...plan.destination,objectKey}
+  await uploadFence(options,plan,uid,expected,limits,accountRevision)
+  await options.adapter.putIfAbsent({backupScope:scopeFor(plan),kind:descriptor.kind,reference:descriptor.reference,
+    location,openSource:()=>verifiedSource(open,descriptor.reference)})
+  await uploadFence(options,plan,uid,expected,limits,accountRevision)
+  return {location,locationRevision:1}
+}
+
+/** Trusted bounded producer API, NOT a client-callable large payload. An
+ * independently authorized account adapter is resolved by trusted callers.
+ * A verified registry hit always gets fresh readback, but needs no source upload.
+ */
+export async function uploadPortableBackupObject(options,value,request,openSource,limits){
+  const plan=validatePortableBackupPlan(value,limits),descriptor=requiredBackupObject(plan,request.kind,request.reference,limits)
+  const uid=await actor(options),expected=requiredBackupObjects(plan,limits).length
+  if(typeof options.adapter?.openRead!=='function')fail('denied')
+  const {accountRevision}=await options.db.runTransaction(tx=>captureState(tx,options,plan,uid,expected,limits))
+  const fenced={...options,openRead:context=>options.adapter.openRead(context),expectedBackupAccountRevision:accountRevision}
+  const existing=await findPortableBackupObject(fenced,plan,request,limits)
+  const candidate=existing??{kind:descriptor.kind,reference:descriptor.reference,
+    ...await putReserved(fenced,plan,descriptor,openSource,uid,expected,limits,accountRevision)}
+  return registerPortableBackupPin(fenced,plan,candidate,limits)
+}
+
+/** Server constructs canonical manifest, never accepts caller-supplied manifest
+ * bytes. Resume using the same generated ID and then re-read exact bytes before
+ * the existing transaction marks the capture complete.
+ */
+export async function uploadPortableBackupManifest(options,value,limits){
+  const plan=validatePortableBackupPlan(value,limits)
+  if(typeof options.adapter?.openRead!=='function')fail('denied')
+  const {manifest,accountRevision,uid,expected}=await readManifestAndFence(options,plan,limits)
+  const fenced={...options,openRead:context=>options.adapter.openRead(context),expectedBackupAccountRevision:accountRevision}
+  const current=await options.db.runTransaction(tx=>captureState(tx,fenced,plan,uid,expected,limits,accountRevision))
+  if(current.capture.state==='complete'){
+    const {location,locationRevision}=current.capture.marker.manifest
+    return completePortableBackupCapture(fenced,plan,{location,locationRevision},limits)
+  }
+  const bytes=encodePortableBackupManifest(manifest,limits)
+  const descriptor={kind:'manifest',reference:{sha256:createHash('sha256').update(bytes).digest('hex'),sizeBytes:bytes.length}}
+  async function* open(){for(let offset=0;offset<bytes.length;offset+=PORTABLE_CHUNK_MAX_BYTES)yield bytes.subarray(offset,offset+PORTABLE_CHUNK_MAX_BYTES)}
+  const receipt=await putReserved(fenced,plan,descriptor,open,uid,expected,limits,accountRevision)
+  return completePortableBackupCapture(fenced,plan,receipt,limits)
 }

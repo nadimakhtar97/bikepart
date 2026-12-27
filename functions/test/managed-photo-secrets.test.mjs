@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeManagedPhotoSecretStore,crc32c } from '../src/managed-photo-secrets.mjs'
+import { makeManagedPhotoSecretStore,makePortableBackupSecretStore,crc32c } from '../src/managed-photo-secrets.mjs'
 const scope={projectId:'demo-bikepart-permissions',shopId:'synthetic',datasetId:'dataset',epoch:'epoch'}
 const accountKey='account-a',subject='google-subject',refreshToken='synthetic-refresh'
 function fixture(mode={}) {
@@ -27,7 +27,7 @@ function fixture(mode={}) {
     }
     throw new Error('unexpected endpoint')
   }
-  const store=makeManagedPhotoSecretStore({projectId:scope.projectId,projectNumber:'123456',credential:async()=>'synthetic-cloud-token',fetch})
+  const store=(mode.backup?makePortableBackupSecretStore:makeManagedPhotoSecretStore)({projectId:scope.projectId,projectNumber:'123456',credential:async()=>'synthetic-cloud-token',fetch})
   return {store,calls}
 }
 test('CRC32C known reference and authenticated create/add/access explicit version',async()=>{
@@ -54,4 +54,15 @@ test('wrong scope/version or corrupted payload cannot disclose refresh token',as
   await assert.rejects(f.store.read({scope,accountKey:'other',subject,secretRef:ref}),/denied/)
   await assert.rejects(f.store.read({scope,accountKey,subject,secretRef:ref.replace(/1$/,'latest')}),/denied/)
   assert.equal(f.calls.length,count)
+})
+
+test('backup credential secret namespace is separate, purpose-bound and independent of live epoch',async()=>{
+  const f=fixture({backup:true}),backupScope={projectId:scope.projectId,shopId:scope.shopId}
+  const request={scope:backupScope,purpose:'backup',accountKey,subject,refreshToken}
+  const ref=await f.store.store(request)
+  assert.match(ref,/^projects\/123456\/secrets\/bikepart-backup-[a-f0-9]{64}\/versions\/1$/)
+  assert.equal(await f.store.read({...request,secretRef:ref}),refreshToken)
+  await assert.rejects(f.store.read({...request,purpose:'live',secretRef:ref}),/denied/)
+  await assert.rejects(f.store.read({...request,scope,secretRef:ref}),/denied/)
+  const live=fixture();await assert.rejects(live.store.read({scope,accountKey,subject,secretRef:ref}),/denied/)
 })

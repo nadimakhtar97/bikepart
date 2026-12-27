@@ -35,18 +35,21 @@ async function json(response) {
  * separate approved activation. Creates/adds only at deterministic namespace;
  * never deletes or reads "latest" or caller-supplied arbitrary secret names.
  */
-export function makeManagedPhotoSecretStore({projectId,projectNumber,credential,fetch}) {
+export function makeManagedPhotoSecretStore(config) {return makePhotoSecretStore(config,false)}
+export function makePortableBackupSecretStore(config) {return makePhotoSecretStore(config,true)}
+function makePhotoSecretStore({projectId,projectNumber,credential,fetch},backup) {
   if(!token(projectId)||typeof projectNumber!=='string'||!/^\d{1,20}$/.test(projectNumber)||
       typeof credential!=='function'||typeof fetch!=='function') deny()
-  function binding(scope,accountKey,subject) {
-    if(!scope||Object.keys(scope).length!==4||scope.projectId!==projectId||
-        !['shopId','datasetId','epoch'].every(key=>token(scope[key]))||
-        !token(accountKey)||!credentialValue(subject)||subject.length>255) deny()
-    const hash=createHash('sha256').update(JSON.stringify(['bikepart-photo-secret-v1',projectId,scope.shopId,
-      scope.datasetId,scope.epoch,accountKey])).digest('hex')
-    const secretId='bikepart-photo-'+hash
-    return {secretId,name:'projects/'+projectNumber+'/secrets/'+secretId,
-      labels:{scope:hash.slice(0,48),purpose:'bikepart-photo'}}
+  function binding(scope,accountKey,subject,purpose) {
+    const scopeKeys=backup?['shopId']:['shopId','datasetId','epoch']
+    if(!scope||Object.keys(scope).length!==scopeKeys.length+1||scope.projectId!==projectId||
+        !scopeKeys.every(key=>token(scope[key]))||!token(accountKey)||!credentialValue(subject)||subject.length>255||
+        (backup?purpose!=='backup':purpose==='backup')) deny()
+    const hash=createHash('sha256').update(JSON.stringify(backup?['bikepart-backup-secret-v1',projectId,scope.shopId,accountKey,'backup']:
+      ['bikepart-photo-secret-v1',projectId,scope.shopId,scope.datasetId,scope.epoch,accountKey])).digest('hex')
+    const secretId=(backup?'bikepart-backup-':'bikepart-photo-')+hash
+    return {secretId,name:'projects/'+projectNumber+'/secrets/'+secretId,scopeKeys,
+      labels:{scope:hash.slice(0,48),purpose:backup?'bikepart-backup':'bikepart-photo'}}
   }
   async function request(path,{method='GET',body,allowConflict=false}={}) {
     let access
@@ -65,15 +68,15 @@ export function makeManagedPhotoSecretStore({projectId,projectNumber,credential,
       /^[1-9]\d*$/.test(ref.slice((name+'/versions/').length))
   }
   return {
-    async store({scope,accountKey,subject,refreshToken}) {
-      const bound=binding(scope,accountKey,subject)
+    async store({scope,accountKey,subject,refreshToken,purpose}) {
+      const bound=binding(scope,accountKey,subject,purpose)
       if(!credentialValue(refreshToken))deny()
       const metadata=await request('projects/'+projectNumber+'/secrets?secretId='+bound.secretId,
         {method:'POST',body:{labels:bound.labels,replication:{automatic:{}}},allowConflict:true})
         ??await request(bound.name)
       if(metadata?.name!==bound.name||metadata.labels?.scope!==bound.labels.scope||
           metadata.labels?.purpose!==bound.labels.purpose)deny()
-      const bytes=Buffer.from(JSON.stringify({schemaVersion:1,scope,accountKey,subject,refreshToken}))
+      const bytes=Buffer.from(JSON.stringify({schemaVersion:1,scope,accountKey,subject,refreshToken,...(backup?{purpose:'backup'}:{})}))
       const result=await request(bound.name+':addVersion',{method:'POST',body:{payload:{
         data:bytes.toString('base64'),dataCrc32c:String(crc32c(bytes)),
       }}})
@@ -81,8 +84,8 @@ export function makeManagedPhotoSecretStore({projectId,projectNumber,credential,
           result.clientSpecifiedPayloadChecksum!==true)fail()
       return result.name
     },
-    async read({scope,accountKey,subject,secretRef}) {
-      const bound=binding(scope,accountKey,subject)
+    async read({scope,accountKey,subject,secretRef,purpose}) {
+      const bound=binding(scope,accountKey,subject,purpose)
       if(!versionMatches(secretRef,bound.name))deny()
       const result=await request(secretRef+':access')
       const data=result?.payload?.data
@@ -93,8 +96,9 @@ export function makeManagedPhotoSecretStore({projectId,projectNumber,credential,
       let stored
       try{stored=JSON.parse(bytes.toString('utf8'))}catch{fail()}
       if(stored?.schemaVersion!==1||stored.accountKey!==accountKey||stored.subject!==subject||
-          !stored.scope||Object.keys(stored.scope).length!==4||
-          !['projectId','shopId','datasetId','epoch'].every(k=>stored.scope[k]===scope[k])||
+          (backup?stored.purpose!=='backup':stored.purpose==='backup')||
+          !stored.scope||Object.keys(stored.scope).length!==bound.scopeKeys.length+1||
+          !['projectId',...bound.scopeKeys].every(k=>stored.scope[k]===scope[k])||
           !credentialValue(stored.refreshToken))deny()
       return stored.refreshToken
     },

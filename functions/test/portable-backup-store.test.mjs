@@ -6,6 +6,7 @@ import {makePortableBackupPlan,requiredBackupObjects,encodePortableBackupManifes
 import {
   reservePortableBackup,findPortableBackupObject,registerPortableBackupPin,
   readPortableBackupManifest,completePortableBackupCapture,loadPortableRestoreMarker,prepareStoredPortableRestore,
+  uploadPortableBackupObject,uploadPortableBackupManifest,
 } from '../src/portable-backup-store.mjs'
 
 const limits={maxSnapshotBytes:1000000,maxPhotoReferences:100,maxManifestBytes:100000}
@@ -193,4 +194,57 @@ test('stored restore preflight reauthorizes every read and stages exact independ
   }}
   await assert.rejects(prepareStoredPortableRestore(changed,selection(p),cancelled.services,limits),/backup-denied/)
   assert.equal(cancelled.discarded,true);assert.equal(cancelled.finished,false);assert.equal(cancelled.objects.size,0)
+})
+
+
+function uploadFixture(f) {
+  let allocations=0,writes=0,failAfterWrite=false
+  const adapter={
+    async allocateObjectKey(){return 'reserved-'+(++allocations)},
+    async putIfAbsent({location,openSource}){
+      writes++;if(!f.provider.has(location.objectKey)){
+        let bytes=[];for await(const chunk of await openSource())bytes.push(chunk)
+        f.provider.set(location.objectKey,Buffer.concat(bytes))
+      }
+      if(failAfterWrite){failAfterWrite=false;throw Error('retry')}
+    },openRead:f.option.openRead,
+  }
+  return {options:{...f.option,adapter},counts:()=>({allocations,writes}),loseResponse:()=>{failAfterWrite=true}}
+}
+test('streamed write reserves generated ID before provider side effects and reuses it after lost response',async()=>{
+  const f=fixture(),u=uploadFixture(f),p=plan(),photo=requiredBackupObjects(p,limits).find(x=>x.kind==='photo')
+  await reservePortableBackup(u.options,p,limits)
+  u.loseResponse()
+  const request={kind:'photo',reference:photo.reference}
+  await assert.rejects(uploadPortableBackupObject(u.options,p,request,async()=>[image],limits),/retry/)
+  assert.equal(f.db.rows.get(capturePath(p)).verifiedPins,0)
+  const pin=await uploadPortableBackupObject(u.options,p,request,async()=>[image],limits)
+  assert.equal(pin.location.objectKey,'reserved-1')
+  assert.deepEqual(u.counts(),{allocations:1,writes:2})
+  const other=plan({capture:{...capture,captureId:'77777777-7777-4777-8777-777777777777'}})
+  await reservePortableBackup(u.options,other,limits)
+  await uploadPortableBackupObject(u.options,other,request,async()=>{throw Error('must not reread source')},limits)
+  assert.deepEqual(u.counts(),{allocations:1,writes:2})
+})
+test('bounded upload rejects changed source and revocation before any pin',async()=>{
+  const f=fixture(),u=uploadFixture(f),p=plan(),photo=requiredBackupObjects(p,limits).find(x=>x.kind==='photo')
+  await reservePortableBackup(u.options,p,limits)
+  const request={kind:'photo',reference:photo.reference}
+  await assert.rejects(uploadPortableBackupObject(u.options,p,request,async()=>[Buffer.from('wrong')],limits),/verification-failed/)
+  await assert.rejects(uploadPortableBackupObject(u.options,p,request,async function*(){yield image;f.db.rows.set(accountPath,{...f.account,authorizationRevision:2})},limits),/session-changed/)
+  assert.equal(f.db.rows.get(capturePath(p)).verifiedPins,0)
+})
+test('manifest writer builds from durable pins and retries immutable manifest object before completing marker',async()=>{
+  const f=fixture(),u=uploadFixture(f),p=plan()
+  await reservePortableBackup(u.options,p,limits)
+  await assert.rejects(uploadPortableBackupManifest(u.options,p,limits),/backup-incomplete/)
+  for(const obj of requiredBackupObjects(p,limits))await uploadPortableBackupObject(u.options,p,{kind:obj.kind,reference:obj.reference},async()=>[obj.kind==='photo'?image:snapshot],limits)
+  u.loseResponse()
+  await assert.rejects(uploadPortableBackupManifest(u.options,p,limits),/retry/)
+  await assert.rejects(loadPortableRestoreMarker(u.options,selection(p),limits),/backup-incomplete/)
+  const marker=await uploadPortableBackupManifest(u.options,p,limits)
+  assert.equal(marker.manifest.location.objectKey,'reserved-3')
+  assert.deepEqual(await loadPortableRestoreMarker(u.options,selection(p),limits),marker)
+  assert.deepEqual(await uploadPortableBackupManifest(u.options,p,limits),marker)
+  assert.equal(u.counts().allocations,3)
 })

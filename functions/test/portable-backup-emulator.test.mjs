@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash,randomUUID} from 'node:crypto'
 import {getAuth} from 'firebase-admin/auth'
 import {initializeApp} from 'firebase-admin/app'
+import {makePortableBackupService} from '../src/portable-backup-service.mjs'
 import {db,fixture,project} from './helpers.mjs'
 import {makePortableBackupPlan,requiredBackupObjects,encodePortableBackupManifest} from '../src/portable-backup.mjs'
 import {
@@ -153,4 +154,38 @@ test('revocation during provider read prevents count/pin publication; reconnect 
   await f.accountRef.update({enabled:true,authorizationRevision:3})
   await registerPortableBackupPin(f.options,p,candidate,limits)
   assert.equal((await f.shop.collection('portableBackupCaptures').doc(p.capture.captureId).get()).data().verifiedPins,1)
+})
+
+
+test('actual Auth/Firestore independently enrolled backup job converges concurrent reservation, interrupted write and consent fence',async()=>{
+  const f=await setup(),scope={projectId:project,shopId:f.shopId},secrets=new Map(),provider=new Map(),allocated=[]
+  let lose=true,revocation=false
+  const options={...f.options,limits,serverClientId:'synthetic-client',exchange:async()=>({subject:'synthetic-backup-subject',accessToken:'fake-access',refreshToken:'fake-refresh'}),
+    allocateFolderKey:async()=> 'separate-folder',bindFolder:async({folderKey})=>folderKey,
+    secretStore:{store:async o=>{const key='fake-ref-'+o.accountKey;secrets.set(key,o.refreshToken);return key},read:async o=>secrets.get(o.secretRef)},
+    refresh:async({expectedSubject})=>({subject:expectedSubject,accessToken:'renewed-fake-access'}),
+    adapterFactory:async resolved=>({allocateObjectKey:async()=>{const id=randomUUID();allocated.push(id);return id},async putIfAbsent({location,openSource}){
+      assert.ok((await f.shop.collection('portableBackupUploads').where('objectKey','==',location.objectKey).get()).size===1)
+      if(!provider.has(location.objectKey)){const parts=[];for await(const part of await openSource())parts.push(part);provider.set(location.objectKey,Buffer.concat(parts))}
+      if(revocation){revocation=false;await service.disableAccount({scope,accountKey:resolved.backupScope.accountKey})}
+      if(lose){lose=false;throw Error('retry')}
+    },openRead:async({location})=>[provider.get(location.objectKey)]})}
+  const service=makePortableBackupService(options),staff=makePortableBackupService({...options,idToken:f.staff.token})
+  await assert.rejects(staff.beginEnrollment({scope,accountKey:null}),/denied/)
+  const attempt=await service.beginEnrollment({scope,accountKey:null}),account=await service.finishEnrollment({scope,attemptId:attempt.attemptId,code:'one-use-code'})
+  const original=f.plan(),p=makePortableBackupPlan({source:original.source,capture:original.capture,snapshot:original.snapshot,photoSets:original.photoSets,destination:{provider:'drive',accountKey:account.accountKey,folderKey:'separate-folder'}},limits)
+  await service.reserve(p)
+  const photos=requiredBackupObjects(p,limits).find(o=>o.kind==='photo'),request={kind:photos.kind,reference:photos.reference}
+  await assert.rejects(service.upload(p,request,async()=>[f.photo]),/retry/)
+  const results=await Promise.all([service.upload(p,request,async()=>[f.photo]),service.upload(p,request,async()=>[f.photo])]);assert.deepEqual(results[0],results[1]);assert.equal(provider.size,1)
+  const snapshot=requiredBackupObjects(p,limits).find(o=>o.kind==='snapshot'),snapshotRequest={kind:snapshot.kind,reference:snapshot.reference}
+  revocation=true;await assert.rejects(service.upload(p,snapshotRequest,async()=>[f.snapshot]),/denied|session-changed/)
+  assert.equal((await f.shop.collection('portableBackupCaptures').doc(p.capture.captureId).get()).data().verifiedPins,1)
+  const reconnect=await service.beginEnrollment({scope,accountKey:account.accountKey});await service.finishEnrollment({scope,attemptId:reconnect.attemptId,code:'reconnect-code'})
+  await service.upload(p,snapshotRequest,async()=>[f.snapshot]);assert.equal(provider.size,2)
+  assert.equal((await service.complete(p)).status,'complete');assert.equal(provider.size,3)
+  for(const name of ['portableBackupEnrollments','portableBackupSettings','portableBackupSubjects','portableBackupUploads']){
+    const rows=await f.shop.collection(name).get();assert.ok(rows.size>0)
+    for(const actor of [f.admin,f.staff]){const url='http://'+process.env.FIRESTORE_EMULATOR_HOST+'/v1/projects/'+project+'/databases/(default)/documents/'+rows.docs[0].ref.path,headers={Authorization:'Bearer '+actor.token,'Content-Type':'application/json'};assert.equal((await fetch(url,{headers})).status,403);assert.equal((await fetch(url,{method:'PATCH',headers,body:JSON.stringify({fields:{enabled:{booleanValue:true}}})})).status,403)}
+  }
 })
