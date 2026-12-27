@@ -95,6 +95,7 @@ class CartListTest {
         show()
         val pages = compose.onNodeWithTag("sales-pages")
         node("Drafts").assertIsSelected()
+        compose.runOnIdle { assertEquals(0, historyCompositions) }
         pages.performTouchInput { swipeLeft() }
         node("Completed").assertIsSelected()
         node("Receipt history").assertIsDisplayed()

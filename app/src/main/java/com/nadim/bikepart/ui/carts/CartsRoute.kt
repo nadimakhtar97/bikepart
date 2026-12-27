@@ -94,14 +94,14 @@ internal fun CartsRoute(
                 }
             }
             // Preserve receipt search/filter/scroll state across tab changes. Only a permitted
-            // history page is present; the lazy pager composes content when it is needed.
+            // history page is present; do not collect receipt data on settled Drafts even if\n            // the pager keeps an adjacent page prefetched.
             val history = key(shop.datasetId, canReadHistory) { rememberSaveableStateHolder() }
             HorizontalPager(
                 state = pager,
                 userScrollEnabled = canReadHistory && !busy && selection == null,
                 modifier = Modifier.weight(1f).testTag("sales-pages"),
             ) { page ->
-                if (page == 1 && completedContent != null) {
+                if (page == 1 && completedContent != null && (showCompleted || pager.isScrollInProgress)) {
                     history.SaveableStateProvider("history", completedContent)
                 } else if (page == 0) {
                     Column {
