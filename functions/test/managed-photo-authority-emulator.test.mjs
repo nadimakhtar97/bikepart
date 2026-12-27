@@ -279,3 +279,37 @@ test('provider-generated ID is reserved before upload and reused after uncertain
   const asset=(await f.base.collection('managedPhotoAssets').doc(f.reference.sha256).get()).data()
   assert.equal(asset.location.objectKey,'provider-generated-id')
 })
+
+import { beginManagedPhotoEnrollment,finishManagedPhotoEnrollment } from '../src/managed-photo-enrollment.mjs'
+test('actual Auth/Firestore one-use enrollment reserves subject and folder before mock provider creation; secrets not persisted',async()=>{
+  const f=await setup(), admin=await f.actor('admin'), staff=await f.actor('staff')
+  let exchanges=0,folders=0,secrets=0
+  const options={db,auth:f.auth,config:f.config,idToken:admin.token,serverClientId:'synthetic-client',
+    exchange:async()=>{exchanges++;return {subject:'google-subject',accessToken:'fake-access',refreshToken:'fake-refresh'}},
+    allocateFolderKey:async()=> 'generated-folder',
+    bindFolder:async({folderKey,existing})=>{
+      folders++
+      if(!existing){
+        const attempts=await f.base.collection('managedPhotoEnrollment').get()
+        assert.ok(attempts.docs.some(snapshot=>snapshot.data().state==='consuming'&&snapshot.data().folderKey===folderKey))
+      }
+      return folderKey
+    },
+    storeSecret:async input=>{secrets++;assert.equal(input.refreshToken,'fake-refresh');return 'secret-version-ref'},
+  }
+  await assert.rejects(beginManagedPhotoEnrollment({...options,idToken:staff.token},{scope:f.scope,accountKey:null}),/denied/)
+  const attempt=await beginManagedPhotoEnrollment(options,{scope:f.scope,accountKey:null})
+  const request={scope:f.scope,attemptId:attempt.attemptId,code:'synthetic-code'}
+  const results=await Promise.allSettled([finishManagedPhotoEnrollment(options,request),finishManagedPhotoEnrollment(options,request)])
+  assert.equal(results.some(r=>r.status==='fulfilled'),true)
+  assert.equal(exchanges,1);assert.equal(folders,1);assert.equal(secrets,1)
+  const result=await finishManagedPhotoEnrollment(options,request)
+  const account=(await f.base.collection('managedPhotoAccounts').doc(result.accountKey).get()).data()
+  assert.equal(account.subject,'google-subject');assert.equal(account.secretRef,'secret-version-ref')
+  const enrollment=(await f.base.collection('managedPhotoEnrollment').doc(attempt.attemptId).get()).data()
+  const serialized=JSON.stringify([account,enrollment])
+  for(const value of ['fake-access','fake-refresh','synthetic-code'])assert.equal(serialized.includes(value),false)
+  const duplicate=await beginManagedPhotoEnrollment(options,{scope:f.scope,accountKey:null})
+  await assert.rejects(finishManagedPhotoEnrollment(options,{...request,attemptId:duplicate.attemptId}),/identity-reuse/)
+  assert.equal(folders,1);assert.equal(secrets,1)
+})

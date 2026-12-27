@@ -91,9 +91,6 @@ export async function finishManagedPhotoEnrollment(options,request) {
     if(prior?.state!=='connected') tx.set(ref,{state:'reserved',accountKey:started.accountKey,
       attemptId,expiresAt:s.attempt.expiresAt})
   })
-  const folderKey=await options.bindFolder({scope,accountKey:started.accountKey,subject:grant.subject,
-    accessToken:grant.accessToken,existingFolderKey:started.folderKey})
-  if(!safeToken(folderKey) || (started.folderKey!==null && folderKey!==started.folderKey)) changed()
   async function ensureReservation(tx) {
     const s=await state(tx)
     const subjectRef=s.base.collection('managedPhotoSubjects').doc(subjectKey),subject=(await tx.get(subjectRef)).data()
@@ -101,6 +98,25 @@ export async function finishManagedPhotoEnrollment(options,request) {
         (subject.state!=='connected' && (subject.state!=='reserved'||subject.attemptId!==attemptId))) changed()
     return {...s,subjectRef}
   }
+  let folderKey=started.folderKey
+  if(folderKey===null) {
+    if(typeof options.allocateFolderKey!=='function') denied()
+    const proposed=await options.allocateFolderKey({scope,accountKey:started.accountKey,subject:grant.subject,accessToken:grant.accessToken})
+    if(!safeToken(proposed)) denied()
+    if(await actor(options)!==uid) denied()
+    folderKey=await options.db.runTransaction(async tx=>{
+      const s=await ensureReservation(tx)
+      if(s.attempt.folderKey!==undefined){
+        if(!safeToken(s.attempt.folderKey))changed()
+        return s.attempt.folderKey
+      }
+      tx.update(s.attemptRef,{folderKey:proposed})
+      return proposed
+    })
+  }
+  const verifiedFolder=await options.bindFolder({scope,accountKey:started.accountKey,subject:grant.subject,
+    accessToken:grant.accessToken,folderKey,existing:started.folderKey!==null})
+  if(verifiedFolder!==folderKey)changed()
   if(await actor(options)!==uid) denied()
   await options.db.runTransaction(ensureReservation)
   const secretRef=await options.storeSecret({scope,accountKey:started.accountKey,subject:grant.subject,

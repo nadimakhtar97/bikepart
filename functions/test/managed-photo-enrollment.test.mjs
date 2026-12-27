@@ -16,7 +16,8 @@ function fixture() {
   const effects={exchange:0,folder:0,secret:0}
   const options={db,config,auth,idToken:'admin',serverClientId:'client.synthetic',now:()=>1000,
     exchange:async({expectedSubject})=>{effects.exchange++;return {subject:expectedSubject??'google-subject',accessToken:'fake-access',refreshToken:'fake-refresh'}},
-    bindFolder:async({existingFolderKey})=>{effects.folder++;return existingFolderKey??'folder-id'},
+    allocateFolderKey:async()=> 'folder-id',
+    bindFolder:async({folderKey,existing})=>{effects.folder++;if(!existing)assert.ok([...db.rows].some(([key,data])=>key.includes('/managedPhotoEnrollment/')&&data.state==='consuming'&&data.folderKey===folderKey),'folder must be reserved durably before create');return folderKey},
     storeSecret:async args=>{effects.secret++;assert.equal(args.refreshToken,'fake-refresh');return 'secret-version-ref'},
   }
   return {db,scope,shop,base,options,effects}
