@@ -806,6 +806,7 @@ private fun AuthorizedShopApp(
                                             ScanRoute(
                                                 shop = shop,
                                                 purpose = ScanPurpose.valueOf(scanPurpose),
+                                                visible = { route == Screen.Scan },
                                                 barcodeHistory = model.barcodeHistory,
                                                 busy = busy,
                                                 error = error,

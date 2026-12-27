@@ -5,14 +5,26 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.rule.GrantPermissionRule
+import com.nadim.bikepart.shop.Appearance
+import com.nadim.bikepart.shop.Category
+import com.nadim.bikepart.shop.ItemQr
+import com.nadim.bikepart.shop.Product
+import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.sync.ShopAccess
+import com.nadim.bikepart.ui.scanner.ContextualScanner
+import com.nadim.bikepart.ui.scanner.ScanPurpose
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.nadim.bikepart.ui.scanner.ScanCamera
 import com.nadim.bikepart.ui.scanner.ScannerChrome
 import com.nadim.bikepart.ui.theme.BikepartTheme
@@ -24,6 +36,65 @@ import org.junit.Test
 class ScannerChromeTest {
     @get:Rule val cameraPermission = GrantPermissionRule.grant(Manifest.permission.CAMERA)
     @get:Rule val compose = createComposeRule()
+
+    @Test fun emptyScannerRestartsButResultsAndErrorsSurviveRecreation() {
+        val dataset = "10000000-0000-4000-8000-000000000001"
+        val category = Category("10000000-0000-4000-8000-000000000002", "Synthetic category")
+        val product = Product("10000000-0000-4000-8000-000000000003", "TEST", "Synthetic part", category.id, "", 80, 3)
+        val snapshot = ShopSnapshot(listOf(category), listOf(product), 1, Appearance.Light, datasetId = dataset)
+        val payload = ItemQr.product(dataset, product.id)
+        val history = BarcodeHistoryReader(MutableStateFlow(null), MutableStateFlow(ShopAccess()))
+        val visible = mutableStateOf(true)
+        var result: ((String) -> Unit)? = null
+        var failure: ((String) -> Unit)? = null
+        var adds = 0
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            BikepartTheme {
+                ContextualScanner(
+                    snapshot, ScanPurpose.Sale, busy = false, error = null,
+                    camera = { success, failed ->
+                        SideEffect { result = success; failure = failed }
+                        Box(Modifier.fillMaxSize().testTag("substituted-camera"))
+                    },
+                    manual = { visible.value = false }, onChange = {},
+                    add = { _, _ -> adds++ }, receive = {}, open = {}, copy = {},
+                    barcodeHistory = history, link = { _, _, _ -> }, visible = { visible.value },
+                )
+            }
+        }
+        val camera = compose.onNodeWithTag("substituted-camera")
+        camera.assertIsDisplayed()
+        val first = requireNotNull(result)
+        compose.onNodeWithText("Manual search").performClick()
+        compose.runOnIdle { first(payload) }
+        camera.assertDoesNotExist()
+        compose.runOnIdle { visible.value = true; first(payload) }
+        camera.assertIsDisplayed()
+        compose.onNodeWithText("Recognition paused").assertDoesNotExist()
+        val beforeRestore = requireNotNull(result)
+        restoration.emulateSavedInstanceStateRestore()
+        camera.assertIsDisplayed()
+        compose.runOnIdle { first(payload); beforeRestore(payload) }
+        camera.assertIsDisplayed()
+        val current = requireNotNull(result)
+        compose.runOnIdle { current(payload); current(payload) }
+        compose.onNodeWithText(product.title).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pieces to add").performTextReplacement("2")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText(product.title).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pieces to add").assertTextContains("2")
+        camera.assertDoesNotExist()
+        compose.onNodeWithText("Resume scanning").performScrollTo().performClick()
+        camera.assertIsDisplayed()
+        compose.runOnIdle { current(payload); requireNotNull(failure)("Synthetic camera error") }
+        compose.onNodeWithText("Synthetic camera error").assertExists()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Synthetic camera error").assertExists()
+        compose.onNodeWithText("Resume scanning").performScrollTo().performClick()
+        camera.assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, adds) }
+    }
 
     @Test fun realCameraTransportUsesOnlyTheScreenGuideAndInstruction() {
         compose.setContent {

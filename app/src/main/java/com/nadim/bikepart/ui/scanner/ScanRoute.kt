@@ -39,6 +39,7 @@ internal fun ScanRoute(
     cart: Cart?,
     barcodeHistory: BarcodeHistoryReader,
     link: (String, BarcodeTarget, Long?, () -> Unit) -> Unit,
+    visible: () -> Boolean = { true },
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -54,7 +55,7 @@ internal fun ScanRoute(
             ContextualScanner(
                 shop = shop, purpose = purpose, busy = busy, error = error,
                 camera = camera, manual = manual, onChange = onChange, add = add,
-                receive = receive, open = open, copy = copy, cart = cart, barcodeHistory = barcodeHistory, link = link,
+                receive = receive, open = open, copy = copy, cart = cart, barcodeHistory = barcodeHistory, link = link, visible = visible,
             )
         }
     }
