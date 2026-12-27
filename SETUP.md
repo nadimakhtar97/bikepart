@@ -17,6 +17,12 @@ before building.
 
 ## Build the app
 
+The clean pre-release Room version 1 baseline must be installed on a fresh test
+installation; do not update any old Room databases in place. Retire old test
+clients before resetting their data. Portable backups from earlier test builds
+(format 1) cannot be imported. Firebase and Drive cleanup is a separate reviewed
+operator action, not part of the build or install command.
+
 **BikePart Debug** installs as `com.nadim.bikepart.debug` alongside Release
 (`com.nadim.bikepart`). The Kotlin namespace stays `com.nadim.bikepart`.
 An older Debug installation may share the Release ID. Leave it in place on

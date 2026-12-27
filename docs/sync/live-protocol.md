@@ -334,7 +334,7 @@ Document these constraints in the UI and ADR. Do not add a new lease/ownership-t
 
 ## Verification obligations
 
-Compare the complete table policy with the exported [schema 20](../../app/schemas/com.nadim.bikepart.shop.ShopDatabase/20.json)
+Compare the complete table policy with the exported [schema 1](../../app/schemas/com.nadim.bikepart.shop.ShopDatabase/1.json)
 and registered entities in [ShopDatabase](../../app/src/main/java/com/nadim/bikepart/shop/ShopDatabase.kt).
 A future table must fail coverage until explicitly classified; local-only tables
 are deliberate policy, not missing replication. Verify the six proposed tables

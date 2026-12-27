@@ -32,11 +32,10 @@ validate the backup and choose to activate it.
 
 ## Which backup to test
 
-The backup file format is version 1. The Room schema version is a separate
-number that describes how shop records are stored. An older backup can pass
-the version check and still be rejected during preview or validation.
-BikePart has not been released yet, so older pre-release backups do not
-need to restore. See the [schema notes](../app/schemas/README.md#version-25---last-legacy-catalog-tables-dropped).
+The backup file format is version 2. The Room schema version is independently
+reset to 1 for a fresh pre-release baseline. Format 1 and all previous test
+archives are unsupported, including those labelled Room version 1. See the
+[baseline schema notes](../app/schemas/README.md).
 
 Before release, create a fresh backup with the current build and validate it
 on a spare phone using sample data. Include a stock change received through
@@ -60,7 +59,7 @@ leave an unused staging directory; it is never automatically opened or activated
 The importer checks the backup against the matching bundled schema: table and
 column names, types, keys, and Room identity. It builds a separate database
 using the app's trusted SQL, never SQL supplied by the backup. Only the staged
-copy goes through app migrations and Room validation.
+copy goes through Room schema validation; no historical migrations run.
 
 Business validation checks all implemented tables, including normalized scoped
 names, stable IDs, booleans/settings, field ownership and value types, exact
@@ -85,7 +84,7 @@ substituting only the external Drive transport after authorization.
 
 - `RestoreValidationTest` covers exact Unicode/decimal/null/photo/receipt round
   trips, malformed quantities/money/types/IDs/relationships, stock/sale mismatches,
-  corrupt/missing dependencies and isolated supported-schema migration.
+  corrupt/missing dependencies and isolated current-schema validation.
 - `RestoreWorkflowTest` covers replacement-dataset discovery, incomplete/corrupt
   point exclusion, changed/missing selected dependencies and app preview/validation
   across light/dark at normal and 200% system font scale, including recreation.

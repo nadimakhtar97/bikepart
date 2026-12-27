@@ -22,6 +22,55 @@ class DailyDraftTest {
         try { block(db) } finally { db.close() }
     }
 
+    @Test fun freshBaselineOpensAllTablesAndSaleDraftUsesDailyWriter() = runBlocking {
+        val name = "fresh-schema-${UUID.randomUUID()}.db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val first = shop.createSaleDraft()
+                shop.discardCart(first, 0)
+                val second = shop.createSaleDraft()
+                assertEquals(1L, shop.snapshot().carts.single().displayNumber)
+                shop.saveCart(second, 0, "Customer", emptyMap())
+                withDatabase(name) { db ->
+                    val sqlite = db.openHelper.writableDatabase
+                    assertEquals(1, sqlite.version)
+                    assertEquals(1L, db.dao().draftNumber(second)?.ordinal)
+                    val tables = sqlite.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata','room_master_table')").use { c ->
+                        buildSet { while (c.moveToNext()) add(c.getString(0)) }
+                    }
+                    assertEquals(LocalBackup.businessTables + LocalBackup.deviceTables, tables)
+                    sqlite.query("PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }
+                    sqlite.query("PRAGMA integrity_check").use { assertTrue(it.moveToFirst()); assertEquals("ok", it.getString(0)) }
+                }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun oldInstalledDatabaseCannotSilentlyDowngradeOrEraseRecords() = runBlocking {
+        val name = "old-schema-${UUID.randomUUID()}.db"
+        val source = Shop.openDatabase(context, name)
+        try {
+            source.openHelper.writableDatabase.execSQL("INSERT INTO shop_state(id,datasetId,revision,appearance) VALUES(1,'synthetic-marker',0,'System')")
+        } finally { source.close() }
+        try {
+            android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
+                // Simulate an installed v28 database with the identical table layout.
+                db.version = 28
+            }
+            val incompatible = Shop.openDatabase(context, name)
+            try {
+                assertTrue("Opening an unreleased old installation must fail", runCatching { incompatible.openHelper.writableDatabase }.isFailure)
+            } finally { incompatible.close() }
+            android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
+                assertEquals(28, db.version)
+                db.rawQuery("SELECT datasetId FROM shop_state", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals("synthetic-marker", cursor.getString(0))
+                }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun previewRestartRolloverAndReceipt() = runBlocking {
         val name = "daily-${UUID.randomUUID()}.db"
         try {

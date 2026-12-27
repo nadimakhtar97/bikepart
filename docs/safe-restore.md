@@ -22,7 +22,7 @@ captures of the restored shop.
 `Shop.activateRestore` requires explicit confirmation. It serializes activation
 with Drive publication and shop transactions, then reimports the retained input
 archive into new staging. This repeats hash, type, relationship, stock, receipt,
-photo and trusted-schema validation. Restore accepts export format 1 for the
+photo and trusted-schema validation. Restore accepts export format 2 for the
 current Room schema identity. Activation preserves the imported business revision.
 
 Each logical database keeps its existing legacy database and photo paths until

@@ -1872,9 +1872,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         true
     }
 
-    /** Enable writers only in isolated Debug. Release and Staging remain legacy writers. */
-    internal suspend fun createSaleDraft(): String =
-        if (com.nadim.bikepart.BuildConfig.BUILD_TYPE == "debug") createDailyDraft() else createCart()
+    /** All build types use the daily display sequence; cart/receipt identities remain stable. */
+    internal suspend fun createSaleDraft(): String = createDailyDraft()
 
     internal suspend fun createDailyDraft(now: Long = System.currentTimeMillis()): String =
         allocateCart(cartActorUid, draftDay(now))
@@ -2154,9 +2153,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         internal fun openDatabase(context: Context, name: String): ShopDatabase =
             Room.databaseBuilder(context.applicationContext, ShopDatabase::class.java, name)
-                .addMigrations(CATALOG_SYNC_MIGRATION, SELLING_PRICE_SYNC_MIGRATION, CATALOG_RECEIVE_MIGRATION,
-                    CATALOG_MUTATION_MIGRATION, PRODUCT_PHOTO_SYNC_MIGRATION, STOCK_SYNC_MIGRATION,
-                    SHOP_SCHEMA_7_TO_18, SHOP_SCHEMA_17_TO_18, SHOP_SCHEMA_18_TO_19, SHOP_SCHEMA_19_TO_20, LIVE_SYNC_MIGRATION_20_21, LIVE_SYNC_MIGRATION_21_22, LIVE_SYNC_MIGRATION_22_23, SHOP_SCHEMA_23_24, SHOP_SCHEMA_24_25, SHOP_SCHEMA_25_26, SHOP_SCHEMA_26_27, SHOP_SCHEMA_27_28)
                 .build()
 
         internal fun staged(context: Context, database: ShopDatabase, directory: java.io.File) =

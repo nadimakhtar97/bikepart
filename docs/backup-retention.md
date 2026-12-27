@@ -68,7 +68,7 @@ HTTP 404 alone never counts as a successful deletion. Shared/pending references
 are preserved. Connection changes archive the old plan and never apply it to the
 new target. Unknown or damaged state prefers leaked storage to lost recovery.
 
-Room remains version 14 and portable export format 1. Cleanup/progress and
+The clean baseline uses Room version 1 and portable export format 2. Cleanup/progress and
 permission metadata stay outside business revision advancement and exports.
 
 ## Verification status

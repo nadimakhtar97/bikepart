@@ -88,7 +88,7 @@ configuration just to make local validation pass.
 
 - Keep business rules out of composables; follow neighboring state and dependency patterns. Use Android string resources and shared Material 3 components for user-facing UI.
 - Preserve stable product, cart, sale, dataset, and operation identities. Keep the receipt, stock deduction, and cart completion consistent across retries, offline use, and process restart. Do not use a catalog refresh to overwrite confirmed live stock or pending local stock changes.
-- For schema changes, export the new Room schema and test upgrade from actual supported installed schemas and restore from supported portable backups. Check stock, carts, receipts, history, and attachments. Never use destructive fallback to make an upgrade pass.
+- The clean pre-release Room version 1 baseline intentionally does not upgrade any prior test databases or restore format 1 archives. Require a fresh install; never add destructive fallback. For future schema changes, export the new Room schema and test upgrade from actual supported installed schemas and restore from supported portable backups. Check stock, carts, receipts, history, and attachments. Never use destructive fallback to make an upgrade pass.
 - For shared-shop changes, test reconnects, duplicate delivery, out-of-order catalog/stock/sale updates, and relevant permission changes. Keep role checks in place and use isolated fixtures, not production accounts.
 - Do not commit local Firebase configs, signing credentials, tokens, customer records, or shop data. Use synthetic data in logs, screenshots, fixtures, and PRs. Do not deploy rules, publish releases, or change production data without explicit authorization.
 

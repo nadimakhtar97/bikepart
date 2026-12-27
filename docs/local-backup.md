@@ -25,7 +25,10 @@ replacement from the app, use a fresh Drive backup from the current build and a
 spare phone with sample data. A successful local export alone does not prove
 that the current shop can be restored.
 
-## Format 1 (separate from the Room schema version)
+## Format 2 (separate from the Room schema version)
+
+The clean pre-release baseline accepts only new format 2 archives using Room 1.
+Earlier format 1 test archives are unsupported.
 
 Every archive has a random capture UUID and contains:
 
