@@ -165,7 +165,8 @@ class RolloutReviewTest {
                                     {}, {}, { _, _ -> }, {}, {}, {}, null, history, { _, _, _, _ -> })
                                 11 -> CatalogSearchRoute(shop, false, { null }, {}, {}, {}, {})
                                 12 -> CartsRoute(shop, false, {}, {}, {}) { SalesHistoryContent(session) {} }
-                                13 -> CartRoute(shop, CartDraft(cart), false, null, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {})
+                                13 -> CartRoute(shop, CartDraft(cart), false, null, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {},
+                                    removeProduct = {})
                                 14 -> CartProductsRoute(shop, CartDraft(cart), false, null, { null }, {}, {}, { _, _ -> })
                                 15 -> CheckoutRoute(shop, cart, null, false, null, {}, { _, _, _ -> }, {})
                                 16 -> ReceiveProductsRoute(shop, false, { null }, {}, {}, {}, {})

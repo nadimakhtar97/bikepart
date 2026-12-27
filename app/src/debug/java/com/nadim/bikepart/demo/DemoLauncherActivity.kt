@@ -187,7 +187,8 @@ private fun DemoRoutes(demo: DemoShop) {
                 step = demo::step, pause = demo::back, addProduct = { demo.save { demo.go(Screen.CartProducts) } },
                 retry = { demo.save() }, reload = demo::reload,
                 checkout = { demo.save { if (demo.draft?.cart?.lines?.isNotEmpty() == true) demo.go(Screen.Checkout) } },
-                discard = { demo.delete(mapOf(draft.cart.id to draft.cart.editVersion)) })
+                discard = { demo.delete(mapOf(draft.cart.id to draft.cart.editVersion)) },
+                removeProduct = demo::removeCartProduct)
         }
         Screen.CartProducts -> CartProductsRoute(data, demo.draft, busy, demo.error, { null }, manual, clear, demo::add)
         Screen.Checkout -> CheckoutRoute(data, demo.draft?.cart, null, busy, demo.error, clear, { cart, cash, _ -> demo.complete(cart, cash) }, history, allowReceiptShare = false)

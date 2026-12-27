@@ -217,8 +217,16 @@ internal class DemoShop(
     fun step(id: String, delta: Int) {
         val current = draft ?: return
         val quantity = current.quantities[id]?.toLongOrNull() ?: return
-        if (quantity <= 0 || (delta > 0 && quantity == Long.MAX_VALUE)) return
+        if (quantity <= 0 || (delta != -1 && delta != 1)) return
+        if (delta > 0 && snapshot.products.find { it.id == id }?.canIncreaseDraftQuantity(quantity) != true) return
         edit(current.copy(quantities = current.quantities + (id to (quantity + delta).toString())))
+    }
+
+    /** Keep whole-line removal on the same transient demo autosave path. */
+    fun removeCartProduct(id: String) {
+        val current = draft ?: return
+        if ((current.quantities[id]?.toLongOrNull() ?: 0L) <= 0) return
+        edit(current.copy(quantities = current.quantities + (id to "0")))
     }
 
     fun reload() {

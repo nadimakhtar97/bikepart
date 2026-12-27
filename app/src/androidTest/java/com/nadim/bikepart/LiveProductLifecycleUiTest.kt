@@ -139,6 +139,7 @@ class LiveProductLifecycleUiTest(
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
                 edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {},
+                removeProduct = {},
             )
         }
         compose.onNodeWithText(product.title).assertExists()
@@ -155,6 +156,7 @@ class LiveProductLifecycleUiTest(
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
                 edit = {}, editPhone = {}, step = { id, delta -> if (delta == -1) removed = id }, add = {}, retry = {}, reload = {},
+                removeProduct = {},
             )
         }
         compose.onNodeWithText(product.title).assertExists()

@@ -1240,6 +1240,7 @@ private fun AuthorizedShopApp(
                                                 customerSuggestions = customerSuggestions,
                                                 selectCustomerContact = model::selectCustomerContact,
                                                 step = model::stepCart,
+                                                removeProduct = model::removeCartProduct,
                                                 pause = ::back,
                                                 addProduct = { navigateTo(Screen.CartProducts) },
                                                 retry = { model.retryCart() },
