@@ -60,12 +60,14 @@ class ManagedPhotoFreshSetupTest {
                 client.publish(product.id, UUID.randomUUID().toString(), System.currentTimeMillis(), 0, listOf(reference))
                 val unavailable = ManagedPhotoTransport { method, data -> if (method == "ReadBlob") throw ManagedPhotoFailure("retry") else transport.call(method, data) }
                 // Core setup must finish even if the only managed image cannot be fetched.
-                assertEquals(SetupResult.Ready, runSetup())
+                assertEquals(SetupResult.Ready, runSetup(onStaged = { staged ->
+                    assertEquals(1L, staged.liveSyncAppliedRevision(session, "private"))
+                    assertEquals(73L, staged.snapshot().products.single { it.id == product.id }.buyingPriceRupees)
+                }))
                 Shop.open(context, shopName).use { opened ->
                     assertEquals(9L, opened.snapshot().products.single { it.id == product.id }.quantity)
                     assertNull(opened.snapshot().products.single { it.id == product.id }.photo)
                     assertEquals(73L, opened.snapshot().products.single { it.id == product.id }.buyingPriceRupees)
-                    assertEquals(1L, opened.liveSyncAppliedRevision(session, "private"))
                     assertTrue(ManagedPhotoSync(scope, ManagedPhotoClient(scope, unavailable)).runOnce(opened, admin, current = { true }))
                     assertEquals(reference, opened.snapshot().products.single { it.id == product.id }.photo)
                     assertNull(opened.readPhoto(reference))
