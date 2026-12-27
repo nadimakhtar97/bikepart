@@ -23,6 +23,7 @@ internal data class PortableCaptureIdentity(val captureId: String, val revision:
 internal data class PortableCompletedCapture(val source: ManagedPhotoScope, val capture: PortableCaptureIdentity,
     val snapshot: PortableBackupReference, val dependencyCount: Int, val planDigest: String)
 internal data class PortableCapturePage(val captures: List<PortableCompletedCapture>, val nextCaptureId: String?)
+internal data class PortablePendingCapture(val captureId: String, val source: ManagedPhotoScope, val accountKey: String, val state: String, val verifiedPins: Int, val totalPins: Int)
 internal data class PortableUploadState(val status: String, val uploadId: String?, val nextOffset: Long)
 internal data class PortableSnapshotStatus(val verifiedPins: Int, val totalPins: Int, val dependencyCount: Int)
 internal data class PortableDependencyPage(val references: List<PhotoReference>, val nextIndex: Int?)
@@ -51,7 +52,7 @@ private fun JSONObject.completed(expected: PortableBackupScope): PortableComplet
     return PortableCompletedCapture(getJSONObject("source").sourceScope(expected), getJSONObject("capture").captureIdentity(),
         getJSONObject("snapshot").reference(), number("dependencyCount").also { require(it <= 10_000) }.toInt(), hash(getString("planDigest")))
 }
-private val backupMethods = setOf("BeginEnrollment", "FinishEnrollment", "ListAccounts", "DisableAccount", "BeginCapture", "AppendChunk", "SealSnapshot", "ListDependencies", "BeginPhoto", "SealPhoto", "CompleteCapture", "CancelCapture", "ListCompletedCaptures", "OpenRestore", "ListRestoreDependencies", "ReadRestoreChunk")
+private val backupMethods = setOf("BeginEnrollment", "FinishEnrollment", "ListAccounts", "DisableAccount", "BeginCapture", "AppendChunk", "SealSnapshot", "ListDependencies", "BeginPhoto", "SealPhoto", "CompleteCapture", "CancelCapture", "ListPendingCaptures", "ListCompletedCaptures", "OpenRestore", "ListRestoreDependencies", "ReadRestoreChunk")
 internal class PortableBackupStagingTransport(auth: FirebaseAuth, actorUid: String, projectId: String) :
     ManagedPhotoTransport by ManagedPhotoHttpTransport(auth, actorUid, portableStagingBase(projectId), backupMethods)
 private fun portableStagingBase(projectId: String): String {
@@ -142,6 +143,16 @@ internal class PortableBackupClient(private val scope: PortableBackupScope, priv
     suspend fun cancelCapture(captureId: String) {
         val result = call("CancelCapture", JSONObject().put("captureId", uuid(captureId)))
         result.exact("status", "captureId"); require(result.getString("status") == "cancelled" && result.getString("captureId") == captureId)
+    }
+    suspend fun listPendingCaptures(): List<PortablePendingCapture> {
+        val result = call("ListPendingCaptures", JSONObject().put("scope", scope.json())); result.exact("captures")
+        val rows = result.getJSONArray("captures"); require(rows.length() <= 2)
+        return List(rows.length()) { index ->
+            val row = rows.getJSONObject(index); row.exact("captureId", "source", "accountKey", "state", "verifiedPins", "totalPins")
+            val total = row.number("totalPins").also { require(it <= 10_001) }.toInt()
+            PortablePendingCapture(uuid(row.getString("captureId")), row.getJSONObject("source").sourceScope(scope), uuid(row.getString("accountKey")),
+                row.getString("state").also { require(it.length in 1..64) }, row.number("verifiedPins").also { require(it <= total) }.toInt(), total)
+        }.also { require(it.map { item -> item.captureId }.distinct().size == it.size) }
     }
     suspend fun listCompletedCaptures(accountKey: String, afterCaptureId: String? = null): PortableCapturePage {
         val result = call("ListCompletedCaptures", JSONObject().put("scope", scope.json()).put("accountKey", uuid(accountKey))

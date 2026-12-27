@@ -45,6 +45,8 @@ internal fun ManagedPortableBackupRoute(model: ShopViewModel) {
     var accounts by remember(generation) { mutableStateOf<List<PortableBackupAccount>>(emptyList()) }
     var selectedAccount by remember(generation) { mutableStateOf<String?>(null) }
     var drafts by remember(generation) { mutableStateOf<List<ManagedBackupDraft>>(emptyList()) }
+    var remotePending by remember(generation) { mutableStateOf<List<PortablePendingCapture>>(emptyList()) }
+    var confirmRemoteCancel by remember(generation) { mutableStateOf<PortablePendingCapture?>(null) }
     var history by remember(generation) { mutableStateOf<PortableCapturePage?>(null) }
     var busy by remember(generation) { mutableStateOf(false) }
     var transferJob by remember(generation) { mutableStateOf<Job?>(null) }
@@ -57,8 +59,9 @@ internal fun ManagedPortableBackupRoute(model: ShopViewModel) {
         val session = model.managedPortableBackupSession() ?: return
         val available = session.client.listAccounts()
         val pending = session.shop.managedBackupDrafts(session.source, session.member, session.current)
+        val remote = session.client.listPendingCaptures()
         if (!session.current()) return
-        accounts = available; drafts = pending
+        accounts = available; drafts = pending; remotePending = remote.filter { server -> pending.none { it.snapshot.captureId == server.captureId } }
         if (available.none { it.accountKey == selectedAccount && it.enabled }) selectedAccount = available.firstOrNull { it.enabled }?.accountKey
     }
     LaunchedEffect(generation) {
@@ -160,6 +163,10 @@ internal fun ManagedPortableBackupRoute(model: ShopViewModel) {
                 ShopSecondaryButton(onClick = { backup(draft) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_backup_resume)) }
                 ShopSecondaryButton(onClick = { confirmCancel = draft }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_backup_cancel)) }
             }
+            remotePending.forEach { pending ->
+                Text(stringResource(R.string.managed_backup_remote_pending, pending.verifiedPins, pending.totalPins))
+                ShopSecondaryButton(onClick = { confirmRemoteCancel = pending }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_backup_cancel)) }
+            }
             progress?.let { Text(stringResource(R.string.managed_backup_progress, it.verified, it.total)) }
             if (busy) ShopSecondaryButton(onClick = { transferJob?.cancel(); message = R.string.managed_backup_paused }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_backup_pause)) }
             Text(stringResource(R.string.managed_restore_title), style = MaterialTheme.typography.titleMedium)
@@ -185,6 +192,12 @@ internal fun ManagedPortableBackupRoute(model: ShopViewModel) {
         text = { Text(stringResource(R.string.managed_backup_confirm_message)) },
         confirmButton = { TextButton(onClick = { confirmCapture = false; backup() }) { Text(stringResource(R.string.managed_backup_create)) } },
         dismissButton = { TextButton(onClick = { confirmCapture = false }) { Text(stringResource(R.string.cancel)) } })
+    confirmRemoteCancel?.let { pending -> AlertDialog(onDismissRequest = { confirmRemoteCancel = null }, title = { Text(stringResource(R.string.managed_backup_cancel)) },
+        text = { Text(stringResource(R.string.managed_backup_cancel_message)) },
+        confirmButton = { TextButton(onClick = { confirmRemoteCancel = null; action {
+            val session = model.managedPortableBackupSession() ?: return@action
+            session.client.cancelCapture(pending.captureId); if (session.current()) { refresh(); message = R.string.managed_backup_cancelled }
+        } }) { Text(stringResource(R.string.managed_backup_cancel)) } }, dismissButton = { TextButton(onClick = { confirmRemoteCancel = null }) { Text(stringResource(R.string.cancel)) } }) }
     confirmCancel?.let { draft -> AlertDialog(onDismissRequest = { confirmCancel = null }, title = { Text(stringResource(R.string.managed_backup_cancel)) },
         text = { Text(stringResource(R.string.managed_backup_cancel_message)) },
         confirmButton = { TextButton(onClick = { confirmCancel = null; cancel(draft) }) { Text(stringResource(R.string.managed_backup_cancel)) } },
