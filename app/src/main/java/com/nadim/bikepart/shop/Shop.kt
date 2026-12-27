@@ -150,6 +150,19 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return captureManagedBusinessSnapshot(context, database, java.io.File(driveDirectory, "managed-subsets"), scope, member) { current() && runCatching { checkActive() }.isSuccess }
     }
 
+    internal suspend fun openManagedBackupPhoto(capture: ManagedBusinessSnapshot, reference: PhotoReference,
+        member: ShopMembership, current: () -> Boolean): java.io.InputStream? {
+        val allowed = activeTransaction {
+            val mode = dao.managedPhotoState()
+            current() && member.role == com.nadim.bikepart.sync.ShopRole.Admin && mode?.matches(capture.scope) == true &&
+                mode.editorUid == member.uid && capture.photoSets.any { reference in it.references }
+        }
+        if (!allowed) return null
+        val stream = photos.openVerifiedStream(reference) ?: return null
+        if (!current() || runCatching { checkActive() }.isFailure) { stream.close(); return null }
+        return stream
+    }
+
     /** Incomplete attempts are never candidates. They are retried under a new identity. */
     suspend fun latestLocalBackup(): LocalCapture? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         backupDirectory.listFiles().orEmpty().filter { it.extension == "zip" }.mapNotNull { file ->

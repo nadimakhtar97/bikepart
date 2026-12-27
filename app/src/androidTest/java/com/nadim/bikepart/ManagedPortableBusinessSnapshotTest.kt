@@ -38,6 +38,8 @@ class ManagedPortableBusinessSnapshotTest {
                 ZipFile(capture.file).use { zip -> assertTrue(zip.entries().asSequence().none { it.name.startsWith("blobs/") }) }
                 assertNotNull(runCatching { LocalBackup.inspect(context, capture.file) }.exceptionOrNull())
                 val fullBytes = requireNotNull(shop.readPhoto(ref))
+                assertArrayEquals(fullBytes, requireNotNull(shop.openManagedBackupPhoto(capture, ref, member) { true }).use { it.readBytes() })
+                assertNull(shop.openManagedBackupPhoto(capture, ref, ShopMembership("staff", ShopRole.Staff, emptySet())) { true })
                 val blob = File(parent, ref.sha256).apply { writeBytes(fullBytes) }
                 val damaged = File(parent, "damaged").apply { writeBytes(ByteArray(fullBytes.size)) }
                 assertNotNull(runCatching { reassembleManagedArchive(context, capture, parent, { true }) { damaged } }.exceptionOrNull())
