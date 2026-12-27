@@ -184,7 +184,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
                 shopSession.serverMembership = { admin }
                 shopSession.liveMarkerReader = { requested -> LiveMarkerReader(remote, auth).read(requested) }
                 shopSession.liveProductRemote = LiveProductOutboxDrain(remote, auth)
-                shopSession.photoReceiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200,
+                shopSession.photoReceiver = PrivateProductPhotoSync(remote, auth, { _, _, _ -> drive }, 200,
                     liveMarker = { requested -> LiveMarkerReader(remote, auth).read(requested) })
 
                 repository.close()
@@ -287,7 +287,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
                 shopSession.serverMembership = { admin }
                 shopSession.liveMarkerReader = { requested -> LiveMarkerReader(remote, auth).read(requested) }
                 shopSession.liveProductRemote = LiveProductOutboxDrain(remote, auth)
-                shopSession.photoReceiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200,
+                shopSession.photoReceiver = PrivateProductPhotoSync(remote, auth, { _, _, _ -> drive }, 200,
                     liveMarker = { requested -> LiveMarkerReader(remote, auth).read(requested) })
 
                 val current = shop.snapshot().products.single { it.id == productId }
@@ -406,7 +406,7 @@ class LiveSyncWorkerTest : HiltShopTest() {
                 shopSession.serverMembership = { admin }
                 shopSession.liveMarkerReader = { requested -> LiveMarkerReader(remote, auth).read(requested) }
                 shopSession.liveProductRemote = LiveProductOutboxDrain(remote, auth)
-                shopSession.photoReceiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200,
+                shopSession.photoReceiver = PrivateProductPhotoSync(remote, auth, { _, _, _ -> drive }, 200,
                     liveMarker = { requested -> LiveMarkerReader(remote, auth).read(requested) })
 
                 repository.close()

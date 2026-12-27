@@ -2,6 +2,7 @@ package com.nadim.bikepart
 
 import com.nadim.bikepart.shop.GoogleDriveTransport
 import com.nadim.bikepart.shop.MAX_PHOTO_BYTES
+import com.nadim.bikepart.shop.StagingPhotoBinding
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -24,6 +25,7 @@ class DriveUploadTransportTest {
         fullMetadataAccess: Boolean = false,
         privateUploads: Boolean = false,
         beforeRequest: suspend () -> Unit = {},
+        stagingBinding: StagingPhotoBinding? = null,
         respond: (Request) -> Response,
     ) = GoogleDriveTransport(
         context = context,
@@ -32,6 +34,7 @@ class DriveUploadTransportTest {
         privateUploads = privateUploads,
         beforeRequest = beforeRequest,
         interceptor = Interceptor { chain -> respond(chain.request()) },
+        stagingBinding = stagingBinding,
     )
 
     private fun Request.response(
@@ -138,6 +141,76 @@ class DriveUploadTransportTest {
         shared = false
         parent = "another-folder"
         assertThrows(IOException::class.java) { runBlocking { transport.verifyPrivatePhotoFile("photo-file", "private-folder") } }
+        Unit
+    }
+
+    @Test fun stagingPhotoTransportRejectsUnmarkedAndForeignFoldersAndAllBackupOperations() = runBlocking {
+        val binding = StagingPhotoBinding("staging-dataset", "admin", "stage@example.test")
+        val mismatched = transport(privateUploads = true, stagingBinding = binding) { request ->
+            assertTrue(request.url.toString().contains("/about?"))
+            request.response(200, """{"user":{"emailAddress":"other@example.test"}}""".toResponseBody())
+        }
+        assertThrows(com.nadim.bikepart.sync.PrivatePhotoAccountMismatch::class.java) { runBlocking { mismatched.newId() } }
+        val marker = binding.properties.getValue("bikepartStagePhotoScope")
+        var folderExists = false
+        var markerValue: String? = marker
+        var folderName = "BikePart Staging - Private product photos"
+        var fileParent = "stage-folder"
+        val requests = mutableListOf<String>()
+        val transport = transport(privateUploads = true, stagingBinding = binding) { request ->
+            requests += request.method + " " + request.url.encodedPath
+            val url = request.url.toString()
+            when {
+                url.contains("/about?") -> request.response(200,
+                    """{"user":{"emailAddress":"stage@example.test"}}""".toResponseBody())
+                request.method == "POST" -> {
+                    val create = org.json.JSONObject(request.bodyBytes().decodeToString())
+                    assertEquals("BikePart Staging - Private product photos", create.getString("name"))
+                    assertEquals(marker, create.getJSONObject("appProperties").getString("bikepartStagePhotoScope"))
+                    assertTrue(url.contains("ignoreDefaultVisibility=true"))
+                    folderExists = true
+                    request.response(200, """{"id":"stage-folder"}""".toResponseBody())
+                }
+                url.contains("/permissions?") -> request.response(200,
+                    """{"permissions":[{"type":"user","role":"owner"}]}""".toResponseBody())
+                url.contains("/files/stage-folder?fields=id&") || url.endsWith("fields=id") ->
+                    if (folderExists) request.response(200, """{"id":"stage-folder"}""".toResponseBody())
+                    else request.response(404)
+                url.contains("/files/stage-folder?") -> {
+                    val obj = org.json.JSONObject().put("id", "stage-folder")
+                        .put("mimeType", "application/vnd.google-apps.folder").put("ownedByMe", true)
+                        .put("name", folderName)
+                    markerValue?.let { obj.put("appProperties", org.json.JSONObject().put("bikepartStagePhotoScope", it)) }
+                    request.response(200, obj.toString().toResponseBody())
+                }
+                url.contains("alt=media") -> request.response(200, byteArrayOf(1).toResponseBody())
+                url.contains("/files/foreign-file?") -> request.response(200,
+                    """{"id":"foreign-file","mimeType":"application/octet-stream","ownedByMe":true,"parents":["$fileParent"]}""".toResponseBody())
+                else -> error("Unexpected synthetic Drive request")
+            }
+        }
+        assertThrows(IllegalStateException::class.java) { runBlocking { transport.download("production-file") } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { transport.folders() } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { transport.list("production-folder") } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { transport.replace("production-file", byteArrayOf(1)) } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { transport.delete("production-file") } }
+        assertTrue(requests.isEmpty())
+        assertThrows(IllegalStateException::class.java) { runBlocking { transport.downloadPhoto("foreign-file") } }
+        transport.ensurePrivatePhotoFolder("stage-folder")
+        assertArrayEquals(byteArrayOf(1), transport.downloadPhoto("foreign-file"))
+        fileParent = "production-folder"
+        assertThrows(IOException::class.java) { runBlocking { transport.downloadPhoto("foreign-file") } }
+        assertThrows(IllegalStateException::class.java) { runBlocking {
+            transport.upload("foreign-file", "production-folder", "name", byteArrayOf(1), null) { _, _ -> }
+        } }
+        for (badMarker in listOf(null, "production", StagingPhotoBinding("different", "admin", "stage@example.test").properties.getValue("bikepartStagePhotoScope"))) {
+            markerValue = badMarker
+            assertThrows(IOException::class.java) { runBlocking { transport.verifyPrivatePhotoFolder("stage-folder") } }
+            assertThrows(IllegalStateException::class.java) { runBlocking { transport.downloadPhoto("foreign-file") } }
+        }
+        markerValue = marker
+        folderName = "Private product photos"
+        assertThrows(IOException::class.java) { runBlocking { transport.verifyPrivatePhotoFolder("stage-folder") } }
         Unit
     }
 

@@ -114,7 +114,7 @@ class LiveProductOutboundTest : HiltShopTest() {
                 photo = upload(bytes), photoActorUid = session.member.uid)
             val reference = requireNotNull(shop.snapshot().products.single { it.id == productId }.photo)
             val drive = MapPhotoDrive()
-            val sender = PrivateProductPhotoSync(remoteShop, auth, { _, _ -> drive }, 200)
+            val sender = PrivateProductPhotoSync(remoteShop, auth, { _, _, _ -> drive }, 200)
             assertFalse(sender.drainPending(shop, session.member, sessionCurrent = { true }))
 
             val remote = LiveProductOutboxDrain(remoteShop, auth, privatePhotoBlobs = { s, sess, records, current ->
@@ -174,7 +174,7 @@ class LiveProductOutboundTest : HiltShopTest() {
                         photo = upload(newBytes), photoActorUid = session.member.uid)
                     val newReference = requireNotNull(shop.snapshot().products.single { it.id == productId }.photo)
                     val senderDrive = MapPhotoDrive()
-                    val sender = PrivateProductPhotoSync(remoteShop, auth, { _, _ -> senderDrive }, 200)
+                    val sender = PrivateProductPhotoSync(remoteShop, auth, { _, _, _ -> senderDrive }, 200)
                     assertFalse(sender.drainPending(shop, session.member, sessionCurrent = { true }))
 
                     val remote = LiveProductOutboxDrain(remoteShop, auth, privatePhotoBlobs = { s, sess, records, current ->
@@ -197,7 +197,7 @@ class LiveProductOutboundTest : HiltShopTest() {
 
                     val receiverDrive = MapPhotoDrive(senderDrive.files)
                     receiverDrive.downloadMode = PhotoDownload.Missing
-                    val receiverSync = PrivateProductPhotoSync(remoteShop, auth, { _, _ -> receiverDrive }, 200)
+                    val receiverSync = PrivateProductPhotoSync(remoteShop, auth, { _, _, _ -> receiverDrive }, 200)
                     val listening = launch {
                         LiveShopSync(remoteShop, auth, privatePhotoBlobs = { s, sess, records, current ->
                             receiverSync.cacheInboundHeads(s, sess.member, records, current)
@@ -231,7 +231,7 @@ class LiveProductOutboundTest : HiltShopTest() {
                     val deniedRecord = photoRecord(productId, manifest,
                         listOf(DrivePhoto("uncached-photo", PhotoReference("ab".repeat(32), 7))))
                     val deniedDrive = MapPhotoDrive(senderDrive.files)
-                    val deniedSync = PrivateProductPhotoSync(remoteShop, auth, { _, _ -> deniedDrive }, 200)
+                    val deniedSync = PrivateProductPhotoSync(remoteShop, auth, { _, _, _ -> deniedDrive }, 200)
                     try {
                         seed(settingsPath, JSONObject().put("folderId", requireNotNull(originalSettings?.get("folderId") as? String))
                             .put("ownerUid", "foreign-photo-owner"))

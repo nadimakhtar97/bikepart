@@ -44,12 +44,14 @@ internal class PrivatePhotoAccountMismatch :
 internal class PrivateProductPhotoSync(
     private val remoteShop: DocumentReference,
     private val auth: FirebaseAuth,
-    private val driveFor: suspend (String, () -> Boolean) -> PrivatePhotoDrive?,
+    private val driveFor: suspend (String, String, () -> Boolean) -> PrivatePhotoDrive?,
     private val retryDelayMillis: Long = 30_000,
     private val liveMarker: suspend (String) -> LiveMarker? = { null },
+    private val stagingPhotoSync: Boolean = false,
 ) {
     suspend fun connect(datasetId: String, member: ShopMembership, drive: PrivatePhotoDrive, sessionCurrent: () -> Boolean) {
         check(authorized(member, sessionCurrent))
+        if (stagingPhotoSync) check(v2Active(datasetId)) { "Staging live dataset must be verified" }
         val settings = settings(datasetId)
         val existing = settings.get(Source.SERVER).awaitResult()
         val folder = if (existing.exists()) folderId(existing, member.uid) else {
@@ -117,7 +119,7 @@ internal class PrivateProductPhotoSync(
         }
         if (outbound.isEmpty()) return false
         val drive = try {
-            driveFor(member.uid, ::active)
+            driveFor(member.uid, datasetId, ::active)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (replaced: ShopReplaced) {
@@ -199,8 +201,9 @@ internal class PrivateProductPhotoSync(
         }.getOrNull() ?: return PhotoBlobCache.Retry
         if (expected.all { shop.readPhoto(it.reference) != null }) return PhotoBlobCache.Cached
 
+        val datasetId = shop.datasetId()
         val settings = try {
-            remoteShop.collection("photoSync").document(shop.datasetId()).get(Source.SERVER).awaitResult()
+            settings(datasetId).get(Source.SERVER).awaitResult()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (replaced: ShopReplaced) {
@@ -225,7 +228,7 @@ internal class PrivateProductPhotoSync(
         }
         fun active() = member.role == ShopRole.Admin && sessionCurrent() && auth.currentUser?.uid == member.uid
         val drive = try {
-            driveFor(member.uid, ::active)
+            driveFor(member.uid, datasetId, ::active)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (replaced: ShopReplaced) {
@@ -253,7 +256,7 @@ internal class PrivateProductPhotoSync(
         status: (ProductPhotoSyncStatus) -> Unit,
     ) {
         try {
-            val drive = driveFor(member.uid, active) ?: return
+            val drive = driveFor(member.uid, datasetId, active) ?: return
             if (!active()) return
             connect(datasetId, member, drive, active)
         } catch (cancelled: CancellationException) {
@@ -274,6 +277,32 @@ internal class PrivateProductPhotoSync(
         val outbound = rows.values.filter { it.pendingId != null && it.actorUid == member.uid && it.conflictVersion == null }
         val hasConflict = rows.values.any { it.actorUid == member.uid && it.conflictVersion != null }
         if (outbound.isEmpty()) {
+            if (stagingPhotoSync) {
+                // A receiving-only second phone may have no local pending edits, but still
+                // needs consent for the private folder before the inbound listener can catch up.
+                try {
+                    if (!active() || !v2Active(datasetId)) {
+                        if (active()) status(ProductPhotoSyncStatus.Retry)
+                        return
+                    }
+                    val drive = driveFor(member.uid, datasetId, active)
+                    if (!active()) return
+                    if (drive == null) {
+                        status(ProductPhotoSyncStatus.Connect)
+                        return
+                    }
+                    drive.verifyPrivatePhotoFolder(folder)
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (replaced: ShopReplaced) { throw replaced }
+                catch (_: PrivatePhotoAccountMismatch) {
+                    if (active()) status(ProductPhotoSyncStatus.AccountMismatch)
+                    return
+                }
+                catch (_: Exception) {
+                    if (active()) status(ProductPhotoSyncStatus.Retry)
+                    return
+                }
+            }
             if (active()) status(if (hasConflict) ProductPhotoSyncStatus.Conflict else ProductPhotoSyncStatus.Ready)
             return
         }
@@ -283,7 +312,7 @@ internal class PrivateProductPhotoSync(
         }
         status(ProductPhotoSyncStatus.Syncing)
         try {
-            val drive = driveFor(member.uid, active)
+            val drive = driveFor(member.uid, datasetId, active)
             if (!active()) return
             if (drive == null) {
                 status(ProductPhotoSyncStatus.Connect)

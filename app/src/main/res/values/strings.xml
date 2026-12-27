@@ -1305,6 +1305,7 @@
     <string name="shop_grant_checkout">Complete sales</string>
     <string name="shop_grant_read_sales">View sales history</string>
     <string name="form_stock_note">Set the opening quantity and selling price.</string>
+    <string name="private_product_photos_staging">BikePart Staging - Private product photos</string>
     <string name="private_product_photos">Private product photos</string>
     <string name="private_photo_connect">Connect photo sync</string>
     <string name="private_photo_connect_description">Use this Admin Google account on both phones to sync product photos through a private Drive folder.</string>

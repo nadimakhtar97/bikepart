@@ -120,7 +120,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
 
                 val drive = FolderDrive(bookkeeping)
                 shopSession.databaseName = name
-                shopSession.photoReceiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200)
+                shopSession.photoReceiver = PrivateProductPhotoSync(remote, auth, { _, _, _ -> drive }, 200)
                 shopSession.setTestAccess(ShopAccess(uid, admin, ShopAccess.Status.Verified))
                 val model = ShopViewModel(
                     context, repository, shopSession, automaticBackup, driveTransports, syncCoordinator,
@@ -138,7 +138,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                 shopSession.photoReceiver = null
                 shopSession.setTestAccess()
                 val restartedDrive = FolderDrive(bookkeeping)
-                val restarted = PrivateProductPhotoSync(remote, auth, { _, _ -> restartedDrive }, 200)
+                val restarted = PrivateProductPhotoSync(remote, auth, { _, _, _ -> restartedDrive }, 200)
                 shopSession.photoReceiver = restarted
                 val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
                 Shop.open(application, name).use { shop ->
@@ -213,7 +213,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     shop.createProduct("Photo fixture brake pad", category, "", "2", "80",
                         photo = upload(png(Color.RED)), photoActorUid = uidA)
                     val current = shop.snapshot()
-                    PrivateProductPhotoSync(ownerRemote, ownerAuth, { _, _ -> ownerDrive }, 200)
+                    PrivateProductPhotoSync(ownerRemote, ownerAuth, { _, _, _ -> ownerDrive }, 200)
                         .connect(current.datasetId, owner, ownerDrive) { true }
                     current
                 }
@@ -229,7 +229,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
                     running = launch {
                         runCatching {
-                            PrivateProductPhotoSync(otherRemote, otherAuth, { _, _ -> otherDrive }, 200)
+                            PrivateProductPhotoSync(otherRemote, otherAuth, { _, _, _ -> otherDrive }, 200)
                                 .run(shopB, other, { true }) { status.value = it }
                         }
                     }
@@ -454,7 +454,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                         photo = upload(png(Color.GREEN)), photoActorUid = uid)
                     val pending = requireNotNull(shop.photoSyncRows(datasetId)[productId])
                     val operationId = requireNotNull(pending.pendingId)
-                    val receiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200,
+                    val receiver = PrivateProductPhotoSync(remote, auth, { _, _, _ -> drive }, 200,
                         liveMarker = { requested -> LiveMarkerReader(remote, auth).read(requested) })
 
                     receiver.drainPending(shop, admin, { true })
@@ -518,7 +518,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     val productId = shop.createProduct("Run photo fixture", categoryId, "", "1", "10",
                         photo = upload(png(Color.GREEN)), photoActorUid = uid)
                     val operationId = requireNotNull(shop.photoSyncRows(datasetId)[productId]?.pendingId)
-                    val receiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200,
+                    val receiver = PrivateProductPhotoSync(remote, auth, { _, _, _ -> drive }, 200,
                         liveMarker = { requested -> LiveMarkerReader(remote, auth).read(requested) })
                     val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
                     val job = launch { receiver.run(shop, admin, { true }) { status.value = it } }
@@ -546,6 +546,121 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
             }
         } finally {
             application.deleteDatabase(name)
+            app.delete()
+        }
+    }
+
+    @Test fun connectedStagingAutomaticallyUploadsAndReceiverConsentUnlocksPrivateBlob() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = instrumentation.targetContext.applicationContext
+        val arguments = InstrumentationRegistry.getArguments()
+        val authPort = arguments.getString("photoAuthPort")?.toIntOrNull()
+        val firestorePort = arguments.getString("photoFirestorePort")?.toIntOrNull()
+        assumeTrue("Requires local Firebase emulator ports", authPort != null && firestorePort != null)
+        val host = "127.0.0.1"
+        val project = "demo-bikepart-permissions"
+        val fixture = UUID.randomUUID().toString()
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key").setProjectId(project)
+            .setApplicationId("1:123456789:android:123456789").build()
+        val app = FirebaseApp.initializeApp(application, options, "stage-photo-run-$fixture")
+        val name = "stage-photo-run-$fixture.db"
+        val projectRoot = "http://$host:$firestorePort/v1/projects/$project/databases/(default)/documents"
+        val inboundName = "stage-photo-inbound-$fixture.db"
+        try {
+            withTimeout(60_000) {
+                val auth = FirebaseAuth.getInstance(app).apply { useEmulator(host, requireNotNull(authPort)) }
+                val uid = requireNotNull(auth.createUserWithEmailAndPassword("$fixture@example.test", "emulator-photo-fixture")
+                    .awaitResult().user).uid
+                val store = FirebaseFirestore.getInstance(app).apply { useEmulator(host, requireNotNull(firestorePort)) }
+                val remote = store.collection("shops").document(fixture)
+                seedFields("$projectRoot/${remote.path}/members/$uid",
+                    """{"active":{"booleanValue":true},"role":{"stringValue":"admin"},"permissions":{"arrayValue":{}}}""")
+                val admin = ShopMembership(uid, ShopRole.Admin, emptySet())
+                val drive = LoopbackDrive().apply { resume = true }
+                Shop.open(application, name).use { shop ->
+                    val datasetId = shop.snapshot().datasetId
+                    seedFields("$projectRoot/${remote.path}/sync/live", activationMarker(datasetId, datasetId))
+                    val categoryId = shop.snapshot().categories.first().id
+                    val productId = shop.createProduct("Run photo fixture", categoryId, "", "1", "10",
+                        photo = upload(png(Color.GREEN)), photoActorUid = uid)
+                    val operationId = requireNotNull(shop.photoSyncRows(datasetId)[productId]?.pendingId)
+                    val receiver = PrivateProductPhotoSync(remote, auth, { requestedUid, requestedDataset, _ ->
+                        assertEquals(uid, requestedUid); assertEquals(datasetId, requestedDataset); drive
+                    }, 200, liveMarker = { requested -> LiveMarkerReader(remote, auth).read(requested) }, stagingPhotoSync = true)
+                    // Old or inactive dataset must not create a Drive folder or settings.
+                    assertThrows(IllegalStateException::class.java) { runBlocking {
+                        receiver.connect(UUID.randomUUID().toString(), admin, drive) { true }
+                    } }
+                    val staff = ShopMembership(uid, ShopRole.Staff, emptySet())
+                    assertThrows(IllegalStateException::class.java) { runBlocking {
+                        receiver.connect(datasetId, staff, drive) { true }
+                    } }
+                    val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
+                    val job = launch { receiver.run(shop, admin, { true }) { status.value = it } }
+                    try {
+                        withTimeout(30_000) {
+                            while (true) {
+                                val row = shop.photoSyncRows(datasetId)[productId]
+                                if (row != null && row.pendingId == null && row.version == 1L) return@withTimeout
+                                delay(50)
+                            }
+                        }
+                    } finally {
+                        job.cancelAndJoin()
+                    }
+                    val productRows = liveOutbox(name).filter { row ->
+                        row.getString("payloadJson").contains("productPhotos-$productId")
+                    }
+                    assertEquals("Exactly one private photo head must be queued", 1, productRows.size)
+                    val settings = remote.collection("photoSync").document(datasetId).get(Source.SERVER).awaitResult()
+                    assertEquals(uid, settings.getString("ownerUid"))
+                    val privateChange = JSONObject(productRows.single().getString("payloadJson")).getJSONArray("changes").singleObject()
+                    val fields = privateChange.getJSONObject("fields")
+                    val photo = fields.getJSONArray("photos").singleObject()
+                    val reference = PhotoReference(photo.getString("sha256"), photo.getString("sizeBytes").toLong())
+                    val fileId = photo.getString("fileId")
+                    assertEquals(1, drive.uploadTransferTotal)
+                    seedCatalog(application, inboundName, shop.snapshot())
+                    Shop.open(application, inboundName).use { inbound ->
+                        val hasConsent = java.util.concurrent.atomic.AtomicBoolean(false)
+                        val attempts = AtomicInteger()
+                        val inboundSync = PrivateProductPhotoSync(remote, auth, { requestedUid, requestedDataset, _ ->
+                            assertEquals(uid, requestedUid); assertEquals(datasetId, requestedDataset)
+                            attempts.incrementAndGet()
+                            drive.takeIf { hasConsent.get() }
+                        }, 200, liveMarker = { requested -> LiveMarkerReader(remote, auth).read(requested) },
+                            stagingPhotoSync = true)
+                        val inboundStatus = MutableStateFlow(ProductPhotoSyncStatus.Retry)
+                        val running = launch { inboundSync.run(inbound, admin, { true }) { inboundStatus.value = it } }
+                        try {
+                            withTimeout(15_000) { inboundStatus.first { it == ProductPhotoSyncStatus.Connect } }
+                            assertTrue(attempts.get() > 0)
+                            assertEquals(null, inbound.readPhoto(reference))
+                            val session = LiveSyncSession(datasetId, datasetId, admin)
+                            val commit = photoCommitJson(session, productId, 1, 1, reference, fileId, uid)
+                            val records = com.nadim.bikepart.sync.LiveRecordWire.read(commit).records
+                            assertEquals(com.nadim.bikepart.sync.PhotoBlobCache.Denied,
+                                inboundSync.cacheInboundHeads(inbound, staff, records) { true })
+                            assertEquals(com.nadim.bikepart.sync.PhotoBlobCache.Retry,
+                                inboundSync.cacheInboundHeads(inbound, admin, records) { true })
+                            hasConsent.set(true)
+                            withTimeout(15_000) { inboundStatus.first { it == ProductPhotoSyncStatus.Ready } }
+                            assertEquals(com.nadim.bikepart.sync.PhotoBlobCache.Cached,
+                                inboundSync.cacheInboundHeads(inbound, admin, records) { true })
+                            assertTrue(inbound.stageLiveCommit(commit, session) { true })
+                            assertEquals(listOf(reference), photosOf(inbound, productId))
+                            assertArrayEquals(shop.readPhoto(reference), inbound.readPhoto(reference))
+                        } finally { running.cancelAndJoin() }
+                    }
+                    assertFalse("An active v2 marker must not write a legacy manifest",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/products/$productId"))
+                    assertFalse("An active v2 marker must not write a legacy receipt",
+                        ownerDocumentExists("$projectRoot/${remote.path}/photoSync/$datasetId/receipts/$operationId"))
+                }
+            }
+        } finally {
+            application.deleteDatabase(name)
+            application.deleteDatabase(inboundName)
             app.delete()
         }
     }
@@ -586,7 +701,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                     val productId = shop.createProduct("Marker failure fixture", categoryId, "", "1", "10",
                         photo = upload(png(Color.GREEN)), photoActorUid = uid)
                     val operationId = requireNotNull(shop.photoSyncRows(datasetId)[productId]?.pendingId)
-                    val receiver = PrivateProductPhotoSync(remote, auth, { _, _ -> drive }, 200,
+                    val receiver = PrivateProductPhotoSync(remote, auth, { _, _, _ -> drive }, 200,
                         liveMarker = { throw IllegalStateException("live marker unavailable") })
                     val status = MutableStateFlow(ProductPhotoSyncStatus.Connect)
                     val job = launch { receiver.run(shop, admin, { true }) { status.value = it } }

@@ -829,6 +829,7 @@ class ShopViewModel @Inject internal constructor(
     }
 
     internal fun photoAuthorizationRequest(uid: String, datasetId: String): PhotoAuthorizationRequest? {
+        if (!com.nadim.bikepart.shop.productPhotoDriveAvailable(context)) return null
         val account = access.value
         val member = account.membership ?: return null
         val current = readyShop.value ?: return null
@@ -838,6 +839,7 @@ class ShopViewModel @Inject internal constructor(
     }
 
     internal fun connectPrivateProductPhotos(request: PhotoAuthorizationRequest, token: String) {
+        if (!com.nadim.bikepart.shop.productPhotoDriveAvailable(context)) return
         val account = access.value
         val member = account.membership ?: return
         val current = readyShop.value ?: return

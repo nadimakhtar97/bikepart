@@ -190,7 +190,7 @@ class AutomaticPhotoSyncTest : HiltShopTest() {
         shopSession.photoReceiver = PrivateProductPhotoSync(
             FirebaseFirestore.getInstance().collection("h3-photo-fixtures").document(name),
             firebaseAuth,
-            driveFor = { _, _ -> null },
+            driveFor = { _, _, _ -> null },
         )
         shopSession.setTestAccess(initialAccess)
 
