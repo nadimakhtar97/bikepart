@@ -182,6 +182,7 @@ private data class CapturedShop(val revision: Long, val time: Long, val dataset:
 internal suspend fun captureBackup(context: android.content.Context, database: ShopDatabase, photos: ProductPhotos, directory: File,
     onCaptured: suspend (Long) -> Unit): LocalCapture {
     val captured = database.withTransaction {
+        check(database.dao().managedPhotoState() == null) { context.getString(R.string.managed_photo_backup_unavailable) }
         val db = database.openHelper.writableDatabase
         val actual = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata', 'room_master_table')").use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }

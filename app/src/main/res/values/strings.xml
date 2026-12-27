@@ -1572,4 +1572,5 @@
     <string name="managed_storage_retry">Storage connection not verified. Try again and choose the intended Google account.</string>
     <string name="managed_storage_cancelled">Storage consent cancelled. Nothing was connected.</string>
     <string name="managed_storage_connected">Private storage account verified.</string>
+    <string name="managed_photo_backup_unavailable">Managed photo backup is not available until portable recovery is configured. Your shop and photos are unchanged.</string>
 </resources>
