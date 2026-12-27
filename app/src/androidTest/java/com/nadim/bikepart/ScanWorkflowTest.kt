@@ -278,7 +278,7 @@ class ScanWorkflowTest : HiltShopTest() {
         var cartId: String? = null
         val scenario = launch()
         try {
-            await("New draft"); click("New draft"); await("Add items")
+            await("New sale"); click("New sale"); await("Add items")
             cartId = snapshot().carts.single { it.id !in priorCartIds }.id
             click("Add items")
             click("Scan for sale"); await("Scan Barcode")

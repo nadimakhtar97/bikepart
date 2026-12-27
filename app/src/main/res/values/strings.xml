@@ -111,7 +111,7 @@
 
     <!-- FAB labels -->
     <string name="fab_add_product">Add product</string>
-    <string name="fab_new_sale">New draft</string>
+    <string name="fab_new_sale">New sale</string>
 
     <!-- Loading / error -->
     <string name="opening_shop">Opening your shop…</string>
@@ -126,7 +126,7 @@
     <string name="home_header">Your parts counter</string>
     <string name="home_subtitle">Work offline. Your stock stays on this phone.</string>
     <string name="home_quick_actions">Quick actions</string>
-    <string name="home_new_sale">New draft</string>
+    <string name="home_new_sale">New sale</string>
     <string name="home_add_product">Add product</string>
     <string name="home_receive_stock">Receive stock</string>
     <string name="home_sales_history">Sales history</string>

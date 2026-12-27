@@ -101,7 +101,7 @@ class DemoLauncherTest : HiltShopTest() {
             compose.onNodeWithText("Drafts").assertIsSelected()
             compose.onNodeWithText("Completed").performClick()
             compose.onNode(hasText("Sales") and hasClickAction()).assertIsSelected()
-            compose.onNodeWithText("New draft").assertDoesNotExist()
+            compose.onNodeWithText("New sale").assertDoesNotExist()
             val search = compose.onNodeWithContentDescription("Search receipts or customer")
             search.performTextInput("cash")
             androidx.test.espresso.Espresso.closeSoftKeyboard()

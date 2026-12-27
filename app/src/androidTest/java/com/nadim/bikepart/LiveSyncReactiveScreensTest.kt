@@ -83,7 +83,7 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
         val session = LiveSyncSession(runBlocking { shop.snapshot().datasetId }, UUID.randomUUID().toString(), TestShopSession.admin.copy(uid = requireNotNull(shopSession.actorUid())))
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                await("New draft")
+                await("New sale")
                 tab("Stock")
                 await("Synthetic pad initial")
                 applyProduct(shop, session, 1, "Synthetic pad stock update", "Original description")
@@ -118,7 +118,7 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
 
                 compose.onNodeWithContentDescription("Back").performClick()
                 tab("Home")
-                click("New draft")
+                click("New sale")
                 click("Add items")
                 val pickerSearch = compose.onNodeWithContentDescription("Search products for draft")
                 pickerSearch.performTextReplacement("Synthetic pad")

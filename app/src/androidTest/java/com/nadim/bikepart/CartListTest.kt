@@ -30,6 +30,7 @@ class CartListTest {
     private val carts = mutableStateOf(listOf(named, unnamed, third))
     private val opened = mutableListOf<String>()
     private val deleted = mutableListOf<Map<String, Long>>()
+    private var startedSales = 0
 
     private val canReadSales = mutableStateOf(false)
 
@@ -44,7 +45,7 @@ class CartListTest {
                             completedContent = if (canReadSales.value) {
                                 { androidx.compose.material3.Text("Receipt history") }
                             } else null,
-                            onNewCart = {},
+                            onNewCart = { startedSales++ },
                             onOpenCart = { opened.add(it) },
                             onDeleteCarts = { versions ->
                                 deleted.add(versions)
@@ -59,6 +60,21 @@ class CartListTest {
 
     private fun node(text: String) = compose.onNodeWithText(text)
 
+    @Test fun newSaleStartsExistingDraftActionWithoutRenamingSavedDrafts() {
+        canReadSales.value = true
+        show()
+        node("Drafts").assertIsSelected()
+        node("Draft 2").assertIsDisplayed()
+        node("New draft").assertDoesNotExist()
+        node("New sale").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(1, startedSales)
+            assertEquals(emptyList<String>(), opened)
+        }
+        node("Drafts").assertIsSelected()
+        node("Draft 2").assertIsDisplayed()
+    }
+
     @Test fun losingHistoryAccessReturnsToDraftsAndSelectionOwnsBack() {
         show()
         node("Completed").assertDoesNotExist()
@@ -69,14 +85,14 @@ class CartListTest {
         compose.runOnIdle { canReadSales.value = false }
         node("Completed").assertDoesNotExist()
         node("Receipt history").assertDoesNotExist()
-        node("New draft").assertIsDisplayed()
+        node("New sale").assertIsDisplayed()
         compose.runOnIdle { canReadSales.value = true }
         node("Drafts").assertIsSelected()
         node("Ravi").performTouchInput { longClick() }
         node("Completed").assertDoesNotExist()
         pressBack()
         node("Drafts").assertIsSelected()
-        node("New draft").assertIsDisplayed()
+        node("New sale").assertIsDisplayed()
     }
 
     @Test fun overflowDeleteRequiresConfirmationAndTargetsOneDraft() {
@@ -102,7 +118,7 @@ class CartListTest {
         node("Unfinished").assertDoesNotExist()
         node("Ravi").performTouchInput { longClick() }
         node("Ravi").assertIsSelected()
-        node("New draft").assertDoesNotExist()
+        node("New sale").assertDoesNotExist()
         node("Draft 2").performClick().assertIsSelected()
         node("Workshop").performClick().assertIsSelected().performClick().assertIsNotSelected()
         node("2 selected").assertIsDisplayed()
@@ -110,7 +126,7 @@ class CartListTest {
         node("Delete 2 drafts?").assertIsDisplayed()
         pressBack()
         node("Cancel").performClick()
-        node("New draft").assertIsDisplayed()
+        node("New sale").assertIsDisplayed()
         assertEquals(emptyList<Any>(), deleted)
         node("Draft 2").performTouchInput { longClick() }
         node("Ravi").performClick()
@@ -136,7 +152,7 @@ class CartListTest {
         node("Delete 1 draft?").assertIsDisplayed()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         pressBack()
-        node("New draft").assertIsDisplayed()
+        node("New sale").assertIsDisplayed()
         assertEquals(emptyList<Any>(), deleted)
     }
 
