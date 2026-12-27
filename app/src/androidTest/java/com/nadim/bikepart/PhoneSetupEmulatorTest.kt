@@ -101,6 +101,8 @@ class PhoneSetupEmulatorTest {
         permissions: Set<ShopPermission> = emptySet(),
         emptyGeneration: Boolean = false,
         deleteBalance: Boolean = false,
+        structuredSale: Boolean = false,
+        mismatchedSaleOrigin: Boolean = false,
         latest: LatestOperation = LatestOperation.SALE,
         action: suspend Fixture.() -> Unit,
     ) {
@@ -142,7 +144,7 @@ class PhoneSetupEmulatorTest {
                 context.deleteDatabase(sourceName)
                 val session = LiveSyncSession(datasetId, epoch, member)
                 val saleId = UUID.randomUUID().toString()
-                val cartId = UUID.randomUUID().toString()
+                val cartId = if (structuredSale) saleId else UUID.randomUUID().toString()
                 val originDevice = UUID.randomUUID().toString()
                 val arrivalOp = UUID.randomUUID().toString()
                 //_latest movement under test: its receipt also decides the
@@ -218,14 +220,46 @@ class PhoneSetupEmulatorTest {
                         .put("title", product.title).put("category", "Seeded").put("description", "")
                         .put("fitment", "").put("quantity", 3).put("quotedPriceRupees", 150)
                         .put("previousBalance", 12).put("resultingBalance", 9).put("movement", -3))))
-                seed("$root/sales/$saleId", JSONObject()
-                    .put("saleId", saleId).put("actorUid", actorUid).put("datasetId", datasetId)
-                    .put("operationId", saleId).put("outcome", "confirmed")
-                    .put("payloadJson", salePayload.toString())
-                    .put("stockLines", JSONObject().put(product.id, JSONObject()
+                if (structuredSale) {
+                    // Same field layout as StagedStockCheckout.finish: structured
+                    // receipt and hold line are authoritative; opaque JSON carries
+                    // the numbering origin and optional display label.
+                    salePayload.put("deviceId", originDevice).put("designationId", "")
+                        .put("draftDisplay", JSONObject().put("version", 1).put("day", "1970-01-01").put("ordinal", "7"))
+                    val receipt = JSONObject().put("cartId", cartId).put("cartNumber", 1)
+                        .put("customer", "Setup customer").put("recordedAt", 2000)
+                        .put("totalRupees", 450).put("cashRupees", 500).put("changeRupees", 50)
+                    val lines = JSONObject().put(product.id, JSONObject()
                         .put("quantity", 3).put("beforeBalance", 12).put("resultBalance", 9)
-                        .put("resultRevision", 2)))
-                    .put("cartNumber", 1).put("totalRupees", 450))
+                        .put("resultRevision", 2).put("allocatedBefore", 0).put("allocatedAfter", 0)
+                        .put("allocationDesignationAfter", "")
+                        .put("receipt", JSONObject().put("sku", product.sku).put("title", product.title)
+                            .put("category", "Seeded").put("description", "").put("fitment", "")
+                            .put("quotedPriceRupees", 150)))
+                    val payloadJson = salePayload.toString()
+                    seed("$root/stockCheckoutAttempts/$saleId", JSONObject()
+                        .put("actorUid", actorUid).put("datasetId", datasetId).put("saleId", saleId)
+                        .put("attemptId", UUID.randomUUID().toString()).put("state", "committed")
+                        .put("fingerprint", LocalBackup.hash(payloadJson.toByteArray(Charsets.UTF_8)))
+                        .put("originDeviceId", if (mismatchedSaleOrigin) UUID.randomUUID().toString() else originDevice)
+                        .put("deviceId", originDevice).put("designationId", "").put("reconciliationId", "")
+                        .put("requested", JSONObject().put(product.id, 3)).put("lines", lines)
+                        .put("lastProductId", product.id).put("totalRupees", 450)
+                        .put("startedAt", 1000))
+                    seed("$root/sales/$saleId", JSONObject()
+                        .put("actorUid", actorUid).put("datasetId", datasetId).put("operationId", saleId)
+                        .put("saleId", saleId).put("payloadJson", payloadJson).put("stockLines", lines)
+                        .put("outcome", "confirmed").put("primaryProductId", product.id).put("receipt", receipt))
+                } else {
+                    seed("$root/sales/$saleId", JSONObject()
+                        .put("saleId", saleId).put("actorUid", actorUid).put("datasetId", datasetId)
+                        .put("operationId", saleId).put("outcome", "confirmed")
+                        .put("payloadJson", salePayload.toString())
+                        .put("stockLines", JSONObject().put(product.id, JSONObject()
+                            .put("quantity", 3).put("beforeBalance", 12).put("resultBalance", 9)
+                            .put("resultRevision", 2)))
+                        .put("cartNumber", 1).put("totalRupees", 450))
+                }
                 // Latest-movement receipt for the ARRIVAL_*/CORRECTION_*
                 // fixtures. The correction payload/correctionKind follow the
                 // real wire shapes (Shop.kt correctStock): kind PhysicalCount
@@ -811,6 +845,38 @@ class PhoneSetupEmulatorTest {
                     } else assertTrue(contacts.isEmpty())
                 }
             }
+        }
+    }
+
+    @Test fun structuredConfirmedSaleRestoresOriginAndDisplayNumberForAdminAndStaff() = runBlocking {
+        for (role in listOf(ShopRole.Admin, ShopRole.Staff)) {
+            withFixture(role = role, permissions = setOf(ShopPermission.ReadSales), structuredSale = true) {
+                assertEquals(SetupResult.Ready, runSetup())
+                Shop.open(context, shopName).use { reopened ->
+                    val receipt = requireNotNull(reopened.receipt(cartId))
+                    assertEquals(450L, receipt.totalRupees)
+                    assertEquals(500L, receipt.cashRupees)
+                    assertEquals(50L, receipt.changeRupees)
+                    assertEquals(7L, receipt.displayNumber)
+                    assertEquals(listOf(receipt.id), reopened.salesForTest().map { it.id })
+                    assertEquals(9L, reopened.snapshot().products.single().quantity)
+                    assertTrue(reopened.snapshot().carts.isEmpty())
+                    val capture = reopened.captureLocalBackup()
+                    val origin = remote.collection("stockCheckoutAttempts").document(saleId)
+                        .get(Source.SERVER).awaitResult().getString("originDeviceId")
+                    val tables = LocalBackup.read(context, capture.file).tables
+                    assertEquals(origin, tables.getValue("sales").records.single()["originDeviceId"])
+                    assertEquals(origin, tables.getValue("draft_numbers").records.single()["origin"])
+                    reopened.validateLocalRestore(capture.file).close()
+                }
+            }
+        }
+    }
+
+    @Test fun structuredConfirmedSaleWithMismatchedOriginLeavesSetupLocked() = runBlocking {
+        withFixture(structuredSale = true, mismatchedSaleOrigin = true) {
+            assertTrue(runSetup() is SetupResult.Failed)
+            Shop.open(context, shopName).use { assertTrue(it.isUnsetLocalSeed()) }
         }
     }
 
