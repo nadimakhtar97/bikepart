@@ -2,6 +2,8 @@ package com.nadim.bikepart.ui.components
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -71,6 +73,32 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
+
+private const val DraftCameraFolder = "product-camera-drafts"
+private const val DraftCameraLifetimeMillis = 24L * 60L * 60L * 1000L
+
+/** Identify only files created by this flow, never gallery or imported product images. */
+private fun cameraDraftFile(context: Context, uri: Uri): File? {
+    if (uri.scheme != "content" || uri.authority != "${context.packageName}.fileprovider") return null
+    val segments = uri.pathSegments
+    if (segments.size != 2 || segments[0] != DraftCameraFolder) return null
+    val name = segments[1]
+    if (!name.matches(Regex("capture_[a-zA-Z0-9_-]+\\.jpg"))) return null
+    return File(File(context.filesDir, DraftCameraFolder), name)
+}
+
+internal fun deleteSavedCameraDraft(context: Context, uri: Uri) {
+    cameraDraftFile(context, uri)?.delete()
+}
+
+/** Expire abandoned captures without deleting any path held by the current draft. */
+internal fun expiredCameraDraftFiles(directory: File, protectedPaths: Set<String>, now: Long): List<File> =
+    directory.listFiles()?.filter {
+        it.isFile && it.name.matches(Regex("capture_[a-zA-Z0-9_-]+\\.jpg")) &&
+            it.absolutePath !in protectedPaths && it.lastModified() < now - DraftCameraLifetimeMillis
+    }.orEmpty()
+
+
 
 internal typealias PhotoLoader = suspend (PhotoReference) -> ByteArray?
 
@@ -188,9 +216,11 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
 
         if (selectedUri != null) {
             selectionError = null
+            timber.log.Timber.d("step=product_camera outcome=received")
             accept(listOf(selectedUri.toString()))
         } else {
             file?.delete()
+            timber.log.Timber.w("step=product_camera outcome=failed reason=empty_result")
             selectionError = "The camera didn't return a photo. Try again or choose from gallery."
         }
     }
@@ -198,8 +228,12 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
     fun launchCamera() {
         try {
             selectionError = null
-            val directory = File(context.cacheDir, "camera_photos").apply { mkdirs() }
-            val file = File(directory, "photo_${System.currentTimeMillis()}.jpg")
+            val directory = File(context.filesDir, DraftCameraFolder).apply { mkdirs() }
+            val selected = listOfNotNull(uri) + multipleUris.orEmpty() + editDraft?.items.orEmpty().mapNotNull { it.uri }
+            val protectedPaths = selected.mapNotNull { cameraDraftFile(context, it.toUri())?.absolutePath }.toMutableSet()
+            pendingCameraPath?.let(protectedPaths::add)
+            expiredCameraDraftFiles(directory, protectedPaths, System.currentTimeMillis()).forEach { it.delete() }
+            val file = File.createTempFile("capture_", ".jpg", directory)
             pendingCameraPath = file.absolutePath
 
             val contentUri = FileProvider.getUriForFile(
@@ -210,10 +244,15 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
 
             val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
                 putExtra(MediaStore.EXTRA_OUTPUT, contentUri)
+                clipData = ClipData.newRawUri("photo", contentUri)
                 addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             cameraLauncher.launch(intent)
+            timber.log.Timber.d("step=product_camera outcome=launched")
         } catch (e: Exception) {
+            pendingCameraPath?.let { File(it).delete() }
+            pendingCameraPath = null
+            timber.log.Timber.w("step=product_camera outcome=failed reason=launch_error")
             selectionError = resources.getString(R.string.could_not_open_camera, e.localizedMessage ?: resources.getString(R.string.unknown_error))
         }
     }

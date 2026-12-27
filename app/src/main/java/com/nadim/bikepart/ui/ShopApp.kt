@@ -186,8 +186,22 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
             notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    val gate = onboardingGate(access, ownRole)
+    val snapshot by model.state.collectAsStateWithLifecycle()
+    val workspaceKey = snapshot?.datasetId?.takeIf(String::isNotBlank)?.let { datasetId ->
+        membership?.let {
+            listOf(datasetId, it.uid, it.role.wireName, it.permissions.map { permission -> permission.wireName }
+                .sorted().joinToString(",")).joinToString(":")
+        }
+    }
+    val discardWorkspace = when (gate) {
+        OnboardingGate.Onboarding, OnboardingGate.PendingApproval -> true
+        OnboardingGate.SignIn -> access.status != com.nadim.bikepart.sync.ShopAccess.Status.Checking
+        else -> false
+    }
+    val workspaceState = rememberAuthorizedWorkspaceState(workspaceKey, discardWorkspace)
     key(access.uid, membership) {
-        when (onboardingGate(access, ownRole)) {
+        when (gate) {
             OnboardingGate.Authorized -> {
                 val authorized = membership!!
                 val phoneSetup by model.phoneSetup.collectAsStateWithLifecycle()
@@ -195,7 +209,12 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                 CompositionLocalProvider(LocalShopMembership provides authorized) {
                     if (setupGate(phoneSetup ?: com.nadim.bikepart.sync.PhoneSetup.NeedsSetup, setupFailure) ==
                         com.nadim.bikepart.ui.account.SetupGate.Ready) {
-                        AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled)
+                        val shopContent: @Composable () -> Unit = {
+                            AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled)
+                        }
+                        // Use the normal loading/error content before the dataset is known.
+                        if (workspaceKey == null) shopContent()
+                        else workspaceState.SaveableStateProvider(workspaceKey, shopContent)
                     } else {
                         BikepartTheme { PhoneSetupRoute(model) }
                     }
@@ -210,6 +229,25 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
             }
         }
     }
+}
+
+/** Preserve the last verified workspace across transient gates without composing it. */
+@Composable
+internal fun rememberAuthorizedWorkspaceState(
+    workspaceKey: String?,
+    discardWorkspace: Boolean,
+): androidx.compose.runtime.saveable.SaveableStateHolder {
+    val workspaceState = rememberSaveableStateHolder()
+    var retainedWorkspaceKey by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(workspaceKey, discardWorkspace) {
+        val previous = retainedWorkspaceKey
+        if (previous != null && (discardWorkspace || workspaceKey != null && previous != workspaceKey)) {
+            workspaceState.removeState(previous)
+            retainedWorkspaceKey = null
+        }
+        if (workspaceKey != null && !discardWorkspace) retainedWorkspaceKey = workspaceKey
+    }
+    return workspaceState
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -624,6 +662,10 @@ private fun AuthorizedShopApp(
                                             }
                                         },
                                         {
+                                            val draftUris = input.photoUris + input.photoDraft?.items.orEmpty().mapNotNull { it.uri }
+                                            draftUris.distinct().forEach { uri ->
+                                                com.nadim.bikepart.ui.components.deleteSavedCameraDraft(context, uri.toUri())
+                                            }
                                             if (mode == ProductFormMode.Edit && backStack.lastOrNull() == Screen.Edit) {
                                                 backStack.removeLastOrNull()
                                             }
