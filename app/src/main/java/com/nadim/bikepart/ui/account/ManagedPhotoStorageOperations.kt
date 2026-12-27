@@ -35,7 +35,7 @@ private fun accountLabel(accounts: List<ManagedPhotoAccount>, account: ManagedPh
     if (account.primary) stringResource(R.string.managed_storage_primary) else stringResource(R.string.managed_storage_secondary, accounts.indexOf(account))
 
 @Composable
-private fun AccountPicker(label: String, accounts: List<ManagedPhotoAccount>, selected: String?, enabled: Boolean, onSelect: (String) -> Unit) {
+private fun AccountPicker(label: String, accounts: List<ManagedPhotoAccount>, selected: String?, enabled: Boolean, allowDisabled: Boolean = false, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val chosen = accounts.firstOrNull { it.accountKey == selected }
     Box {
@@ -43,7 +43,7 @@ private fun AccountPicker(label: String, accounts: List<ManagedPhotoAccount>, se
             Text(if (chosen == null) label else "$label: ${accountLabel(accounts, chosen)}")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            accounts.filter { it.enabled }.forEach { account ->
+            accounts.filter { it.enabled || allowDisabled }.forEach { account ->
                 DropdownMenuItem(text = { Text(accountLabel(accounts, account)) }, onClick = { expanded = false; onSelect(account.accountKey) })
             }
         }
@@ -73,7 +73,7 @@ internal fun ManagedPhotoMoveSettings(model: ShopViewModel, accounts: List<Manag
     suspend fun reload(after: String? = null) {
         val session = model.managedPhotoAccountSession() ?: return
         val result = session.client.listMoveJobs(after)
-        if (session.current()) jobs = if (after == null) result else ManagedMoveJobs(jobs?.jobs.orEmpty() + result.jobs, result.nextAfterJobId)
+        if (session.current()) jobs = result
     }
     LaunchedEffect(generation) {
         try { reload() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { message = R.string.managed_move_retry }
@@ -91,7 +91,7 @@ internal fun ManagedPhotoMoveSettings(model: ShopViewModel, accounts: List<Manag
     fun resetPreview() { displayed = null; pendingCursor = null; previewId = UUID.randomUUID().toString() }
     fun preview(cursor: String? = null) = launchAction {
         if (source == destination) return@launchAction
-        if (pendingCursor != cursor) { pendingCursor = cursor; previewId = UUID.randomUUID().toString() }
+        if (pendingCursor != cursor || displayed != null) { pendingCursor = cursor; previewId = UUID.randomUUID().toString() }
         val session = model.managedPhotoAccountSession() ?: return@launchAction
         val value = session.client.previewMove(source, destination, previewId, cursor)
         if (session.current()) displayed = value
@@ -107,13 +107,13 @@ internal fun ManagedPhotoMoveSettings(model: ShopViewModel, accounts: List<Manag
                 if (!session.current()) return@launch
                 displayed = value
                 var stagnant = 0
-                repeat(64) {
-                    if (!session.current() || pauseRequested || value.state !in setOf("ready", "running")) return@repeat
+                for (step in 0 until 64) {
+                    if (!session.current() || pauseRequested || value.state !in setOf("ready", "running")) break
                     val next = session.client.runMove(value.jobId)
                     if (!session.current()) return@launch
                     stagnant = if (next.pendingCount == value.pendingCount && next.state in setOf("ready", "running")) stagnant + 1 else 0
                     value = next; displayed = next
-                    if (pauseRequested || stagnant >= 3) return@repeat
+                    if (pauseRequested || stagnant >= 3) break
                     if (value.state == "running") delay(2_000)
                 }
                 if (pauseRequested && session.current()) displayed = session.client.pauseMove(value.jobId)
@@ -231,12 +231,15 @@ internal fun ManagedPhotoReconcileSettings(model: ShopViewModel, accounts: List<
     }
     Text(stringResource(R.string.managed_reconcile_title), style = MaterialTheme.typography.titleMedium)
     Text(stringResource(R.string.managed_reconcile_help))
-    AccountPicker(stringResource(R.string.managed_move_from), accounts, source, !busy) { source = it; listing = null; selected = null; recovery = null }
+    AccountPicker(stringResource(R.string.managed_move_from), accounts, source, !busy, allowDisabled = true) { source = it; listing = null; selected = null; recovery = null }
     AccountPicker(stringResource(R.string.managed_move_to), accounts, destination, !busy) { destination = it; recovery = null }
     ShopSecondaryButton(onClick = { load() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_reconcile_list)) }
     listing?.assets.orEmpty().forEach { asset ->
         val product = shop?.products?.firstOrNull { it.photo == asset.reference || asset.reference in it.additionalPhotos }
-        ShopSecondaryButton(onClick = { selected = asset; message = null; busy = true; picker.launch(arrayOf("*/*")) }, enabled = !busy,
+        ShopSecondaryButton(onClick = {
+            selected = asset; message = null; busy = true
+            try { picker.launch(arrayOf("*/*")) } catch (_: Exception) { busy = false; message = R.string.managed_move_retry }
+        }, enabled = !busy,
             modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.managed_reconcile_choose, product?.title ?: stringResource(R.string.managed_reconcile_stored_photo), Formatter.formatShortFileSize(context, asset.reference.sizeBytes)))
         }
@@ -244,7 +247,7 @@ internal fun ManagedPhotoReconcileSettings(model: ShopViewModel, accounts: List<
     listing?.nextAfterSha256?.let { cursor -> ShopSecondaryButton(onClick = { load(cursor) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_move_next)) } }
     recovery?.let { selection ->
         AlertDialog(onDismissRequest = { recovery = null }, title = { Text(stringResource(R.string.managed_reconcile_confirm)) },
-            text = { Text(stringResource(R.string.managed_reconcile_confirm_message)) },
+            text = { androidx.compose.foundation.layout.Column { Text(stringResource(R.string.managed_reconcile_confirm_message)); message?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) } } },
             confirmButton = { TextButton(enabled = !busy, onClick = {
                 busy = true; message = null
                 scope.launch {
