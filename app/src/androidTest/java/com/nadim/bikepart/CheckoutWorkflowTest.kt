@@ -62,6 +62,9 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             assertEquals(20L, sale.changeRupees)
             assertEquals(0L, snapshot().products.single { it.id == cart.lines.single().productId }.quantity)
             scenario!!.recreate(); await("Receipt saved on this phone")
+            androidx.test.espresso.Espresso.pressBack()
+            await("New sale")
+            compose.onNodeWithText("Receipt saved on this phone").assertDoesNotExist()
             scenario!!.close(); scenario = null
             runBlocking { Shop.open(context).use { reopened ->
                 assertEquals(sale, reopened.checkout(cart.id, cart.editVersion, "100"))
@@ -71,6 +74,8 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             await("More"); click("More"); click("Sales history"); click("Open receipt · Draft ${cart.number}")
             await("Receipt saved on this phone")
             assertEquals(sale, requireNotNull(receipt(cart.id)))
+            click("Back"); await("Open receipt · Draft ${cart.number}")
+            compose.onNodeWithText("Receipt saved on this phone").assertDoesNotExist()
         } finally {
             scenario?.close()
             runBlocking { Shop.open(context).use { shop -> shop.snapshot().carts.find { it.id == cart.id }?.let { shop.discardCart(it.id, it.editVersion) } } }
@@ -110,6 +115,10 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             assertEquals(0L, snapshot().products.single { it.id == product }.quantity)
             compose.onNodeWithText("Cash received: ₹100").performScrollTo().assertIsDisplayed()
             scenario!!.recreate(); await("Receipt saved on this phone")
+            click("Back"); await("New sale")
+            compose.onNodeWithText("Receipt saved on this phone").assertDoesNotExist()
+            assertEquals(sale, receipt(cart.id))
+            assertEquals(0L, snapshot().products.single { it.id == product }.quantity)
             scenario!!.close(); scenario = null
             runBlocking { Shop.open(context).use { it.editProduct(product, "Renamed $title", it.snapshot().categories.first().id, "Changed detail") } }
             scenario = ActivityScenario.launch(MainActivity::class.java)
