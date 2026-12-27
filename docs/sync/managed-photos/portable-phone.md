@@ -20,3 +20,24 @@ The short-lived staged transport uses server-only Firestore chunk documents and 
 ## Verification boundary
 
 Local synthetic Firebase Auth, Firestore and HTTPS callable harnesses exercise exact Android Room subset/manifest bytes against the same strict backend inspector. The fake provider never calls Google. The existing independent backup and portable restore design is described in [Backup](backup.md). Live Google OAuth consent, Drive provider/account configuration, workload permissions, quota, and real-device acceptance remain pending. Fresh test-phone activation depends on the existing restore activation contract; the pre-existing exact baseline comparison issue described in [Android portable backup](android-portable.md) is separate and intentionally not altered here.
+
+
+## Reproduce the isolated integration
+
+Use pinned Node 22.15.1 and the project's local Firebase CLI, and a **disposable API37 emulator only**. Never point these tests at a real phone, Staging or Production. With the normal Debug fixture configured:
+
+```sh
+./gradlew --offline --no-daemon --max-workers=1 :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
+firebase emulators:start --config firebase.managed-photo-integrated.test.json --only auth,firestore,functions --project demo-bikepart-permissions
+```
+
+In a second terminal, confirm the exact disposable AVD serial/name, then install both Debug APKs on it. Reverse its local ports and run the representative real Android contract tests (not APKSim):
+
+```sh
+adb -s "$SERIAL" reverse tcp:9299 tcp:9299
+adb -s "$SERIAL" reverse tcp:8280 tcp:8280
+adb -s "$SERIAL" reverse tcp:8381 tcp:8381
+adb -s "$SERIAL" shell am instrument -w -r -e liveAuthPort 9299 -e liveFirestorePort 8280 -e managedPhotoFunctionsPort 8381 -e class com.nadim.bikepart.PortableBackupHttpDeadlineTest,com.nadim.bikepart.PortableBackupCallableEmulatorTest,com.nadim.bikepart.ManagedPhotoCallableEmulatorTest,com.nadim.bikepart.ManagedPhotoFreshSetupTest com.nadim.bikepart.debug.test/com.nadim.bikepart.ShopTestRunner
+```
+
+The integrated config launches **only** local synthetic harness codebases; its fake provider does not access Google. Stop the local emulator processes when done. For standalone backend portable integration, run `bash tools/ci/test-portable-backup-callables.sh`. See the main [implementation plan](../../superpowers/plans/2026-12-28-managed-photo-assets-plan.md) for all phase evidence and activation gates.
