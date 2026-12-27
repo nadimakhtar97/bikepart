@@ -52,6 +52,7 @@ private fun AppearanceSettings(
                     title = stringResource(mode.label),
                     position = ShopListPosition(index, Appearance.entries.size),
                     selected = appearance == mode,
+                    meta = if (appearance == mode) stringResource(R.string.settings_selected) else null,
                     enabled = !busy,
                     role = Role.RadioButton,
                     onClick = { onAppearance(mode) },

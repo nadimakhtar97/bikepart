@@ -1,11 +1,21 @@
 package com.nadim.bikepart
 
 import android.content.Context
+import com.google.firebase.firestore.FirebaseFirestoreException
 import androidx.lifecycle.ViewModel
 import androidx.work.WorkInfo
 import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.printing.LabelPrinter
 import com.nadim.bikepart.printing.UsbLabelPrinter
+import com.nadim.bikepart.sync.SetupStage
+import com.nadim.bikepart.sync.SetupReadReason
+import kotlinx.coroutines.currentCoroutineContext
+import com.nadim.bikepart.sync.SetupResult
+import com.nadim.bikepart.sync.setupFailureFor
+import com.nadim.bikepart.sync.PhoneSetupSession
+import com.nadim.bikepart.sync.VerifiedShop
+import com.nadim.bikepart.sync.SetupFailure
+import com.nadim.bikepart.sync.PhoneSetup
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.sync.ShopAccess
@@ -17,11 +27,14 @@ import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.sync.canResumeAfterStockGrant
+import com.nadim.bikepart.ui.account.OnboardingValidator
+import com.nadim.bikepart.ui.account.messageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -34,10 +47,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import timber.log.Timber
 
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
     val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false,
+    val phone: String = cart.customerPhone, val touchedPhone: Boolean = false,
     val stale: Boolean = false, val touchedCustomer: Boolean = false, val touchedProducts: Set<String> = emptySet())
 
 private class CartWriteConflict(val cartId: String, cause: StaleCart) : Exception(cause.message, cause)
@@ -236,6 +253,22 @@ class ShopViewModel @Inject internal constructor(
     val state = _state.asStateFlow()
     private val _access = kotlinx.coroutines.flow.MutableStateFlow(ShopAccess())
     internal val access = _access.asStateFlow()
+
+    /** Phone-setup gate (#156): null until first classified; shop UI/sync wait for Ready. */
+    internal val phoneSetup = kotlinx.coroutines.flow.MutableStateFlow<PhoneSetup?>(null)
+    internal val setupFailure = kotlinx.coroutines.flow.MutableStateFlow<SetupFailure?>(null)
+    internal val setupBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private var setupJob: Job? = null
+    private var setupSession = PhoneSetupSession()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal val ownMemberProfile = combine(readyShop, access.map { it.uid }.distinctUntilChanged()) { shop, uid ->
+        shop to uid
+    }.flatMapLatest { (shop, uid) ->
+        if (shop == null || uid == null) flowOf<MemberProfileRow?>(null) else shop.observeMemberProfile(uid)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    internal val onboardingBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val onboardingError = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     internal val stockHistory = StockHistoryReader(readyShop, access)
     internal val barcodeHistory = BarcodeHistoryReader(readyShop, access)
     private var latestSnapshot: ShopSnapshot? = null
@@ -283,6 +316,164 @@ class ShopViewModel @Inject internal constructor(
     }
     internal fun refreshAccess() = accessObserver.refresh()
 
+    private fun resetPhoneSetup() {
+        setupJob?.cancel()
+        setupJob = null
+        setupSession = PhoneSetupSession()
+        phoneSetup.value = null
+        setupFailure.value = null
+        setupBusy.value = false
+    }
+
+    /** Recheck on grant or generation changes. Only a verified seed may claim a download. */
+    private fun refreshPhoneSetup(retry: Boolean = false) {
+        val account = _access.value
+        val member = account.membership ?: return
+        val current = readyShop.value ?: return
+        val session = setupSession
+        setupJob?.cancel()
+        phoneSetup.value = null
+        setupBusy.value = true
+        val previousFailure = setupFailure.value
+        setupFailure.value = null
+        setupJob = viewModelScope.launch {
+            fun active() = isActive && setupSession === session && _access.value == account &&
+                readyShop.value === current && auth.currentUser?.uid == member.uid
+            try {
+                if (!active()) return@launch
+                if (BuildConfig.BUILD_TYPE == "staging" && !BuildConfig.CONNECTED_STAGING) {
+                    setupFailure.value = SetupFailure.Offline
+                    return@launch
+                }
+                val (setup, verified, failure) = session.checkPhoneSetup(
+                    account, current, retry, ::active,
+                ) { shopSession.verifiedShop(member, ::active) } ?: return@launch
+                phoneSetup.value = setup
+                if (setup == PhoneSetup.Ready && verified != null) mirrorMemberProfile(account)
+                setupFailure.value = failure
+                if (setup != PhoneSetup.NeedsSetup || verified == null) return@launch
+                val started = session.start(setup, verified, retry) {
+                    runPhoneSetup(current, member, verified, ::active)
+                }
+                if (!started && active()) setupFailure.value = previousFailure ?: SetupFailure.SessionChanged
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (active()) {
+                    Timber.w("step=access outcome=failed reason=unknown")
+                    setupFailure.value = if (error is FirebaseFirestoreException) setupFailureFor(error)
+                        else SetupFailure.LoadFailed
+                }
+            } finally {
+                if (isActive && setupSession === session) setupBusy.value = false
+            }
+        }
+    }
+
+    internal fun retryPhoneSetup() {
+        if (setupBusy.value || phoneSetup.value == PhoneSetup.Ready) return
+        refreshPhoneSetup(retry = true)
+    }
+
+    /** Recheck the original grant and marker after validation, immediately before activation. */
+    private suspend fun runPhoneSetup(
+        current: Shop,
+        member: ShopMembership,
+        expected: VerifiedShop,
+        active: () -> Boolean,
+    ) {
+        val downloader = shopSession.phoneSetupDownloader()
+        if (downloader == null) {
+            Timber.w("step=download outcome=failed reason=not_ready")
+            setupFailure.value = SetupFailure.NotReady
+            return
+        }
+        var stage = SetupStage.Unknown
+        var reason = SetupReadReason.Unknown
+        try {
+            val result = downloader.setup(
+                target = current, member = member, sessionCurrent = active, expected = expected,
+                stagedShopFactory = { datasetId -> downloader.productionStagedShop(datasetId) },
+                onStage = { stage = it },
+                onReadFailure = { reason = it },
+                validateAndActivate = { staged, verified ->
+                    stage = SetupStage.StagedValidation
+                    val capture = staged.captureLocalBackup()
+                    staged.validateLocalRestore(capture.file).use { validated ->
+                        // Activation-boundary recheck (#156): access/dataset/epoch
+                        // must still be exactly the verified shop, and the session
+                        // must still be current, immediately before the flip.
+                        stage = SetupStage.Recheck
+                        val rechecked = shopSession.verifiedShop(member) { active() }
+                            ?: throw IllegalStateException("setup-session-changed")
+                        check(rechecked == verified) { "setup-session-changed" }
+                        check(active()) { "setup-session-changed" }
+                        stage = SetupStage.Activation
+                        current.activateStagedRestore(
+                            validated, confirmed = true,
+                            expectedDatasetId = verified.datasetId)
+                    }
+                },
+            )
+            when (result) {
+                SetupResult.Ready -> {
+                    stage = SetupStage.Reopen
+                    shopRepository.currentShop()
+                    Timber.d("step=reopen outcome=ready")
+                }
+                is SetupResult.Failed -> {
+                    if (active()) {
+                        stage.logFailure(reason)
+                        setupFailure.value = result.failure
+                    } else if (reason == SetupReadReason.SessionChanged && currentCoroutineContext().isActive) {
+                        stage.logFailure(reason)
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (active()) {
+                stage.logFailure(reason)
+                setupFailure.value = if (error is FirebaseFirestoreException) setupFailureFor(error)
+                    else SetupFailure.LoadFailed
+            }
+        }
+    }
+
+    internal fun submitOnboarding(displayName: String, phone: String) {
+        val user = auth.currentUser ?: return
+        val email = user.email ?: run {
+            onboardingError.value = R.string.onboarding_email_missing
+            return
+        }
+        val nameError = OnboardingValidator.validateName(displayName)
+        val phoneError = OnboardingValidator.validatePhone(phone)
+        if (nameError != null || phoneError != null) {
+            onboardingError.value = nameError?.messageRes() ?: phoneError!!.messageRes()
+            return
+        }
+        if (onboardingBusy.value) return
+        onboardingBusy.value = true
+        onboardingError.value = null
+        viewModelScope.launch {
+            try {
+                val normalizedName = displayName.trim()
+                val normalizedPhone = OnboardingValidator.normalizePhone(phone)
+                sharedShop.submitPendingProfile(user.uid, normalizedName, normalizedPhone, email)
+                // Firestore first (queued writes complete offline; rules denials throw).
+                // Room second: the offline pending gate reads this row.
+                shop?.putMemberProfile(
+                    ShopMember(user.uid, false, ShopRole.PendingApproval, emptySet(),
+                        normalizedName, normalizedPhone, email).toMemberProfileRow(System.currentTimeMillis())
+                )
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                onboardingError.value = R.string.onboarding_submit_failed
+            } finally { onboardingBusy.value = false }
+        }
+    }
+
     private val isAdmin get() = _access.value.membership?.role == ShopRole.Admin
 
     internal suspend fun updateMembership(uid: String, original: ShopMember, updated: ShopMember) =
@@ -315,6 +506,7 @@ class ShopViewModel @Inject internal constructor(
             cartDraft.value = null
             clearCheckoutReceipt()
             error.value = null
+            onboardingError.value = null
             driveTransport = null
             driveAccount.value = null
             driveFolders.value = emptyList()
@@ -329,7 +521,41 @@ class ShopViewModel @Inject internal constructor(
             backupError.value = null
         }
         _state.value = latestSnapshot?.visibleTo(next.membership)
+        if (previous.uid != next.uid || previous.membership != next.membership) resetPhoneSetup()
+        if (previous != next) phoneSetup.value = null
         _access.value = next
+        if (previous != next) refreshPhoneSetup()
+        if (next.pendingMember != null) mirrorMemberProfile(next)
+    }
+
+    private fun mirrorMemberProfile(next: ShopAccess) {
+        val pending = next.pendingMember
+        val membership = next.membership
+        if (pending == null && membership == null) return
+        val currentShop = readyShop.value ?: shop ?: return
+        viewModelScope.launch {
+            try {
+                if (readyShop.value !== currentShop) return@launch
+                val member = when {
+                    pending != null -> pending
+                    membership != null -> {
+                        val existing = currentShop.memberProfile(membership.uid)
+                        ShopMember(
+                            membership.uid, true, membership.role, membership.permissions,
+                            existing?.displayName.orEmpty(), existing?.phone.orEmpty(), existing?.email.orEmpty(),
+                        )
+                    }
+                    else -> return@launch
+                }
+                if (readyShop.value !== currentShop || _access.value != next) return@launch
+                if (membership != null && phoneSetup.value != PhoneSetup.Ready) return@launch
+                currentShop.putMemberProfile(member.toMemberProfileRow(System.currentTimeMillis()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Room is a best-effort mirror; Firestore remains the source of truth.
+            }
+        }
     }
 
     private fun publishSnapshot(snapshot: ShopSnapshot) {
@@ -355,11 +581,18 @@ class ShopViewModel @Inject internal constructor(
         error.value = null
     }
 
-    fun editCart(customer: String? = null, productId: String? = null, quantity: String? = null) {
+    fun stepCart(productId: String, delta: Int) {
+        val current = cartDraft.value?.quantities?.get(productId)?.toLongOrNull() ?: return
+        if (current <= 0 || (delta != -1 && delta != 1) || (current == Long.MAX_VALUE && delta > 0)) return
+        editCart(productId = productId, quantity = (current + delta).toString())
+    }
+
+    fun editCart(customer: String? = null, productId: String? = null, quantity: String? = null, phone: String? = null) {
         if (!can(ShopPermission.Checkout)) return
         val draft = cartDraft.value ?: return
         val productEdit = productId != null && quantity != null
         cartDraft.value = draft.copy(customer = customer ?: draft.customer,
+            phone = phone ?: draft.phone, touchedPhone = draft.touchedPhone || phone != null,
             quantities = if (productEdit) draft.quantities + (productId to quantity) else draft.quantities,
             dirty = true, touchedCustomer = draft.touchedCustomer || customer != null,
             touchedProducts = if (productEdit) draft.touchedProducts + productId else draft.touchedProducts)
@@ -368,7 +601,11 @@ class ShopViewModel @Inject internal constructor(
         cartAutosave = viewModelScope.launch { delay(450); flushCart() }
     }
 
-    /** Navigation and checkout use this same save barrier; failed drafts stay visible. */
+    /**
+     * Hold navigation or checkout until the draft is saved, including edits typed during
+     * the write. Only carry those edits onto the version this save produced. On conflict
+     * or failure, keep the draft visible and drop the pending navigation.
+     */
     fun flushCart(done: (() -> Unit)? = null) {
         if (!can(ShopPermission.Checkout)) return
         if (done != null) afterCartSave = done
@@ -385,7 +622,7 @@ class ShopViewModel @Inject internal constructor(
         var committedVersion = draft.cart.editVersion
         write(ShopPermission.Checkout, {
             try {
-                committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities)
+                committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities, customerPhone = draft.phone)
             } catch (stale: StaleCart) {
                 throw CartWriteConflict(draft.cart.id, stale)
             }
@@ -401,11 +638,13 @@ class ShopViewModel @Inject internal constructor(
             val pendingCustomer = latest.customer != draft.customer
             val pendingProducts = (latest.quantities.keys + draft.quantities.keys)
                 .filterTo(mutableSetOf()) { latest.quantities[it] != draft.quantities[it] }
-            val pending = pendingCustomer || pendingProducts.isNotEmpty()
+            val pendingPhone = latest.phone != draft.phone
+            val pending = pendingPhone || pendingCustomer || pendingProducts.isNotEmpty()
             val quantities = latest.quantities.filter { (id, value) ->
                 committedNow.lines.any { it.productId == id } || id in pendingProducts
             }
             cartDraft.value = latest.copy(cart = committedNow, quantities = quantities, dirty = pending, stale = false,
+                touchedPhone = pendingPhone,
                 touchedCustomer = latest.touchedCustomer && pendingCustomer,
                 touchedProducts = latest.touchedProducts intersect pendingProducts)
             if (pending) {
@@ -429,11 +668,16 @@ class ShopViewModel @Inject internal constructor(
             val value = draft.quantities[id]
             if (value == null) quantities.remove(id) else quantities[id] = value
         }
-        cartDraft.value = draft.copy(cart = latest, customer = customer, quantities = quantities,
+        cartDraft.value = draft.copy(cart = latest, phone = if (draft.touchedPhone) draft.phone else latest.customerPhone,
+            customer = customer, quantities = quantities,
             stale = false, dirty = true)
         flushCart()
     }
 
+    /**
+     * Follow saved changes while the editor is clean. With unsaved input, flag a missing
+     * or changed cart as stale so a snapshot refresh cannot silently replace the draft.
+     */
     private fun refreshOpenCart(snapshot: ShopSnapshot) {
         val draft = cartDraft.value ?: return
         val saved = snapshot.carts.find { it.id == draft.cart.id }
@@ -487,7 +731,9 @@ class ShopViewModel @Inject internal constructor(
     }
 
     init {
-        viewModelScope.launch { syncCoordinator.observe(readyShop, access) { accessRevision } }
+        viewModelScope.launch {
+            syncCoordinator.observe(readyShop, access, { accessRevision }, phoneSetup)
+        }
         viewModelScope.launch {
             automaticBackup.workInfos().collect { work ->
                 val running = work.firstOrNull { it.state == WorkInfo.State.RUNNING }
@@ -523,6 +769,7 @@ class ShopViewModel @Inject internal constructor(
 
     private suspend fun observeShopGeneration(current: Shop?) {
         // Room may reopen the same dataset with an older revision and the same record IDs.
+        resetPhoneSetup()
         readyShop.value = null
         shop = null
         latestSnapshot = null
@@ -560,7 +807,10 @@ class ShopViewModel @Inject internal constructor(
                     shop = current
                     publishSnapshot(it)
                     if (!busy.value) state.value?.let(::refreshOpenCart)
-                    readyShop.value = current
+                    if (readyShop.value !== current) {
+                        readyShop.value = current
+                        refreshPhoneSetup()
+                    }
                     try { automaticBackup.reconcile(current) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { /* Startup and periodic work reconcile missed hints. */ }
@@ -590,6 +840,10 @@ class ShopViewModel @Inject internal constructor(
         writeAuthorized(can(permission), commit, done, failed)
     }
 
+    /**
+     * Use the editing member's identity for the catalog write. Room saves the change and
+     * any resulting sync request together, so finishing the form need not wait for upload.
+     */
     internal fun writeProduct(action: suspend Shop.(ShopMembership) -> Unit, done: () -> Unit) {
         val actor = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
         writeAuthorized(true, { writeCatalog(actor.uid) { action(actor) } }, done, {})
@@ -620,7 +874,13 @@ class ShopViewModel @Inject internal constructor(
     }
 
 
+    /**
+     * Submit the version the cashier reviewed so a later edit cannot change the sale under them.
+     * Watch for confirmation even if the reply is lost. Recheck cashier access on submission
+     * and show the result only if the same shop is still open.
+     */
     internal fun completeCheckout(cart: Cart, version: Long, cash: String, done: () -> Unit) {
+        if (phoneSetup.value != PhoneSetup.Ready) return
         if (state.value?.carts?.none { it.id == cart.id } != false) return
         val checkoutShop = readyShop.value ?: return
         var sale: Sale? = null
@@ -681,7 +941,7 @@ class ShopViewModel @Inject internal constructor(
 
     private fun writeAuthorized(authorized: Boolean, action: suspend Shop.() -> Unit, done: () -> Unit, failed: () -> Unit) {
         val current = shop ?: return
-        if (!authorized || busy.value || !shopRepository.isCurrent(current)) return
+        if (phoneSetup.value != PhoneSetup.Ready || !authorized || busy.value || !shopRepository.isCurrent(current)) return
         val revision = accessRevision
         busy.value = true
         error.value = null
@@ -700,14 +960,21 @@ class ShopViewModel @Inject internal constructor(
             catch (e: CancellationException) { throw e }
             catch (_: ShopReplaced) { /* The stale write belongs to the previous generation. */ }
             catch (e: SimilarProduct) { error.value = ShopError(requireNotNull(e.message), similar = true) }
-            catch (e: ShopValidation) { error.value = ShopError(requireNotNull(e.message), field = e.field, definitionId = e.definitionId) }
+            catch (e: ShopValidation) {
+                WriteFailure.Validation.report()
+                error.value = ShopError(requireNotNull(e.message), field = e.field, definitionId = e.definitionId)
+            }
             catch (e: CartWriteConflict) {
+                WriteFailure.CartConflict.report()
                 val draft = cartDraft.value
                 if (draft?.cart?.id == e.cartId && draft.dirty) cartDraft.value = draft.copy(stale = true)
             }
-            catch (e: IllegalArgumentException) { error.value = ShopError(e.message ?: context.getString(R.string.check_the_entered_values)) }
+            catch (e: IllegalArgumentException) {
+                if (e is StaleCart) WriteFailure.CartConflict.report() else WriteFailure.Validation.report()
+                error.value = ShopError(e.message ?: context.getString(R.string.check_the_entered_values))
+            }
             catch (e: Exception) {
-                Timber.e(e, "Shop write failed")
+                WriteFailure.Unknown.report()
                 error.value = ShopError(context.getString(R.string.could_not_save_try_again))
             }
             finally { busy.value = false; if (!successful && revision == accessRevision && shopRepository.isCurrent(current)) failed() }
@@ -764,5 +1031,16 @@ class ShopViewModel @Inject internal constructor(
     override fun onCleared() {
         accessObserver.close()
         clearStagedRestore()
+    }
+}
+
+/** The write boundary owns the rejection. Validation messages may contain shop input. */
+internal enum class WriteFailure(private val reason: String) {
+    CartConflict("cart_conflict"), Validation("validation"), Unknown("unknown");
+
+    fun report() {
+        val message = "step=write outcome=failed reason=$reason"
+        if (this == Unknown) Timber.w(message)
+        else Timber.d(message)
     }
 }

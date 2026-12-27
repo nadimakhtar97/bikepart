@@ -1,8 +1,10 @@
 package com.nadim.bikepart
 
+import timber.log.Timber
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
+import com.nadim.bikepart.sync.setupReadReason
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.StockOutboxDrain
@@ -67,7 +69,10 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val membership = verify()
                 if (!current()) return@withRemoteSubmissions false
                 val enrollmentRetry = if (needsEnrollment && membership != null) retryable(::current) {
-                    liveRemote?.enrollActiveSession(shop, membership, ::current) == null
+                    val pending = liveRemote?.enrollActiveSession(shop, membership, ::current) == null
+                    val outcome = if (pending) "retry" else "enrolled"
+                    Timber.d("step=enrollment outcome=$outcome")
+                    pending
                 } else false
                 val enrolledNow = if (live == null) shop.liveProductEnrollment(actor.uid) else enrollment
                 val liveRetry = enrolledNow != null && membership != null && retryable(::current) {
@@ -81,6 +86,10 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val photoRetry = if (photoPending && photoAdmin != null) retryable(::current) {
                     photos?.drainPending(shop, photoAdmin, ::current) == true
                 } else false
+                if (liveRetry || photoRetry) {
+                    val reason = if (liveRetry) "catalog" else "photo"
+                    Timber.d("step=publication outcome=retry reason=$reason")
+                }
                 enrollmentRetry || liveRetry || stockRetry || photoRetry
             }
         } catch (cancelled: CancellationException) {
@@ -90,7 +99,12 @@ internal class OutboxSyncCoordinator @Inject constructor(
         } catch (_: ShopReplaced) {
             true
         } catch (error: FirebaseFirestoreException) {
-            current() && error.isRetryableOutboxError()
+            val retry = current() && error.isRetryableOutboxError()
+            val reason = error.setupReadReason().code
+            val step = "step=remote"
+            if (retry) Timber.d("$step outcome=retry reason=$reason")
+            else Timber.w("$step outcome=blocked reason=$reason")
+            retry
         }
     }
 
@@ -98,6 +112,11 @@ internal class OutboxSyncCoordinator @Inject constructor(
         try {
             drain()
         } catch (error: FirebaseFirestoreException) {
-            current() && error.isRetryableOutboxError()
+            val retry = current() && error.isRetryableOutboxError()
+            val reason = error.setupReadReason().code
+            val step = "step=remote"
+            if (retry) Timber.d("$step outcome=retry reason=$reason")
+            else Timber.w("$step outcome=blocked reason=$reason")
+            retry
         }
 }

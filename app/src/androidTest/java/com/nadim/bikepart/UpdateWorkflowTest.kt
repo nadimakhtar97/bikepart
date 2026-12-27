@@ -165,6 +165,12 @@ class UpdateWorkflowTest : HiltShopTest() {
     }
 
     @Test fun reminderWaitsForStockFilterAndPreservesItsInput() {
+        grantNotificationPermission()
+        runBlocking {
+            Shop.open(context).use { shop ->
+                shop.createProduct("Reminder part ${System.nanoTime()}", shop.snapshot().categories.first().id, "", "1", "250")
+            }
+        }
         val visible = kotlinx.coroutines.flow.MutableStateFlow<UpdateState>(UpdateState.Idle)
         val release = AvailableUpdate(9, 9, "9.0", 100, "Update", "url", "a".repeat(64), 26)
         val updater = object : AppUpdater {
@@ -188,9 +194,10 @@ class UpdateWorkflowTest : HiltShopTest() {
             compose.waitForIdle()
             compose.onNodeWithContentDescription("Find Category").assertTextContains("brake")
             compose.onNodeWithText("Update available").assertDoesNotExist()
-            click("Close"); click("Show results"); click("Home")
+            compose.onNodeWithText("Close").performClick()
+            click("Show results"); click("Home")
             await("Update available")
-            click("Later")
+            compose.onNodeWithText("Later").performClick()
             assertEquals(before, snapshot())
         }
     }

@@ -32,11 +32,12 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ThresholdForm(product: Product, busy: Boolean, error: ShopError?, onChange: () -> Unit, save: (String) -> Unit) {
-    var pieces by rememberSaveable(product.id, product.lowStockThreshold) { mutableStateOf(product.lowStockThreshold?.toString().orEmpty()) }
+    val threshold = effectiveLowStockThreshold(product.lowStockThreshold)
+    var pieces by rememberSaveable(product.id, product.lowStockThreshold) { mutableStateOf(threshold.toString()) }
     val focusError = remember { BringIntoViewRequester() }
     LaunchedEffect(error) { if (error?.field == ProductField.LowStockThreshold) focusError.bringIntoView() }
     ShopSection(stringResource(R.string.threshold_section)) {
-        Text(product.lowStockThreshold?.let { stringResource(R.string.threshold_value, indianNumber(it)) } ?: stringResource(R.string.threshold_not_set),
+        Text(thresholdLabel(threshold),
             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Text(stringResource(R.string.threshold_note), style = MaterialTheme.typography.bodyMedium)
         ShopTextField(
@@ -49,6 +50,15 @@ internal fun ThresholdForm(product: Product, busy: Boolean, error: ShopError?, o
             modifier = Modifier.bringIntoViewRequester(focusError)
         )
 
-        ShopPrimaryButton(stringResource(R.string.threshold_save), enabled = !busy, onClick = { save(pieces) })
+        ShopPrimaryButton(stringResource(R.string.threshold_save), enabled = !busy, onClick = {
+            save(pieces)
+            // A repeated reset may leave the stored value unchanged.
+            if (threshold == 1L && pieces.trim().all { it == '0' }) pieces = threshold.toString()
+        })
     }
 }
+
+@Composable
+internal fun thresholdLabel(threshold: Long): String =
+    if (threshold == 1L) stringResource(R.string.threshold_one)
+    else stringResource(R.string.threshold_value, indianNumber(threshold))

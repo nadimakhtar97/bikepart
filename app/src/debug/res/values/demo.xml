@@ -1,0 +1,19 @@
+<resources>
+    <string name="demo_title">BikePart Debug</string>
+    <string name="demo_description">Choose Staff for sales or Admin for catalog and stock tools. Use sample details only. Each visit starts with fresh products, drafts and receipts. Exiting discards your changes.</string>
+    <string name="demo_open">Open demo shop</string>
+    <string name="demo_opening">Opening demo shop…</string>
+    <string name="demo_failed">Could not open the sample database. Check available storage and try again.</string>
+    <string name="demo_emulator_hint">Testing accounts and phone setup? Connect the local Firebase emulators first.</string>
+    <string name="demo_emulator">Open emulator mode</string>
+    <string name="demo_banner">Offline demo · Staff</string>
+    <string name="demo_exit">Exit demo</string>
+    <string name="demo_manual">Scanning is unavailable in the demo. Search by product name.</string>
+    <string name="demo_staff">Staff</string>
+    <string name="demo_admin">Admin</string>
+    <string name="demo_admin_banner">Offline demo · Admin</string>
+    <string name="demo_admin_title">Catalog and stock tools</string>
+    <string name="demo_image">Use sample image</string>
+    <string name="demo_image_saved">Sample image for this visit</string>
+    <string name="demo_admin_help">Select an active product to edit details, receive stock or record a correction. All changes stay in this visit.</string>
+</resources>

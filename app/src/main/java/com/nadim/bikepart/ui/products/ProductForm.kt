@@ -44,6 +44,7 @@ import com.nadim.bikepart.ui.catalog.LookupSelector
 import com.nadim.bikepart.ui.catalog.ProductLookups
 import com.nadim.bikepart.ui.catalog.attributeDraftSaver
 import com.nadim.bikepart.ui.catalog.mappingDraftSaver
+import com.nadim.bikepart.shop.ProductPhotoDraft
 import com.nadim.bikepart.ui.components.PhotoField
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.SearchLookupDropdown
@@ -58,6 +59,7 @@ internal data class ProductFormInput(
     val allowSimilar: Boolean, val categoryMappings: Map<String, String>, val locationIds: Set<String>,
     val photoUris: List<String>, val photoRemoved: Boolean,
     val sellingPriceEditRupees: String?,
+    val photoDraft: ProductPhotoDraft?,
 )
 
 @Composable
@@ -81,7 +83,12 @@ internal fun ProductForm(
     val canReadBuyingPrices = LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin
     val fitmentRequired = stringResource(R.string.choose_at_least_one_motorcycle_model)
     var photoUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    val multiplePhotos = product == null && !templateMode
+    val multiplePhotos = !templateMode
+    var draft by rememberSaveable(product?.id, canReadBuyingPrices) {
+        mutableStateOf(product?.takeIf { canReadBuyingPrices }?.let {
+            ProductPhotoDraft(listOfNotNull(it.photo) + it.additionalPhotos)
+        })
+    }
     var photoRemoved by rememberSaveable { mutableStateOf(false) }
     var models by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(product?.modelIds ?: initialCatalog?.modelIds ?: emptySet()) }
     var locations by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(product?.locationIds ?: emptySet()) }
@@ -104,28 +111,6 @@ internal fun ProductForm(
         if (templateMode || initialCatalog != null) Text(
             stringResource(R.string.form_catalog_only_note),
             style = MaterialTheme.typography.bodyMedium
-        )
-        if (canReadBuyingPrices) PhotoField(
-            product?.photo ?: initialCatalog?.photo,
-            photoUris.firstOrNull(),
-            photoRemoved,
-            busy,
-            loadPhoto,
-            select = { selected ->
-                photoUris = ArrayList(if (multiplePhotos) (photoUris + selected).distinct() else selected)
-                if (!multiplePhotos) photoRemoved = false
-                onChange()
-            },
-            remove = {
-                if (!multiplePhotos) photoUris = arrayListOf()
-                photoRemoved = true
-                onChange()
-            },
-            multipleUris = photoUris.takeIf { multiplePhotos },
-            removeSelected = { uri ->
-                photoUris = ArrayList(photoUris - uri)
-                onChange()
-            },
         )
         ProductTextField(title, { title = it; distinct = false; onChange() }, stringResource(R.string.form_title_required), !busy, error?.takeIf { it.field == ProductField.Title })
         val selectCategory: (String) -> Unit = {
@@ -166,46 +151,6 @@ internal fun ProductForm(
         }
         ProductTextField(description, { description = it; onChange() }, stringResource(R.string.form_description_label), !busy)
     }
-    if (templateMode && initialCatalog != null && initialCatalog.categoryId.isNotEmpty() && category != initialCatalog.categoryId) Text(stringResource(R.string.form_prev_category_note), style = MaterialTheme.typography.bodyMedium)
-    if (category.isNotEmpty()) {
-        val categoryName = shop.categories.firstOrNull { it.id == category }?.name ?: stringResource(R.string.category)
-        ShopSecondaryButton(
-            onClick = { onManageCategory(category) },
-            enabled = !busy,
-            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
-        ) { Text(stringResource(R.string.manage_fields_in_more, categoryName)) }
-        CategoryFields(
-            shop,
-            category,
-            values,
-            busy,
-            error,
-            lookups,
-            if (product != null) product.id else "catalog-draft",
-            useDropdown = product == null && !templateMode,
-            onValue = { id, value ->
-                values = values.toMutableMap()
-                    .apply { if (value == null) remove(id) else put(id, value) }; onChange()
-            })
-    }
-    if (product != null && category != product.categoryId) CategoryMapping(
-        shop,
-        product,
-        category,
-        mappings,
-        busy
-    ) { mappings = it }
-    FindingFields(
-        shop,
-        product,
-        models,
-        locations,
-        busy,
-        findingError ?: error,
-        assigned,
-        useDropdown = product == null && !templateMode,
-        onAssigned = { assigned = it; findingError = null; onChange() },
-        onModels = { models = it; findingError = null; onChange() }, onLocations = { locations = it; onChange() }, showLocations = !templateMode)
     val buyingPriceField: @Composable () -> Unit = {
         ProductTextField(
             buyingPrice, { buyingPrice = it; onChange() },
@@ -248,6 +193,72 @@ internal fun ProductForm(
         }
         Text(stringResource(if (canReadBuyingPrices) R.string.form_stock_price_note else R.string.form_stock_note), style = MaterialTheme.typography.bodyMedium)
     }
+    if (templateMode && initialCatalog != null && initialCatalog.categoryId.isNotEmpty() && category != initialCatalog.categoryId) Text(stringResource(R.string.form_prev_category_note), style = MaterialTheme.typography.bodyMedium)
+    if (category.isNotEmpty()) {
+        val categoryName = shop.categories.firstOrNull { it.id == category }?.name ?: stringResource(R.string.category)
+        ShopSecondaryButton(
+            onClick = { onManageCategory(category) },
+            enabled = !busy,
+            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
+        ) { Text(stringResource(R.string.manage_fields_in_more, categoryName)) }
+        CategoryFields(
+            shop,
+            category,
+            values,
+            busy,
+            error,
+            lookups,
+            if (product != null) product.id else "catalog-draft",
+            useDropdown = product == null && !templateMode,
+            onValue = { id, value ->
+                values = values.toMutableMap()
+                    .apply { if (value == null) remove(id) else put(id, value) }; onChange()
+            })
+    }
+    if (product != null && category != product.categoryId) CategoryMapping(
+        shop,
+        product,
+        category,
+        mappings,
+        busy
+    ) { mappings = it }
+    FindingFields(
+        shop,
+        product,
+        models,
+        locations,
+        busy,
+        findingError ?: error,
+        assigned,
+        useDropdown = product == null && !templateMode,
+        onAssigned = { assigned = it; findingError = null; onChange() },
+        onModels = { models = it; findingError = null; onChange() }, onLocations = { locations = it; onChange() }, showLocations = !templateMode)
+    if (canReadBuyingPrices) {
+        PhotoField(
+            initialCatalog?.photo,
+            photoUris.firstOrNull(),
+            photoRemoved,
+            busy,
+            loadPhoto,
+            editDraft = draft,
+            updateDraft = { draft = it; onChange() },
+            select = { selected ->
+                photoUris = ArrayList(if (multiplePhotos) (photoUris + selected).distinct() else selected)
+                if (!multiplePhotos) photoRemoved = false
+                onChange()
+            },
+            remove = {
+                if (!multiplePhotos) photoUris = arrayListOf()
+                photoRemoved = true
+                onChange()
+            },
+            multipleUris = photoUris.takeIf { multiplePhotos },
+            removeSelected = { uri ->
+                photoUris = ArrayList(photoUris - uri)
+                onChange()
+            },
+        )
+    }
     if (error?.similar == true) Row(
         Modifier
             .fillMaxWidth()
@@ -278,7 +289,7 @@ internal fun ProductForm(
         }
         save(ProductFormInput(CatalogDraft(title, category, description, applicable, customFields, models, initialCatalog?.photo),
             quantity, price, buyingPrice, distinct, mappings, locations, photoUris, photoRemoved,
-            sellingPriceEditOrNull(initialSellingPrice, price)))
+            sellingPriceEditOrNull(initialSellingPrice, price), draft))
     }
 }
 

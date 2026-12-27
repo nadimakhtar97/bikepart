@@ -121,7 +121,8 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
     }
     val media = LabelMedia.valueOf(mediaName)
     fun changed() { previewMedia = null; validation = null; onChange() }
-    Text(stringResource(R.string.label_identify_note))
+    Text(product.title, style = MaterialTheme.typography.titleLarge)
+    Text(stringResource(R.string.label_identify_note), style = MaterialTheme.typography.bodyMedium)
     ShopSection(stringResource(R.string.label_media_copies)) {
         Column(Modifier.selectableGroup()) {
             ShopListGroup {
@@ -173,7 +174,6 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
                     .aspectRatio(selected.widthMm.toFloat() / selected.heightMm)
                     .clip(artworkShape)
                     .border(1.dp, MaterialTheme.colorScheme.outline, artworkShape))
-            Text(product.title, style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.sku, product.sku))
             Text(stringResource(R.string.label_artwork_note))
             key(selected, previewCopies, bitmap) {

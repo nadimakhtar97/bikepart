@@ -1,9 +1,12 @@
 package com.nadim.bikepart.ui
 
+import com.nadim.bikepart.BuildConfig
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,10 +48,13 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -58,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
+import com.nadim.bikepart.notifications.FcmTokenRegistrar
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.CatalogDraft
@@ -68,10 +75,17 @@ import com.nadim.bikepart.shop.copyCatalog
 import com.nadim.bikepart.shop.decodeCatalog
 import com.nadim.bikepart.shop.encode
 import com.nadim.bikepart.shop.prefillTemplate
+import com.nadim.bikepart.shop.toShopMember
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.account.GoogleAccountRoute
+import com.nadim.bikepart.ui.account.OnboardingGate
+import com.nadim.bikepart.ui.account.OnboardingRoute
+import com.nadim.bikepart.ui.account.PendingApprovalRoute
+import com.nadim.bikepart.ui.account.PhoneSetupRoute
+import com.nadim.bikepart.ui.account.onboardingGate
+import com.nadim.bikepart.ui.account.setupGate
 import com.nadim.bikepart.ui.backups.BackupsRoute
 import com.nadim.bikepart.ui.carts.CartProductsRoute
 import com.nadim.bikepart.ui.carts.CartRoute
@@ -102,7 +116,9 @@ import com.nadim.bikepart.ui.products.ProductFormMode
 import com.nadim.bikepart.ui.products.ProductFormRouteContext
 import com.nadim.bikepart.ui.receiving.ArrivalRoute
 import com.nadim.bikepart.ui.receiving.ReceiveProductsRoute
+import com.nadim.bikepart.ui.reports.ReportsRoute
 import com.nadim.bikepart.ui.sales.ReceiptRoute
+import com.nadim.bikepart.ui.sales.SalesHistoryContent
 import com.nadim.bikepart.ui.sales.SalesRoute
 import com.nadim.bikepart.ui.scanner.ScanCamera
 import com.nadim.bikepart.ui.scanner.ScanCameraContent
@@ -149,17 +165,48 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     },
     updater: @Composable () -> AppUpdater = { viewModel<UpdateViewModel>().updater },
     reminders: @Composable () -> UpdateReminders = { viewModel<UpdateViewModel>().reminders },
-    installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer }) {
+    installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer },
+    openMemberReview: Boolean = false, onMemberReviewHandled: () -> Unit = {}) {
     val access by model.access.collectAsStateWithLifecycle()
     val membership = access.membership
+    val ownProfileRow by model.ownMemberProfile.collectAsStateWithLifecycle()
+    val ownProfile = ownProfileRow?.takeIf { it.uid == access.uid }
+    val ownRole = ownProfile?.let { row ->
+        ShopRole.entries.firstOrNull { it.wireName == row.role }
+    }
+    val context = LocalContext.current
+    LaunchedEffect(access.uid) {
+        if (access.uid != null) FcmTokenRegistrar.register(context)
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(membership?.role) {
+        if (BuildConfig.BUILD_TYPE != "staging" && membership?.role == ShopRole.Admin &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     key(access.uid, membership) {
-        if (membership == null) {
-            BikepartTheme {
-                GoogleAccountRoute(null, access, model, showBack = false)
+        when (onboardingGate(access, ownRole)) {
+            OnboardingGate.Authorized -> {
+                val authorized = membership!!
+                val phoneSetup by model.phoneSetup.collectAsStateWithLifecycle()
+                val setupFailure by model.setupFailure.collectAsStateWithLifecycle()
+                CompositionLocalProvider(LocalShopMembership provides authorized) {
+                    if (setupGate(phoneSetup ?: com.nadim.bikepart.sync.PhoneSetup.NeedsSetup, setupFailure) ==
+                        com.nadim.bikepart.ui.account.SetupGate.Ready) {
+                        AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled)
+                    } else {
+                        BikepartTheme { PhoneSetupRoute(model) }
+                    }
+                }
             }
-        } else {
-            CompositionLocalProvider(LocalShopMembership provides membership) {
-                AuthorizedShopApp(model, membership, camera, labelUsb, updater, reminders, installer)
+            OnboardingGate.PendingApproval -> BikepartTheme {
+                PendingApprovalRoute(model, access.pendingMember ?: ownProfile?.toShopMember())
+            }
+            OnboardingGate.Onboarding -> BikepartTheme { OnboardingRoute(model) }
+            OnboardingGate.SignIn, OnboardingGate.Checking -> BikepartTheme {
+                GoogleAccountRoute(null, access, model, showBack = false)
             }
         }
     }
@@ -176,6 +223,8 @@ private fun AuthorizedShopApp(
     updater: @Composable () -> AppUpdater,
     reminders: @Composable () -> UpdateReminders,
     installer: @Composable () -> AppInstaller,
+    openMemberReview: Boolean,
+    onMemberReviewHandled: () -> Unit,
 ) {
     val availableDestinations = destinations.filter { membership.allows(it.screen) }
     val updateService = updater()
@@ -198,7 +247,7 @@ private fun AuthorizedShopApp(
     DisposableEffect(lifecycle, updateService, reminderService) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
-                if (reminderService.shouldCheckAutomatically() && updateJob?.isActive != true) {
+                if (BuildConfig.BUILD_TYPE != "staging" && reminderService.shouldCheckAutomatically() && updateJob?.isActive != true) {
                     reminderService.recordCheckAttempt()
                     updateJob = updateScope.launch {
                         try { updateService.check() } catch (_: Exception) {}
@@ -256,6 +305,16 @@ private fun AuthorizedShopApp(
         if (backStack.lastOrNull() != targetRoute) {
             backStack.add(targetRoute)
         }
+    }
+    fun openHistoryReceipt(cartId: String) {
+        selectedId = cartId
+        navigateTo(Screen.Receipt)
+    }
+    LaunchedEffect(openMemberReview, membership.role) {
+        if (openMemberReview && membership.role == ShopRole.Admin) {
+            navigateTo(Screen.GoogleAccount)
+        }
+        if (openMemberReview) onMemberReviewHandled()
     }
     val currentRoute by rememberUpdatedState(route)
     val currentDestination by rememberUpdatedState(destination)
@@ -326,7 +385,7 @@ private fun AuthorizedShopApp(
         if (route is Screen.Cart) {
             val draft = cartDraft
             val isUntouchedNewCart = newCartId == selectedId && draft != null &&
-                draft.cart.editVersion == 0L && draft.customer.isBlank() && draft.quantities.isEmpty()
+                draft.cart.editVersion == 0L && draft.customer.isBlank() && draft.phone.isBlank() && draft.quantities.isEmpty()
             if (isUntouchedNewCart) {
                 model.write(ShopPermission.Checkout, { discardCart(draft.cart.id, draft.cart.editVersion) }, {
                     newCartId = ""; selectTab(Screen.Carts)
@@ -352,7 +411,13 @@ private fun AuthorizedShopApp(
         model.error.value = null
         route = backStack.lastOrNull() ?: target
     }
-    fun newCart() { model.write(ShopPermission.Checkout, { selectedId = createCart() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
+    fun newCart() { model.write(ShopPermission.Checkout, { selectedId = createSaleDraft() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
+    fun formStateKey(screen: Screen) = "form:$formSession:$screen:$selectedId:$catalogPayload"
+    // A fresh Edit must not restore a discarded or previously saved draft.
+    fun editProductDetails() {
+        stockState.removeState(formStateKey(Screen.Edit))
+        navigateTo(Screen.Edit)
+    }
     fun addProduct() { catalogPayload = null; formSession++; navigateTo(Screen.Create) }
     fun openStock(health: StockHealth?, query: String = "") {
         stockState.removeState("stock:$stockSession")
@@ -390,17 +455,8 @@ private fun AuthorizedShopApp(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && !useRail) {
-                        NavigationBar {
-                            availableDestinations.forEach { item ->
-                                val selected = item.screen == destination
-                                NavigationBarItem(
-                                    selected = selected,
-                                    enabled = !busy,
-                                    onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
-                                    icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
-                                    label = { Text(stringResource(item.label)) },
-                                )
-                            }
+                        ShopBottomBar(membership, destination, busy) { screen ->
+                            if (screen == Screen.Stock) openStock(null) else selectTab(screen)
                         }
                     }
                 },
@@ -419,7 +475,7 @@ private fun AuthorizedShopApp(
                                     enabled = !busy,
                                     onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
                                     icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
-                                    label = { Text(stringResource(item.label)) },
+                                    label = { DestinationLabel(stringResource(item.label)) },
                                 )
                             }
                         }
@@ -431,7 +487,8 @@ private fun AuthorizedShopApp(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         ErrorSnackbarHost(route) {
-                            val displayedError = shopOpenError ?: error
+                            // The editor keeps the error and recovery actions together above the products.
+                            val displayedError = shopOpenError ?: error.takeUnless { route == Screen.Cart && cartDraft != null }
                             ErrorSnackbar(displayedError?.message, blocking = state == null, attempt = displayedError)
                             val shop = state
                             if (shop == null) {
@@ -474,7 +531,7 @@ private fun AuthorizedShopApp(
                                 busy = busy,
                                 error = error,
                                 stateHolder = stockState,
-                                stateKey = "form:$formSession:$route:$selectedId:$catalogPayload",
+                                stateKey = formStateKey(route),
                                 routeKey = "$route:$selectedId:$catalogPayload",
                                 lookups = ProductLookups(
                                     option = { definition, name, selected ->
@@ -490,7 +547,7 @@ private fun AuthorizedShopApp(
                                 onSave = { mode, input ->
                                     val editing =
                                         if (mode == ProductFormMode.Edit) product else null
-                                    val selectedPhotos = input.photoUris.map { uri ->
+                                    val importPhoto = { uri: String ->
                                         com.nadim.bikepart.shop.PhotoChange.Import {
                                             resolver.openInputStream(uri.toUri())
                                                 ?: throw com.nadim.bikepart.shop.ShopValidation(
@@ -499,6 +556,7 @@ private fun AuthorizedShopApp(
                                                 )
                                         }
                                     }
+                                    val selectedPhotos = input.photoUris.map(importPhoto)
                                     val keepCatalogPhoto = input.catalog.photo != null && !input.photoRemoved
                                     val photo = if (mode == ProductFormMode.Create && keepCatalogPhoto) {
                                         com.nadim.bikepart.shop.PhotoChange.Keep
@@ -533,6 +591,9 @@ private fun AuthorizedShopApp(
                                                         buyingPriceRupees = input.buyingPriceRupees.takeIf { actor.role == ShopRole.Admin },
                                                         sellingPriceRupees = input.sellingPriceEditRupees,
                                                         photoActorUid = actor.uid.takeIf { actor.role == ShopRole.Admin },
+                                                        photoEdit = input.photoDraft?.takeIf { actor.role == ShopRole.Admin }?.let {
+                                                            com.nadim.bikepart.shop.ProductPhotoEdit(it, importPhoto)
+                                                        },
                                                     )
                                                 }
 
@@ -552,6 +613,9 @@ private fun AuthorizedShopApp(
                                             }
                                         },
                                         {
+                                            if (mode == ProductFormMode.Edit && backStack.lastOrNull() == Screen.Edit) {
+                                                backStack.removeLastOrNull()
+                                            }
                                             navigateTo(
                                                 if (mode == ProductFormMode.Template) {
                                                     Screen.TemplateDetail
@@ -618,7 +682,7 @@ private fun AuthorizedShopApp(
                                                     selectedId = item.id
                                                     model.error.value = null
                                                     when (action) {
-                                                        "edit" -> navigateTo(Screen.Edit)
+                                                        "edit" -> editProductDetails()
                                                         "copy" -> beginCatalog(
                                                             shop.copyCatalog(item.id),
                                                             Screen.Create
@@ -635,6 +699,9 @@ private fun AuthorizedShopApp(
                                                 shop = shop,
                                                 busy = busy,
                                                 onNewCart = ::newCart,
+                                                completedContent = if (membership.allows(Screen.Sales)) {
+                                                    { SalesHistoryContent(salesSession, onOpenReceipt = ::openHistoryReceipt) }
+                                                } else null,
                                                 onOpenCart = { cartId ->
                                                     newCartId = ""
                                                     selectedId = cartId
@@ -661,8 +728,9 @@ private fun AuthorizedShopApp(
                                                     onFindingLookups = { navigateTo(Screen.FindingLookups) },
                                                     onArchived = { navigateTo(Screen.ArchivedProducts) },
                                                     onSales = { navigateTo(Screen.Sales) },
+                                                    onReports = { navigateTo(Screen.Reports) },
                                                     onTemplates = { navigateTo(Screen.Templates) }, onBackups = { navigateTo(Screen.Backups) },
-                                                    updates = { UpdateControls(updateService.installed, updateState, downloadState, {
+                                                    updates = { if (BuildConfig.BUILD_TYPE != "staging") UpdateControls(updateService.installed, updateState, downloadState, {
                                                         if (updateJob?.isActive != true && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                                                             updateJob = updateScope.launch { updateService.check() }
                                                         }
@@ -870,7 +938,9 @@ private fun AuthorizedShopApp(
                                                 draft = cartDraft,
                                                 busy = busy,
                                                 error = error,
-                                                edit = model::editCart,
+                                                edit = { model.editCart(customer = it) },
+                                                editPhone = { model.editCart(phone = it) },
+                                                step = model::stepCart,
                                                 pause = ::back,
                                                 addProduct = { navigateTo(Screen.CartProducts) },
                                                 retry = { model.retryCart() },
@@ -885,15 +955,6 @@ private fun AuthorizedShopApp(
                                                             model.error.value = null
                                                             navigateTo(Screen.Checkout)
                                                         }
-                                                    }
-                                                },
-                                                dismissStockNotice = {
-                                                    cartDraft?.let { draft ->
-                                                        model.write(
-                                                            ShopPermission.Checkout,
-                                                            { dismissCartStockNotice(draft.cart.id, draft.cart.editVersion) },
-                                                            { model.openCart(draft.cart.id) },
-                                                        )
                                                     }
                                                 },
                                                 discard = {
@@ -935,12 +996,28 @@ private fun AuthorizedShopApp(
                                                 },
                                             )
                                         }
-                                        is Screen.Sales -> {
-                                            SalesRoute(salesSession) {
-                                                selectedId = it
-                                                model.error.value = null
-                                                navigateTo(Screen.Receipt)
-                                            }
+                                        Screen.Sales, is Screen.SalesForRange -> {
+                                            val range = key as? Screen.SalesForRange
+                                            SalesRoute(
+                                                session = salesSession,
+                                                initialFrom = range?.from?.let(java.time.LocalDate::parse),
+                                                initialUntil = range?.until?.let(java.time.LocalDate::parse),
+                                                onOpenReceipt = ::openHistoryReceipt,
+                                            )
+                                        }
+                                        is Screen.Reports -> {
+                                            ReportsRoute(
+                                                session = salesSession,
+                                                onOpenReceiptDay = { fromDay, untilDay ->
+                                                    navigateTo(Screen.SalesForRange(fromDay.toString(), untilDay.toString()))
+                                                },
+                                                onOpenProduct = {
+                                                    selectedId = it
+                                                    model.error.value = null
+                                                    navigateTo(Screen.Detail)
+                                                },
+                                                onOpenStockHealth = { openStock(it) },
+                                            )
                                         }
                                         is Screen.Receipt -> {
                                             ReceiptRoute(
@@ -1108,7 +1185,7 @@ private fun AuthorizedShopApp(
                                                 error = error,
                                                 loadPhoto = model::readPhoto,
                                                 stockHistory = model.stockHistory,
-                                                onEdit = { navigateTo(Screen.Edit) },
+                                                onEdit = ::editProductDetails,
                                                 onManageFields = { navigateTo(Screen.Fields) },
                                                 onCopy = {
                                                     product?.let {
@@ -1331,4 +1408,35 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Composable
+internal fun ShopBottomBar(
+    membership: ShopMembership,
+    destination: Screen,
+    busy: Boolean,
+    onSelect: (Screen) -> Unit,
+) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        destinations.filter { membership.allows(it.screen) }.forEach { item ->
+            val selected = item.screen == destination
+            NavigationBarItem(
+                selected = selected,
+                enabled = !busy,
+                onClick = { onSelect(item.screen) },
+                icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
+                label = { DestinationLabel(stringResource(item.label)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DestinationLabel(label: String) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
+    )
 }

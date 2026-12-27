@@ -12,11 +12,12 @@ const base64Json = (value) => Buffer.from(JSON.stringify(value)).toString('base6
 const membership = (role, permissions = [], active = true) => ({ active, role, permissions })
 const member = (uid) => `members/${uid}`
 
-function emulatorUser(uid) {
+function emulatorUser(uid, email = `${uid}@example.com`) {
   const now = Math.floor(Date.now() / 1000)
   return `${base64Json({ alg: 'none', typ: 'JWT' })}.${base64Json({
     aud: project, iss: `https://securetoken.google.com/${project}`, sub: uid, user_id: uid,
-    iat: now, exp: now + 3600, auth_time: now, firebase: { sign_in_provider: 'custom' },
+    iat: now, exp: now + 3600, auth_time: now, email, email_verified: true,
+    firebase: { sign_in_provider: 'custom', email },
   })}.`
 }
 
@@ -52,6 +53,18 @@ const denied = (uid, path, data) => request(uid, path, data, 403)
 const write = (uid, path, data) => request(uid, path, data)
 const operation = (actorUid, kind) => ({ actorUid, kind, deviceId: 'check-phone', payload: {} })
 
+// DELETE helper for the devices subcollection (self/admin cleanup).
+async function remove(uid, path, expected = 200) {
+  const token = uid === null ? 'owner' : emulatorUser(uid)
+  const response = await fetch(`${database}/${shop}/${path}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(10_000),
+  })
+  const body = await response.text()
+  assert.equal(response.status, expected, `${uid} DELETE ${path}: ${body}`)
+}
+
 before(async () => {
   const response = await fetch(`http://${host}/emulator/v1/projects/${project}/databases/(default)/documents`, {
     method: 'DELETE', signal: AbortSignal.timeout(10_000),
@@ -63,6 +76,12 @@ before(async () => {
     write(null, member('owner'), membership('owner')),
     write(null, member('staff'), membership('staff')),
     write(null, member('inactive'), membership('staff', ['readSales', 'checkout'], false)),
+    write(null, member('pending'), {
+      active: false, role: 'pendingApproval', permissions: [],
+      displayName: 'Synthetic Pending', phone: '+919876543210',
+      email: 'pending@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+    }),
+    write(null, 'members/admin/devices/adminTok', { updatedAt: new Date() }),
     write(null, 'sync/live', { datasetId: 'test-dataset', epoch: '00000000-0000-4000-8000-000000000001', state: 'active', schemaVersion: 2, minimumClientProtocol: 2 }),
     write(null, 'privateProducts/part', { buyingPriceRupees: 65 }),
     write(null, 'sales/admin-receipt', { actorUid: 'admin', cashRupees: 100 }),
@@ -268,10 +287,10 @@ async function stageCheckout(attempt, productId, head, expected = 200) {
   return status
 }
 
-async function finishCheckout(attempt, expected = 200, receiptOverrides = {}) {
+async function finishCheckout(attempt, expected = 200, receiptOverrides = {}, payloadExtras = {}) {
   const { actorUid, datasetId, lines, saleId, requested, totalRupees } = attempt
   const primaryProductId = Object.keys(requested)[0]
-  const payloadJson = JSON.stringify({ saleId })
+  const payloadJson = JSON.stringify({ saleId, ...payloadExtras })
   const receipt = { cartId: saleId, cartNumber: 1, customer: '', recordedAt: 100, totalRupees,
     cashRupees: totalRupees + 50, changeRupees: 50, ...receiptOverrides }
   const sale = { actorUid, datasetId, saleId, operationId: saleId, payloadJson,
@@ -402,8 +421,14 @@ test('checkout stages every line of a large cart before one receipt can commit',
     await write('admin', member('owner'), membership('owner'))
   }
   await finishCheckout(attempt, 403, { totalRupees: attempt.totalRupees - 1, changeRupees: 51 })
-  await finishCheckout(attempt)
+  await finishCheckout(attempt, 403, { customerPhone: 123 })
+  await finishCheckout(attempt, 403, { customerPhone: '1'.repeat(41) })
+  const draftDisplay = { version: 1, day: '2028-02-29', ordinal: '1' }
+  await finishCheckout(attempt, 403, { draftDisplay })
+  await finishCheckout(attempt, 200, { customerPhone: '+1 202 555 0100' }, { originDeviceId: 'phone', draftDisplay })
+  await denied('staff', salePath(attempt.saleId))
   const receipt = await read('owner', salePath(attempt.saleId))
+  assert.equal(receipt.fields.receipt.mapValue.fields.customerPhone.stringValue, '+1 202 555 0100')
   assert.equal(receipt.fields.receipt.mapValue.fields.totalRupees.integerValue, '2880')
   assert.deepEqual(Object.keys(receipt.fields.stockLines.mapValue.fields).sort(), products.toSorted())
   for (const productId of products) {
@@ -588,4 +613,124 @@ test('remotePhoneCannotCheckoutOriginOwnedCart', async () => {
     saleId: originMismatchSaleId, originDeviceId: phoneB, deviceId: phoneB,
     lifecycleFence: 0, lifecycleEpoch: epoch, expected: 403,
   })
+})
+
+// Pending self-signup: the real client sends FieldValue.serverTimestamp() for
+// createdAt, so the confirming write must carry a REQUEST_TIME transform for
+// the rules' createdAt == request.time check (same mechanism commitCatalog
+// uses for startedAt). The transformed field is omitted from fields.
+async function signupRequest(uid, path, data, expected = 200) {
+  const name = new URL(`${database}/${shop}/${path}`).pathname.slice(4)
+  const response = await fetch(`${database}:commit`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${emulatorUser(uid)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes: [{
+      update: { name, fields: firestoreFields(data) },
+      updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+    }] }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const body = await response.text()
+  assert.equal(response.status, expected, `${uid} ${path}: ${body}`)
+  return JSON.parse(body)
+}
+
+const signupDenied = (uid, path, data) => signupRequest(uid, path, data, 403)
+
+const pendingSignup = (uid, email = `${uid}@example.com`) => ({
+  active: false, role: 'pendingApproval', permissions: [],
+  displayName: 'Synthetic User', phone: '+919876543210', email,
+})
+
+test('pendingSignupAllowsExactSelfCreate', async () => {
+  await signupRequest('newuser', member('newuser'), pendingSignup('newuser'))
+  const doc = await read('newuser', member('newuser'))
+  assert.equal(doc.fields.role.stringValue, 'pendingApproval')
+  assert.equal(doc.fields.active.booleanValue, false)
+  assert.deepEqual(doc.fields.permissions.arrayValue.values ?? [], [])
+  assert.ok(doc.fields.createdAt.timestampValue)
+})
+
+test('pendingSignupDeniesEscalation', async () => {
+  await signupDenied('roleadmin', member('roleadmin'), { ...pendingSignup('roleadmin'), role: 'admin' })
+  await signupDenied('activeuser', member('activeuser'), { ...pendingSignup('activeuser'), active: true })
+  await signupDenied('permuser', member('permuser'), { ...pendingSignup('permuser'), permissions: ['checkout'] })
+  await signupDenied('extrauser', member('extrauser'), { ...pendingSignup('extrauser'), admin: true })
+  const { phone, ...noPhone } = pendingSignup('phoneuser')
+  await signupDenied('phoneuser', member('phoneuser'), noPhone)
+  await signupDenied('badphone', member('badphone'), { ...pendingSignup('badphone'), phone: 'abc' })
+  await signupDenied('emailuser', member('emailuser'), pendingSignup('emailuser', 'someoneelse@example.com'))
+  await signupDenied('newuser', member('foreignuser'), pendingSignup('newuser'))
+})
+
+test('pendingMemberHasNoShopAccess', async () => {
+  for (const path of ['catalog/part', 'sales/admin-receipt', 'roomCatalog/active', 'sync/live']) {
+    await denied('pending', path)
+  }
+  await read('pending', member('pending'))
+  await denied('pending', 'members')
+})
+
+test('staffApprovalAttemptDenied', async () => {
+  await denied('staff', member('pending'), {
+    active: true, role: 'staff', permissions: ['checkout'],
+    displayName: 'Synthetic Pending', phone: '+919876543210',
+    email: 'pending@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+  })
+})
+
+test('adminApprovesPendingMember', async () => {
+  await write('admin', member('pending'), {
+    active: true, role: 'staff', permissions: ['checkout'],
+    displayName: 'Synthetic Pending', phone: '+919876543210',
+    email: 'pending@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+  })
+  // catalog/part has no allow rule for any role (see the pre-existing
+  // sensitive-documents test); roomCatalog/active was erased with the legacy
+  // protocol. sync/live is the activeMember-gated manifest the approved
+  // member must now be able to read (pending is denied it above).
+  await read('pending', 'sync/live')
+  await denied('admin', member('staff'), { active: true, role: 'owner', permissions: [] })
+  await denied('admin', member('admin'), { active: false, role: 'admin', permissions: [] })
+})
+
+test('deviceTokensAreSelfWriteAdminRead', async () => {
+  const devicePath = 'members/staff/devices/tok123'
+  await write('staff', devicePath, { updatedAt: new Date() })
+  await read('staff', devicePath)
+  await denied('staff', devicePath, { updatedAt: new Date(), token: 'tok123' })
+  await denied('owner', devicePath, { updatedAt: new Date() })
+  await denied('owner', devicePath)
+  await read('admin', devicePath)
+  await read('admin', 'members/staff/devices')
+  await denied('owner', 'members/staff/devices')
+  await read('staff', 'members/staff/devices')
+  // updatedAt must be a real timestamp (the client sends serverTimestamp()).
+  await denied('staff', devicePath, { updatedAt: 'not-a-timestamp' })
+  await denied('staff', devicePath, {})
+  await write('admin', 'members/admin/devices/adminTok', { updatedAt: new Date() })
+  // Delete: other users denied; self and admin allowed.
+  await remove('owner', devicePath, 403)
+  await write('staff', 'members/staff/devices/tokToDelete', { updatedAt: new Date() })
+  await remove('staff', 'members/staff/devices/tokToDelete')
+  await remove('admin', 'members/admin/devices/adminTok')
+})
+
+test('adminApprovesPendingMemberWithAlertSentAt', async () => {
+  await write(null, member('pendingAlert'), {
+    active: false, role: 'pendingApproval', permissions: [],
+    displayName: 'Synthetic Alerted', phone: '+919876543211',
+    email: 'pendingAlert@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+    alertSentAt: new Date('2026-01-03T03:04:05.000Z'),
+  })
+  // A masked client update leaves alertSentAt on the resulting document;
+  // the approval write therefore carries the server-set marker, and
+  // validMembership must allowlist it or the first approval is denied.
+  await write('admin', member('pendingAlert'), {
+    active: true, role: 'staff', permissions: ['checkout'],
+    displayName: 'Synthetic Alerted', phone: '+919876543211',
+    email: 'pendingAlert@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+    alertSentAt: new Date('2026-01-03T03:04:05.000Z'),
+  })
+  await read('pendingAlert', 'sync/live')
 })

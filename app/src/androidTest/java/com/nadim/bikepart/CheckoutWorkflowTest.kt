@@ -16,7 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class CheckoutWorkflowTest : HiltShopTest() {
+class CheckoutWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private fun await(text: String) {
@@ -25,7 +25,7 @@ class CheckoutWorkflowTest : HiltShopTest() {
     }
     private fun click(text: String) {
         val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
-        if (text in listOf("Carts", "More", "Back", "Checkout")) node.performClick() else node.performScrollTo().performClick()
+        if (text in listOf("Sales", "More", "Back", "Checkout")) node.performClick() else node.performScrollTo().performClick()
     }
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
     private fun receipt(cartId: String) = runBlocking { Shop.open(context).use { it.receipt(cartId) } }
@@ -40,13 +40,13 @@ class CheckoutWorkflowTest : HiltShopTest() {
         val acknowledged = java.util.concurrent.atomic.AtomicBoolean(false)
         var scenario: ActivityScenario<MainActivity>? = ActivityScenario.launch(MainActivity::class.java)
         try {
-            await("Carts"); click("Carts"); click(cart.name); click("Checkout"); await("Cash received (₹)")
+            await("Sales"); click("Sales"); click("Draft ${cart.number}"); click("Checkout"); await("Cash received (₹)")
             scenario!!.recreate(); await("Cash received (₹)")
             runBlocking { Shop.open(context).use { it.saveCart(cart.id, cart.editVersion, "Changed while reviewing", cart.lines.associate { line -> line.productId to line.quantity.toString() }) } }
             click("Exact amount"); click("Complete cash sale")
-            await("This cart changed. Reload the saved cart before editing again.")
+            await("This draft changed. Reload the saved draft before editing again.")
             assertNull(receipt(cart.id))
-            click("Edit cart"); await("Customer label (optional)"); click("Checkout"); await("Cash received (₹)")
+            click("Edit draft"); await("Customer label (optional)"); click("Checkout"); await("Cash received (₹)")
             // Use the existing app write boundary to lose the response after real commit,
             // before write() refreshes state or invokes its success callback.
             scenario!!.onActivity { activity ->
@@ -55,21 +55,21 @@ class CheckoutWorkflowTest : HiltShopTest() {
                     throw java.io.IOException("Lost checkout response after commit")
                 }, { acknowledged.set(true) })
             }
-            await("Sale saved on this phone")
+            await("Receipt saved on this phone")
             assertFalse(acknowledged.get())
             compose.onNodeWithText("Could not save. Try again.").assertDoesNotExist()
             val sale = requireNotNull(receipt(cart.id))
             assertEquals(20L, sale.changeRupees)
             assertEquals(0L, snapshot().products.single { it.id == cart.lines.single().productId }.quantity)
-            scenario!!.recreate(); await("Sale saved on this phone")
+            scenario!!.recreate(); await("Receipt saved on this phone")
             scenario!!.close(); scenario = null
             runBlocking { Shop.open(context).use { reopened ->
                 assertEquals(sale, reopened.checkout(cart.id, cart.editVersion, "100"))
                 assertEquals(1, reopened.salesForTest().count { it.cartId == cart.id })
             } }
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("More"); click("More"); click("Sales history"); click("Open receipt · ${cart.name}")
-            await("Sale saved on this phone")
+            await("More"); click("More"); click("Sales history"); click("Open receipt · Draft ${cart.number}")
+            await("Receipt saved on this phone")
             assertEquals(sale, requireNotNull(receipt(cart.id)))
         } finally {
             scenario?.close()
@@ -89,7 +89,7 @@ class CheckoutWorkflowTest : HiltShopTest() {
         val (product, cart) = pair
         var scenario: ActivityScenario<MainActivity>? = ActivityScenario.launch(MainActivity::class.java)
         try {
-            await("Carts"); click("Carts"); click(cart.name)
+            await("Sales"); click("Sales"); click("Draft ${cart.number}")
             await("$title reduced to 1 pieces because stock changed")
             compose.onNodeWithContentDescription("Customer label (optional)").performScrollTo().performTextReplacement("Ravi at checkout")
             // Entry must flush this draft, even before the autosave debounce fires.
@@ -105,16 +105,16 @@ class CheckoutWorkflowTest : HiltShopTest() {
             click("Exact amount"); await("Change: ₹0")
             compose.onNodeWithText(shortCash).assertDoesNotExist()
             compose.onNodeWithContentDescription("Cash received (₹)").performScrollTo().performTextReplacement("100")
-            await("Change: ₹20"); click("Complete cash sale"); await("Sale saved on this phone")
+            await("Change: ₹20"); click("Complete cash sale"); await("Receipt saved on this phone")
             val sale = requireNotNull(receipt(cart.id))
             assertEquals(0L, snapshot().products.single { it.id == product }.quantity)
             compose.onNodeWithText("Cash received: ₹100").performScrollTo().assertIsDisplayed()
-            scenario!!.recreate(); await("Sale saved on this phone")
+            scenario!!.recreate(); await("Receipt saved on this phone")
             scenario!!.close(); scenario = null
             runBlocking { Shop.open(context).use { it.editProduct(product, "Renamed $title", it.snapshot().categories.first().id, "Changed detail") } }
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("More"); click("More"); click("Sales history"); click("Open receipt · ${cart.name}")
-            await("Sale saved on this phone")
+            await("More"); click("More"); click("Sales history"); click("Open receipt · Draft ${cart.number}")
+            await("Receipt saved on this phone")
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Historical detail").performScrollTo().assertIsDisplayed()
             assertEquals(sale, requireNotNull(receipt(cart.id)))
@@ -148,24 +148,24 @@ class CheckoutWorkflowTest : HiltShopTest() {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
                 scenario = ActivityScenario.launch(MainActivity::class.java)
-                await("Carts"); click("Carts"); click(cart.name); click("Checkout")
+                await("Sales"); click("Sales"); click("Draft ${cart.number}"); click("Checkout")
                 await("Cash received (₹)")
-                compose.onNodeWithText("Cart total: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Draft total: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
                 capture("checkout-total-${mode.name}-$scale")
                 compose.onNodeWithContentDescription("Cash received (₹)").performScrollTo().performClick().performTextReplacement("0")
-                click("Complete cash sale"); await("Cash received must cover the whole cart total")
+                click("Complete cash sale"); await("Cash received must cover the whole draft total")
                 capture("checkout-error-${mode.name}-$scale")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
                 compose.onNodeWithText("Exact amount").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 await("Change: ₹0"); capture("checkout-exact-${mode.name}-$scale")
                 click("Back"); click("Back")
             }
-            click(cart.name); click("Checkout"); click("Exact amount"); click("Complete cash sale"); await("Sale saved on this phone")
+            click("Draft ${cart.number}"); click("Checkout"); click("Exact amount"); click("Complete cash sale"); await("Receipt saved on this phone")
             for (scale in listOf(1f, 2f)) for (mode in listOf(Appearance.Light, Appearance.Dark)) {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
                 scenario = ActivityScenario.launch(MainActivity::class.java)
-                await("More"); click("More"); click("Sales history"); click("Open receipt · ${cart.name}"); await("Sale saved on this phone")
+                await("More"); click("More"); click("Sales history"); click("Open receipt · Draft ${cart.number}"); await("Receipt saved on this phone")
                 capture("receipt-top-${mode.name}-$scale")
                 compose.onNodeWithText("Total: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
                 capture("receipt-total-${mode.name}-$scale")

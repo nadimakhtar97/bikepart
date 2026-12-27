@@ -24,15 +24,13 @@ import com.nadim.bikepart.ui.components.ShopEmptyState
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSearchField
 
 @Composable
-internal fun TemplateList(shop: ShopSnapshot, busy: Boolean, onCreate: () -> Unit, onOpen: (String) -> Unit, onUse: (String) -> Unit) {
+internal fun TemplateList(shop: ShopSnapshot, busy: Boolean, onOpen: (String) -> Unit, onUse: (String) -> Unit) {
     var search by rememberSaveable { mutableStateOf("") }
     var retired by rememberSaveable { mutableStateOf(false) }
     Text(stringResource(R.string.template_note), style = MaterialTheme.typography.bodyMedium)
-    ShopPrimaryButton(stringResource(R.string.template_create), enabled = !busy, onClick = onCreate)
     ShopSearchField(search, { search = it }, stringResource(R.string.template_search), enabled = !busy)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
         ShopChoiceChip(

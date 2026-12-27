@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import com.nadim.bikepart.shop.LiveEditCounts
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.DriveTransportFactory
@@ -43,7 +44,7 @@ internal data class StockSyncOverview(
 internal data class LiveSyncOverview(
     val active: Boolean = false,
     val enrolled: Boolean = false,
-    val heldIntents: Int = 0,
+    val edits: LiveEditCounts = LiveEditCounts(),
 )
 
 /** Runs the live sync paths for the foreground shop and applies their outcomes to the active generation. */
@@ -75,9 +76,11 @@ internal class ShopSyncCoordinator @Inject constructor(
         _liveSync.value = LiveSyncOverview()
     }
 
-    suspend fun observe(readyShop: StateFlow<Shop?>, access: StateFlow<ShopAccess>, accessRevision: () -> Long) {
-        combine(readyShop, access) { shop, account -> shop to account }.collectLatest { (shop, account) ->
-            if (shop == null) return@collectLatest
+    suspend fun observe(readyShop: StateFlow<Shop?>, access: StateFlow<ShopAccess>, accessRevision: () -> Long,
+        setup: StateFlow<com.nadim.bikepart.sync.PhoneSetup?> = kotlinx.coroutines.flow.MutableStateFlow(com.nadim.bikepart.sync.PhoneSetup.Ready)) {
+        combine(readyShop, access, setup) { shop, account, phoneSetup -> Triple(shop, account, phoneSetup) }
+            .collectLatest { (shop, account, phoneSetup) ->
+            if (shop == null || phoneSetup != com.nadim.bikepart.sync.PhoneSetup.Ready) return@collectLatest // #156: no sync before setup Ready
             val revision = accessRevision()
             fun active() = repository.isCurrent(shop) && readyShop.value === shop &&
                 access.value == account && accessRevision() == revision
@@ -92,7 +95,7 @@ internal class ShopSyncCoordinator @Inject constructor(
                 launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
                 if (member != null && verified) launch {
                     val receiver = stockReceiver ?: return@launch
-                    observeSync("Stock") {
+                    observeSync("stock") {
                         repository.withRemoteSubmissions(shop, ::active) {
                             receiver.listen(shop, member, ::active)
                         }
@@ -100,14 +103,14 @@ internal class ShopSyncCoordinator @Inject constructor(
                 }
                 if (verified && member != null) launch {
                     val receiver = liveReceiver ?: return@launch
-                    observeSync("Live records") {
+                    observeSync("live_records") {
                         repository.withRemoteSubmissions(shop, ::active) {
                             receiver.listen(shop, shop.snapshot().datasetId, member, ::active)
                         }
                     }
                 }
                 if (account.uid != null) launch {
-                    observeSync("Outbox") {
+                    observeSync("outbox") {
                         combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
                             shop.observePublicCatalogProgress().distinctUntilChanged(),
                             shop.observeLiveProductOutbox()) { _, _, _ -> Unit }
@@ -125,7 +128,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         val held = shop.observeHeldLiveProductIntents()
         held.combine(shop.snapshots.map { it.datasetId }.distinctUntilChanged()) { count, datasetId ->
             count to datasetId
-        }.collectLatest { (count, datasetId) ->
+        }.collectLatest { (_, datasetId) ->
             if (!active()) return@collectLatest
             val marker = try {
                 session.liveMarker(datasetId)
@@ -135,11 +138,9 @@ internal class ShopSyncCoordinator @Inject constructor(
                 null
             }
             val enrolled = session.hasLiveProductEnrollment(shop, actorUid)
-            _liveSync.value = LiveSyncOverview(
-                active = marker != null,
-                enrolled = enrolled,
-                heldIntents = count,
-            )
+            shop.observeLiveEditCounts(datasetId, actorUid).collect { edits ->
+                if (active()) _liveSync.value = LiveSyncOverview(marker != null, enrolled, edits)
+            }
         }
     }
 
@@ -147,7 +148,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         try {
             outboxScheduler.enqueue()
         } catch (failure: Exception) {
-            Timber.w("Could not schedule outbox recovery (%s)", failure.javaClass.simpleName)
+            Timber.w("step=schedule outcome=failed reason=unknown")
         }
     }
 
@@ -155,10 +156,10 @@ internal class ShopSyncCoordinator @Inject constructor(
         val remoteStatus = if (admin) stockReceiver?.observeAdminState()
             ?.onStart { emit(StockSyncAdminState()) }
             ?.catch { failure ->
-                Timber.w("Stock review listener ended (%s)", failure.javaClass.simpleName)
+                Timber.w("step=stock_review outcome=failed reason=unknown")
             }
         else null
-        observeSync("Stock review state") {
+        observeSync("stock_review_state") {
             combine(shop.observeStockSyncOutbox(), remoteStatus ?: flowOf(StockSyncAdminState())) { rows, remote ->
                 StockSyncOverview(
                     pending = rows.count { it.conflict == null },
@@ -181,7 +182,7 @@ internal class ShopSyncCoordinator @Inject constructor(
             } catch (_: ShopReplaced) {
                 // The repository publishes the next generation.
             } catch (failure: FirebaseFirestoreException) {
-                Timber.w("Product photo listener closed (%s)", failure.code)
+                Timber.w("step=photos outcome=failed reason=unknown")
                 if (active()) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry
             }
         }
@@ -231,7 +232,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         } catch (_: ShopReplaced) {
             // The repository publishes the next generation.
         } catch (failure: Exception) {
-            Timber.w("%s sync observation ended (%s)", name, failure.javaClass.simpleName)
+            Timber.w("step=$name outcome=failed reason=unknown")
         }
     }
 }

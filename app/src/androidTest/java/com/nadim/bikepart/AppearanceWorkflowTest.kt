@@ -18,7 +18,7 @@ import org.junit.Test
 
 /** Exercises the shipped MainActivity with its real Room store. */
 @HiltAndroidTest
-class AppearanceWorkflowTest : HiltShopTest() {
+class AppearanceWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun appearanceSurvivesReopeningAndPrimaryActionUsesTheme() {
@@ -71,7 +71,7 @@ class AppearanceWorkflowTest : HiltShopTest() {
             compose.waitUntil(15_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText("More") and hasClickAction()).performClick()
             compose.onNodeWithText("Manage categories and fields").performScrollTo().performClick()
-            val action = compose.onNode(hasText("Add category") and hasClickAction()).performScrollTo()
+            val action = compose.onNode(hasText("New category") and hasClickAction())
             action.assertHeightIsAtLeast(48.dp).performClick()
             compose.onNode(hasAnyAncestor(isDialog()) and hasSetTextAction()).assertIsDisplayed()
         } finally {

@@ -24,6 +24,8 @@ class ThemeContrastTest {
             "error" to (onError to error),
             "error container" to (onErrorContainer to errorContainer),
             "surface" to (onSurface to surface),
+            "counter title and amount" to (onSurface to surfaceContainer),
+            "counter metadata" to (onSurfaceVariant to surfaceContainer),
             "supporting text" to (onSurfaceVariant to surfaceContainerLow),
             "surface variant" to (onSurfaceVariant to surfaceVariant),
             "inverse surface" to (inverseOnSurface to inverseSurface),

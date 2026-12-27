@@ -103,7 +103,7 @@ S23 and an emulator; see [the recorded results](active-phone-replacement.md#owne
 The broader checks below still require additional account/signing conditions:
 
 1. Enable Drive API; configure Android OAuth clients for
-   `com.nadim.bikepart` and each installed debug/release signing certificate.
+   `com.nadim.bikepart` and the Release signing certificate. Debug uses a synthetic fixture.
    No server secret belongs in the app. Confirm consent and cancellation using
    the actual signed APK, including an account without a previous grant.
 2. Choose/create the visible folder, back up tables and photos, interrupt a large

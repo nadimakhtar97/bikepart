@@ -6,9 +6,14 @@ import java.math.BigDecimal
 
 enum class StockHealth(@param:androidx.annotation.StringRes val label: Int) { InStock(R.string.in_stock), LowStock(R.string.low_stock_2), OutOfStock(R.string.out_of_stock_2) }
 
-val Product.stockHealth: StockHealth get() = when {
+/** Keep unset and zero values intact for backup and sync, but always alert at one piece. */
+internal fun effectiveLowStockThreshold(stored: Long?): Long = (stored ?: 1L).coerceAtLeast(1L)
+
+val Product.stockHealth: StockHealth get() = stockHealth(quantity, lowStockThreshold)
+
+internal fun stockHealth(quantity: Long, storedThreshold: Long?): StockHealth = when {
     quantity == 0L -> StockHealth.OutOfStock
-    lowStockThreshold?.let { quantity <= it } == true -> StockHealth.LowStock
+    quantity <= effectiveLowStockThreshold(storedThreshold) -> StockHealth.LowStock
     else -> StockHealth.InStock
 }
 
@@ -53,6 +58,11 @@ class CatalogSearch(snapshot: ShopSnapshot) {
         }
     }
 
+    /**
+     * All terms must match, but they can match different fields. Match numeric terms as
+     * whole tokens or exact decimal values so a search for 8 can find 8.00 in a decimal
+     * field without also finding 18.
+     */
     fun find(filter: ProductFilter = ProductFilter()): List<Product> {
         val terms = LookupNames.key(filter.query).split(' ').filter { it.isNotEmpty() }.map { term ->
             val number = runCatching { exactDecimal(term) }.getOrNull()

@@ -4,6 +4,37 @@ Implemented 2026-11-12. **Physical acceptance pending:** the intended phone and
 TE244 were not connected. The user explicitly requested recording this as pending.
 Software tests and emulator screenshots are not hardware compatibility evidence.
 
+## Print at the counter
+
+1. In **Stock**, open the part and choose **Preview product labels**. Select the
+   label roll size, enter **Label copies**, and tap **Preview label**. Check that
+   the preview shows the right part. Connect the TE244 using the phone’s USB host
+   (OTG) adapter and use the matching, calibrated roll.
+2. Under **USB label printing**, confirm the roll size and copy count, then tap
+   **Print confirmed labels**. If Android asks for USB access, granting it sends
+   nothing. Confirm the media and copies and tap **Print confirmed labels**
+   again. Reconnecting may require permission again.
+3. Check the printed labels before using them. A “copies sent over USB” message
+   is not proof that those labels printed. For the pilot, scan one physical
+   sample and verify that BikePart finds the right part.
+
+## If printing stops or the count is uncertain
+
+- Wait for sending to stop. **Cancel unsent copies** does not cancel labels that
+  are already being sent or queued in the printer. After an interruption,
+  turn the TE244 off and back on before retrying, then inspect the actual output.
+- Count usable labels, not USB sends. If you asked for five and only three
+  usable labels came out, you need two more. When BikePart shows
+  **Inspect previous output**, acknowledge it with **I inspected output and
+  reset the printer** only after checking the labels and resetting the printer
+  if the send was interrupted.
+- If copies are still needed, enter only that number in **Label copies**, preview
+  again, and explicitly confirm the next print. If all usable labels are there,
+  leave without reprinting. Returning to the page does not resend the old job.
+
+Android's [USB host guide](https://developer.android.com/develop/connectivity/usb/host)
+explains why USB access can be requested again after a device is disconnected.
+
 ## Adapter and workflow
 
 The app uses Android USB host APIs directly, without a PC, network, Bluetooth,

@@ -1,6 +1,9 @@
 package com.nadim.bikepart
 
+import timber.log.Timber
 import com.nadim.bikepart.shop.ProductSaleHistory
+import com.nadim.bikepart.shop.ReportData
+import com.nadim.bikepart.shop.ReportRange
 import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.SaleCursor
 import com.nadim.bikepart.shop.SalesFilter
@@ -10,6 +13,7 @@ import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
+import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -40,6 +44,8 @@ internal data class SalesReadSession(private val shop: Shop, val member: ShopMem
         shop.observeSalesHistory(member, filter, after).untilShopReplaced(SalesHistoryWindow(emptyList(), 0, false))
     fun productSales(productId: String, pages: Int) =
         shop.observeProductSales(member, productId, pages).untilShopReplaced(ProductSaleHistory(emptyList(), false))
+    fun reports(zone: ZoneId, range: ReportRange) =
+        shop.observeReports(member, zone, range).untilShopReplaced(ReportData(range))
 }
 
 private fun <T> Flow<T>.untilShopReplaced(fallback: T): Flow<T> = catch {
@@ -134,6 +140,11 @@ internal class ShopRepository @Inject constructor(
             shop.observeCheckoutReceipt(cartId, member.uid, offlineDevice.get().designationId).untilShopReplaced(null)
         } else flowOf(null)
 
+    /**
+     * Check the current shop and cashier and reject drafts owned by another phone.
+     * In a shared shop, only an attempt that starts without a validated connection can use
+     * offline stock. Losing the connection after submission leaves the online outcome uncertain.
+     */
     suspend fun checkout(
         shop: Shop,
         cartId: String,
@@ -147,6 +158,12 @@ internal class ShopRepository @Inject constructor(
         shop.assertCartCheckoutOrigin(cartId)
         val online = connectivity.isValidated()
         val checkout = session.onlineCheckout()
+        val route = when {
+            checkout == null -> "local"
+            online -> "online"
+            else -> "offline"
+        }
+        Timber.d("step=route outcome=$route")
         return when {
             checkout == null -> shop.checkoutNew(cartId, expectedVersion, cash)
             online -> withRemoteSubmissions(shop, actorCurrent) {
@@ -155,6 +172,8 @@ internal class ShopRepository @Inject constructor(
                 }
             }
             else -> shop.checkoutOffline(cartId, expectedVersion, cash, offlineDevice.get(), actorUid)
+        }.also {
+            Timber.d("step=receipt outcome=committed")
         }
     }
 

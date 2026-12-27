@@ -46,13 +46,14 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
             .padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(R.string.sale_saved_on_this_phone), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            Text(stringResource(R.string.cash_sale_cart, sale.cartNumber), style = MaterialTheme.typography.bodySmall,
+            Text(stringResource(R.string.cash_sale_cart, sale.displayNumber), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(saleDate(sale.recordedAt), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(stringResource(R.string.receipt, sale.id), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (sale.customer.isNotEmpty()) Text(sale.customer, style = MaterialTheme.typography.titleMedium)
+            if (sale.customerPhone.isNotBlank()) Text(stringResource(R.string.receipt_phone, sale.customerPhone))
             Text(stringResource(R.string.total, indianNumber(sale.totalRupees)), style = MaterialTheme.typography.headlineSmall)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(R.string.cash_received_2, indianNumber(sale.cashRupees)), style = MaterialTheme.typography.bodyMedium)
@@ -62,7 +63,7 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    ShopSectionHeader(stringResource(R.string.products), supporting = pluralStringResource(R.plurals.cart_line_count, sale.lines.size, sale.lines.size))
+    ShopSectionHeader(stringResource(R.string.sales_items), supporting = pluralStringResource(R.plurals.cart_line_count, sale.lines.size, sale.lines.size))
     ShopListGroup {
         sale.lines.forEachIndexed { index, line ->
             ShopListRow(

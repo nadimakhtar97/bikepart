@@ -43,18 +43,53 @@ the key into runner temporary storage and removes it even when the build fails.
 Gradle configuration caching is disabled for release builds to avoid caching
 signing credentials. Missing secrets stop the workflow before building.
 
+## Check the exact candidate before tagging
+
+A green pull request only tells you about the commit that it tested. A fix merged
+into `develop` after the update to `main` is not automatically in the release.
+
+1. Fetch the current branches and look for changes that have not reached `main`:
+
+   ```sh
+   git fetch origin main develop
+   git log --oneline origin/main..origin/develop
+   ```
+
+2. For each must-have fix, open its merged pull request and copy its commit SHA.
+   Replace `FIX_SHA` below with that SHA:
+
+   ```sh
+   git merge-base --is-ancestor FIX_SHA origin/main
+   ```
+
+   Exit code 0 means the commit is in the history of `main`. If it was
+   squash-merged or cherry-picked, the SHA may have changed. Check the actual
+   file change on `main` instead of relying on the old SHA. A reverted fix
+   also needs a source check. If a required fix is missing, update `main`
+   through a pull request and run the checks on the new candidate.
+3. Run **Actions → App release → Run workflow** on `main`, without pushing a
+   tag. Record the run's commit SHA, download its signed artifact, and use that
+   build for the [sample-shop pilot checks](reviews/single-phone-pilot-check.md).
+   If `main` moves, confirm or retest the exact commit you intend to tag.
+
+A manual run creates artifacts but does not publish a GitHub release.
+The [Git ancestry check](https://git-scm.com/docs/git-merge-base) and the
+[workflow definition](../.github/workflows/release.yml) explain the two checks.
+
 ## Publish a version
 
 1. Increase `versionCode` and set `versionName` in `app/build.gradle.kts`.
    Every distributed update must use a larger version code.
 2. Commit and push the version change to `main`.
-3. Tag that commit using the app version, then push the tag:
+3. Complete the [candidate checks](#check-the-exact-candidate-before-tagging),
+   then tag the tested commit using the app version and push the tag:
 
 ```powershell
-git tag v1.0
+git tag v1.0 TESTED_COMMIT_SHA
 git push origin v1.0
 ```
 
+Replace `TESTED_COMMIT_SHA` with the SHA from the signed rehearsal run.
 For later releases, replace `v1.0` with the new version. The tag labels the release;
 the APK's version comes from the Gradle configuration and is not changed by the tag.
 Successful tag builds publish `bikepart.apk`, `bikepart.aab`, `SHA256SUMS.txt` and `update.json`.
@@ -63,6 +98,62 @@ An existing release is never overwritten. Use a new version tag for changed bina
 To verify signing before publishing, open Actions → App release → Run workflow,
 select `main`, and download the `bikepart-release` artifact after the run succeeds.
 
+
+## Freeze Room v1 after the first Production release
+
+Until the **first real public Production release** of the signed app originating
+from main, keep app/schemas/room-policy.json at mode pre-release, Room version 1,
+one KSP export, and no migrations. Test phones deliberately clear app data or
+reinstall whenever that schema changes. Debug PR prereleases, unpublished drafts,
+manual signed artifacts, and a tag without published Production assets do **not**
+count. No automatic database wipe, backup version change or wire protocol change
+is part of this policy.
+
+Immediately after the first verified successful publication (before another
+schema change or release), open a dedicated reviewed PR to freeze the baseline;
+do not let an agent flip the policy based solely on a tag or on locally produced
+artifacts. Verify in GitHub that the release is published, not draft/prerelease,
+and carries bikepart.apk, bikepart.aab, SHA256SUMS.txt and update.json. Check the
+successful tag build's exact commit SHA, APK signature and hashes, and confirm
+that commit belongs to main. Record that immutable commit and GitHub numeric
+release ID (not the tag alone). The GitHub REST release record is available with:
+
+    gh api repos/OWNER/bikepart/releases/tags/TAG --jq '{id, tag_name, draft, prerelease, published_at, assets: [.assets[].name]}'
+
+Compute the SHA-256 of the exact committed schema 1 JSON using Git's blob bytes,
+not a newly regenerated or edited export. For example on a shell with Python 3:
+
+    python3 -c "import hashlib,subprocess; print(hashlib.sha256(subprocess.check_output(['git','show','TESTED_COMMIT_SHA:app/schemas/com.nadim.bikepart.shop.ShopDatabase/1.json'])).hexdigest())"
+
+Replace placeholders with the verified release values. Start the freeze PR from
+the exact released v1 layout; if pre-release development has diverged, resolve
+that explicitly before freezing. The only policy transition is:
+
+    {
+      "mode": "released",
+      "firstRelease": {
+        "tag": "VERIFIED_TAG",
+        "commit": "VERIFIED_40_HEX_COMMIT",
+        "githubReleaseId": 123,
+        "schemaSha256": "VERIFIED_64_HEX_SHA256"
+      }
+    }
+
+Require owner review of that change, merge into develop and promote to main
+through the usual reviewed process. The validator checks the first published
+Production release record, its tag's commit, main ancestry and the exact schema
+blob during this transition. Afterwards it relies on the committed immutable
+record and frozen exports, not transient tag existence. CI queries published
+Production release metadata while pre-release so the freeze cannot be skipped
+accidentally. If release metadata cannot be verified, fail closed. Keep Android
+debug checks required and review modifications to the policy, validator, CI or
+release workflow as safety-sensitive.
+
+Once released, neither reset Room to 1 nor edit an already published schema
+export. Increase the Room version when its schema changes, export the new JSON,
+register explicit adjacent migrations, and test upgrades from supported
+installed databases. Room's version remains independent from backup and
+Firestore wire versions.
 
 ## Update discovery contract
 

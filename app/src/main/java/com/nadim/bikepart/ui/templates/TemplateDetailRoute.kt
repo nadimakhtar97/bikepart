@@ -25,7 +25,7 @@ internal fun TemplateDetailRoute(
         modifier = ShopRouteScaffoldModifier,
         topBar = {
             ShopRouteAppBar(
-                title = template?.catalog?.title ?: stringResource(R.string.title_template_fallback),
+                title = stringResource(R.string.template_details_title),
                 showBack = true,
                 enabled = !busy
             )

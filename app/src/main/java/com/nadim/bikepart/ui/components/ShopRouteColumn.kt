@@ -1,5 +1,6 @@
 package com.nadim.bikepart.ui.components
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -43,6 +46,7 @@ internal fun ShopRouteColumn(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     bottomSpacing: Dp = 0.dp,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -60,7 +64,7 @@ internal fun ShopRouteColumn(
                 modifier
                     .fillMaxWidth()
                     .widthIn(max = ShopSpacing.formWidth)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .padding(ShopSpacing.content)
                     .padding(bottom = bottomSpacing),
                 verticalArrangement = Arrangement.spacedBy(ShopSpacing.content),
@@ -78,6 +82,7 @@ internal fun ShopRouteAppBar(
     enabled: Boolean = true,
     searchMode: Boolean = false,
     searchBar: (@Composable RowScope.() -> Unit)? = null,
+    scrollBehavior: TopAppBarScrollBehavior? = null,
     actions: (@Composable () -> Unit)? = null,
 ) {
     val back = LocalShopRouteBack.current
@@ -90,7 +95,8 @@ internal fun ShopRouteAppBar(
         )
     } else {
         CenterAlignedTopAppBar(
-            title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            scrollBehavior = scrollBehavior,
+            title = { Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { if (showBack) ShopBackButton(onClick = back, enabled = enabled) },
             actions = { actions?.invoke() },
         )

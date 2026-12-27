@@ -9,6 +9,22 @@ import org.junit.Test
 import java.util.UUID
 
 class SearchStockHealthTest {
+    @Test fun stockFilterIncludesNewAndReopenedProductsWithOnePiece() = runBlocking {
+        withShop { shop, context, name ->
+            val category = shop.snapshot().categories.first().id
+            val id = shop.createProduct("Pad", category, "", "1", "80")
+            val filter = ProductFilter(health = StockHealth.LowStock)
+            assertEquals(listOf(id), CatalogSearch(shop.snapshot()).find(filter).map { it.id })
+            for (reset in listOf("0", " ")) {
+                shop.setLowStockThreshold(id, "5")
+                shop.setLowStockThreshold(id, reset)
+                Shop.open(context, name).use { reopened ->
+                    assertEquals(listOf(id), CatalogSearch(reopened.snapshot()).find(filter).map { it.id })
+                }
+            }
+        }
+    }
+
     @Test fun liveStockCorrectionsUpdateAlertsAndUnassignedFilters() = runBlocking {
         withShop { shop, _, _ ->
             val id = shop.createProduct("Unassigned pad", shop.snapshot().categories.first().id, "", "5", "80")

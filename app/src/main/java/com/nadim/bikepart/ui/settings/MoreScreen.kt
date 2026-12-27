@@ -24,16 +24,19 @@ internal fun MoreScreen(
     onFindingLookups: () -> Unit,
     onArchived: () -> Unit,
     onSales: () -> Unit,
+    onReports: () -> Unit,
     onTemplates: () -> Unit,
     onBackups: () -> Unit,
     updates: @Composable () -> Unit,
 ) {
     val access = LocalShopMembership.current
     val showSync = access.allows(Screen.SyncStatus)
+    ShopSectionHeader(stringResource(R.string.settings_app_sync))
     val accountRowCount = if (showSync) 3 else 2
     ShopListGroup {
         ShopListRow(
             title = stringResource(R.string.more_appearance),
+            supporting = stringResource(R.string.settings_theme_options),
             position = ShopListPosition(0, accountRowCount),
             icon = R.drawable.ic_palette,
             enabled = !busy,
@@ -62,13 +65,17 @@ internal fun MoreScreen(
     updates()
     ShopSectionHeader(stringResource(R.string.more_shop))
     val showSales = access.allows(Screen.Sales)
+    val showReports = access.allows(Screen.Reports)
     val showTemplates = access.allows(Screen.Templates)
-    val templateIndex = if (showSales) 1 else 0
+    val reportsIndex = if (showSales) 1 else 0
+    val templateIndex = reportsIndex + if (showReports) 1 else 0
     val archivedIndex = templateIndex + if (showTemplates) 1 else 0
     val shopRowCount = archivedIndex + 1
     ShopListGroup {
         if (showSales) ShopListRow(stringResource(R.string.more_sales_history), supporting = stringResource(R.string.more_sales_history_supporting), icon = R.drawable.ic_receipt,
             enabled = !busy, onClick = onSales, showChevron = true, position = ShopListPosition(0, shopRowCount))
+        if (showReports) ShopListRow(stringResource(R.string.more_reports), supporting = stringResource(R.string.more_reports_supporting), icon = R.drawable.ic_trending,
+            enabled = !busy, onClick = onReports, showChevron = true, position = ShopListPosition(reportsIndex, shopRowCount))
         if (showTemplates) ShopListRow(stringResource(R.string.more_product_templates), supporting = stringResource(R.string.more_product_templates_supporting), icon = R.drawable.ic_template,
             enabled = !busy, onClick = onTemplates, showChevron = true,
             position = ShopListPosition(templateIndex, shopRowCount))

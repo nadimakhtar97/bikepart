@@ -1,25 +1,38 @@
 name: Pull request checks
+run-name: "${{ github.event.action == 'labeled' && !(github.event.label.name == 'pr-test-rebuild' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop') && 'Ignored label activity' || 'Pull request checks' }}"
 
 on:
   pull_request:
     branches: [develop, main]
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number }}
+  group: pr-checks-${{ github.event.action == 'labeled' && !(github.event.label.name == 'pr-test-rebuild' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop') && github.run_id || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   android:
+    if: (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/develop') && (github.event.action != 'labeled' || (github.event.label.name == 'pr-test-rebuild' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'))
     name: Android debug checks
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify Room lifecycle and first-release policy
+        env:
+          ROOM_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m unittest discover -s tools/ci -p test_room_schema.py -v
+          python3 tools/ci/check_room_schema.py --base "$ROOM_BASE" --check-published
 
       - uses: actions/setup-java@v6
         with:
@@ -34,13 +47,156 @@ jobs:
         with:
           cache-read-only: true
 
+      - name: Reject missing, wrong-package and hosted Debug configurations
+        shell: bash
+        run: |
+          config=app/src/debug/google-services.json
+          fixture=tools/ci/firebase-debug-fixture.json
+          reject_debug() {
+            if bash ./gradlew --no-configuration-cache :app:processDebugGoogleServices > debug-guard.log 2>&1; then
+              echo "Debug unexpectedly accepted $1"
+              exit 1
+            fi
+            grep -F 'Debug requires the checked-in emulator fixture' debug-guard.log
+          }
+          reject_debug "missing configuration"
+          sed 's/com\.nadim\.bikepart\.debug/com.nadim.bikepart/' "$fixture" > "$config"
+          reject_debug "wrong package"
+          sed 's/demo-bikepart-ci/synthetic-production/' "$fixture" > "$config"
+          reject_debug "hosted project"
+
       - name: Install synthetic debug Firebase configuration
         run: install -D -m 600 tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
 
-      - name: Run JVM tests, lint, and assemble debug APK
-        run: bash ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Run JVM tests, lint, and assemble debug and device-test APKs
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            pr=$(jq -er '.number' "$GITHUB_EVENT_PATH")
+            [[ "$pr" =~ ^[1-9][0-9]{0,8}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+            code=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+            test "$GITHUB_RUN_ATTEMPT" -lt 100
+            args+=("-PprTestVersionCode=$code" "-PprTestVersionName=1.0-pr-$pr-${GITHUB_SHA:0:12}")
+          fi
+          bash ./gradlew --no-daemon --no-configuration-cache "${args[@]}" :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Check Debug identity and Firebase startup in the APK
+        shell: bash
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          "$aapt" dump badging "$apk" > debug-badging.txt
+          grep -F "package: name='com.nadim.bikepart.debug'" debug-badging.txt
+          grep -Fx "application-label:'BikePart Debug'" debug-badging.txt
+          "$aapt" dump badging app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > test-badging.txt
+          grep -F "package: name='com.nadim.bikepart.debug.test'" test-badging.txt
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > debug-manifest.txt
+          grep -F 'com.nadim.bikepart.DebugFirebaseInitializer' debug-manifest.txt
+          if grep -E 'FirebaseInitProvider|FirebaseMessaging(Ktx)?Registrar|FirebaseMessagingService|BikePartMessagingService' debug-manifest.txt; then
+            echo "Unexpected automatic Firebase or messaging component in Debug"
+            exit 1
+          fi
+
+      - name: Reject missing and mismatched connected Staging configurations
+        shell: bash
+        run: |
+          config=app/src/connectedStaging/google-services.json
+          test ! -e "$config"
+          reject_connected() {
+            if bash ./gradlew --no-configuration-cache -PconnectedStaging=true :app:processStagingGoogleServices > connected-guard.log 2>&1; then
+              echo "Unexpectedly accepted connected Staging configuration"
+              exit 1
+            fi
+            grep -F "$1" connected-guard.log
+          }
+          reject_connected 'Connected Staging requires its own google-services.json'
+          fixture=tools/ci/firebase-staging-fixture.json
+          sed 's/demo-bikepart-staging/synthetic-production/' "$fixture" > "$config"
+          reject_connected 'Unexpected Staging project'
+          sed -e 's/demo-bikepart-staging/bikepart-staging-97/' -e 's/000000000000/202691708342/' "$fixture" > wrong-app.json
+          cp wrong-app.json "$config"
+          reject_connected 'Unexpected Staging app'
+          sed 's/1:202691708342:android:[0-9]*/1:202691708342:android:a3c876068a92a59cafad17/' wrong-app.json > wrong-key.json
+          sed 's/com\.nadim\.bikepart\.staging/com.nadim.bikepart/' wrong-key.json > "$config"
+          reject_connected 'Unexpected Staging app'
+          cp wrong-key.json "$config"
+          reject_connected 'Unexpected Staging API key'
+
+      - name: Refuse staging without its own synthetic Firebase configuration
+        run: |
+          if bash ./gradlew --no-daemon --no-configuration-cache :app:processStagingGoogleServices > staging-guard.log 2>&1; then
+            echo "Staging unexpectedly accepted a missing configuration"
+            exit 1
+          fi
+          grep -F 'The offline staging build requires the checked-in synthetic fixture' staging-guard.log
+
+      - name: Assemble and verify the offline Staging APK
+        shell: bash
+        run: |
+          install -D -m 600 tools/ci/firebase-staging-fixture.json app/src/staging/google-services.json
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            pr=$(jq -er '.number' "$GITHUB_EVENT_PATH")
+            args+=("-PprTestVersionCode=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" "-PprTestVersionName=1.0-pr-$pr-${GITHUB_SHA:0:12}")
+          fi
+          bash ./gradlew --no-daemon --no-configuration-cache "${args[@]}" :app:assembleStaging
+          apk=app/build/outputs/apk/staging/app-staging.apk
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
+          "$aapt" dump badging "$apk" > staging-badging.txt
+          grep -F "package: name='com.nadim.bikepart.staging' versionCode='1' versionName='1.0-staging'" staging-badging.txt
+          grep -Fx "application-label:'BikePart Staging'" staging-badging.txt
+          "$aapt" dump --values resources "$apk" | grep -F '"demo-bikepart-staging"'
+          "$aapt" dump permissions "$apk" > staging-permissions.txt
+          if grep -E 'android.permission.(INTERNET|REQUEST_INSTALL_PACKAGES)' staging-permissions.txt; then
+            echo "Unexpected network or updater install permission in offline staging"
+            exit 1
+          fi
+
+      - name: Require checked-in Room exports to match KSP output
+        env:
+          ROOM_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/check_room_schema.py --base "$ROOM_BASE" --check-published --verify-generated
+
+      - name: Test PR build metadata contract
+        run: |
+          cd tools/pr-builds
+          python -m unittest -v test_metadata.py test_signing.py
+          java --class-path "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" VerifiedSigner.java --self-test
+
+      - name: Inspect checked Debug PR test APK
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
+        shell: bash
+        run: |
+          mkdir -p pr-test-build
+          cp app/build/outputs/apk/debug/app-debug.apk pr-test-build/
+          build_tools="$ANDROID_HOME/build-tools/37.0.0"
+          python tools/pr-builds/metadata.py "$GITHUB_EVENT_PATH" "$GITHUB_SHA" \
+            "$(git rev-parse HEAD)" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            pr-test-build/app-debug.apk "$build_tools/aapt" "$build_tools/apksigner" \
+            pr-test-build/pr-build.json
+          cat pr-test-build/pr-build.json
+
+      - name: Upload checked Debug PR test APK
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bikepart-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: pr-test-build/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the checked offline Staging APK
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bikepart-offline-staging-${{ github.sha }}
+          path: app/build/outputs/apk/staging/app-staging.apk
+          if-no-files-found: error
+          retention-days: 7
 
   backend:
+    if: (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/develop') && (github.event.action != 'labeled' || (github.event.label.name == 'pr-test-rebuild' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'))
     name: Firebase Functions unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 15

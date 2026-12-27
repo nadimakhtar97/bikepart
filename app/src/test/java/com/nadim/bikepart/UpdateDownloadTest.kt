@@ -16,6 +16,9 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -270,25 +273,28 @@ class UpdateDownloadTest {
 
     @Test fun networkAndStorageFailuresRecoverOnRetry() = runBlocking {
         val directory = temporaryDirectory()
-        var attempts = 0
-        ApkServer { if (++attempts == 1) Reply(payload, status = 500) else Reply(payload) }.use { server ->
-            var space = Long.MAX_VALUE
-            val target = downloads(directory, server, space = { space })
+        ApkServer { request -> if (request == 1) Reply(payload, status = 500) else Reply(payload) }.use { server ->
+            val space = java.util.concurrent.atomic.AtomicLong(Long.MAX_VALUE)
+            val target = downloads(directory, server, space = space::get)
             try {
                 target.awaitRestored()
+                val storageRetry = async(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                    target.await { it is DownloadState.Failed && it.reason == DownloadFailure.Storage }
+                    assertFalse(File(directory, "update.apk").exists())
+                    space.set(Long.MAX_VALUE)
+                    target.start(release())
+                }
+                val networkRetry = async(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                    target.await { it is DownloadState.Failed && it.reason == DownloadFailure.Connection }
+                    assertFalse(File(directory, "update.apk").exists())
+                    space.set(0)
+                    target.start(release())
+                }
                 target.start(release())
-                assertEquals(DownloadFailure.Connection, (target.await { it is DownloadState.Failed } as DownloadState.Failed).reason)
-                assertFalse(File(directory, "update.apk").exists())
-
-                space = 0
-                target.start(release())
-                assertEquals(DownloadFailure.Storage,
-                    (target.await { it is DownloadState.Failed && it.reason == DownloadFailure.Storage } as DownloadState.Failed).reason)
-                assertFalse(File(directory, "update.apk").exists())
-
-                space = Long.MAX_VALUE
-                target.start(release())
+                networkRetry.await()
+                storageRetry.await()
                 assertTrue(target.await(DownloadState::isReady) is DownloadState.Ready)
+                assertEquals(2, server.requests.get())
                 assertArrayEquals(payload, File(directory, "update.apk").readBytes())
             } finally { target.close() }
         }

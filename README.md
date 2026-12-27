@@ -22,7 +22,7 @@ git clone --branch develop https://github.com/nadimakhtar97/bikepart.git
 cd bikepart
 ```
 
-Before building, put the Firebase Android configuration for `com.nadim.bikepart` at `app/google-services.json`. This file is ignored by Git and must be supplied for each checkout. See [SETUP.md](SETUP.md) for SDK paths and Google sign-in setup.
+Follow [SETUP.md](SETUP.md#clean-checkout-and-pull-request-checks) to copy the required synthetic fixture. BikePart Debug installs as `com.nadim.bikepart.debug` and uses local Firebase emulators only.
 
 ```sh
 ./gradlew :app:assembleDebug
@@ -48,4 +48,4 @@ To try the main flow, create a product with opening stock, find it in Stock, add
 
 The second command needs a connected device or emulator. Instrumented tests cover stock, checkout, scanning, and backup and restore workflows.
 
-[Shop glossary](GLOSSARY.md) · [Checkout design](docs/cash-checkout.md) · [Offline scanning](docs/contextual-offline-scanning.md) · [Safe restore](docs/safe-restore.md) · [Release process](docs/releases.md)
+[Shop glossary](GLOSSARY.md) · [Checkout design](docs/cash-checkout.md) · [Offline scanning](docs/contextual-offline-scanning.md) · [Count and correct stock](docs/stock-corrections-validation.md) · [Safe restore](docs/safe-restore.md) · [Release process](docs/releases.md)

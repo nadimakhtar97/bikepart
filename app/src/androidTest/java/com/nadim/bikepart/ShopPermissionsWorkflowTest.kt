@@ -54,7 +54,7 @@ class ShopPermissionsWorkflowTest : HiltShopTest() {
                 }
                 await("Stock")
                 compose.onNodeWithText("Restricted receipt customer").assertDoesNotExist()
-                compose.onNodeWithText("Carts").assertDoesNotExist()
+                compose.onNodeWithText("Sales").assertDoesNotExist()
                 click("Stock")
                 await(title)
                 click(title, scroll = true)

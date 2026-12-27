@@ -171,3 +171,16 @@ test('create-product exported trigger atomically publishes sanitized product and
   const {digest:hash,...payload}=commit;assert.equal(hash,digest(payload))
   assert.equal(JSON.stringify(commit.chunks).includes('openingStock'),false)
 })
+test('create-product applies with a new category and retains its canonical claim across Node upgrades', async () => {
+  const f = await fixture()
+  const r = opening(f, '3')
+  const categoryId = randomUUID()
+  r.changes[0].fields.categoryAttributes.categoryId = categoryId
+  r.changes.push({audience:'public', recordKey:`categories-${categoryId}`,
+    fields:{name:'Ｃafé Straße', position:'0'}, dependencies:[]})
+  const result = await submit(f, r)
+  assert.equal(result.status, 'applied', result.code)
+  assert.equal((await f.base.collection('publicHeads').doc(r.changes[0].recordKey).get()).data().fields.priceRupees, '25')
+  const duplicate = f.req(`categories-${randomUUID()}`, {name:'CAFÉ STRASSE', position:'0'})
+  assert.equal((await submit(f, duplicate)).code, 'duplicate-normalized-name')
+})

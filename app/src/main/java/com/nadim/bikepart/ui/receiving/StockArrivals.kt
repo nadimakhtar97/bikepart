@@ -30,9 +30,9 @@ internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?
     val initialSellingPrice = rememberSaveable { product.priceRupees.toString() }
     var sellingPrice by rememberSaveable { mutableStateOf(initialSellingPrice) }
     ShopSection(stringResource(R.string.arrival_details)) {
-        Text(product.title, style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(R.string.current_stock_pieces, indianNumber(product.quantity)))
-        Text(stringResource(R.string.arrival_save_note))
+        Text(product.title, style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(R.string.current_stock_pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.arrival_save_note), style = MaterialTheme.typography.bodyMedium)
         ShopTextField(
             pieces,
             { pieces = it; onChange() },

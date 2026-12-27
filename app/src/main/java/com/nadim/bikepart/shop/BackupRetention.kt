@@ -25,6 +25,11 @@ internal data class StoredPoint(val point: DrivePoint, val captureId: String, va
 internal object BackupRetention {
     private val india = ZoneId.of("Asia/Kolkata")
 
+    /**
+     * Keep the newest seven distinct captures plus the last capture on each of the last
+     * 30 India calendar days, including today. Taking the union protects recent backups
+     * on busy days without losing the daily recovery points. Empty days add nothing.
+     */
     fun retained(points: List<StoredPoint>, now: Long): Set<String> {
         val ordered = points.sortedWith(compareByDescending<StoredPoint> { it.point.capturedAt }.thenBy { it.point.manifestId })
         val today = Instant.ofEpochMilli(now).atZone(india).toLocalDate()

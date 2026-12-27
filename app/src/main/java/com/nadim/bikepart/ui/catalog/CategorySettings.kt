@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
@@ -32,7 +33,8 @@ import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
 import com.nadim.bikepart.ui.components.ShopPageHeader
-import com.nadim.bikepart.ui.components.ShopSecondaryButton
+import com.nadim.bikepart.ui.components.ShopOverflowMenu
+import com.nadim.bikepart.ui.components.ShopMenuAction
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopTextField
 
@@ -42,28 +44,12 @@ internal fun CategorySettings(
     busy: Boolean,
     onOpen: (String) -> Unit,
     onRename: (String, String) -> Unit,
-    onCreate: (String) -> Unit,
     onDelete: (String) -> Unit = {},
     onRestore: (String) -> Unit = {},
 ) {
     val member = LocalShopMembership.current
     val canEdit = member?.allows(ShopPermission.EditProducts) == true
     val canRestore = member?.role == ShopRole.Admin
-    var creating by rememberSaveable { mutableStateOf(false) }
-    ShopPageHeader(stringResource(R.string.title_categories), stringResource(R.string.open_a_category_to_manage_its))
-    ShopSecondaryButton(
-        onClick = { creating = true },
-        enabled = !busy && canEdit,
-        modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
-    ) { Text(stringResource(R.string.category_add)) }
-    if (creating && canEdit) LookupNameDialog(
-        title = stringResource(R.string.category_create_title),
-        fieldLabel = stringResource(R.string.category_name_label),
-        createLabel = stringResource(R.string.category_add),
-        busy = busy,
-        onDismiss = { creating = false },
-        onCreate = { onCreate(it); creating = false },
-    )
     ShopSectionHeader(stringResource(R.string.more_catalog))
     ShopListGroup {
         shop.categories.forEachIndexed { index, category ->
@@ -77,7 +63,10 @@ internal fun CategorySettings(
                 ShopListRow(
                     category.name,
                     supporting = if (category.deleted) stringResource(R.string.category_lifecycle_deleted)
-                        else stringResource(R.string.active_products_shared_fields, productCount, fieldCount),
+                        else listOf(
+                            pluralStringResource(R.plurals.category_active_products, productCount, productCount),
+                            pluralStringResource(R.plurals.category_shared_fields, fieldCount, fieldCount),
+                        ).joinToString(" · "),
                     icon = R.drawable.ic_category,
                     trailing = {
                         Column {
@@ -90,11 +79,13 @@ internal fun CategorySettings(
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
-                                val deleteLabel = stringResource(R.string.category_lifecycle_delete_named, category.name)
-                                TextButton(
-                                    onClick = { deleting = true }, enabled = !busy,
-                                    modifier = Modifier.semantics { contentDescription = deleteLabel },
-                                ) { Text(stringResource(R.string.category_lifecycle_delete_short)) }
+                                ShopOverflowMenu(
+                                    label = stringResource(R.string.actions_for_2, category.name),
+                                    actions = listOf(ShopMenuAction(
+                                        stringResource(R.string.category_lifecycle_delete_short), R.drawable.ic_close,
+                                    ) { deleting = true }),
+                                    enabled = !busy,
+                                )
                             }
                             if (category.deleted && canRestore) {
                                 val restoreLabel = stringResource(R.string.category_lifecycle_restore_named, category.name)

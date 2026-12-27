@@ -54,6 +54,7 @@ private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
     "cart_lines" to TableCoverage(V2, listOf("carts-*"), "cart", listOf(APPLY_CART), listOf(PUB_CART)),
     "cart_sequence" to TableCoverage(LOCAL),
     "carts" to TableCoverage(V2, listOf("carts-*"), "cart", listOf(APPLY_CART), listOf(PUB_CART)),
+    "draft_numbers" to TableCoverage(LEGACY),
     "categories" to TableCoverage(V2, listOf("categories-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "category_attributes" to TableCoverage(V2, listOf("attributes-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "live_record_versions" to TableCoverage(LOCAL),
@@ -63,6 +64,7 @@ private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
     "live_sync_errors" to TableCoverage(LOCAL),
     "live_sync_inbox" to TableCoverage(LOCAL),
     "live_sync_outbox" to TableCoverage(LOCAL),
+    "member_profiles" to TableCoverage(LOCAL),
     "motorcycle_makes" to TableCoverage(V2, listOf("makes-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "motorcycle_models" to TableCoverage(V2, listOf("models-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "offline_allocations" to TableCoverage(LOCAL),
@@ -91,12 +93,14 @@ class LiveTableCoverageTest {
 
     @Test
     fun everySchemaTableIsClassified() {
-        val schemaText = readRequired("app/schemas/com.nadim.bikepart.shop.ShopDatabase/25.json")
+        val database = readRequired("app/src/main/java/com/nadim/bikepart/shop/ShopDatabase.kt")
+        val current = requireNotNull(Regex("""SHOP_SCHEMA_VERSION\s*=\s*(\d+)""").find(database)).groupValues[1].toInt()
+        val schemaText = readRequired("app/schemas/com.nadim.bikepart.shop.ShopDatabase/$current.json")
         val version = Regex("\"version\"\\s*:\\s*(\\d+)").find(schemaText)?.groupValues?.get(1)?.toIntOrNull()
-        assertTrue("schema version must be 25 but was $version", version == 25)
+        assertTrue("schema version must be $current but was $version", version == current)
         val schemaTables = Regex("\"tableName\"\\s*:\\s*\"([^\"]+)\"").findAll(schemaText)
             .map { it.groupValues[1] }.toSet()
-        assertEquals("schema table count", 37, schemaTables.size)
+        assertEquals("schema table count", 39, schemaTables.size)
         val unclassified = (schemaTables - coverageMatrix.keys).sorted()
         val stale = (coverageMatrix.keys - schemaTables).sorted()
         assertTrue("unclassified=$unclassified stale=$stale", unclassified.isEmpty() && stale.isEmpty())
@@ -146,13 +150,13 @@ class LiveTableCoverageTest {
         }
         val codeCounts = coverageMatrix.values.groupingBy { it.bucket }.eachCount()
         assertEquals("code v2-replicated count", 15, codeCounts[V2] ?: -1)
-        assertEquals("code legacy-immutable count", 6, codeCounts[LEGACY] ?: -1)
-        assertEquals("code local-only count", 16, codeCounts[LOCAL] ?: -1)
+        assertEquals("code legacy-immutable count", 7, codeCounts[LEGACY] ?: -1)
+        assertEquals("code local-only count", 17, codeCounts[LOCAL] ?: -1)
         val docCounts = parseDocCounts(docText)
         assertEquals("documented v2-replicated count", 15, docCounts[V2] ?: -1)
-        assertEquals("documented legacy-immutable count", 6, docCounts[LEGACY] ?: -1)
-        assertEquals("documented local-only count", 16, docCounts[LOCAL] ?: -1)
-        assertEquals("documented total count", 37, docCounts["Total"] ?: -1)
+        assertEquals("documented legacy-immutable count", 7, docCounts[LEGACY] ?: -1)
+        assertEquals("documented local-only count", 17, docCounts[LOCAL] ?: -1)
+        assertEquals("documented total count", 39, docCounts["Total"] ?: -1)
     }
 
     @Test

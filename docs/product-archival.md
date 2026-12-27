@@ -1,25 +1,40 @@
-# Safe product archival — implementation ticket 12
+# Archive, delete, or find a hidden product
 
-Open an active product and choose Archive product. The shop rechecks its current
-stock and unfinished-cart references in the same Room transaction as the archive
-write. Nonzero stock or any unfinished cart line blocks archival with an announced
-explanation. Staff remove the cart line or discard the cart explicitly. Completed
-sales do not block archival.
+Open the part from **Stock**. If you have permission to edit products, its
+details offer two ways to remove it from everyday use:
 
-Archived products leave stock search, cart selection, dashboard counts and stock
-alerts. More → Archived products provides title/SKU search and read-only details,
-including permanent SKU, catalog attributes, fitment, locations, photo, opening
-stock, corrections and sale movements. Receipts keep their saved snapshots.
-Archival changes no balance or movement and deletes no historical record.
+| Action | When to use it | What stays |
+| --- | --- | --- |
+| **Archive product**, under **Archive unused product** | The part is discontinued, stock is zero, and no unfinished cart contains it. If stock remains, check the shelf; don't change the count just to get past the warning. | Product details, stock history and completed receipts. |
+| **Delete product**, under **Product availability** | The product should no longer be offered for sales or receiving. Read the confirmation before proceeding, especially if the product is still in stock or in a cart. | Its recorded balance, existing cart lines, stock history and completed receipts. |
 
-A successful archive advances the business revision once; retries are no-ops.
-Previously opened cart, stock and product forms reject writes to an archived
-product. SQLite transactions serialize competing archive, count and cart writes.
-The 10 → 11 migration defaults existing products to active and preserves data.
-Scanning and backup/restore have not landed; their inactive-target fallback and
-snapshot integration remain acceptance work in their respective tickets.
+If a cart contains a deleted part, open that cart and remove the unavailable
+line or replace it with the correct active part before checkout. Deleting the
+product does not sell, move or write off its remaining stock.
 
-Verification uses the public Shop boundary with file-backed Room and actual app
+## Find a product that is no longer in Stock
+
+Open **More → Archived products**. The list includes both archived and deleted
+products despite its name. Search by title or permanent SKU, then open the part
+to read its retained information. An administrator can use **Restore product**
+on a deleted product. That button is not an undo for archiving.
+
+[Shopify also separates archiving from deletion](https://help.shopify.com/en/manual/products/add-update-products).
+The important difference is that BikePart keeps records even when you choose
+**Delete product**, so old shop activity stays traceable.
+
+## Implementation notes
+
+Archiving rechecks zero stock and unfinished cart lines in the same Room
+transaction as the update. Completed receipts don't block archival. A successful
+archive advances the business revision once; a repeat call is a no-op. Room's
+historical 10 → 11 migration defaulted existing products to active. See
+[product lifecycle](sync/product-lifecycle.md) for the separate deletion and
+restoration contract, including its effect on shared-shop checkout.
+
+## Historical verification
+
+The original archive implementation was verified using the public Shop boundary with file-backed Room and actual app
 UI. Persistence coverage includes zero/nonzero stock, unfinished and completed
 carts, stale attempts through another Shop connection, competing stock/cart
 writes, history/receipt preservation, reopen, retry, revision advancement,

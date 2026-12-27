@@ -30,8 +30,14 @@ internal data class ProductFormRouteContext(
     val onManageCategory: (String) -> Unit,
     val onChange: () -> Unit,
     val onSave: (ProductFormMode, ProductFormInput) -> Unit,
+    val header: (@Composable () -> Unit)? = null,
 )
 
+/**
+ * Keep unsaved fields with the form. Only Edit receives the existing product, so using
+ * catalog details to start a new draft cannot accidentally edit the source. Pass the mode
+ * with the submitted values so the caller can choose the write.
+ */
 @Composable
 internal fun ProductFormRoute(
     context: ProductFormRouteContext,
@@ -44,6 +50,7 @@ internal fun ProductFormRoute(
     ) {
         context.stateHolder.SaveableStateProvider(context.stateKey) {
             key(context.routeKey) {
+                context.header?.invoke()
                 ProductForm(
                     shop = context.shop,
                     product = if (mode == ProductFormMode.Edit) context.product else null,

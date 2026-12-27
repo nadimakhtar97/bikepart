@@ -10,6 +10,23 @@ import org.junit.Test
 import java.util.UUID
 
 class CartsTest {
+    @Test fun zeroRemovesOnlyItsItemAndArchivedProductsCannotBeAdded() = runBlocking {
+        withShop { shop, _, _ ->
+            val category = shop.snapshot().categories.first().id
+            val first = shop.createProduct("Brake pads", category, "", "5", "80")
+            val second = shop.createProduct("Cable", category, "", "5", "30")
+            val inactive = shop.createProduct("Old cable", category, "", "0", "25")
+            shop.archiveProduct(inactive)
+            val id = shop.createCart()
+            shop.saveCart(id, 0, "", mapOf(first to "1", second to "2"))
+            shop.saveCart(id, 1, "", mapOf(first to "0", second to "2"))
+            val saved = shop.snapshot()
+            assertEquals(listOf(CartLine(second, 2, 30)), saved.carts.single().lines)
+            rejects { shop.addCartProduct(id, 2, inactive, "1") }
+            assertEquals(saved, shop.snapshot())
+        }
+    }
+
     @Test fun staleEditsInvalidQuantitiesAndOverflowLeaveSavedCartIntact() = runBlocking {
         withShop { shop, context, name ->
             val product = shop.createProduct("Bolt", shop.snapshot().categories.first().id, "", Long.MAX_VALUE.toString(), "80")

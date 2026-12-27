@@ -1,4 +1,34 @@
-# Stock corrections
+# Count and correct stock
+
+In **Stock**, open the part you want to correct. If the app shows 10 pieces,
+choose the action that matches what happened:
+
+| What happened | What to enter | Expected stock |
+| --- | --- | --- |
+| You count 8 pieces in the shop. | **Record physical count** → **Counted pieces**: 8. Enter the total, not the difference of 2. | 8 |
+| Two of the 10 pieces are damaged or lost. | **Record damage** or **Record loss** → **Pieces to remove**: 2. | 8 |
+| A delivery brings 2 new pieces. | [Record an arrival](contextual-offline-scanning.md) for 2 pieces instead. | 12 |
+
+For a correction, enter a **Reason** (for example, “Shelf count before
+opening”), then choose **Save correction**. A physical count can be zero.
+Damage or loss must remove at least one piece and cannot remove more than the
+current stock. Count all bins holding that part before entering the total.
+
+## Check that it saved
+
+Reopen the part and look under **Stock correction history**. Find your
+reason and the before/after quantities (for example, **10 → 8 pieces**).
+Counting the same quantity still records a check with **No stock change**.
+If a save is uncertain, check history before entering damage or loss again.
+In a shared shop, a correction visible on this phone may still be waiting to
+sync. See [Sync status](sync/live-sync-explainer.md#9-using-it-day-to-day).
+After reducing stock, recheck any open cart for that part: BikePart can lower
+a cart quantity that now exceeds stock.
+
+## Historical engineering notes
+
+These notes describe the original stock-correction work and test setup, not
+the current backup or sync implementation.
 
 Ticket 08 adds separate physical-count, damage and loss actions to stocked-product
 details. Each form requires a whole quantity and explanatory reason. Counts accept

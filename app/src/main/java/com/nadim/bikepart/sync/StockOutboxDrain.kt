@@ -1,5 +1,6 @@
 package com.nadim.bikepart.sync
 
+import timber.log.Timber
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
 import com.nadim.bikepart.shop.ONLINE_CHECKOUT_ATTEMPT
@@ -52,7 +53,11 @@ internal class StockOutboxDrain(
     private val remote: StockOutboxRemote,
     private val refreshMembership: (suspend () -> ShopMembership?)? = null,
 ) {
-    /** True means eligible work remains after a transient failure. */
+    /**
+     * Drain queued work in order. An unsettled row blocks later submissions for the same
+     * products so they cannot overtake a missing change. Return true for transient failures
+     * that warrant another run. A recorded conflict alone does not request a retry.
+     */
     suspend fun run(
         shop: Shop,
         uid: String,
@@ -62,6 +67,8 @@ internal class StockOutboxDrain(
         current: () -> Boolean,
     ): Boolean {
         val blockedProducts = mutableSetOf<String>()
+        var settled = false
+        var blocked = false
         var shouldRetry = false
         for (row in shop.stockSyncOutbox()) {
             ensureCurrent(current)
@@ -82,8 +89,16 @@ internal class StockOutboxDrain(
                 else -> submit(shop, row, membership, catalogReady, current)
             }
             if (outcome != Outcome.Settled) blockedProducts += products
-            if (outcome == Outcome.Retry) shouldRetry = true
+            when (outcome) {
+                Outcome.Retry -> shouldRetry = true
+                Outcome.Settled -> settled = true
+                Outcome.Blocked -> blocked = true
+            }
         }
+        val step = "step=confirmation"
+        if (settled) Timber.d("$step outcome=settled")
+        if (blocked) Timber.d("$step outcome=blocked")
+        if (shouldRetry) Timber.d("$step outcome=retry")
         return shouldRetry
     }
 

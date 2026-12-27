@@ -1,5 +1,6 @@
 package com.nadim.bikepart.sync
 
+import timber.log.Timber
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -427,6 +428,11 @@ internal class StockSync(
         uploadMovement(row)
     }
 
+    /**
+     * Check the Firestore operation receipt before changing shared stock. A matching retry
+     * keeps the recorded outcome but reads the latest balance, which other phones may have changed.
+     * A count based on a different balance conflicts because replacing the total could erase a sale.
+     */
     private suspend fun uploadMovement(row: StockSyncOutboxRow): MovementUploadResult {
         val balanceRef = balances.document(row.productId)
         val receiptRef = operations.document(row.operationId)
@@ -501,6 +507,11 @@ internal class StockSync(
         }.awaitResult()
     }
 
+    /**
+     * Read sales/{cartId} from the server first. If the reply was lost after commit, recover
+     * the original receipt for the same cashier and dataset regardless of the new cash input.
+     * Only a missing document permits a new attempt, since another deduction would sell the cart twice.
+     */
     suspend fun checkoutOnline(shop: Shop, cartId: String, expectedVersion: Long, cash: String,
         actorUid: String, sessionCurrent: () -> Boolean): Sale {
         check(authorized(actorUid, sessionCurrent))
@@ -510,6 +521,7 @@ internal class StockSync(
         check(!existingDocument.exists() || existing?.actorUid == actorUid)
         val datasetId = shop.snapshot().datasetId
         val remote = if (existing != null) {
+            Timber.d("step=remote outcome=recovered")
             existing
         } else {
             val draft = shop.prepareOnlineCheckout(cartId, expectedVersion, cash, actorUid)
@@ -517,10 +529,14 @@ internal class StockSync(
             val first = retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) }
             val result = if (first is SaleUploadResult.Conflict && first.reason == "missing-stock-head" &&
                 checkoutProductIds(JSONObject(draft.payload)).all { initializeStockHead(datasetId, it) }
-            ) retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) } else first
+            ) {
+                Timber.d("step=submit outcome=retry reason=missing_stock_head")
+                retryAfterPermissionRace { stagedCheckout.upload(draft, online = true, offlineDevice = offlineDevice) }
+            } else first
             when (result) {
                 is SaleUploadResult.Confirmed -> RemoteSale(draft.datasetId, draft.actorUid, result.payload, result.saleLines)
                 is SaleUploadResult.Conflict -> {
+                    Timber.w("step=submit outcome=conflict reason=stock_changed")
                     shop.acknowledgeStockSync(draft.operationId)
                     error("Stock changed before checkout. Review the cart and try again.")
                 }
@@ -539,6 +555,7 @@ internal class StockSync(
         } catch (error: FirebaseFirestoreException) {
             if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
             // Re-read the current stock and operation receipt after a competing commit.
+            Timber.d("step=submit outcome=retry reason=denied")
             upload()
         }
     }

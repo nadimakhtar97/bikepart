@@ -13,6 +13,9 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.Upsert
+import com.nadim.bikepart.sync.ShopMember
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopRole
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "categories", indices = [Index(value = ["normalizedName"], unique = true)])
@@ -69,7 +72,8 @@ internal data class CorrectionRow(@PrimaryKey val operationId: String, val produ
 internal data class CartRow(@PrimaryKey val id: String, val number: Long, val customer: String, val editVersion: Long,
     @ColumnInfo(defaultValue = "'{}'") val stockReductions: String = "{}",
     @ColumnInfo(defaultValue = "''") val originDeviceId: String = "",
-    @ColumnInfo(defaultValue = "''") val originLabel: String = "")
+    @ColumnInfo(defaultValue = "''") val originLabel: String = "",
+    @ColumnInfo(defaultValue = "''") val customerPhone: String = "")
 
 @Entity(tableName = "cart_lines", primaryKeys = ["cartId", "productId"], foreignKeys = [ForeignKey(entity = CartRow::class, parentColumns = ["id"], childColumns = ["cartId"], onDelete = ForeignKey.CASCADE), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class CartLineRow(val cartId: String, val productId: String, val quantity: Long, val quotedPriceRupees: Long)
@@ -83,7 +87,8 @@ internal data class SaleRow(@PrimaryKey val id: String, val cartId: String, val 
     val customer: String, val recordedAt: Long, val revision: Long, val totalRupees: Long,
     val cashRupees: Long, val changeRupees: Long,
     @ColumnInfo(defaultValue = "''") val originDeviceId: String = "",
-    @ColumnInfo(defaultValue = "''") val originLabel: String = "")
+    @ColumnInfo(defaultValue = "''") val originLabel: String = "",
+    @ColumnInfo(defaultValue = "''") val customerPhone: String = "")
 
 // Receipt snapshots and their stock movements have no update/delete API.
 @Entity(tableName = "sale_lines", primaryKeys = ["saleId", "productId"], foreignKeys = [ForeignKey(entity = SaleRow::class, parentColumns = ["id"], childColumns = ["saleId"], onDelete = ForeignKey.RESTRICT), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
@@ -106,18 +111,47 @@ internal data class OfflineSaleRow(
     val revision: Long,
 )
 
+// Read-only projections and filters must resolve the same label. Never update sales.cartNumber.
+private const val SALE_DISPLAY_NUMBER =
+    "COALESCE((SELECT ordinal FROM draft_numbers WHERE draft_numbers.cartId = sales.cartId), sales.cartNumber)"
+
 private const val SALES_FILTER = """
     (:from IS NULL OR recordedAt >= :from) AND (:before IS NULL OR recordedAt < :before)
     AND (:pattern IS NULL OR id GLOB :pattern OR customer GLOB :pattern
-         OR (:prefix || cartNumber || :suffix) GLOB :pattern)
+         OR (:prefix || $SALE_DISPLAY_NUMBER || :suffix) GLOB :pattern)
 """
 
 @Dao
 internal interface ShopDao {
+    @Insert suspend fun insertDraftNumber(row: DraftNumberRow)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun importDraftNumber(row: DraftNumberRow): Long
+
+    @Query("SELECT * FROM draft_numbers WHERE cartId = :id")
+    suspend fun draftNumber(id: String): DraftNumberRow?
+
+    @Query("SELECT MAX(ordinal) FROM draft_numbers WHERE origin = :origin AND day = :day")
+    suspend fun lastDraftNumber(origin: String, day: String): Long?
+
+    @Query("UPDATE draft_numbers SET ordinal = :ordinal WHERE cartId = :id AND ordinal IS NULL")
+    suspend fun assignDraftNumber(id: String, ordinal: Long): Int
+
+    @Query("DELETE FROM draft_numbers WHERE cartId = :id AND ordinal IS NULL")
+    suspend fun removePreview(id: String): Int
+
+    @Query("""SELECT d.cartId, d.origin, d.day, COALESCE(d.ordinal,
+        (SELECT COALESCE(MAX(n.ordinal), 0) + 1 FROM draft_numbers n
+         WHERE n.origin = d.origin AND n.day = d.day)) AS ordinal
+        FROM carts c JOIN draft_numbers d ON d.cartId = c.id""")
+    suspend fun activeDraftNumbers(): List<DraftNumberRow>
+
     @Query("SELECT * FROM live_sync_enrollments WHERE datasetId = :datasetId AND actorUid = :actorUid")
     suspend fun liveSyncEnrollment(datasetId: String, actorUid: String): LiveSyncEnrollmentRow?
     @Query("SELECT EXISTS (SELECT 1 FROM live_sync_enrollments WHERE datasetId = :datasetId)")
     suspend fun hasLiveSyncEnrollment(datasetId: String): Boolean
+    @Query("SELECT * FROM live_sync_enrollments WHERE datasetId = :datasetId")
+    suspend fun liveSyncEnrollmentsForDataset(datasetId: String): List<LiveSyncEnrollmentRow>
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertLiveSyncEnrollment(row: LiveSyncEnrollmentRow)
     @Query("SELECT * FROM live_sync_outbox WHERE operationId = :operationId")
@@ -241,14 +275,14 @@ internal interface ShopDao {
     suspend fun receiptLines(id: String): List<SaleLineRow>
 
     @Query("""
-        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+        SELECT id, cartId, $SALE_DISPLAY_NUMBER AS cartNumber, customer, recordedAt, totalRupees,
                (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
         FROM sales ORDER BY recordedAt DESC, revision DESC, id LIMIT 3
     """)
     fun recentSales(): Flow<List<SaleListEntry>>
 
     @Query("""
-        SELECT sales.id, sales.cartNumber, sales.recordedAt,
+        SELECT sales.id, $SALE_DISPLAY_NUMBER AS cartNumber, sales.recordedAt,
                sale_lines.quantity, sale_lines.previousBalance, sale_lines.resultingBalance
         FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
         WHERE sale_lines.productId = :productId
@@ -257,7 +291,7 @@ internal interface ShopDao {
     suspend fun productSaleWindow(productId: String, limit: Int, offset: Long): List<ProductSaleEntry>
 
     @Query("""
-        SELECT id, cartId, cartNumber, customer, recordedAt, totalRupees,
+        SELECT id, cartId, $SALE_DISPLAY_NUMBER AS cartNumber, customer, recordedAt, totalRupees,
                (SELECT COUNT(*) FROM sale_lines WHERE saleId = sales.id) AS lineCount
         FROM sales WHERE
     """ + SALES_FILTER + """
@@ -283,6 +317,56 @@ internal interface ShopDao {
         from: Long, before: Long, pattern: String?, prefix: String, suffix: String,
         afterAmount: Long?, limit: Int,
     ): List<SaleAmountCount>
+    // Reports aggregates. Money is summed in Kotlin (BigInteger) from grouped rows;
+    // SQL SUM over quantity*price is never trusted with money.
+    @Query("""
+        SELECT sale_lines.productId AS productId, sale_lines.title AS title,
+               sale_lines.category AS category, sale_lines.quotedPriceRupees AS quotedPriceRupees,
+               SUM(sale_lines.quantity) AS units, MAX(sales.recordedAt) AS latestAt
+        FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sales.recordedAt >= :from AND sales.recordedAt < :before
+        GROUP BY sale_lines.productId, sale_lines.title, sale_lines.category, sale_lines.quotedPriceRupees
+    """)
+    suspend fun reportProductGroups(from: Long, before: Long): List<ReportProductGroup>
+
+    @Query("""
+        SELECT sale_lines.category AS category, sale_lines.quotedPriceRupees AS quotedPriceRupees,
+               SUM(sale_lines.quantity) AS units
+        FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sales.recordedAt >= :from AND sales.recordedAt < :before
+        GROUP BY sale_lines.category, sale_lines.quotedPriceRupees
+    """)
+    suspend fun reportCategoryGroups(from: Long, before: Long): List<ReportCategoryGroup>
+
+    @Query("""
+        SELECT COALESCE(SUM(sale_lines.quantity), 0) FROM sale_lines
+        JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sales.recordedAt >= :from AND sales.recordedAt < :before
+    """)
+    suspend fun reportUnitsSold(from: Long, before: Long): Long
+
+    @Query("SELECT MIN(recordedAt) FROM sales")
+    suspend fun reportEarliestSaleAt(): Long?
+
+    @Query("""
+        SELECT productId, SUM(quantity) AS pieces FROM stock_arrivals
+        WHERE recordedAt >= :from AND recordedAt < :before GROUP BY productId
+    """)
+    suspend fun reportArrivals(from: Long, before: Long): List<ReportMovementCount>
+
+    @Query("""
+        SELECT productId, SUM(COALESCE(movement, 0)) AS pieces, COUNT(*) AS events FROM stock_corrections
+        WHERE recordedAt >= :from AND recordedAt < :before GROUP BY productId
+    """)
+    suspend fun reportCorrections(from: Long, before: Long): List<ReportCorrectionCount>
+
+    @Query("""
+        SELECT sale_lines.productId AS productId, SUM(sale_lines.quantity) AS pieces
+        FROM sale_lines JOIN sales ON sales.id = sale_lines.saleId
+        WHERE sales.recordedAt >= :from AND sales.recordedAt < :before GROUP BY sale_lines.productId
+    """)
+    suspend fun reportSoldByProduct(from: Long, before: Long): List<ReportMovementCount>
+
     @Insert suspend fun insertSaleRow(row: SaleRow)
     @androidx.room.Transaction
     suspend fun insertSale(row: SaleRow) {
@@ -301,6 +385,8 @@ internal interface ShopDao {
     @Query("SELECT * FROM cart_lines ORDER BY cartId, productId") suspend fun cartLines(): List<CartLineRow>
     @Query("UPDATE cart_lines SET quotedPriceRupees = :price WHERE productId = :productId") suspend fun repriceCartLines(productId: String, price: Long)
     @Query("SELECT * FROM cart_sequence WHERE id = 1") suspend fun cartSequence(): CartSequenceRow?
+    @Query("UPDATE sales SET originDeviceId = :originDeviceId WHERE id = :saleId")
+    suspend fun retargetSaleOrigin(saleId: String, originDeviceId: String)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putCartSequence(row: CartSequenceRow)
     @Insert suspend fun insertCartRow(row: CartRow)
     @androidx.room.Transaction
@@ -384,6 +470,10 @@ internal interface ShopDao {
     @Insert suspend fun insertBalance(row: BalanceRow)
     @Insert suspend fun insertOpening(row: OpeningRow)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
+    @Query("SELECT * FROM member_profiles WHERE uid = :uid") suspend fun memberProfile(uid: String): MemberProfileRow?
+    @Query("SELECT * FROM member_profiles WHERE uid = :uid") fun observeMemberProfile(uid: String): Flow<MemberProfileRow?>
+    @Upsert suspend fun putMemberProfile(row: MemberProfileRow)
+    @Query("SELECT * FROM member_profiles ORDER BY uid") suspend fun allMemberProfiles(): List<MemberProfileRow>
 }
 
 @Entity(tableName = "online_checkout_receipts", foreignKeys = [ForeignKey(
@@ -391,9 +481,42 @@ internal interface ShopDao {
 )])
 internal data class OnlineCheckoutReceiptOwner(@PrimaryKey val saleId: String, val actorUid: String)
 
-internal const val SHOP_SCHEMA_VERSION = 25
 
-@Database(entities = [CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+
+@Entity(tableName = "member_profiles")
+internal data class MemberProfileRow(
+    @PrimaryKey val uid: String,
+    val displayName: String,
+    val phone: String,
+    val email: String,
+    val role: String,
+    val active: Boolean,
+    val permissions: String = "",
+    val updatedAtMillis: Long,
+)
+
+// Fail-closed: an unrecognized stored role maps to PendingApproval, never to a wider role.
+internal fun MemberProfileRow.toShopMember(): ShopMember = ShopMember(
+    uid = uid, active = active,
+    role = ShopRole.entries.firstOrNull { it.wireName == role } ?: ShopRole.PendingApproval,
+    permissions = ShopPermission.entries.filterTo(mutableSetOf()) { it.wireName in permissions.split(",") },
+    displayName = displayName, phone = phone, email = email,
+)
+
+internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfileRow = MemberProfileRow(
+    uid = uid,
+    displayName = displayName.orEmpty(),
+    phone = phone.orEmpty(),
+    email = email.orEmpty(),
+    role = role.wireName,
+    active = active,
+    permissions = permissions.joinToString(",") { it.wireName },
+    updatedAtMillis = updatedAtMillis,
+)
+
+internal const val SHOP_SCHEMA_VERSION = 1
+
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

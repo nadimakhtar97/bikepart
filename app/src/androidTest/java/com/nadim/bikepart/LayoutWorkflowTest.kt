@@ -66,6 +66,9 @@ class LayoutWorkflowTest : HiltShopTest() {
                     val result = hasText(title) and hasClickAction() and !hasSetTextAction()
                     compose.waitUntil(15_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNode(result).performScrollTo().assertIsDisplayed()
+                    compose.onNode(hasText("Stock") and isSelected())
+                        .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+                    compose.onNodeWithText("Home").assertIsNotSelected()
                     capture("stock-compact-${mode.name}-$scale")
                     val compactHome = compose.onNodeWithText("Home").fetchSemanticsNode().boundsInRoot
                     val compactMore = compose.onNodeWithText("More").fetchSemanticsNode().boundsInRoot

@@ -29,7 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class ArchivalWorkflowTest : HiltShopTest() {
+class ArchivalWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     private fun awaitSearch(label: String) = compose.waitUntil(20_000) {
@@ -66,15 +66,15 @@ class ArchivalWorkflowTest : HiltShopTest() {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
                 scenario = ActivityScenario.launch(MainActivity::class.java)
-                await("More"); click("More"); click("Archived products")
-                awaitSearch("Search archived products")
-                compose.onNodeWithContentDescription("Search archived products").performTextReplacement("No archived match ${System.nanoTime()}")
-                compose.onNodeWithText("No matching archived products").performScrollTo().assertIsDisplayed()
+                await("More"); click("More"); click("Inactive products")
+                awaitSearch("Search inactive products")
+                compose.onNodeWithContentDescription("Search inactive products").performTextReplacement("No archived match ${System.nanoTime()}")
+                compose.onNodeWithText("No matching inactive products").performScrollTo().assertIsDisplayed()
                 capture("archive-empty-${mode.name}-$scale")
-                compose.onNodeWithContentDescription("Search archived products").performTextReplacement(title)
+                compose.onNodeWithContentDescription("Search inactive products").performTextReplacement(title)
                 compose.onNode(hasText(title) and !hasSetTextAction()).performScrollTo().assertIsDisplayed()
                 capture("archive-list-${mode.name}-$scale")
-                click(title); await("Archived product")
+                click(title); await("Inactive product")
                 capture("archive-detail-${mode.name}-$scale")
                 compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
                 capture("archive-price-${mode.name}-$scale")
@@ -83,7 +83,7 @@ class ArchivalWorkflowTest : HiltShopTest() {
                     .assertCountEquals(0)
                 compose.onNodeWithText("Edit details").assertDoesNotExist()
                 click("Preview product labels"); await("Label copies")
-                click("Back"); await("Archived product")
+                click("Back"); await("Inactive product")
             }
         } finally {
             scenario?.close(); shell("settings put system font_scale $originalScale")
@@ -108,16 +108,16 @@ class ArchivalWorkflowTest : HiltShopTest() {
                 shop.addCartProduct(id, 0, product, "1")
                 shop.correctStock("archive-ui-$product", product, CorrectionKind.PhysicalCount, "0", "No pieces remain")
             } }
-            click("Archive product"); await("Archived product")
+            click("Archive product"); await("Inactive product")
             compose.onNodeWithText("Edit details").assertDoesNotExist()
             compose.onNodeWithText("Archive product").assertDoesNotExist()
             compose.onNodeWithText("Original archival detail").performScrollTo().assertIsDisplayed()
-            scenario!!.recreate(); await("Archived product")
+            scenario!!.recreate(); await("Inactive product")
             click("Back"); click("Stock")
             compose.onNodeWithText(title).assertDoesNotExist()
             scenario!!.close(); scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("More"); click("More"); click("Archived products"); await(title); click(title)
-            await("Archived product")
+            await("More"); click("More"); click("Inactive products"); await(title); click(title)
+            await("Inactive product")
             compose.onNodeWithText("No pieces remain", substring = true).performScrollTo().assertIsDisplayed()
             runBlocking { Shop.open(context).use { assertTrue(it.snapshot().products.single { row -> row.id == product }.archived) } }
         } finally {

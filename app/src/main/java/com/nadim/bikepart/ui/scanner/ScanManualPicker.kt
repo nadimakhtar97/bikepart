@@ -43,7 +43,7 @@ internal fun ScanManualPicker(shop: ShopSnapshot, catalog: Boolean, busy: Boolea
     if (results.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.manual_no_matching_desc), com.nadim.bikepart.R.drawable.ic_stock)
     else ShopListGroup {
         results.take(limit).forEachIndexed { index, product ->
-            StockProductRow(shop, product, loadPhoto, enabled = !busy,
+            StockProductRow(shop, product, loadPhoto, enabled = !busy, compact = true,
                 position = ShopListPosition(index, minOf(results.size, limit))) { select(product.id) }
         }
     }

@@ -1,3 +1,4 @@
+import { nfkc } from './nfkc.mjs'
 import { createHash } from 'node:crypto'
 import { decimal } from './lww.mjs'
 import unicode from './unicode16-fold.json' with {type:'json'}
@@ -35,13 +36,10 @@ export function cartGroups(change) {
   return new Set(change.groups)
 }
 const text = (v, nullable = false) => { if (!(nullable && v === null) && (typeof v !== 'string' || v.length > 4096)) fail('invalid-text') }
-// NFKC is provided only by the pinned ICU runtime; full default folding is
-// generated from the client's actual ICU4J 76.1 jar (see GenerateUnicode.java).
 export function categoryNameKey(value) {
   text(value)
-  if(process.versions.icu!==unicode.icu || process.versions.unicode!==unicode.unicode)fail('unsupported-normalization-runtime')
   if(!value.isWellFormed() || /[\x00-\x08\x0e-\x1f\x7f]/.test(value))fail('unsupported-category-name')
-  const display=value.normalize('NFKC').replace(/[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g,' ').replace(/^ | $/g,'')
+  const display=nfkc(value).replace(/[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g,' ').replace(/^ | $/g,'')
   if(!display)fail('empty-name')
   return [...display].map(c=>unicode.fold[c]??c).join('')
 }

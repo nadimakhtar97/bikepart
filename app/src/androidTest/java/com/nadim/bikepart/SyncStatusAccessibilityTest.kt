@@ -18,12 +18,14 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.Category
+import com.nadim.bikepart.shop.LiveEditCounts
 import com.nadim.bikepart.shop.OfflineStockAllocation
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
@@ -47,7 +49,7 @@ class SyncStatusAccessibilityTest(
 ) {
     companion object {
         private const val AUTOMATIC_HELP =
-            "Sync runs automatically for every save. You never need this screen to keep working."
+            "BikePart saves on this phone first. Sync runs automatically when the phone can connect to the shop."
         private const val MORE_SUPPORTING = "Automatic; open only to check progress"
         private const val INSUFFICIENT_STOCK_REASON = "Not enough stock on the other phone"
 
@@ -138,11 +140,14 @@ class SyncStatusAccessibilityTest(
     }
 
     @Composable
-    private fun SyncStatus() {
+    private fun SyncStatus(
+        stock: StockSyncOverview = stockSync,
+        live: LiveSyncOverview = LiveSyncOverview(edits = LiveEditCounts(held = 3)),
+    ) {
         SyncStatusRoute(
             shop = shop,
-            liveSync = LiveSyncOverview(heldIntents = 3),
-            stockSync = stockSync,
+            liveSync = live,
+            stockSync = stock,
             photoStatus = ProductPhotoSyncStatus.Ready,
             busy = false,
             deviceDesignationId = "phone-code-sentinel",
@@ -166,6 +171,7 @@ class SyncStatusAccessibilityTest(
             onFindingLookups = {},
             onArchived = {},
             onSales = {},
+            onReports = {},
             onTemplates = {},
             onBackups = {},
             updates = {},
@@ -225,13 +231,43 @@ class SyncStatusAccessibilityTest(
     }
 
     @Test
+    fun connectionAndWaitingAreSeparateFromRejectedEdits() {
+        val edits = mutableStateOf(LiveEditCounts())
+        render(scrollable = false) {
+            SyncStatus(StockSyncOverview(), LiveSyncOverview(active = true, enrolled = true, edits = edits.value))
+        }
+        compose.onNodeWithText("Photo sync is connected.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Live sync is active.").assertExists()
+        compose.onNodeWithText("Waiting to sync").assertDoesNotExist()
+        compose.onNodeWithText("Needs review").assertDoesNotExist()
+        compose.runOnIdle { edits.value = LiveEditCounts(held = 1, queued = 2, awaitingResult = 3) }
+        compose.onNodeWithText("Waiting to sync").assertExists()
+        compose.onNodeWithText("1 edit saved on this phone, not sent").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("2 edits queued to send").assertExists()
+        compose.onNodeWithText("3 edits awaiting a server result").assertExists()
+        compose.onNodeWithText("Needs review").assertDoesNotExist()
+        compose.runOnIdle { edits.value = edits.value.copy(rejected = 1) }
+        compose.onNodeWithText("Needs review").assertExists()
+        compose.onNodeWithText("The server rejected 1 edit").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1 edit saved on this phone, not sent").assertExists()
+        assertNoManualSyncControls()
+    }
+
+    @Test
     fun statusRemainsAccessibleAcrossThemesAndLargeText() {
         render(scrollable = false) { SyncStatus() }
+        compose.onNodeWithText("Needs review").assertExists()
+        compose.onNodeWithText("1 stock change needs review").assertExists()
+        compose.onNodeWithText("1 stock change waiting to sync").assertExists()
+        compose.onNodeWithText("1 offline sale waiting to sync").assertExists()
         val resources = context.resources
         compose.onNodeWithText(resources.getString(R.string.sync_status)).assertIsDisplayed()
-        compose.onNodeWithText(
-            resources.getQuantityString(R.plurals.live_sync_held_intents, 3, 3)
-        ).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("This phone has not confirmed live sync for the shop.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("This phone is not set up to send product edits yet.")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("3 edits saved on this phone, not sent")
+            .performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("${product.title}:", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
@@ -249,10 +285,18 @@ class SyncStatusAccessibilityTest(
             resources.getString(R.string.stock_sync_offline_review_receipt, "receipt-sentinel-1"),
             substring = true,
         ).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(
-            resources.getString(R.string.offline_stock_this_phone, "phone-code-sentinel"),
-            substring = true,
-        ).performScrollTo().assertIsDisplayed()
+        val phoneLabel = resources.getString(R.string.offline_stock_this_phone, "phone-code-sentinel")
+        val saveLabel = resources.getString(R.string.offline_stock_save_allocation)
+        compose.onAllNodesWithText(phoneLabel).assertCountEquals(0)
+        compose.onAllNodesWithText(saveLabel).assertCountEquals(0)
+        compose.onNodeWithText(resources.getString(R.string.offline_stock_edit_allocation))
+            .performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText(phoneLabel).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(saveLabel).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(resources.getString(R.string.offline_stock_hide_allocation))
+            .performScrollTo().assertIsDisplayed().performClick()
+        compose.onAllNodesWithText(phoneLabel).assertCountEquals(0)
+        compose.onAllNodesWithText(saveLabel).assertCountEquals(0)
         assertNoManualSyncControls()
     }
 

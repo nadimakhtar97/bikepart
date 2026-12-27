@@ -25,6 +25,11 @@ sealed interface ScanTarget {
     data class Template(val template: ProductTemplate) : ScanTarget
 }
 
+/**
+ * Treat a BikePart QR as a shop-specific identity and other codes as exact aliases in
+ * the current catalog. Resolve both against the current snapshot so a printed label
+ * cannot make an unavailable product or retired template selectable again.
+ */
 fun ShopSnapshot.resolveScan(payload: String, namespace: String = "external"): ScanTarget {
     val identity = if (payload.startsWith("bikepart:", ignoreCase = true)) ItemQr.parse(payload) else {
         val alias = barcodeAliases.singleOrNull { it.namespace == namespace && it.code == payload }

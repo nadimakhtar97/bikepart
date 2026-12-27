@@ -1,14 +1,17 @@
 package com.nadim.bikepart
 
 import com.nadim.bikepart.shop.Appearance
+import com.nadim.bikepart.shop.PhotoReference
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.sync.ShopMember
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,6 +20,20 @@ class ShopPermissionsTest {
         emptyList(), listOf(Product("product", "sku", "Brake pads", "category", "", 100, 2, buyingPriceRupees = 65)),
         1, Appearance.System,
     )
+
+    @Test fun editPermissionDoesNotGrantPrivatePhotoAccess() {
+        val product = shop.products.single().copy(photo = PhotoReference("a".repeat(64), 1),
+            additionalPhotos = listOf(PhotoReference("b".repeat(64), 2)))
+        val catalog = shop.copy(products = listOf(product))
+        val admin = ShopMembership("admin", ShopRole.Admin, emptySet())
+        val staff = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.EditProducts))
+        assertEquals(product, catalog.visibleTo(admin)!!.products.single())
+        assertTrue(staff.allows(Screen.Edit))
+        assertFalse(staff.copy(permissions = emptySet()).allows(Screen.Edit))
+        val visible = catalog.visibleTo(staff)!!.products.single()
+        assertNull(visible.photo)
+        assertTrue(visible.additionalPhotos.isEmpty())
+    }
 
     @Test fun restrictedMembershipCannotReadPriorReceiptOrBuyingPrice() {
         val staff = ShopMembership("staff", ShopRole.Staff, emptySet())
@@ -39,5 +56,74 @@ class ShopPermissionsTest {
         assertTrue(granted.allows(Screen.Sales))
         assertFalse(granted.allows(Screen.Carts))
         assertTrue(granted.allows(Screen.Receipt))
+    }
+
+    @Test fun checkoutKeepsDraftsButLosingReadSalesClosesAllHistoryRoutes() {
+        val cashier = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.Checkout))
+        val reader = cashier.copy(permissions = cashier.permissions + ShopPermission.ReadSales)
+        assertTrue(reader.allows(Screen.Carts))
+        assertTrue(cashier.allows(Screen.Carts))
+        for (route in listOf(Screen.Sales, Screen.Receipt, Screen.SalesForRange("2026-01-01", "2026-01-02"))) {
+            assertTrue(reader.allows(route))
+            assertFalse(cashier.allows(route))
+        }
+    }
+
+    @Test fun pendingApprovalMembershipGrantsNothing() {
+        val pending = ShopMembership("pending", ShopRole.PendingApproval, emptySet())
+        assertEquals("pendingApproval", ShopRole.PendingApproval.wireName)
+        assertEquals("admin", ShopRole.Admin.wireName)
+        assertFalse(pending.allows(ShopPermission.Checkout))
+        assertFalse(pending.allows(ShopPermission.ReadSales))
+        assertNull(shop.visibleTo(pending))
+        assertFalse(pending.allows(Screen.Home))
+        assertFalse(pending.allows(Screen.Stock))
+        assertFalse(pending.allows(Screen.More))
+        assertFalse(pending.allows(Screen.Checkout))
+        assertTrue(pending.allows(Screen.GoogleAccount))
+        // Defense-in-depth: even a pending membership carrying every grant must allow nothing.
+        val armedPending = ShopMembership("pending", ShopRole.PendingApproval, ShopPermission.entries.toSet())
+        ShopPermission.entries.forEach { assertFalse(armedPending.allows(it)) }
+    }
+
+    @Test fun pendingMemberNeverProducesGrantableMembership() {
+        val pending = ShopMember("pending", active = false, role = ShopRole.PendingApproval, permissions = emptySet())
+        assertNull(pending.membership())
+        val forceActivated = pending.copy(active = true)
+        assertNull(forceActivated.membership())
+    }
+
+    @Test fun reportsRouteFollowsReadSalesExactlyLikeSalesHistory() {
+        val admin = ShopMembership("admin", ShopRole.Admin, emptySet())
+        val owner = ShopMembership("owner", ShopRole.Owner, emptySet())
+        val granted = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.ReadSales))
+        val plainStaff = ShopMembership("staff2", ShopRole.Staff, emptySet())
+        val pending = ShopMembership("pending", ShopRole.PendingApproval, setOf(ShopPermission.ReadSales))
+        assertTrue(admin.allows(Screen.Reports))
+        assertFalse(owner.allows(Screen.Reports))   // Owner gets Checkout implicitly, not ReadSales
+        assertTrue(granted.allows(Screen.Reports))
+        assertFalse(plainStaff.allows(Screen.Reports))
+        assertFalse(pending.allows(Screen.Reports))
+    }
+
+    @Test fun reportsDrillDownHasItsOwnRestorableRouteWithTheSamePermissionAsSales() {
+        val reader = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.ReadSales))
+        val cashier = ShopMembership("owner", ShopRole.Owner, emptySet())
+        val date = "2026-12-12"
+        val drillDown = Screen.SalesForRange(date, date)
+
+        assertNotEquals(Screen.Sales, drillDown)
+        assertEquals(drillDown, Json.decodeFromString(Screen.serializer(), Json.encodeToString(Screen.serializer(), drillDown)))
+        assertTrue(reader.allows(drillDown))
+        assertFalse(cashier.allows(drillDown))
+    }
+
+    @Test fun shopMemberProfileFieldsDefaultToNullForLegacyMembers() {
+        val legacy = ShopMember("u1", active = true, role = ShopRole.Staff, permissions = emptySet())
+        assertNull(legacy.displayName); assertNull(legacy.phone); assertNull(legacy.email)
+        val pending = ShopMember("u2", active = false, role = ShopRole.PendingApproval,
+            permissions = emptySet(), displayName = "Synthetic User", phone = "+919876543210", email = "synthetic@example.com")
+        assertEquals("Synthetic User", pending.displayName)
+        assertEquals("+919876543210", pending.phone)
     }
 }

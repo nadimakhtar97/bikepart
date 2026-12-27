@@ -30,6 +30,15 @@ abstract class HiltShopTest {
 
     @Before fun injectShop() { hilt.inject() }
 
+    protected fun grantNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+            instrumentation.uiAutomation.grantRuntimePermission(
+                instrumentation.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS,
+            )
+        }
+    }
+
     @After fun closeShop() = runBlocking {
         if (::repository.isInitialized) repository.close()
     }
@@ -60,6 +69,10 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     var stockOutboxRemote: StockOutboxRemote? = null
     var liveProductRemote: LiveProductOutboxDrain? = null
     override fun liveProductOutboxRemote() = liveProductRemote
+    var verifiedShopReader: com.nadim.bikepart.sync.VerifiedShopReader? = null
+    override suspend fun verifiedShop(member: ShopMembership, current: () -> Boolean) =
+        verifiedShopReader?.verifiedShop(member, current)
+
     var liveMarkerOverride: LiveMarker? = null
     var liveMarkerReader: (suspend (String) -> LiveMarker?)? = null
     var liveEnrollmentOverride: Boolean? = null

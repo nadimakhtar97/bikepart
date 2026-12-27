@@ -2,6 +2,8 @@ package com.nadim.bikepart.ui.account
 
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,6 +64,7 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, model: ShopViewMode
                 val result = sharedShop.memberships().awaitResult()
                 members = result.documents.mapNotNull(sharedShop::member)
                     .filter { it.uid != uid && it.role != ShopRole.Admin }
+                    .sortedByDescending { it.role == ShopRole.PendingApproval }
                 selected = null
             }
         }) {
@@ -75,13 +78,15 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, model: ShopViewMode
         if (!available.isNullOrEmpty()) ShopListGroup {
             available.forEachIndexed { index, member ->
                 ShopListRow(
-                    title = member.uid,
+                    title = member.displayName?.takeIf { it.isNotBlank() } ?: member.uid,
                     position = ShopListPosition(index, available.size),
-                    supporting = stringResource(
-                        if (!member.active) R.string.shop_member_inactive
-                        else if (member.role == ShopRole.Owner) R.string.shop_membership_owner
-                        else R.string.shop_membership_staff,
-                    ),
+                    supporting = when {
+                        member.role == ShopRole.PendingApproval && !member.phone.isNullOrBlank() -> member.phone!!
+                        member.role == ShopRole.PendingApproval -> stringResource(R.string.shop_membership_pending_approval)
+                        !member.active -> stringResource(R.string.shop_member_inactive)
+                        member.role == ShopRole.Owner -> stringResource(R.string.shop_membership_owner)
+                        else -> stringResource(R.string.shop_membership_staff)
+                    },
                     enabled = enabled,
                     onClick = { selected = member; failed = false; saved = false },
                     showChevron = true,
@@ -92,13 +97,26 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, model: ShopViewMode
             androidx.compose.runtime.key(member) {
                 var draft by remember { mutableStateOf(member) }
                 Text(stringResource(R.string.shop_member_edit, member.uid))
+                if (member.role == ShopRole.PendingApproval) {
+                    Text(stringResource(R.string.shop_member_choose_role), style = MaterialTheme.typography.titleSmall)
+                    ShopListGroup {
+                        listOf(ShopRole.Admin, ShopRole.Owner, ShopRole.Staff).forEachIndexed { index, role ->
+                            RoleRow(
+                                label = stringResource(role.labelRes()),
+                                selected = draft.role == role,
+                                enabled = enabled,
+                                position = ShopListPosition(index, 3),
+                            ) { draft = draft.copy(role = role) }
+                        }
+                    }
+                }
                 val rowCount = ShopPermission.entries.size + 1
                 ShopListGroup {
                     GrantCheckbox(
                         stringResource(R.string.shop_member_active), draft.active, enabled, ShopListPosition(0, rowCount),
                     ) { draft = draft.copy(active = it) }
                     ShopPermission.entries.forEachIndexed { index, permission ->
-                        val inherited = member.role == ShopRole.Owner && permission == ShopPermission.Checkout
+                        val inherited = draft.role == ShopRole.Owner && permission == ShopPermission.Checkout
                         GrantCheckbox(
                             stringResource(permission.label()), inherited || permission in draft.permissions,
                             enabled && !inherited, ShopListPosition(index + 1, rowCount),
@@ -107,8 +125,8 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, model: ShopViewMode
                         }
                     }
                 }
-                ShopPrimaryButton(stringResource(R.string.shop_member_save), enabled = enabled && draft != member) {
-                    val updated = draft
+                ShopPrimaryButton(stringResource(R.string.shop_member_save), enabled = enabled && draft != member && draft.role != ShopRole.PendingApproval) {
+                    val updated = if (member.role == ShopRole.PendingApproval) draft.copy(active = true) else draft
                     submit {
                         model.updateMembership(uid, member, updated)
                         members = members?.map { if (it.uid == updated.uid) updated else it }
@@ -136,6 +154,30 @@ private fun GrantCheckbox(
         leading = { Checkbox(checked, onCheckedChange = null, enabled = enabled) },
         position = position,
     )
+}
+
+@Composable
+private fun RoleRow(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    position: ShopListPosition,
+    click: () -> Unit,
+) {
+    ShopListRow(
+        title = label,
+        modifier = Modifier.toggleable(selected, enabled = enabled, role = Role.RadioButton, onValueChange = { if (it) click() }),
+        enabled = enabled,
+        leading = { RadioButton(selected, onClick = null, enabled = enabled) },
+        position = position,
+    )
+}
+
+private fun ShopRole.labelRes(): Int = when (this) {
+    ShopRole.Admin -> R.string.shop_membership_admin
+    ShopRole.Owner -> R.string.shop_membership_owner
+    ShopRole.Staff -> R.string.shop_membership_staff
+    ShopRole.PendingApproval -> R.string.shop_membership_pending_approval
 }
 
 private fun ShopPermission.label(): Int = when (this) {

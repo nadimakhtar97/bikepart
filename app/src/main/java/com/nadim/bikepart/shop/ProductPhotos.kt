@@ -13,7 +13,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-data class PhotoReference(val sha256: String, val sizeBytes: Long) {
+data class PhotoReference(val sha256: String, val sizeBytes: Long) : java.io.Serializable {
     init {
         require(sha256.matches(Regex("[0-9a-f]{64}")))
         require(sizeBytes in 1..MAX_PHOTO_BYTES)

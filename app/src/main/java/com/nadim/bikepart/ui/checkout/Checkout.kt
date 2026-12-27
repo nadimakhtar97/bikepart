@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -61,13 +62,12 @@ internal fun CashCheckout(
                 val product = shop.products.single { it.id == line.productId }
                 ShopListRow(
                     product.title,
-                    supporting = stringResource(R.string.pieces, indianNumber(line.quantity)),
-                    meta = stringResource(
-                        R.string.pieces_2,
-                        indianNumber(line.quantity),
+                    supporting = stringResource(
+                        R.string.checkout_quantity_price,
+                        pluralStringResource(R.plurals.editor_pieces, if (line.quantity == 1L) 1 else 2, indianNumber(line.quantity)),
                         indianNumber(line.quotedPriceRupees),
-                        indianNumber(line.totalRupees)
                     ),
+                    meta = stringResource(R.string.rupee_amount, indianNumber(line.totalRupees)),
                     position = ShopListPosition(index, cart.lines.size),
                     minHeight = 72.dp
                 )

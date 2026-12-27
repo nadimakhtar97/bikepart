@@ -29,7 +29,21 @@ archived and retired targets keep manual fallback without mutation. Template
 aliases only prefill new-product catalog details; sale and receiving reject them.
 Product aliases reuse explicit cart quantity, stock-arrival save and catalog
 Open existing/Copy actions. Schema 13 is additive; see
-[schema history](../app/schemas/README.md). Backup/restore is not implemented yet.
+[schema history](../app/schemas/README.md).
+
+## After restoring a shop
+
+A current BikePart backup captures saved barcode links and their reassignment
+history. It preserves the exact code, including leading zeroes and letter case.
+If you linked or moved a barcode after the backup was taken, that newer change
+won't be in the restored copy.
+
+For a replacement-phone rehearsal, follow the [Drive restore preview](restore-preview.md)
+and [safe restore steps](safe-restore.md) with sample data. After restoring a
+sample shop, scan a supplier barcode you linked before the backup. Check that
+it opens the expected product before confirming any cart line or stock change.
+Saving a [local backup ZIP](local-backup.md) doesn't add it to the in-app Drive
+restore list.
 
 ## Validation
 

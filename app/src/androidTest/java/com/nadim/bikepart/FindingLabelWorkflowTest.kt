@@ -66,15 +66,15 @@ class FindingLabelWorkflowTest : HiltShopTest() {
         for (name in listOf(make, "$make · $model", location)) {
             compose.waitUntil(15_000) { compose.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText(name) and hasClickAction()).performScrollTo().assertIsEnabled().performClick()
-            await("$name (retired)")
-            compose.onNodeWithText("$name (retired)").performScrollTo().assertIsDisplayed()
+            await("$name (inactive)")
+            compose.onNodeWithText("$name (inactive)").performScrollTo().assertIsDisplayed()
         }
         capture("finding-label-retirement")
         scenario.close()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         openProduct()
-        compose.onNodeWithText("Location: $location (retired)").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("$make · $model (retired)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Location: $location (inactive)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("$make · $model (inactive)").performScrollTo().assertIsDisplayed()
         capture("finding-label-retired")
         compose.onNodeWithText("12 pieces").performScrollTo().assertIsDisplayed()
     }

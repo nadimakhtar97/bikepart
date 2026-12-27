@@ -1,25 +1,33 @@
 # Android UI guidelines
 
-Google's Material Design 3 governs BikePart's in-app Android UI. Use public
-Jetpack Compose Material 3 APIs from the project's Compose BOM. Android
-accessibility, safe areas and system behavior apply across the app.
+Material 3 Expressive is the default design system for all BikePart-owned
+Android UI: screens, navigation, cards, lists, forms, sheets, dialogs, and
+interaction feedback. Apply it through the shared theme and components, not
+through one-off screen styling. Android accessibility, safe areas and system
+behavior apply across the app.
 
 ## Reference and precedence
 
-Follow [Google's Material Design 3](https://m3.material.io/) for visual roles
+Follow [Material 3 Expressive in Compose](https://developer.android.com/develop/ui/compose/designsystems/material3) for theming, components and motion. Follow [Google's Material Design 3](https://m3.material.io/) for visual roles
 and interaction patterns and the [Compose Material 3 API](https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary)
 for implementation. Shared shop components compose these APIs and retain shop
-workflow, labels and semantics. Use platform behavior for system-owned surfaces.
+workflow, labels and semantics. Prefer public APIs in the pinned Compose
+libraries. If no Expressive variant fits the workflow or library version, use
+shared Expressive tokens with a suitable standard Material 3 component and
+record the exception in the PR. Use native Android behavior for system-owned UI.
 
 ## Theme and tokens
 
 `BikepartTheme` applies a fixed BikePart Material 3 color scheme with light and
-dark variants, standard Material typography and shapes, and matching system bar
+dark variants, Material typography and shapes, Expressive motion, and matching system bar
 icons. Appearance offers System, Light and Dark. System follows device
 configuration changes. Explicit choices use the existing Shop/Room persistence
 and backup contract.
 
-Use semantic roles from `MaterialTheme.colorScheme`, `typography` and `shapes`.
+Use shared color, typography, shape and motion roles. Prefer built-in motion
+and preserve reduced-motion behavior; frequent counter actions should not wait
+for animation. Use semantic roles from `MaterialTheme.colorScheme`,
+`typography` and `shapes`.
 Pair container and foreground roles. Use `ShopSpacing` for layout and 48dp
 interactive targets. Amounts retain whole rupees and Indian grouping. Use the
 locally bundled Material Symbols through semantic `ic_*` resources.
@@ -349,8 +357,49 @@ visible in each group.
 [Guidelines](https://m3.material.io/components/lists/guidelines) ·
 [Specs](https://m3.material.io/components/lists/specs)
 
+### Counter data: title, price, quantity, location and stock status
+
+Use the shared segmented surface (`ShopListRow` with `counterRow = true`) for Stock,
+catalog results and unfinished carts. Keep the Material endpoint shapes,
+pressed and selected states, and surfaceContainer background. Allow the title
+and supporting details to wrap. Keep row text available to screen readers and
+put the verb on the click action. Keep overflow and selection independently
+accessible.
+
+- Use titleMedium for a product or customer name in the surface foreground.
+  Use bodyMedium in onSurfaceVariant for category, fitment and labelled
+  locations. Pair “Locations: B3” with the inventory icon. Keep missing
+  locations explicit in pickers. Stock can omit unknown metadata.
+- Show neutral on-hand pieces and the whole-rupee selling price together in
+  titleSmall, for example “On hand: 20 pieces · ₹1,200 per piece”. Use
+  indianNumber for grouping. Low stock uses the warning chip and out of
+  stock the danger chip, each with text. Ordinary availability needs no alert.
+- In an open Cart show the quoted unit price, the stepper and labelled product
+  total. In Carts show “2 products · 5 pieces” and the saved Cart total in
+  titleMedium. Reserve headline emphasis for the payable amount.
+
+### Carts tab
+
+- Lead with the customer name and put the cart number underneath. For unnamed
+  carts use the number as the title. Keep the origin visible for other phones.
+  Use neutral supporting text for distinct products and total pieces, with
+  localized units. Omit individual quantities and repeated unfinished labels.
+- Label the saved amount **Cart total** above the shared Indian-formatted rupee
+  value. Align it right and let it stack below the summary when space is tight.
+  Reserve stronger emphasis for the amount payable at checkout.
+- Tap to open. Long-press or use the labelled **Select cart** accessibility
+  action to select that row. Taps then toggle selection. Keep the count,
+  **Cancel** and **Delete selected** outside the scrolling list and allow them
+  to wrap. Show **New sale** only in normal mode.
+- Use the Material error role for destructive actions, including the final
+  **Delete**. Confirm the number of drafts and explain that stock is unchanged.
+  Cancel and Back dismiss the current step without deleting anything.
+
 ## Shop component and screen patterns
 
+- Use Material enter-always scrolling for the Stock title when the content
+  scrolls. Pin product details and task bars to keep Back and actions available.
+  Let the destination bar own bottom system insets and consume its padding once.
 - Use centered 22/28 bold app titles. Preserve labelled Home, Stock, Carts and
   More navigation with 24dp icons, filled/outlined selection variants, a tonal
   selected indicator and 12/16 bold labels. Navigation uses the surface role.
@@ -368,8 +417,9 @@ visible in each group.
 - Follow the project-wide [list guidance](#lists) for shop collections.
 - Use the reference's neutral inverse-surface filled button for the main action;
   outlined buttons are secondary. Buttons grow for wrapped text and have at
-  least 48dp targets. Reuse `ShopPrimaryButton` in `ui/ShopScreens.kt` and the
-  shared page, group, row and field primitives in `ui/ShopLayout.kt`.
+  least 48dp targets. Reuse `ShopPrimaryButton` in `ui/components/ShopButtons.kt`,
+  page and group primitives in `ui/components/ShopLayout.kt`, and rows and
+  fields in `ui/components/ShopCollections.kt`.
 - Sub-screens show their contextual title in the centred app bar with a 48dp
   arrow back button. Generic page headers do not repeat the app bar label; a
   detail screen may repeat the item name it was opened for, because the app bar
@@ -389,18 +439,12 @@ visible in each group.
   the [buffered draft pattern](quoted-carts.md#persistence-and-save-behavior)
   to preserve typing and the keyboard session; structural actions and leaving the
   cart wait for all pending drafts to commit.
-- Expressive components considered and deferred (2026-12, M3 Expressive
-  refactor): `SearchBar`/`DockedSearchBar` replace the contained-styled
-  `ShopSearchField` only if live-inline search results are redesigned (the
-  search bar owns an expanded results container that would cover the stock
-  screen's persistent filter chips); connected `ToggleButton` groups do not
-  replace the passive-`RadioButton` Appearance rows; no cart quantity stepper
-  exists to pilot a standard `ButtonGroup` (quantity is a typed Pieces field);
-  `SplitButton` has no qualifying primary-plus-related-menu site (the
-  overflow ⋮ menu stays `IconButton + DropdownMenu`); floating toolbars and
-  flexible app bars are deferred until a scroll-collapsing surface or a
-  floating action cluster is designed — labelled navigation and centred
-  titles remain the approved patterns.
+- Use the Expressive component that matches the interaction, not just the
+  appearance. Search must keep live results and active filters reachable.
+  Split buttons belong only where a primary action has related alternatives;
+  keep an ordinary overflow menu for unrelated actions. Choose flexible app
+  bars and floating toolbars when they support scroll or action behavior; keep
+  navigation labels and actions accessible.
 - Product rows show title, category, combined quantity/price and meaningful stock
   status. Do not render permanent SKU or internal product IDs in ordinary browse,
   detail, cart, receiving, scanner-result or receipt-line views. Keep identifiers
@@ -712,18 +756,27 @@ model.
   state. Primary Save and Checkout actions remain visible.
 - Stock rows open details on tap. Their labelled three-dot menu offers edit,
   receiving, copying and label shortcuts without removing full detail actions.
-- Stock-health/category chips expose common selections; advanced filters use a
-  scrollable sheet. Retain every existing lookup/decimal filter, active selection
+- Sort shows the active order beside Filters and wraps below it as needed.
+  Preserve catalog order by default. Sort all matches before showing a page.
+  Keep a 40dp decorative photo or placeholder and stack it below the amount
+  at large font scales so it cannot compress the product name.
+- Stock-health chips wrap to fit the available width. Filters opens a scrollable
+  sheet with Category first. Retain every lookup/decimal filter, active selection
   summaries, validation and explicit clearing.
-- The open Cart groups product lines and Add products on one surface. The
-  pinned footer shows the saved cart total and Checkout, stacking at narrow
-  widths, large text sizes or long totals. At large text sizes it yields space
-  to the keyboard while editing. An inline Pieces field supports direct entry
-  alongside increment and decrement controls. See the [cart stock decision](adr/0005-cap-unfinished-carts-at-on-hand-stock.md)
-  for the approved zero-quantity removal and stock-limit behavior. Each line has
-  stock, other-cart demand and quoted unit price information without displaying
-  SKU or internal product IDs. Cart actions in the app bar provide
-  Save and return to carts and Discard cart.
+- Use **product** for a cart or sale entry and **pieces** for quantity in visible
+  text and accessibility labels. For example, “1 product · 5 pieces”, “₹200 per
+  piece” and “Product total: ₹1,000”. The open Cart omits stock and other-cart
+  counts. Show stock limits in actionable errors.
+- Place Customer label (optional) and Customer phone (optional) together.
+  Use a phone keyboard and allow clearing. Use the shared capsule stepper
+  (− | quantity | +) with 48dp targets and product-specific descriptions.
+  Each tap changes one piece. At one, minus removes just that product.
+- Announce a single polite status for unsaved changes, saving, failure or
+  Saved on this phone. Keep retry and reload next to errors. The stepper shows
+  the draft. Product totals, the summary and Saved cart total reflect committed
+  values. Keep Add products in the scroll area. Stack the total and Checkout
+  when space is tight and move the footer into the scroll area with the keyboard.
+  Cart actions include Save and return to carts and Discard cart.
 - Sales history groups receipts newest-first by device-local calendar day, with
   Today / Yesterday / date headings, count and exact whole-rupee daily total.
   Totals must support the sum of multiple maximum-value receipts without overflow.

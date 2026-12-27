@@ -59,6 +59,7 @@ internal fun OfflineCheckoutControls(
             }
         }
     }
+    var showAllocationSettings by rememberSaveable(shop.datasetId) { mutableStateOf(false) }
     var confirmReplacement by rememberSaveable { mutableStateOf(false) }
     var confirmRetirement by rememberSaveable { mutableStateOf(false) }
 
@@ -142,53 +143,64 @@ internal fun OfflineCheckoutControls(
                     }
                 }
             }
-            Text(stringResource(R.string.offline_stock_this_phone, deviceDesignationId))
-            ShopSecondaryButton(onClick = {
-                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("phone code", deviceDesignationId))
-            }, enabled = !busy) {
-                Text(stringResource(R.string.offline_stock_copy_phone_code))
-            }
-            ShopSecondaryButton(onClick = { targetDesignation = deviceDesignationId }, enabled = !busy) {
-                Text(stringResource(R.string.offline_stock_use_this_phone))
-            }
-            ShopTextField(
-                value = targetDesignation,
-                onValueChange = { targetDesignation = it.trim() },
-                label = stringResource(R.string.offline_stock_target_phone),
-                modifier = Modifier.fillMaxWidth(),
+            ShopSecondaryButton(
+                onClick = { showAllocationSettings = !showAllocationSettings },
                 enabled = !busy,
-                singleLine = true,
-            )
-            ShopListGroup {
-                activeProducts.forEachIndexed { index, product ->
-                    ShopListPanel(ShopListPosition(index, activeProducts.size)) {
-                        ShopTextField(
-                            value = quantities[product.id].orEmpty(),
-                            onValueChange = { value -> if (value.isEmpty() || value.all(Char::isDigit)) quantities[product.id] = value },
-                            label = stringResource(R.string.offline_stock_quantity_label, product.title),
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !busy,
-                            supporting = stringResource(R.string.offline_stock_on_hand, indianNumber(product.quantity)),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        )
+            ) {
+                Text(stringResource(
+                    if (showAllocationSettings) R.string.offline_stock_hide_allocation
+                    else R.string.offline_stock_edit_allocation,
+                ))
+            }
+            if (showAllocationSettings) {
+                Text(stringResource(R.string.offline_stock_this_phone, deviceDesignationId))
+                ShopSecondaryButton(onClick = {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("phone code", deviceDesignationId))
+                }, enabled = !busy) {
+                    Text(stringResource(R.string.offline_stock_copy_phone_code))
+                }
+                ShopSecondaryButton(onClick = { targetDesignation = deviceDesignationId }, enabled = !busy) {
+                    Text(stringResource(R.string.offline_stock_use_this_phone))
+                }
+                ShopTextField(
+                    value = targetDesignation,
+                    onValueChange = { targetDesignation = it.trim() },
+                    label = stringResource(R.string.offline_stock_target_phone),
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy,
+                    singleLine = true,
+                )
+                ShopListGroup {
+                    activeProducts.forEachIndexed { index, product ->
+                        ShopListPanel(ShopListPosition(index, activeProducts.size)) {
+                            ShopTextField(
+                                value = quantities[product.id].orEmpty(),
+                                onValueChange = { value -> if (value.isEmpty() || value.all(Char::isDigit)) quantities[product.id] = value },
+                                label = stringResource(R.string.offline_stock_quantity_label, product.title),
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !busy,
+                                supporting = stringResource(R.string.offline_stock_on_hand, indianNumber(product.quantity)),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            )
+                        }
                     }
                 }
-            }
-            ShopPrimaryButton(stringResource(R.string.offline_stock_save_allocation),
-                enabled = !busy && shop.products.size <= 450 && targetDesignation.isNotBlank() && activeProducts.all { product ->
-                    quantities[product.id]?.toLongOrNull()?.let { it <= product.quantity } == true
-                }) {
-                val values = activeProducts.associate { it.id to requireNotNull(quantities[it.id]?.toLongOrNull()) }
-                val reducesHeldStock = activeProducts.any { product ->
-                    (shop.offlineStockAllocations[product.id]?.remaining ?: 0L) > values.getValue(product.id)
+                ShopPrimaryButton(stringResource(R.string.offline_stock_save_allocation),
+                    enabled = !busy && shop.products.size <= 450 && targetDesignation.isNotBlank() && activeProducts.all { product ->
+                        quantities[product.id]?.toLongOrNull()?.let { it <= product.quantity } == true
+                    }) {
+                    val values = activeProducts.associate { it.id to requireNotNull(quantities[it.id]?.toLongOrNull()) }
+                    val reducesHeldStock = activeProducts.any { product ->
+                        (shop.offlineStockAllocations[product.id]?.remaining ?: 0L) > values.getValue(product.id)
+                    }
+                    if (shop.offlineStockAllocations.values.any {
+                            it.remaining > 0 && it.designationId != targetDesignation
+                        } || reducesHeldStock || stockSync.pendingOfflineSales > 0
+                    ) confirmReplacement = true
+                    else onAssignOfflineCheckout(targetDesignation, values, false, {}, {})
                 }
-                if (shop.offlineStockAllocations.values.any {
-                        it.remaining > 0 && it.designationId != targetDesignation
-                    } || reducesHeldStock || stockSync.pendingOfflineSales > 0
-                ) confirmReplacement = true
-                else onAssignOfflineCheckout(targetDesignation, values, false, {}, {})
             }
         }
     }

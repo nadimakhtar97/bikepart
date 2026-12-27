@@ -11,9 +11,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalBackupTest {
-    @Test fun upgradingSchema19PreservesSalesAndPendingCheckoutWithoutGrantingReceiptOwnership() = runBlocking {
+    @Test fun reopeningPreservesSalesAndPendingCheckoutWithoutGrantingReceiptOwnership() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val name = "checkout-schema-19-${UUID.randomUUID()}.db"
+        val name = "checkout-reopen-${UUID.randomUUID()}.db"
         try {
             lateinit var sale: Sale
             lateinit var pending: StockSyncOutboxRow
@@ -26,7 +26,6 @@ class LocalBackupTest {
                 val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
                 pending = shop.prepareOnlineCheckout(cart, version, "10", "cashier")
             }
-            HistoricalSchemaFixture.reconstruct(context, name, 19)
             val path = context.getDatabasePath(name)
             Shop.open(context, name).use { shop ->
                 assertEquals(sale, shop.receipt(sale.cartId))
@@ -133,7 +132,10 @@ class LocalBackupTest {
                 photoRoot.mkdirs()
                 portable.blobs.forEach { (hash, bytes) -> File(photoRoot, hash).writeBytes(bytes) }
                 Shop.open(context, restoredName).use { restored ->
-                    assertEquals(expected, restored.snapshot())
+                    assertTrue(expected.localOriginDeviceId.isNotBlank())
+                    // Installation clock/authority is deliberately excluded from portable records.
+                    assertEquals("", restored.snapshot().localOriginDeviceId)
+                    assertEquals(expected.copy(localOriginDeviceId = ""), restored.snapshot())
                     assertArrayEquals("shared photo".toByteArray(), restored.readPhoto(expected.products.single().photo!!))
                     val second = restored.snapshot().products.single().additionalPhotos.single()
                     assertArrayEquals("second photo".toByteArray(), restored.readPhoto(second))

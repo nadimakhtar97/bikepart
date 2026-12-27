@@ -1,6 +1,5 @@
 package com.nadim.bikepart.ui.stock
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +19,14 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
@@ -37,6 +44,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -45,7 +53,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.AttributeType
-import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.CatalogSearch
 import com.nadim.bikepart.shop.DecimalFilter
 import com.nadim.bikepart.shop.LookupNames
@@ -83,8 +90,46 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
 
+internal enum class StockOrder(val label: Int) {
+    Catalog(R.string.stock_sort_catalog),
+    Name(R.string.stock_sort_name),
+    Quantity(R.string.stock_sort_quantity),
+    Price(R.string.stock_sort_price);
+
+    /** Sort the whole match set before paging. Ties retain the catalog order. */
+    fun applyTo(matches: List<Product>): List<Product> = when (this) {
+        Catalog -> matches
+        Name -> matches.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+        Quantity -> matches.sortedBy { it.quantity }
+        Price -> matches.sortedBy { it.priceRupees }
+    }
+}
+
+@Composable
+private fun StockSort(order: StockOrder, onSelect: (StockOrder) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ShopSecondaryButton(onClick = { open = true }) {
+            Text(stringResource(R.string.stock_sort, stringResource(order.label)))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            StockOrder.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(option.label)) },
+                    leadingIcon = { RadioButton(selected = order == option, onClick = null) },
+                    modifier = Modifier.semantics { selected = order == option },
+                    onClick = {
+                        open = false
+                        onSelect(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
 private data class PreparedCatalog(val snapshot: ShopSnapshot, val search: CatalogSearch)
-private data class CatalogResult(val snapshot: ShopSnapshot, val filter: ProductFilter, val products: List<Product>)
+private data class CatalogResult(val snapshot: ShopSnapshot, val filter: ProductFilter, val order: StockOrder, val products: List<Product>)
 
 @Composable
 internal fun StockHealthIndicator(product: Product) {
@@ -143,6 +188,11 @@ private fun SearchFilter(label: String, choices: List<Pair<String, String>>, sel
     }, confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.shared_close)) } })
 }
 
+/**
+ * Keep filters with the screen while the ViewModel supplies fresh shop snapshots.
+ * Indexing and matching run in the background, so only show results for the current
+ * snapshot and filter. An older match could show a stale balance.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: PhotoLoader, onOpen: (String) -> Unit,
@@ -156,26 +206,29 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
     var health by rememberSaveable(initialHealth) { mutableStateOf(initialHealth?.let { StockHealth.valueOf(it) }) }
     var definition by rememberSaveable { mutableStateOf<String?>(null) }
     var decimal by rememberSaveable { mutableStateOf("") }
+    var order by rememberSaveable { mutableStateOf(StockOrder.Catalog) }
     var limit by rememberSaveable { mutableIntStateOf(40) }
     val decimalError = definition != null && decimal.isNotBlank() && runCatching { exactDecimal(decimal) }.isFailure
     val filter = ProductFilter(query, category, make?.takeUnless { it == "unknown" }, model, location?.takeUnless { it == "none" }, health,
         make == "unknown", location == "none", if (definition != null && decimal.isNotBlank() && !decimalError) DecimalFilter(requireNotNull(definition), decimal) else null)
-    LaunchedEffect(filter) { limit = 40 }
+    LaunchedEffect(filter, order) { limit = 40 }
     val prepared by produceState<PreparedCatalog?>(null, shop) {
         value = withContext(Dispatchers.Default) { PreparedCatalog(shop, CatalogSearch(shop)) }
     }
     val search = prepared?.takeIf { it.snapshot === shop }?.search
-    val results by produceState<CatalogResult?>(null, search, filter, decimalError) {
+    val results by produceState<CatalogResult?>(null, search, filter, decimalError, order) {
         value = null
         val current = search
-        if (current != null) value = withContext(Dispatchers.Default) { CatalogResult(shop, filter, if (decimalError) emptyList() else current.find(filter)) }
+        if (current != null) value = withContext(Dispatchers.Default) {
+            val matches = if (decimalError) emptyList() else current.find(filter)
+            CatalogResult(shop, filter, order, order.applyTo(matches))
+        }
     }
     ShopSearchField(query, { query = it }, stringResource(R.string.search_products),
-        enabled = !busy, supporting = stringResource(R.string.search_products_supporting),
-        scanLabel = stringResource(R.string.search_scan_stock), onScan = onScan)
-    Row(Modifier
-        .fillMaxWidth()
-        .horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+        enabled = !busy, placeholder = stringResource(R.string.stock_search_hint),
+        scanLabel = stringResource(R.string.search_scan_stock), onScan = onScan,
+        clearOnExit = false)
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
         ShopChoiceChip(
             label = stringResource(R.string.search_all_stock),
             selected = health == null,
@@ -190,25 +243,17 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
         }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-        ShopChoiceChip(
-            selected = category != null, onClick = { expanded = true },
-            label = category?.let { id -> shop.categories.find { it.id == id }?.name }
-                ?: stringResource(R.string.all_categories),
-            trailing = {
-                Icon(
-                    painterResource(R.drawable.ic_expand_more),
-                    contentDescription = null
-                )
-            })
-        ShopSecondaryButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
+        ShopSecondaryButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
             Icon(painterResource(R.drawable.ic_filter), contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(ShopSpacing.small))
-            Text(stringResource(R.string.search_more_filters))
+            Text(stringResource(R.string.search_filters))
         }
+        StockSort(order) { order = it }
         if (query.isNotEmpty() || category != null || make != null || model != null || location != null || health != null || definition != null) TextButton(onClick = { query = ""; category = null; make = null; model = null; location = null; health = null; definition = null; decimal = "" },
             modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.search_clear_and_filters)) }
     }
     val active = listOfNotNull(
+        shop.categories.find { it.id == category }?.let { stringResource(R.string.formatted_text, stringResource(R.string.category_2), it.name) },
         make?.let { id -> stringResource(R.string.make_2, shop.makes.find { it.id == id }?.name ?: stringResource(R.string.finding_unknown_fitment)) },
         model?.let { id -> stringResource(R.string.model_2, shop.models.find { it.id == id }?.name.toString()) },
         location?.let { id -> stringResource(R.string.location, shop.locations.find { it.id == id }?.name ?: stringResource(R.string.no_location_assigned)) },
@@ -247,10 +292,10 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
             }
         }
     }
-    val found = results?.takeIf { it.snapshot === shop && it.filter == filter }?.products?.filter { it.availableForSelection }
+    val found = results?.takeIf { it.snapshot === shop && it.filter == filter && it.order == order }?.products
     if (found == null) Text(stringResource(R.string.search_searching), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     else {
-        Text(stringResource(R.string.matching_products, found.size), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Text(pluralStringResource(R.plurals.matching_products, found.size, found.size), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (found.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.search_no_matching_desc), R.drawable.ic_stock)
         else ShopListGroup {
             val access = LocalShopMembership.current
@@ -273,8 +318,10 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
                     }
                     ShopOverflowMenu(stringResource(R.string.actions_for_2, product.title), items, enabled = !busy)
                 })
-                StockProductRow(shop, product, loadPhoto, enabled = !busy, menu = menu,
-                    position = ShopListPosition(index, minOf(found.size, limit))) { onOpen(product.id) }
+                key(product.id) {
+                    StockProductRow(shop, product, loadPhoto, enabled = !busy, menu = menu, compact = true,
+                        position = ShopListPosition(index, minOf(found.size, limit))) { onOpen(product.id) }
+                }
             }
         }
         if (found.size > limit) ShopSecondaryButton(onClick = { limit += 40 },
@@ -286,7 +333,7 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
 
 @Composable
 internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: PhotoLoader, enabled: Boolean = true, menu: (@Composable () -> Unit)? = null,
-    position: ShopListPosition = ShopListPosition.Single, onOpen: () -> Unit) {
+    position: ShopListPosition = ShopListPosition.Single, compact: Boolean = false, onOpen: () -> Unit) {
     val category = shop.categories.single { it.id == product.categoryId }.name
     val retiredSuffix = stringResource(R.string.retired_suffix)
     val locations = shop.locations.asSequence()
@@ -305,19 +352,45 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
         .sortedWith(compareBy({ it.first }, { LookupNames.key(it.second) }))
         .map { (retired, name) -> name + if (retired) retiredSuffix else "" }
         .toList()
+    val stackPhoto = LocalDensity.current.fontScale >= 1.5f
+    val photo: @Composable () -> Unit = {
+        ProductPhoto(product.photo, loadPhoto, Modifier.size(if (compact) 48.dp else 40.dp).clearAndSetSemantics {}, decodeSize = 160)
+    }
     ShopListRow(
         title = product.title,
         position = position,
-        supporting = stringResource(R.string.pieces_5, category, indianNumber(product.quantity)),
-        meta = stringResource(R.string.rupee_amount, indianNumber(product.priceRupees)),
-        leading = { ProductPhoto(product.photo, loadPhoto, Modifier.size(52.dp)) },
+        counterRow = true,
+        emphasizeMeta = compact,
+        meta = if (compact) stringResource(R.string.rupee_amount, indianNumber(product.priceRupees)) else null,
+        leading = if (stackPhoto) null else photo,
         status = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                StockFindingText(
-                    label = if (locations.isEmpty()) stringResource(R.string.no_location_assigned)
-                    else stringResource(R.string.stock_result_locations, stockFindingPreview(locations)),
+                Text(
+                    pluralStringResource(
+                        if (compact) R.plurals.stock_result_pieces else R.plurals.stock_row_quantity_price,
+                        product.quantity.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        indianNumber(product.quantity),
+                        stringResource(R.string.editor_price, indianNumber(product.priceRupees)),
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
                 )
-                StockFindingText(
+                if (stackPhoto) photo()
+                StockFindingText(category)
+                if (!compact || locations.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
+                        Icon(
+                            painterResource(R.drawable.ic_inventory),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        StockFindingText(
+                            if (locations.isEmpty()) stringResource(R.string.no_location_assigned)
+                            else stringResource(R.string.stock_result_locations, stockFindingPreview(locations)),
+                        )
+                    }
+                }
+                if (!compact || fitments.isNotEmpty()) StockFindingText(
                     label = if (fitments.isEmpty()) stringResource(R.string.finding_unknown_fitment)
                     else stringResource(R.string.stock_result_fitment, stockFindingPreview(fitments)),
                 )
@@ -357,7 +430,7 @@ internal fun StockProductRow(shop: ShopSnapshot, product: Product, loadPhoto: Ph
 private fun StockFindingText(label: String) {
     Text(
         text = label,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

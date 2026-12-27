@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -28,7 +28,6 @@ import androidx.compose.runtime.setValue
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.sync.ShopRole
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -46,12 +45,14 @@ import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
 import com.nadim.bikepart.ui.catalog.attributeDisplay
+import com.nadim.bikepart.shop.DraftPhoto
+import com.nadim.bikepart.ui.components.ProductPhotoViewer
+import com.nadim.bikepart.ui.components.viewPhoto
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.ProductPhoto
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopSectionHeader
@@ -59,7 +60,7 @@ import com.nadim.bikepart.ui.stock.StockHealthIndicator
 import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
-internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> Unit, onManage: () -> Unit, loadPhoto: PhotoLoader,
+internal fun ProductDetails(shop: ShopSnapshot, product: Product, onManage: () -> Unit, loadPhoto: PhotoLoader,
     busy: Boolean, onCopy: () -> Unit, onTemplate: () -> Unit, onCorrection: (CorrectionKind) -> Unit, onArchive: () -> Unit,
     onReceive: () -> Unit, onLabels: () -> Unit,
     correctionHistory: @Composable () -> Unit,
@@ -87,6 +88,10 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
                 modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.cancel)) }
         },
     )
+    val photos = (listOfNotNull(product.photo) + product.additionalPhotos).map { DraftPhoto(reference = it) }
+    var viewing by rememberSaveable(product.id) { mutableStateOf<Int?>(null) }
+    viewing?.let { ProductPhotoViewer(photos, it, loadPhoto, close = { viewing = null }) }
+    val primary = if (product.photo == null) Modifier else Modifier.viewPhoto(0) { viewing = it }
     val colors = MaterialTheme.colorScheme
     // At large system text the photo would squeeze the title into a narrow column.
     val stackHeader = LocalDensity.current.fontScale >= 1.5f
@@ -96,8 +101,8 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             color = colors.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Text(stringResource(R.string.pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.headlineSmall)
-        if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.selling_price, indianNumber(product.priceRupees)), style = MaterialTheme.typography.titleMedium)
+        if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(2.dp))
         if (product.deleted) Text(stringResource(R.string.product_lifecycle_deleted), style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -105,30 +110,29 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onEdit: () -> 
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         else StockHealthIndicator(product)
     }
-    Surface(shape = MaterialTheme.shapes.medium, color = colors.primary.copy(alpha = .08f).compositeOver(colors.surface)) {
+    Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceContainerLow) {
         if (stackHeader) Column(Modifier
             .fillMaxWidth()
             .padding(ShopSpacing.content),
             verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-            ProductPhoto(product.photo, loadPhoto, Modifier.size(96.dp))
+            ProductPhoto(product.photo, loadPhoto, primary.size(96.dp))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp), content = summary)
         } else Row(Modifier
             .fillMaxWidth()
             .padding(ShopSpacing.content), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
-            ProductPhoto(product.photo, loadPhoto, Modifier.size(104.dp))
+            ProductPhoto(product.photo, loadPhoto, primary.size(104.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), content = summary)
         }
     }
     if (product.additionalPhotos.isNotEmpty()) {
         ShopSection(stringResource(R.string.photos_gallery)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                items(listOfNotNull(product.photo) + product.additionalPhotos) { reference ->
-                    ProductPhoto(reference, loadPhoto, Modifier.size(160.dp))
+                itemsIndexed(photos) { index, photo ->
+                    ProductPhoto(photo.reference, loadPhoto, Modifier.size(160.dp).viewPhoto(index) { viewing = it })
                 }
             }
         }
     }
-    if (product.availableForSelection && canEdit) ShopPrimaryButton(stringResource(R.string.product_edit_details), enabled = !busy, onClick = onEdit)
     if (shop.missingRequired(product.id).isNotEmpty()) Text(stringResource(R.string.product_catalog_incomplete), style = MaterialTheme.typography.bodyMedium)
     if (product.availableForSelection && access.allows(Screen.Correction)) {
         ShopSectionHeader(stringResource(R.string.product_correct_stock))

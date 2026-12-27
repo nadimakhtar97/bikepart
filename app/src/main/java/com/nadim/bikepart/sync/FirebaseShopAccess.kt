@@ -8,7 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-internal enum class ShopRole { Admin, Owner, Staff }
+internal enum class ShopRole(val wireName: String) {
+    Admin("admin"), Owner("owner"), Staff("staff"), PendingApproval("pendingApproval")
+}
 
 internal enum class ShopPermission(val wireName: String) {
     EditProducts("editProducts"),
@@ -24,8 +26,9 @@ internal data class ShopMembership(
     val permissions: Set<ShopPermission>,
 ) {
     fun allows(permission: ShopPermission): Boolean =
-        role == ShopRole.Admin || (role == ShopRole.Owner && permission == ShopPermission.Checkout) ||
-            permission in permissions
+        role != ShopRole.PendingApproval &&
+            (role == ShopRole.Admin || (role == ShopRole.Owner && permission == ShopPermission.Checkout) ||
+                permission in permissions)
 }
 
 internal class FirebaseSession(

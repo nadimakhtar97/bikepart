@@ -8,7 +8,7 @@ BikePart is an Android inventory and cash POS app for a motorcycle-parts shop. T
 - For domain work, use [the glossary](GLOSSARY.md), [domain guidance](docs/agents/domain.md), and relevant [ADRs](docs/adr/). For UI, start with the current [Material 3 guidelines](docs/ui-guidelines.md); older Fluent UI decisions are historical, not the current design reference.
 - Keep the diff focused. Preserve existing work and local changes. For multi-step work that affects stored data, sync, permissions, or release behavior, identify the affected contract, failure cases, and verification plan before editing.
 - For GitHub issues, use [issue tracker guidance](docs/agents/issue-tracker.md) and [triage labels](docs/agents/triage-labels.md) when the task calls for them. For Hermes work, follow the [coding handoff](docs/agents/coding-handoff.md).
-- Start with the [skill routing table](docs/agents/skills.md). Use only the skills needed for the task; BikePart’s rules take precedence over generic skill recipes.
+- Start with the [skill routing table](docs/agents/skills.md) for the relevant BikePart guides. Use any skills available in your environment only as supplemental guidance.
 
 ## Repository map
 
@@ -21,18 +21,48 @@ BikePart is an Android inventory and cash POS app for a motorcycle-parts shop. T
 | Firebase Functions | [Backend runbook](functions/README.md), [Node test scripts](functions/package.json) |
 | Tests and releases | [JVM tests](app/src/test/), [device tests](app/src/androidTest/), [release workflow](.github/workflows/release.yml), [release procedure](docs/releases.md) |
 
+- When you add a function, check whether its name, signature, and body make its purpose and guarantees clear. If its contract or rationale is not obvious, add a short KDoc directly above it in the same PR. Explain why it exists and the relevant constraint: for example, who may call it, what must commit together, or what happens on failure or retry. This applies to work by people and AI agents. Skip comments that only restate obvious code.
+
+## Core workflow maps
+
+Start with the relevant map before changing a shop workflow: [Stock changes](docs/agents/flows/stock-changes.md), [Cash checkout](docs/agents/flows/cash-checkout.md), or [Fresh-phone setup](docs/agents/flows/fresh-phone-setup.md).
+
+For behavior changes, name the invariant in the PR, add or point to the regression check, and update the map if the flow changes. Report build/unit checks, device-test APK compilation, and actual device/emulator runs separately.
+
+## Diagnostic logging
+
+- Check logging coverage whenever adding or changing a function. Add or update safe diagnostics at the owning workflow boundary when it makes a decision, failure, retry, or state transition a maintainer needs to trace. Use existing coverage rather than logging every call; no entry/exit noise, repeated loop or recomposition logs, or errors for expected cancellations.
+- In Android Kotlin use `Timber.d` for diagnostic progress and `Timber.w` for useful warnings. Let the `DebugTree` installed by [ShopApplication](app/src/main/java/com/nadim/bikepart/ShopApplication.kt) supply the tag; do not add explicit feature tags or per-log build checks for these diagnostics. Firebase Functions use their existing server logging APIs.
+- The Logcat tag is `BP - (File.kt:line)#method`, generated from the caller. It can change when the code moves, so filter by stable message fields, not the tag or source line. For example, `adb logcat -T 1 -v brief | grep -F 'step=public_heads outcome=failed'` on a shell with `grep` shows catalog-read failures. The old `BikePartSetup:W` tag filter does not match these logs.
+- Use `step=<fixed_step> outcome=<fixed_outcome> reason=<fixed_reason>` in the message. Use short allowlisted values and omit `reason` when it adds no information. Do not duplicate the file and function in the message; use the Timber caller tag to locate the logger. Example: `step=public_heads outcome=failed reason=read_invalid_wire`.
+- Never log customer information, account/shop/device/dataset/document or operation IDs, credentials, raw exceptions or payloads, database rows, or private URLs. The application plants its tree only when `BuildConfig.DEBUG` is true: Debug and Offline Staging can emit diagnostics; Release does not plant the tree. Do not add telemetry or change logging trees, permissions, retries or persistence to satisfy this rule.
+- For workflow changes, note the expected `step` and outcome in the PR and verify one useful trace with synthetic data where possible. Report what ran. See [the phased logging audit](https://github.com/nadimakhtar97/bikepart/issues/208).
+
 ## Build and verify
 
 Read [SETUP.md](SETUP.md) first. The current setup uses JDK 25, Android SDK API 37.1,
-Build Tools 37.0.0, and Firebase configuration. A clean checkout can use the
-[synthetic debug fixture](SETUP.md#clean-checkout-and-pull-request-checks) for build,
-lint, and JVM tests only; it is not a live Firebase project. Use the checked-in Gradle
-wrapper from the repo root. There is one Gradle module, `:app`, with debug and release
-build types and no product flavors.
+Build Tools 37.0.0, and Firebase configuration. Debug requires the
+[synthetic debug fixture](SETUP.md#clean-checkout-and-pull-request-checks) for Debug builds,
+JVM tests and isolated emulator checks; it is not a live Firebase project. Use the checked-in Gradle
+wrapper from the repo root. There is one Gradle module, `:app`, with `debug`,
+`release`, and `staging` build types and no product flavors.
 
-Use the Android CLI (`android`) for supported operations; see the
-[Android CLI skill](.agents/skills/android-cli/SKILL.md). Use the documented Gradle
-and ADB entry points for the rest. Run `adb devices` before device checks. Prefer an
+- **BikePart Debug** uses `com.nadim.bikepart.debug` and loopback Firebase
+  emulators only. Release keeps `com.nadim.bikepart`.
+- **Offline Staging** uses `com.nadim.bikepart.staging` and the visible
+  **BikePart Staging** name. Use the [offline Staging build steps](SETUP.md#offline-staging-apk)
+  and its own checked-in synthetic fixture. Use synthetic data on an authorized
+  test device or emulator. This APK does not have network permission and is
+  not suitable for testing Google sign-in, Firestore, or Drive.
+- **Connected Staging** uses the same Staging package and a dedicated test key.
+  Follow the [runbook](docs/sync/connected-staging.md) for the explicit opt-in.
+  Its only allowed Firebase project is `bikepart-staging-97`. Never switch the
+  repository default or enable billing or deploy without separate approval.
+- To test sync without a live shop, use the [isolated Firebase emulators](tools/firestore/README.md).
+  Do not turn on networking in Offline Staging or point it at a live shop as a
+  shortcut for connected testing.
+
+Use the Android CLI (`android`) for supported operations when available. Follow [build setup](SETUP.md) for the Gradle and ADB entry points. Run `adb devices` before device checks. Prefer an
 authorized physical test device with sample data, or use an emulator. Never install
 over a live shop device or test against live shop data without explicit approval.
 
@@ -58,7 +88,8 @@ configuration just to make local validation pass.
 
 - Keep business rules out of composables; follow neighboring state and dependency patterns. Use Android string resources and shared Material 3 components for user-facing UI.
 - Preserve stable product, cart, sale, dataset, and operation identities. Keep the receipt, stock deduction, and cart completion consistent across retries, offline use, and process restart. Do not use a catalog refresh to overwrite confirmed live stock or pending local stock changes.
-- For schema changes, export the new Room schema and test upgrade from actual supported installed schemas and restore from supported portable backups. Check stock, carts, receipts, history, and attachments. Never use destructive fallback to make an upgrade pass.
+- Until the first real public Production release from `main`, keep Room at version 1. Edit the current schema and regenerate only `1.json`; do not add migrations or historical exports. Explicitly clear data/reinstall **test** installations whenever the schema changes; do not silently erase app data. Format 1 archives from the retired pre-release schema are unsupported. Backup export format and Firestore wire protocol have their own versions; do not reset or bump them just because Room changes.
+- The committed [Room lifecycle policy](app/schemas/room-policy.json), CI guard and [release procedure](docs/releases.md#freeze-room-v1-after-the-first-production-release) govern the transition. Immediately after first real Production publication, open a dedicated reviewed PR freezing the exact v1 export and first release ID/tag/commit/hash. Once released, immutable exports cannot be replaced, policy cannot revert to pre-release, and schema changes require a new Room version plus explicit registered migration(s), tested on supported installed schemas and portable backups. Never use destructive fallback. Check stock, carts, receipts, history and attachments.
 - For shared-shop changes, test reconnects, duplicate delivery, out-of-order catalog/stock/sale updates, and relevant permission changes. Keep role checks in place and use isolated fixtures, not production accounts.
 - Do not commit local Firebase configs, signing credentials, tokens, customer records, or shop data. Use synthetic data in logs, screenshots, fixtures, and PRs. Do not deploy rules, publish releases, or change production data without explicit authorization.
 

@@ -10,30 +10,24 @@
 ## Contents
 
 1. [What problem this solves](#1-what-problem-this-solves)
-2. [The model in one picture](#2-the-model-in-one-picture)
-3. [The pieces](#3-the-pieces)
-4. [Vocabulary](#4-vocabulary)
-5. [Lifecycle of one save](#5-lifecycle-of-one-save)
+2. [When it helps](#when-it-helps)
+3. [Follow one edit](#follow-one-edit)
+4. [What crosses between phones?](#what-crosses-between-phones)
+5. [Small glossary](#small-glossary)
 6. [Conflicts and awkward cases](#6-conflicts-and-awkward-cases)
 7. [Trying it safely on emulators](#7-trying-it-safely-on-emulators)
 8. [Production rollout](#8-production-rollout)
 9. [Using it day to day](#9-using-it-day-to-day)
-10. [Safety rules](#10-safety-rules)
+10. [What to improve before widening the rollout](#what-to-improve-before-widening-the-rollout)
+    - [Safety rules](#10-safety-rules)
 11. [Current state](#11-current-state)
 
 ## 1. What problem this solves
 
-A shop runs on more than one phone. Each phone has its own local database, and
-today each kind of data syncs through a different mechanism: a catalog
-publication, a selling-price listener, a stock outbox, a photo sync. Staff have
-to visit a sync screen, and two people editing the same product need a human to
-pick the winner.
-
-Automatic live sync replaces that with one protocol for every shop business
-record — products, categories, stock, sales, carts, photos — and no buttons.
-Ordinary conflicts resolve by a fixed rule instead of a prompt. The rest of this
-page describes the activated v2 behavior; the banner and Section 11 record what
-is actually live today.
+Staff can keep working from each phone's own shop records when the connection
+drops. Supported product edits are sent automatically once the phone can reach
+the shared shop. Stock, completed sales and photos have their own checks.
+This does not make unfinished carts shared or turn a Drive backup into live sync.
 
 One design rule explains almost everything else:
 
@@ -133,22 +127,34 @@ and [Room apply and checkpoint](../../app/src/main/java/com/nadim/bikepart/shop/
 | --- | --- |
 | **Room / Firestore** | The phone's working database / the shared cloud store that carries changes. |
 | **Outbox / inbox** | Saved outgoing work / downloaded changes waiting to be applied. |
-| **Dataset / epoch** | Which set of shop records this is / which activation those changes belong to. |
+| **Dataset ID** (`datasetId`) | The ID of the set of shop records being synced. |
+| **Epoch** (`epoch`) | The ID of the active sync generation for those records, not a counter that changes on every edit. |
 | **Marker / enrollment** | The shop's switch for v2 / this installation's recorded binding to the verified shop and account. |
 | **Operation ID / edit stamp** | The label reused on retries / the ordering label recorded when the edit was made. |
 | **Last-writer-wins (LWW)** | For supported editable fields, keep the value with the later recorded edit stamp. It's deterministic, not proof that an offline device's clock was right. |
 | **Head / commit / checkpoint** | The currently accepted record / a numbered batch of changes / the last batch this phone finished applying. |
 | **Tombstone** | A deletion marker that keeps references and history intact. It isn't the same as archiving. |
 | **Allocation / checkout fence** | Units set aside for the designated offline installation / the safety version checked before an online sale is finalized. |
-|      |               |
-|      |               |
+
+Think of the dataset as the shop's sync notebook and the epoch as the ID on
+the current volume. If you change a supported product description, the server
+can accept it as a new numbered commit in the same volume: the commit revision
+advances, but the dataset ID and epoch stay the same. If a new generation is
+deliberately activated for the dataset, it gets a different epoch. An edit
+already bound to the old epoch cannot be applied as-is to the new generation.
+See the [wire contract](live-protocol.md) for the actual fields.
+
+## 6. Conflicts and awkward cases
+
+| When this happens | What BikePart does |
+| --- | --- |
 | Two people edit the same price | Later edit stamp wins; no Admin prompt. |
 | They edit different fields of the same product | Both survive; LWW is per field. |
 | A device clock is far in the future | Rejected as skew, work retained; it never wins forever. |
 | An old offline edit arrives after a delete | The tombstone wins; stale drafts cannot resurrect it. |
 | Stock, sales, allocations, receipts | Never LWW. Only the transactional stock engine, with holds and immutable receipts. |
 | Two phones check out the same cart | Only the origin phone may complete it; the server re-checks cart version and origin. |
-| A console document is hard-deleted | Normalized to a tombstone using the source event's time, not function run time. |
+| A supported catalog document is deleted from the live generation's `publicRecords` | The console bridge records a deletion marker using the event's time. This does not apply to sales or stock records. |
 | A product in an unfinished cart is deleted | Checkout is blocked until the line is removed; the line stays visible and explainable. |
 
 Category attributes, ordered photos, fitment/location sets and complete cart lines
@@ -190,20 +196,32 @@ fixed by [live-rollout.md](live-rollout.md).
 
 ## 9. Using it day to day
 
-After activation, the day-to-day experience is:
+Sync runs in the background. Open **More → Sync status**, if available to
+your account, to see what this phone is waiting on. This screen is not a
+“sync now” button and does not show a last-successful-sync time for all data.
 
-- **Nothing to press.** The status screen reads: "Sync runs automatically for every
-  save. You never need this screen to keep working."
-- **More → Sync status** becomes a diagnostic: pending count, last successful sync,
-  stock conflicts, photo consent state, and the offline-checkout designation and
-  retirement controls.
-- **Manual catalog publication is gone.** The pre-v2 collections were removed from the client and remain read-only server evidence; they are not a second source of truth.
-- **Setup is once per shop:** the Admin signs in, membership is active, the dataset
-  matches, photo consent is requested during Admin account setup, and every reconnect
-  re-verifies dataset, epoch and membership. Silent already-authorized startup
-  remains a verification gate.
-- **Offline still works.** Carts, arrivals and corrections queue locally. An
-  offline sale requires the designated phone's allocation and proof.
+| What you see | What to do |
+| --- | --- |
+| Stock changes or offline sales **waiting to sync** | Leave the original change or receipt in place. Reconnect using the normal shop account and give the phone time to send it. Don't ring up the same sale again just because the other phone can't see it yet. |
+| A stock change **needs review** | Read the reason and compare the two stock counts. Ask the shop admin if you can't resolve it. Don't enter a second correction just to clear a warning. |
+| This phone **is not enrolled**, or edits are **waiting to enroll** | Ask the admin to check the signed-in account, shop membership and phone setup. Local visibility is not confirmation that someone else received the edit. |
+| **Photo access needed** or a photo account mismatch | Check photo access under **More → Google account** with the admin. Keep the photo folder private. This status is separate from shop backups and from the stock queue. |
+
+Even when the visible counters are zero, confirm an important edit or receipt
+on the other authorized phone before relying on it there. A draft cart isn't
+a reservation, and shared offline checkout still needs allocated stock on the
+designated phone. For a device replacement, follow the
+[backup and restore guide](../restore-preview.md), not the live sync counters.
+
+### Fresh or reset phone
+
+A new phone (or one whose app data was cleared) shows **Set up this phone**
+after sign-in: it loads the existing shop, never a second one. Setup restores
+catalog, stock and permitted receipts — **not** unfinished carts — and ends
+with “Shop ready. Unfinished carts were not restored.” A phone holding a
+different copy with unsynced local work shows **This phone has unsynced
+changes** and nothing is replaced silently. See
+[fresh-phone setup](fresh-phone-setup.md).
 
 ## What to improve before widening the rollout
 
@@ -241,6 +259,8 @@ After activation, the day-to-day experience is:
    origin-only checkout, and that a stale draft can't reopen a sold cart.
    Run the [isolated emulator suites](../../tools/firestore/README.md) first;
    unit checks alone don't establish convergence across two devices.
+
+## 10. Safety rules
 
 1. Stock, sales, allocations and receipts are never last-writer-wins.
 2. Never clear Room, never run a destructive migration, never restore an old backup

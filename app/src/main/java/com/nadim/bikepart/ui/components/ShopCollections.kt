@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -117,8 +118,14 @@ internal fun ShopListRow(
     role: Role? = null,
     // Two-line list row minimum (Expressive list specs); rows grow with content.
     minHeight: Dp = 64.dp,
+    longClickLabel: String? = null,
+    metaMaxLines: Int = 2,
+    counterRow: Boolean = false,
+    emphasizeMeta: Boolean = false,
 ) {
-    val metaStyle = MaterialTheme.typography.titleMedium
+    val metaStyle = if (emphasizeMeta) {
+        MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    } else MaterialTheme.typography.titleMedium
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -148,7 +155,7 @@ internal fun ShopListRow(
                             Text(
                                 it,
                                 style = metaStyle,
-                                maxLines = 2,
+                                maxLines = metaMaxLines,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -167,7 +174,7 @@ internal fun ShopListRow(
                             Text(
                                 it,
                                 style = metaStyle,
-                                maxLines = 2,
+                                maxLines = metaMaxLines,
                                 textAlign = TextAlign.End,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.widthIn(max = metaMax)
@@ -187,20 +194,29 @@ internal fun ShopListRow(
             .heightIn(min = minHeight)
             .semantics {
                 actionLabel?.let {
-                    contentDescription = it
+                    // Counter rows need the merged price, quantity and location read aloud.
+                    if (!counterRow) contentDescription = it
                     if (onClick != null) onClick(label = it, action = null)
                 }
+                longClickLabel?.let { onLongClick(label = it, action = null) }
                 role?.let { this.role = it }
             }
         val shapes = position.shapes()
         val colors = shopSegmentedListColors()
-        val label: @Composable () -> Unit = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        val label: @Composable () -> Unit = {
+            if (counterRow) Text(title, style = MaterialTheme.typography.titleMedium)
+            else Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         val leadingContent = leading ?: icon?.let { { ShopIconTile(it) } }
         val supportingContent: (@Composable () -> Unit)? =
             if (supporting != null || bottomContent != null) {
                 {
                     Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
-                        if (supporting != null) Text(supporting, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (supporting != null) Text(
+                            supporting,
+                            maxLines = if (counterRow) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         bottomContent?.invoke()
                     }
                 }

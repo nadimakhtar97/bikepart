@@ -40,7 +40,7 @@ The current quantity of a stocked product recorded by the shop. Quantities in un
 The latest known amount the shop pays per piece for a stocked product. An unknown buying price is recorded as ₹0.
 
 **Low-stock threshold**:
-An optional whole-number quantity set for a stocked product. Stock at or below this quantity is low; zero stock is always out of stock, even without a threshold.
+The alert defaults to 1 piece. Saving a blank or zero resets it to 1. A higher whole number alerts earlier. Positive stock at or below the threshold is low. Zero stock is always out of stock.
 
 **Stock arrival**:
 A received quantity of an existing stocked product, with the purchase cost of that arrival retained in its history.
