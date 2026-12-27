@@ -395,6 +395,17 @@ private fun AuthorizedShopApp(
             }
             return
         }
+        if (route == Screen.Receipt && backStack.getOrNull(backStack.lastIndex - 1) in
+            listOf(Screen.Cart, Screen.Checkout)
+        ) {
+            // This receipt closed a draft. Popping to that draft or its checkout would
+            // immediately reopen the receipt through the completed-sale recovery effect.
+            attemptedCheckoutCart = ""
+            newCartId = ""
+            selectedId = ""
+            selectTab(if (mayOpen(Screen.Carts)) Screen.Carts else Screen.Home)
+            return
+        }
         val target = when (route) {
             Screen.Checkout, Screen.CartProducts -> Screen.Cart
             Screen.Receipt -> Screen.Sales
