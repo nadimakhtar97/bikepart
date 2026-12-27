@@ -25,6 +25,8 @@ internal fun MoreRoute(
     onTemplates: () -> Unit,
     onBackups: () -> Unit,
     updates: @Composable () -> Unit,
+    showDeveloper: Boolean = com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release",
+    onVersionTap: (() -> Unit)? = null,
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -46,6 +48,8 @@ internal fun MoreRoute(
                 onTemplates = onTemplates,
                 onBackups = onBackups,
                 updates = updates,
+                showDeveloper = showDeveloper,
+                onVersionTap = onVersionTap,
             )
         }
     }

@@ -264,6 +264,13 @@ private fun AuthorizedShopApp(
     openMemberReview: Boolean,
     onMemberReviewHandled: () -> Unit,
 ) {
+    val unlock = remember(membership.uid, membership.role) { com.nadim.bikepart.diagnostics.DiagnosticUnlock() }
+    var diagnosticsUnlocked by remember(membership.uid, membership.role) { mutableStateOf(false) }
+    var diagnosticExporting by remember { mutableStateOf(false) }
+    val diagnosticAvailable = com.nadim.bikepart.diagnostics.diagnosticAllowed(membership.role, BuildConfig.BUILD_TYPE, diagnosticsUnlocked)
+    fun testToolsAllowed() = com.nadim.bikepart.diagnostics.diagnosticTestToolsAllowed(
+        model.access.value.membership?.role, BuildConfig.BUILD_TYPE, BuildConfig.CONNECTED_STAGING,
+    )
     val availableDestinations = destinations.filter { membership.allows(it.screen) }
     val updateService = updater()
     val reminderService = reminders()
@@ -279,6 +286,7 @@ private fun AuthorizedShopApp(
     var installing by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val photoUnavailable = stringResource(R.string.photo_unavailable_choose_it_again_or)
+    val diagnosticShareTitle = stringResource(R.string.diagnostics_export)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
 
@@ -325,8 +333,9 @@ private fun AuthorizedShopApp(
     val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
     val salesSession = readSession?.takeIf { it.member == membership }
-    fun mayOpen(screen: Screen): Boolean = membership.allows(screen) ||
-        (screen == Screen.Receipt && model.checkoutReceipt.value?.cartId == selectedId)
+    fun mayOpen(screen: Screen): Boolean = if (screen == Screen.DeveloperOption) diagnosticAvailable
+        else membership.allows(screen) ||
+            (screen == Screen.Receipt && model.checkoutReceipt.value?.cartId == selectedId)
 
     fun selectTab(screen: Screen) {
         if (!mayOpen(screen)) return
@@ -777,6 +786,15 @@ private fun AuthorizedShopApp(
                                                     onGoogleAccount = { navigateTo(Screen.GoogleAccount) },
                                                     onSyncStatus = { navigateTo(Screen.SyncStatus) },
                                                     onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
+                                                    showDeveloper = diagnosticAvailable,
+                                                    onVersionTap = if (BuildConfig.BUILD_TYPE == "release" && membership.role == ShopRole.Admin) {
+                                                        {
+                                                            if (!diagnosticsUnlocked && unlock.tap()) {
+                                                                diagnosticsUnlocked = true
+                                                                android.widget.Toast.makeText(context, R.string.diagnostics_unlocked, android.widget.Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    } else null,
                                                     onCategories = { navigateTo(Screen.Categories) },
                                                     onFindingLookups = { navigateTo(Screen.FindingLookups) },
                                                     onArchived = { navigateTo(Screen.ArchivedProducts) },
@@ -839,8 +857,44 @@ private fun AuthorizedShopApp(
                                             GoogleAccountRoute(shop, access, model)
                                         }
                                         is Screen.DeveloperOption -> {
-                                            DeveloperOptionRoute(busy = busy) { onAdded ->
-                                                model.write(action = { addDummyData() }, done = onAdded)
+                                            if (diagnosticAvailable) {
+                                                DeveloperOptionRoute(
+                                                    busy = busy || diagnosticExporting,
+                                                    onFill = { onAdded ->
+                                                        if (testToolsAllowed()) model.write(action = { addDummyData() }, done = onAdded)
+                                                    },
+                                                    allowTestTools = testToolsAllowed(),
+                                                    onExport = {
+                                                        val member = model.access.value.membership
+                                                        fun authorized() = model.access.value.membership == member &&
+                                                            member == membership &&
+                                                            com.nadim.bikepart.diagnostics.diagnosticAllowed(member.role, BuildConfig.BUILD_TYPE, diagnosticsUnlocked)
+                                                        if (authorized() && !diagnosticExporting) {
+                                                            diagnosticExporting = true
+                                                            updateScope.launch {
+                                                                try {
+                                                                    val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                        val diagnostic = com.nadim.bikepart.diagnostics.captureDiagnosticState(
+                                                                            context, model.access.value.status, model.stockSync.value,
+                                                                            model.liveSync.value, model.photoSyncStatus.value,
+                                                                        )
+                                                                        com.nadim.bikepart.diagnostics.diagnosticShareUri(context, diagnostic)
+                                                                    }
+                                                                    if (authorized()) context.startActivity(android.content.Intent.createChooser(
+                                                                        com.nadim.bikepart.diagnostics.diagnosticShareIntent(uri),
+                                                                        diagnosticShareTitle,
+                                                                    ))
+                                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                                    throw cancelled
+                                                                } catch (_: Exception) {
+                                                                    android.widget.Toast.makeText(context, R.string.diagnostics_failed, android.widget.Toast.LENGTH_SHORT).show()
+                                                                } finally {
+                                                                    diagnosticExporting = false
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                )
                                             }
                                         }
                                         is Screen.Backups -> {

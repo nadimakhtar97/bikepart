@@ -492,6 +492,8 @@ class ShopViewModel @Inject internal constructor(
     internal fun can(permission: ShopPermission): Boolean =
         _access.value.membership?.allows(permission) == true
 
+    private var diagnosticRole: ShopRole? = null
+
     private fun updateAccess(next: ShopAccess) {
         val previous = _access.value
         if (previous.uid != next.uid || previous.membership != next.membership) {
@@ -524,6 +526,23 @@ class ShopViewModel @Inject internal constructor(
         if (previous.uid != next.uid || previous.membership != next.membership) resetPhoneSetup()
         if (previous != next) phoneSetup.value = null
         _access.value = next
+        val nextRole = next.membership?.role
+        val newDiagnosticSession = previous.uid != next.uid ||
+            nextRole != null && diagnosticRole != null && nextRole != diagnosticRole
+        if (newDiagnosticSession) {
+            com.nadim.bikepart.diagnostics.diagnosticEvents.clear()
+            diagnosticRole = null
+        }
+        if (nextRole != null) diagnosticRole = nextRole
+        if (newDiagnosticSession || next.status != previous.status) {
+            com.nadim.bikepart.diagnostics.diagnosticEvents.record(when (next.status) {
+                ShopAccess.Status.Checking -> com.nadim.bikepart.diagnostics.DiagnosticEvent.ACCESS_CHECKING
+                ShopAccess.Status.Verified -> com.nadim.bikepart.diagnostics.DiagnosticEvent.ACCESS_VERIFIED
+                ShopAccess.Status.Offline -> com.nadim.bikepart.diagnostics.DiagnosticEvent.ACCESS_OFFLINE
+                ShopAccess.Status.Missing -> com.nadim.bikepart.diagnostics.DiagnosticEvent.ACCESS_MISSING
+                ShopAccess.Status.Failed -> com.nadim.bikepart.diagnostics.DiagnosticEvent.ACCESS_FAILED
+            })
+        }
         if (previous != next) refreshPhoneSetup()
         if (next.pendingMember != null) mirrorMemberProfile(next)
     }
