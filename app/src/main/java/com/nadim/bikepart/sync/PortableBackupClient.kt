@@ -84,7 +84,7 @@ internal class PortableBackupClient(private val scope: PortableBackupScope, priv
     suspend fun finishEnrollment(attemptId: String, code: String): String {
         require(code.length in 1..8192 && code.none(Char::isWhitespace))
         val result = call("FinishEnrollment", JSONObject().put("scope", scope.json()).put("attemptId", uuid(attemptId)).put("code", code))
-        result.exact("status", "accountKey"); require(result.getString("status") == "connected")
+        result.exact("accountKey", "enabled"); require(result.get("enabled") == true)
         return uuid(result.getString("accountKey"))
     }
     suspend fun beginCapture(capture: ManagedBusinessSnapshot, accountKey: String): PortableUploadState {
@@ -151,7 +151,7 @@ internal class PortableBackupClient(private val scope: PortableBackupScope, priv
             val row = rows.getJSONObject(index); row.exact("captureId", "source", "accountKey", "state", "verifiedPins", "totalPins")
             val total = row.number("totalPins").also { require(it <= 10_001) }.toInt()
             PortablePendingCapture(uuid(row.getString("captureId")), row.getJSONObject("source").sourceScope(scope), uuid(row.getString("accountKey")),
-                row.getString("state").also { require(it.length in 1..64) }, row.number("verifiedPins").also { require(it <= total) }.toInt(), total)
+                row.getString("state").also { require(it in setOf("pending", "snapshot-verified", "cancelling")) }, row.number("verifiedPins").also { require(it <= total) }.toInt(), total)
         }.also { require(it.map { item -> item.captureId }.distinct().size == it.size) }
     }
     suspend fun listCompletedCaptures(accountKey: String, afterCaptureId: String? = null): PortableCapturePage {
