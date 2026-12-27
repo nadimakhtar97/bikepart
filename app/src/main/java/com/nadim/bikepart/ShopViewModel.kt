@@ -574,6 +574,16 @@ class ShopViewModel @Inject internal constructor(
         if (previous.uid != next.uid || previous.membership != next.membership) resetPhoneSetup()
         if (previous != next) phoneSetup.value = null
         _access.value = next
+        val photoShop = shop
+        val photoRevision = accessRevision
+        if (photoShop != null) viewModelScope.launch {
+            try {
+                photoShop.managedPhotoMembership(next.membership) {
+                    shopRepository.isCurrent(photoShop) && _access.value == next && accessRevision == photoRevision
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Access projection remains fail-closed in visibleTo. */ }
+        }
         val nextRole = next.membership?.role
         val newDiagnosticSession = previous.uid != next.uid ||
             nextRole != null && diagnosticRole != null && nextRole != diagnosticRole
@@ -1153,9 +1163,18 @@ class ShopViewModel @Inject internal constructor(
         }
     }
     suspend fun readPhoto(reference: PhotoReference): ByteArray? {
-        if (!isAdmin) return null
+        val currentShop = shop ?: return null
+        val managed = currentShop.managedPhotoState() != null
+        fun permitted(): Boolean {
+            val member = _access.value.membership ?: return false
+            if (!managed) return member.role == ShopRole.Admin
+            val snapshot = _state.value?.takeIf { it.managedPhotoMode } ?: return false
+            if (snapshot.products.any { !it.deleted && (it.photo == reference || reference in it.additionalPhotos) }) return true
+            return member.role == ShopRole.Admin && snapshot.templates.any { it.catalog.photo == reference }
+        }
+        if (!permitted()) return null
         val revision = accessRevision
-        return shop?.readPhoto(reference)?.takeIf { revision == accessRevision && isAdmin }
+        return currentShop.readPhoto(reference)?.takeIf { revision == accessRevision && shopRepository.isCurrent(currentShop) && permitted() }
     }
 
     fun captureBackup() {

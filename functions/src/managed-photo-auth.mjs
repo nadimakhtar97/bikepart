@@ -26,8 +26,8 @@ export async function authorizeManagedPhoto(tx, db, config, {scope,uid,action,pr
       typeof config.shopId!=='string' || !/^[A-Za-z0-9_-]{1,128}$/.test(config.shopId) ||
       !uuid(scope.datasetId) || !uuid(scope.epoch) ||
       typeof uid!=='string' || !uid || uid.length>128 || uid.includes('/') ||
-      !['read','list','write','manage'].includes(action) ||
-      (['manage','list'].includes(action)?productId!==null:!uuid(productId))) deny()
+      !['read','list','write','manage','probe'].includes(action) ||
+      (['manage','list','probe'].includes(action)?productId!==null:!uuid(productId))) deny()
   const shop=db.doc('shops/'+config.shopId)
   const base=shop.collection('liveGenerations').doc(scope.epoch)
   const refs=[shop.collection('sync').doc('live'),shop.collection('members').doc(uid),
@@ -38,9 +38,14 @@ export async function authorizeManagedPhoto(tx, db, config, {scope,uid,action,pr
   if (m?.active!==true || !['admin','owner','staff'].includes(m.role) ||
       (['write','manage'].includes(action) && m.role!=='admin')) deny()
   if (liveData?.state!=='active' || liveData.schemaVersion!==2 || liveData.minimumClientProtocol!==2 ||
-      liveData.datasetId!==scope.datasetId || liveData.epoch!==scope.epoch ||
-      managedData?.state!=='active' || managedData.schemaVersion!==1 ||
-      managedData.datasetId!==scope.datasetId || managedData.epoch!==scope.epoch) changed()
+      liveData.datasetId!==scope.datasetId || liveData.epoch!==scope.epoch) changed()
+  const activeManaged=managedData?.state==='active' && managedData.schemaVersion===1 &&
+    managedData.datasetId===scope.datasetId && managedData.epoch===scope.epoch
+  if (action==='probe') {
+    const cursor=await tx.get(base.collection('managedPhotoCursor').doc('current'))
+    return {base,role:m.role,mode:activeManaged?'managed':!managed.exists&&!cursor.exists?'legacy':'blocked'}
+  }
+  if (!activeManaged) changed()
   if (['read','write'].includes(action) && (product.data()?.deleted!==false ||
       product.data()?.recordKey!=='products-'+productId)) deny()
   return {base,role:m.role}

@@ -215,7 +215,9 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                 val authorized = membership!!
                 val phoneSetup by model.phoneSetup.collectAsStateWithLifecycle()
                 val setupFailure by model.setupFailure.collectAsStateWithLifecycle()
-                CompositionLocalProvider(LocalShopMembership provides authorized) {
+                CompositionLocalProvider(LocalShopMembership provides authorized,
+                    com.nadim.bikepart.ui.components.LocalManagedPhotoCacheRevision provides snapshot?.takeIf { it.managedPhotoMode }?.managedPhotoCacheRevision,
+                    com.nadim.bikepart.ui.components.LocalManagedPhotoMetadataReady provides (snapshot?.managedPhotoMetadataReady ?: true)) {
                     if (setupGate(phoneSetup ?: com.nadim.bikepart.sync.PhoneSetup.NeedsSetup, setupFailure) ==
                         com.nadim.bikepart.ui.account.SetupGate.Ready) {
                         val shopContent: @Composable () -> Unit = {

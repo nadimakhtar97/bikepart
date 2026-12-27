@@ -14,7 +14,7 @@ function scope(value) {
 }
 function parse(action,data) {
   const keys={
-    beginEnrollment:['scope','accountKey'],finishEnrollment:['scope','attemptId','code'],
+    mode:['scope'],beginEnrollment:['scope','accountKey'],finishEnrollment:['scope','attemptId','code'],
     upload:['scope','productId','operationId','reference','bytesBase64'],
     publish:['scope','productId','operationId','editedAtMillis','counter','photos'],
     readHead:['scope','productId'],readChanges:['scope','afterRevision','limit'],
@@ -58,7 +58,7 @@ const errorMap={
   'capacity-exhausted':['resource-exhausted','capacity-exhausted'],
   retry:['unavailable','retry'],
 }
-const ACTIONS=['beginEnrollment','finishEnrollment','upload','publish','readHead','readChanges','readBlob']
+const ACTIONS=['mode','beginEnrollment','finishEnrollment','upload','publish','readHead','readChanges','readBlob']
 
 /** Handler for trusted service factory. No raw errors, IDs, bodies or tokens
  * in callable responses/logs. Reject unauthenticated and oversized/unknown

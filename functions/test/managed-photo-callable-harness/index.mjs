@@ -32,6 +32,7 @@ const service=makeManagedPhotoService({db,auth,config:{projectId,shopId},oauthCo
   },
 })
 const callables=makeManagedPhotoCallables(service)
+export const managedPhotoMode=callables.managedPhotoMode
 export const managedPhotoUpload=callables.managedPhotoUpload
 export const managedPhotoPublish=callables.managedPhotoPublish
 export const managedPhotoReadHead=callables.managedPhotoReadHead

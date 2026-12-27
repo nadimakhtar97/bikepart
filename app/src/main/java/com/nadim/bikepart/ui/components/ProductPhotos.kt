@@ -43,6 +43,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +76,7 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import com.nadim.bikepart.ui.products.isOwnedProductDraftName
 import java.io.File
@@ -107,6 +110,11 @@ internal fun expiredCameraDraftFiles(directory: File, protectedPaths: Set<String
 
 
 internal typealias PhotoLoader = suspend (PhotoReference) -> ByteArray?
+
+/** Null for legacy flows. Managed cache arrivals retry only an unavailable
+ * visible preview, never decode an already-loaded bitmap on every shop edit. */
+internal val LocalManagedPhotoCacheRevision = compositionLocalOf<Long?> { null }
+internal val LocalManagedPhotoMetadataReady = compositionLocalOf { true }
 
 /**
  * Completed app-owned capture and recovery-copy files are already private and readable.
@@ -143,12 +151,13 @@ internal fun ProductPhoto(
     selectedUri: String? = null, decodeSize: Int = 512, onImageSize: ((Int, Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null, reference, selectedUri, decodeSize) {
-        value = null
-        try {
-            value = withContext(Dispatchers.IO) {
+    val cacheRevision by rememberUpdatedState(LocalManagedPhotoCacheRevision.current)
+    val currentLoader by rememberUpdatedState(load)
+    val bitmap by produceState<ImageBitmap?>(null, reference, selectedUri, decodeSize, cacheRevision != null) {
+        suspend fun decode(): ImageBitmap? = try {
+            withContext(Dispatchers.IO) {
                 val source = if (selectedUri != null) selectedPhotoSource(context, selectedUri.toUri())
-                    else reference?.let { load(it) }?.let { ImageDecoder.createSource(ByteBuffer.wrap(it)) }
+                    else reference?.let { currentLoader(it) }?.let { ImageDecoder.createSource(ByteBuffer.wrap(it)) }
                 source?.let {
                     ImageDecoder.decodeBitmap(it) { decoder, info, _ ->
                         val largest = maxOf(info.size.width, info.size.height)
@@ -157,7 +166,14 @@ internal fun ProductPhoto(
                 }
             }
         } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { value = null }
+        catch (_: Exception) { null }
+        val initialRevision = cacheRevision
+        value = decode()
+        if (value == null && selectedUri == null && reference != null && initialRevision != null) {
+            snapshotFlow { cacheRevision }.collect { revision ->
+                if (value == null && revision != null && revision != initialRevision) value = decode()
+            }
+        }
     }
     val reportSize by rememberUpdatedState(onImageSize)
     LaunchedEffect(bitmap) { bitmap?.let { reportSize?.invoke(it.width, it.height) } }
@@ -166,7 +182,9 @@ internal fun ProductPhoto(
         if (image != null) Image(image, stringResource(R.string.product_photo), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(painterResource(R.drawable.ic_stock),
-                contentDescription = if (reference == null && selectedUri == null) stringResource(R.string.no_product_photo) else stringResource(R.string.photo_unavailable),
+                contentDescription = if (reference == null && selectedUri == null) {
+                    stringResource(if (LocalManagedPhotoMetadataReady.current) R.string.no_product_photo else R.string.managed_photos_loading)
+                } else stringResource(R.string.photo_unavailable),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(PhotoPlaceholderIconSize))
         }
     }

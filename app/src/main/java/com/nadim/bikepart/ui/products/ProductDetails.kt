@@ -88,10 +88,13 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onManage: () -
                 modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.cancel)) }
         },
     )
-    val photos = (listOfNotNull(product.photo) + product.additionalPhotos).map { DraftPhoto(reference = it) }
-    var viewing by rememberSaveable(product.id) { mutableStateOf<Int?>(null) }
+    // Managed photos follow catalog-read authority; legacy photos and costs remain Admin-only.
+    val canReadPhotos = canReadBuyingPrices || (access != null && shop.managedPhotoMode)
+    val photos = if (canReadPhotos) (listOfNotNull(product.photo) + product.additionalPhotos)
+        .map { DraftPhoto(reference = it) } else emptyList()
+    var viewing by rememberSaveable(product.id, canReadPhotos) { mutableStateOf<Int?>(null) }
     viewing?.let { ProductPhotoViewer(photos, it, loadPhoto, close = { viewing = null }) }
-    val primary = if (product.photo == null) Modifier else Modifier.viewPhoto(0) { viewing = it }
+    val primary = if (!canReadPhotos || product.photo == null) Modifier else Modifier.viewPhoto(0) { viewing = it }
     val colors = MaterialTheme.colorScheme
     // At large system text the photo would squeeze the title into a narrow column.
     val stackHeader = LocalDensity.current.fontScale >= 1.5f
@@ -115,16 +118,16 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onManage: () -
             .fillMaxWidth()
             .padding(ShopSpacing.content),
             verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-            ProductPhoto(product.photo, loadPhoto, primary.size(96.dp))
+            ProductPhoto(product.photo.takeIf { canReadPhotos }, loadPhoto, primary.size(96.dp))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp), content = summary)
         } else Row(Modifier
             .fillMaxWidth()
             .padding(ShopSpacing.content), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
-            ProductPhoto(product.photo, loadPhoto, primary.size(104.dp))
+            ProductPhoto(product.photo.takeIf { canReadPhotos }, loadPhoto, primary.size(104.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), content = summary)
         }
     }
-    if (product.additionalPhotos.isNotEmpty()) {
+    if (canReadPhotos && product.additionalPhotos.isNotEmpty()) {
         ShopSection(stringResource(R.string.photos_gallery)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                 itemsIndexed(photos) { index, photo ->

@@ -105,6 +105,11 @@ export function makeManagedPhotoService({db,auth,config,oauthConfig,secretStore,
       adapterFor(ctx,scope,uid,request.productId,'read',key,account)},request)
   }
   return {
+    mode:async(idToken,request)=>{
+      const ctx=context(idToken),uid=await verifiedActor(ctx)
+      const result=await db.runTransaction(tx=>authorizeManagedPhoto(tx,db,config,{scope:request.scope,uid,productId:null,action:'probe'}))
+      return {mode:result.mode}
+    },
     beginEnrollment:(idToken,request)=>beginManagedPhotoEnrollment(enrollment(context(idToken)),request),
     finishEnrollment:(idToken,request)=>finishManagedPhotoEnrollment(enrollment(context(idToken)),request),
     upload:(idToken,request)=>upload(context(idToken),request),
