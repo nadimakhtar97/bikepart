@@ -62,9 +62,17 @@ wrapper from the repo root. There is one Gradle module, `:app`, with `debug`,
   Do not turn on networking in Offline Staging or point it at a live shop as a
   shortcut for connected testing.
 
-Use the Android CLI (`android`) for supported operations when available. Follow [build setup](SETUP.md) for the Gradle and ADB entry points. Run `adb devices` before device checks. Prefer an
-authorized physical test device with sample data, or use an emulator. Never install
-over a live shop device or test against live shop data without explicit approval.
+Use the Android CLI (`android`) for supported operations when available. Follow
+[build setup](SETUP.md) for the Gradle and ADB entry points. On Ubuntu, prefer
+[APKSim](docs/agents/apksim-smoke-test.md) for lightweight APK launch and synthetic
+Demo Shop visual/UI smoke checks when supported; use only trusted BikePart Debug
+APKs. Report APKSim smoke results separately from Android emulator instrumentation
+and physical-device tests. APKSim is experimental and does not replace required
+instrumentation, device/system, or connected Firebase checks. Fall back to an
+authorized emulator or sample-data test device when a flow is unsupported.
+
+Run `adb devices` before ADB device checks. Never install over a live shop device
+or test against live shop data without explicit approval.
 
 Use the Firebase CLI (`firebase`) from the repository root for Firebase development
 tasks that it supports. For local Auth and Firestore testing, follow the
