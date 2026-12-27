@@ -2,7 +2,6 @@ package com.nadim.bikepart.ui.scanner
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,11 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nadim.bikepart.BarcodeHistoryReader
@@ -52,11 +53,11 @@ import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
-import com.nadim.bikepart.ui.components.ErrorSnackbar
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopTextField
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ScanPurpose(val label: Int) { Sale(R.string.sale), Receiving(R.string.title_receive_stock), Catalog(R.string.create_product), ProductDetail(R.string.product_detail) }
 
@@ -75,19 +76,19 @@ internal fun ShopMembership.canScan(purpose: ScanPurpose): Boolean = when (purpo
 internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: Boolean, error: ShopError?,
     camera: ScanCameraContent, manual: () -> Unit, onChange: () -> Unit, add: (String, String) -> Unit,
     receive: (String) -> Unit, open: (String) -> Unit, copy: (CatalogDraft) -> Unit, cart: Cart? = null,
-    barcodeHistory: BarcodeHistoryReader, link: (String, BarcodeTarget, Long?, () -> Unit) -> Unit) {
+    barcodeHistory: BarcodeHistoryReader, link: (String, BarcodeTarget, Long?, () -> Unit) -> Unit,
+    visible: () -> Boolean = { true }) {
     val membership = LocalShopMembership.current
     val canEdit = membership.allows(Screen.Edit)
     val generation by barcodeHistory.shopGeneration.collectAsStateWithLifecycle()
     var raw by rememberSaveable { mutableStateOf<String?>(null) }
     var transportError by rememberSaveable { mutableStateOf<String?>(null) }
-    // Opening any contextual scan route starts the camera; cancel/pause still requires an explicit resume.
-    var running by rememberSaveable { mutableStateOf(true) }
     var attempt by remember { mutableIntStateOf(0) }
-    var started by rememberSaveable { mutableStateOf(true) }
     var quantity by rememberSaveable { mutableStateOf("") }
     var linking by rememberSaveable { mutableStateOf(false) }
-    DisposableEffect(Unit) { onDispose { running = false; attempt++ } }
+    // Only the accepted result/error is restorable. A hidden scanner has no camera attempt.
+    if (!visible()) return
+    val running = raw == null && transportError == null
     val resolution = raw?.let { runCatching { shop.resolveScan(it) } }
     if (canEdit && linking && raw != null) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -102,24 +103,25 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
     }
     Column(Modifier.fillMaxSize()) {
     if (running) {
-        Box(Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.scrim)) {
-            key(attempt) {
-                val currentAttempt = attempt
+        key(attempt) {
+            val accepting = remember { AtomicBoolean(true) }
+            DisposableEffect(accepting) { onDispose { accepting.set(false) } }
+            ScannerChrome(busy = busy, manual = {
+                // Invalidate immediately, before navigation can leave the camera composed during a transition.
+                accepting.set(false)
+                attempt++
+                manual()
+            }) {
                 camera({ value ->
-                    if (running && attempt == currentAttempt) { running = false; raw = value; transportError = null; quantity = ""; onChange() }
+                    if (visible() && accepting.compareAndSet(true, false)) {
+                        raw = value; transportError = null; quantity = ""; onChange()
+                    }
                 }, { message ->
-                    if (running && attempt == currentAttempt) { running = false; transportError = message; raw = null }
+                    if (visible() && accepting.compareAndSet(true, false)) {
+                        transportError = message; raw = null
+                    }
                 })
             }
-            ScannerGuide(Modifier.matchParentSize())
-        }
-        Box(Modifier
-            .fillMaxWidth()
-            .padding(16.dp)) {
-            ShopPrimaryButton(stringResource(R.string.scanner_manual_search), enabled = !busy) { running = false; attempt++; manual() }
         }
     } else {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -130,12 +132,12 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
                 .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
         ShopSecondaryButton(onClick = { attempt++; manual() }, enabled = !busy) { Text(stringResource(R.string.scanner_manual_search)) }
-        if (started) Text(stringResource(R.string.scanner_recognition_paused), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        transportError?.let { ErrorSnackbar(it) }
+        Text(stringResource(R.string.scanner_recognition_paused), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        transportError?.let { ScannerErrorNotice(it) }
         resolution?.exceptionOrNull()?.let { failure ->
             val message = if (failure is com.nadim.bikepart.shop.ScanFailure) stringResource(failure.messageRes)
                 else failure.message
-            ErrorSnackbar(message)
+            ScannerErrorNotice(message ?: stringResource(R.string.recognition_failed_use_manual_search_or))
         }
         raw?.takeIf { it.isNotEmpty() && !it.startsWith("bikepart:", ignoreCase = true) }?.let { code ->
             if (canEdit) ShopSecondaryButton(onClick = { linking = true; onChange() }, enabled = !busy,
@@ -178,11 +180,11 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
             is ScanTarget.Template -> if (purpose == ScanPurpose.Catalog) ShopSection(stringResource(R.string.scanner_scanned_template)) {
                 Text(target.template.catalog.title)
                 if (canEdit) ShopPrimaryButton(stringResource(R.string.scanner_use_template), enabled = !busy) { attempt++; copy(shop.prefillTemplate(target.template.id)) }
-            } else ErrorSnackbar(stringResource(R.string.scanner_template_only_note))
+            } else ScannerErrorNotice(stringResource(R.string.scanner_template_only_note))
             null -> Unit
         }
-        ShopSecondaryButton(modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget), onClick = { attempt++; raw = null; transportError = null; quantity = ""; started = true; running = true; onChange() }, enabled = !busy) {
-            Text(if (started) stringResource(R.string.scanner_resume) else stringResource(R.string.scanner_start_camera))
+        ShopSecondaryButton(modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget), onClick = { attempt++; raw = null; transportError = null; quantity = ""; onChange() }, enabled = !busy) {
+            Text(stringResource(R.string.scanner_resume))
         }
         }
         }
@@ -190,28 +192,61 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
     }
 }
 
+/** Keep scan failures readable until the user chooses to resume or search manually. */
+@Composable
+private fun ScannerErrorNotice(message: String) {
+    Text(
+        message,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/** Decoration belongs to the screen, not the camera transport (including substituted cameras). */
+@Composable
+internal fun ScannerChrome(
+    busy: Boolean,
+    manual: () -> Unit,
+    preview: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                .background(MaterialTheme.colorScheme.scrim),
+        ) {
+            preview()
+            ScannerGuide(Modifier.matchParentSize())
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                stringResource(R.string.scanner_position_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ShopPrimaryButton(stringResource(R.string.scanner_manual_search), enabled = !busy, onClick = manual)
+        }
+    }
+}
+
 /** The frame guides alignment only. Recognition still uses the complete camera image. */
 @Composable
 private fun ScannerGuide(modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    Box(modifier) {
-        Canvas(Modifier.matchParentSize()) {
-            val radius = size.minDimension * 0.30f
-            val arm = radius * 0.30f
-            for (x in listOf(-1f, 1f)) for (y in listOf(-1f, 1f)) {
-                val corner = center + Offset(x * radius, y * radius)
-                for (end in listOf(corner - Offset(x * arm, 0f), corner - Offset(0f, y * arm))) {
-                    drawLine(colors.primaryContainer, corner, end, 5.dp.toPx())
-                    drawLine(colors.onPrimaryContainer, corner, end, 3.dp.toPx())
-                }
+    Canvas(modifier.testTag("scanner-alignment-guide")) {
+        val radius = size.minDimension * 0.30f
+        val arm = radius * 0.30f
+        for (x in listOf(-1f, 1f)) for (y in listOf(-1f, 1f)) {
+            val corner = center + Offset(x * radius, y * radius)
+            for (end in listOf(corner - Offset(x * arm, 0f), corner - Offset(0f, y * arm))) {
+                drawLine(colors.primaryContainer, corner, end, 5.dp.toPx())
+                drawLine(colors.onPrimaryContainer, corner, end, 3.dp.toPx())
             }
         }
-        Text(
-            stringResource(R.string.scanner_position_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.inverseOnSurface,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
-                .background(colors.inverseSurface, MaterialTheme.shapes.small).padding(8.dp),
-        )
     }
 }
