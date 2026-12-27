@@ -7,6 +7,8 @@ import com.nadim.bikepart.diagnostics.captureDiagnosticState
 import com.nadim.bikepart.diagnostics.diagnosticEvents
 import com.nadim.bikepart.diagnostics.diagnosticShareIntent
 import com.nadim.bikepart.diagnostics.diagnosticShareUri
+import com.nadim.bikepart.diagnostics.diagnosticSnapshotAvailable
+import java.io.File
 import com.nadim.bikepart.shop.StockSyncOutboxRow
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
 import com.nadim.bikepart.sync.ShopAccess
@@ -32,6 +34,7 @@ class DiagnosticExportTest {
         )
         val uri = diagnosticShareUri(context, state)
         try {
+            assertTrue(diagnosticSnapshotAvailable(context, uri))
             assertEquals("content", uri.scheme)
             val share = diagnosticShareIntent(uri)
             assertEquals(Intent.ACTION_SEND, share.action)
@@ -46,6 +49,12 @@ class DiagnosticExportTest {
             assertEquals(1, json.getInt("stockRejected"))
             assertEquals(1, json.getJSONObject("stockConflictReasons").getInt("other"))
             assertEquals("CAMERA_RECEIVED", json.getJSONArray("recentEvents").getString(0))
+            // Returning from system settings must share this exact captured snapshot, not live state.
+            diagnosticEvents.record(DiagnosticEvent.CAMERA_CANCELLED)
+            assertEquals(exported, context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
+            val file = File(File(context.cacheDir, "diagnostic_exports"), requireNotNull(uri.lastPathSegment))
+            assertTrue(file.setLastModified(System.currentTimeMillis() - 25L * 60 * 60 * 1000))
+            assertFalse(diagnosticSnapshotAvailable(context, uri))
         } finally {
             context.contentResolver.delete(uri, null, null)
             diagnosticEvents.clear()

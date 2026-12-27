@@ -31,11 +31,11 @@ class DeveloperOptionWorkflowTest : VerifiedActivityTest() {
             compose.onNodeWithText("More").performClick()
             val entry = compose.onNode(hasText("Developer options") and hasClickAction())
             entry.performScrollTo().performClick()
-            compose.onNodeWithText("Fill app with dummy data").performClick()
+            compose.onNodeWithText("Fill app with dummy data").performScrollTo().performClick()
             compose.onNodeWithText("Cancel").performClick()
             assertEquals(before, runBlocking { Shop.open(context).use { it.snapshot() } })
 
-            compose.onNodeWithText("Fill app with dummy data").performClick()
+            compose.onNodeWithText("Fill app with dummy data").performScrollTo().performClick()
             compose.onNode(hasText("Add dummy data") and hasClickAction()).performClick()
             compose.waitUntil(15_000) {
                 compose.onAllNodesWithText("Dummy data added.").fetchSemanticsNodes().isNotEmpty()

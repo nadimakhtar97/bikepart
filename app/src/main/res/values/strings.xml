@@ -737,6 +737,15 @@
     <string name="diagnostics_scope">Export app status and recent diagnostic events without shop records, personal data, or credentials.</string>
     <string name="diagnostics_export">Export diagnostic state</string>
     <string name="diagnostics_failed">Could not export diagnostics. Try again.</string>
+    <string name="system_bug_report_title">Take and share bug report</string>
+    <string name="system_bug_report_steps">Capture the app diagnostic state, then open Android Developer options. If needed, enable Developer options by tapping Build number seven times in About phone (or Software information). Choose Take bug report, select a report type and tap Report. When the report is ready, use Android’s notification to share it separately.</string>
+    <string name="system_bug_report_privacy">A system bug report can contain private information from this device and other apps. Review it before sharing.</string>
+    <string name="system_bug_report_capture">Capture and open Android Developer options</string>
+    <string name="system_bug_report_captured">App diagnostics captured. Share the captured app state here and the system bug report separately from Android’s notification.</string>
+    <string name="system_bug_report_settings_unavailable">App diagnostics captured. Could not open Android Developer options. Open them manually in Settings.</string>
+    <string name="system_bug_report_capture_failed">Could not capture app diagnostics. Android settings were not opened. Try again.</string>
+    <string name="system_bug_report_snapshot_unavailable">The captured app diagnostics are no longer available. Capture them again.</string>
+    <string name="system_bug_report_share_captured">Share captured app diagnostics</string>
     <string name="developer_option">Developer options</string>
     <string name="developer_restricted">Restricted access</string>
     <string name="developer_scope">Internal tools for testing with sample data.</string>
