@@ -1607,4 +1607,5 @@
     <string name="managed_reconcile_success">Photo location verified and recovered.</string>
     <string name="managed_backup_snapshot_too_large">This business snapshot exceeds the currently supported backup size. Your shop is unchanged.</string>
     <string name="managed_photo_backup_waiting">Wait for all product photo edits and metadata to sync before capturing a portable backup.</string>
+    <string name="managed_backup_pending_limit">Resume existing portable backup drafts before creating another one.</string>
 </resources>
