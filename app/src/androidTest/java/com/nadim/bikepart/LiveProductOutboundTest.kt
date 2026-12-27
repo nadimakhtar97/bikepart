@@ -971,7 +971,15 @@ class LiveProductOutboundTest : HiltShopTest() {
                     assertEquals(3L, receiver.snapshot().products.single { it.id == id }.quantity)
                     assertEquals(creationId, remoteShop.collection("stockBalances").document(id).get(Source.SERVER).awaitResult().getString("operationId"))
                     assertEquals(3L, remoteShop.collection("stockBalances").document(id).get(Source.SERVER).awaitResult().getLong("onHand"))
-                    // A pre-existing zero-stock console fixture needs an explicit baseline head.
+                    // The fixture's pre-existing product was imported through console records, not
+                    // a create-product opening command. For fresh setup, represent its real seeded
+                    // baseline (category + product) explicitly; only the new product comes from
+                    // replayed create-product/stockInitializations, so no opening proof is invented.
+                    for (key in listOf("categories-$category", "products-$productId")) {
+                        val prior = base.collection("publicHeads").document(key).get(Source.SERVER).awaitResult()
+                        seed("$root/liveGenerations/${session.epoch}/publicHeads/$key",
+                            JSONObject(requireNotNull(prior.data)).put("recordedAtMillis", 1_000L))
+                    }
                     seed("$root/stockBalances/$productId", JSONObject().put("datasetId", session.datasetId)
                         .put("onHand", 0).put("revision", 0).put("operationId", "")
                         .put("allocationDesignationId", "").put("allocatedQuantity", 0))
