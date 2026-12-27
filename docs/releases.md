@@ -99,6 +99,62 @@ To verify signing before publishing, open Actions → App release → Run workfl
 select `main`, and download the `bikepart-release` artifact after the run succeeds.
 
 
+## Freeze Room v1 after the first Production release
+
+Until the **first real public Production release** of the signed app originating
+from main, keep app/schemas/room-policy.json at mode pre-release, Room version 1,
+one KSP export, and no migrations. Test phones deliberately clear app data or
+reinstall whenever that schema changes. Debug PR prereleases, unpublished drafts,
+manual signed artifacts, and a tag without published Production assets do **not**
+count. No automatic database wipe, backup version change or wire protocol change
+is part of this policy.
+
+Immediately after the first verified successful publication (before another
+schema change or release), open a dedicated reviewed PR to freeze the baseline;
+do not let an agent flip the policy based solely on a tag or on locally produced
+artifacts. Verify in GitHub that the release is published, not draft/prerelease,
+and carries bikepart.apk, bikepart.aab, SHA256SUMS.txt and update.json. Check the
+successful tag build's exact commit SHA, APK signature and hashes, and confirm
+that commit belongs to main. Record that immutable commit and GitHub numeric
+release ID (not the tag alone). The GitHub REST release record is available with:
+
+    gh api repos/OWNER/bikepart/releases/tags/TAG --jq '{id, tag_name, draft, prerelease, published_at, assets: [.assets[].name]}'
+
+Compute the SHA-256 of the exact committed schema 1 JSON using Git's blob bytes,
+not a newly regenerated or edited export. For example on a shell with Python 3:
+
+    python3 -c "import hashlib,subprocess; print(hashlib.sha256(subprocess.check_output(['git','show','TESTED_COMMIT_SHA:app/schemas/com.nadim.bikepart.shop.ShopDatabase/1.json'])).hexdigest())"
+
+Replace placeholders with the verified release values. Start the freeze PR from
+the exact released v1 layout; if pre-release development has diverged, resolve
+that explicitly before freezing. The only policy transition is:
+
+    {
+      "mode": "released",
+      "firstRelease": {
+        "tag": "VERIFIED_TAG",
+        "commit": "VERIFIED_40_HEX_COMMIT",
+        "githubReleaseId": 123,
+        "schemaSha256": "VERIFIED_64_HEX_SHA256"
+      }
+    }
+
+Require owner review of that change, merge into develop and promote to main
+through the usual reviewed process. The validator checks the first published
+Production release record, its tag's commit, main ancestry and the exact schema
+blob during this transition. Afterwards it relies on the committed immutable
+record and frozen exports, not transient tag existence. CI queries published
+Production release metadata while pre-release so the freeze cannot be skipped
+accidentally. If release metadata cannot be verified, fail closed. Keep Android
+debug checks required and review modifications to the policy, validator, CI or
+release workflow as safety-sensitive.
+
+Once released, neither reset Room to 1 nor edit an already published schema
+export. Increase the Room version when its schema changes, export the new JSON,
+register explicit adjacent migrations, and test upgrades from supported
+installed databases. Room's version remains independent from backup and
+Firestore wire versions.
+
 ## Update discovery contract
 
 `tools/release/metadata.py` reads the actual built APK with Android `aapt dump

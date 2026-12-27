@@ -26,7 +26,7 @@ data class BackupContents(val datasetId: String, val revision: Long, val tables:
 
 /** Portable codec, versioned independently of Room. Reading verifies every required byte. */
 object LocalBackup {
-    const val FORMAT_VERSION = 1
+    const val FORMAT_VERSION = 2
 
     fun inspect(context: android.content.Context, file: File): LocalCapture {
         readContents(context, file, includeBlobs = false)
@@ -102,12 +102,14 @@ object LocalBackup {
             tables[name] = BackupTable(columns, rows.drop(1).map { row -> require(row.size == columns.size); columns.zip(row).toMap() })
         }
         val sourceVersion = schema.getInt("roomVersion")
-        require(sourceVersion in 1..7 || sourceVersion in 17..SHOP_SCHEMA_VERSION)
-        // Format 1 is stable; its table set belongs to the source Room schema, not today's schema.
-        val sourceEntities = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/$sourceVersion.json")
-            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database").getJSONArray("entities") }
+        require(sourceVersion == SHOP_SCHEMA_VERSION) { context.getString(R.string.unsupported_shop_schema_version_update_the, sourceVersion.toString()) }
+        // Pre-release format 1 archives are intentionally unsupported, including former Room v1.
+        val sourceDatabase = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/$sourceVersion.json")
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        require(schema.getString("roomIdentity") == sourceDatabase.getString("identityHash")) { context.getString(R.string.shop_schema_identity_does_not_match, sourceVersion.toString()) }
+        val sourceEntities = sourceDatabase.getJSONArray("entities")
         val expectedTables = (0 until sourceEntities.length()).map { sourceEntities.getJSONObject(it).getString("tableName") }.toSet() - deviceTables
-        require(tables.keys == expectedTables || tables.keys == expectedTables - "catalog_receive_checkpoint")
+        require(tables.keys == expectedTables)
         require(verified.keys == tables.keys.map { "tables/$it.csv" }.toSet() + "schema.json" + verified.keys.filter { it.startsWith("blobs/") }) { context.getString(R.string.unexpected_files_outside_the_declared_schema) }
         val state = tables.getValue("shop_state").records.single()
         require(state["datasetId"] == manifest.getString("datasetId") && state["revision"] == manifest.getString("revision"))

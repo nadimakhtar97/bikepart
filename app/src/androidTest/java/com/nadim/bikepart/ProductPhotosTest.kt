@@ -144,9 +144,9 @@ class ProductPhotosTest {
         } finally { context.deleteDatabase(name) }
     }
 
-    @Test fun versionFivePreservesPhotosAndAQueueFailureRollsBackTheReplacement() = runBlocking {
+    @Test fun reopenPreservesPhotosAndAQueueFailureRollsBackTheReplacement() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val name = "photo-migrate-${java.util.UUID.randomUUID()}.db"
+        val name = "photo-reopen-${java.util.UUID.randomUUID()}.db"
         val path = context.getDatabasePath(name).path
         try {
             val before = Shop.open(context, name).use { shop ->
@@ -154,7 +154,6 @@ class ProductPhotosTest {
                     photo = PhotoChange.Import { "abc".byteInputStream() })
                 shop.snapshot()
             }
-            HistoricalSchemaFixture.reconstruct(context, name, 5)
             Shop.open(context, name).use { shop ->
                 assertEquals(before, shop.snapshot())
                 val product = before.products.single()

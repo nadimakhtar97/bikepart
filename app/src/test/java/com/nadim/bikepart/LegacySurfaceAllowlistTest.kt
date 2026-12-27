@@ -68,12 +68,20 @@ class LegacySurfaceAllowlistTest {
         assertFalse(migrate.contains("convertedDigest"))
     }
 
-    @Test fun schemaIs28() {
-        assertTrue(File(repoRoot,
-            "app/schemas/com.nadim.bikepart.shop.ShopDatabase/28.json").exists())
-        val database = File(repoRoot,
-            "app/src/main/java/com/nadim/bikepart/shop/ShopDatabase.kt").readText()
-        assertTrue(database.contains("SHOP_SCHEMA_VERSION = 28"))
+    @Test fun schemaNeverEnablesDestructiveFallback() {
+        val shop = File(repoRoot, "app/src/main/java/com/nadim/bikepart/shop/Shop.kt").readText()
+        assertFalse(shop.contains(".fallbackToDestructiveMigration"))
+    }
+
+    @Test fun oldPortableFormatCannotBeMistakenForResetSchemaOne() {
+        val backup = File(repoRoot, "app/src/main/java/com/nadim/bikepart/shop/LocalBackup.kt").readText()
+        val formatVersion = Regex("""FORMAT_VERSION\s*=\s*(\d+)""").find(backup)?.groupValues?.get(1)?.toInt()
+        assertTrue(requireNotNull(formatVersion) >= 2)
+    }
+
+    @Test fun saleDraftWriterUsesDailyNumbersInEveryBuildType() {
+        val shop = File(repoRoot, "app/src/main/java/com/nadim/bikepart/shop/Shop.kt").readText()
+        assertTrue(Regex("""createSaleDraft\(\): String =\s*createDailyDraft\(\)""").containsMatchIn(shop))
     }
 
     private val STALE_DOC_TERMS = listOf(

@@ -15,26 +15,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class Schema26MemberProfileMigrationTest {
+class MemberProfilePersistenceTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-    private val name = "schema25-member-profile-test.db"
+    private val name = "schema1-member-profile-test.db"
 
-    @Test fun migrationFrom25AddsMemberProfilesAndKeepsStock() = runBlocking {
+    @Test fun freshSchemaHasMemberProfilesAndKeepsStock() = runBlocking {
         context.deleteDatabase(name)
         val marker = Shop.open(context, name).use { shop ->
             val categoryId = shop.snapshot().categories.first().id
             val productId = shop.createProduct("Synthetic nut", categoryId, "", "3", "5")
             shop.snapshot().products.single { it.id == productId }.id
         }
-        HistoricalSchemaFixture.reconstruct(context, name, version = 25)
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READONLY).use { raw ->
-            assertEquals("fixture must really be schema 25", 25, raw.version)
+            assertEquals("fresh schema version", 1, raw.version)
         }
 
         val db = Shop.openDatabase(context, name)
         try {
             val dao = db.dao()
-            assertTrue("marker product must survive migration", dao.products().any { it.id == marker })
+            assertTrue("marker product must survive reopen", dao.products().any { it.id == marker })
             val row = MemberProfileRow(
                 uid = "member-1",
                 displayName = "Synthetic Member",
@@ -88,7 +87,7 @@ class Schema26MemberProfileMigrationTest {
 
         val tables = SQLiteDatabase.openDatabase(
             context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READONLY).use { raw ->
-            assertEquals("migrated database version", 28, raw.version)
+            assertEquals("database version", 1, raw.version)
             raw.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { c ->
                 buildSet { while (c.moveToNext()) add(c.getString(0)) }
             }

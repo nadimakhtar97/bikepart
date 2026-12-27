@@ -137,7 +137,7 @@ class RestoreValidationTest {
         } finally { context.deleteDatabase(name); fixtures.deleteRecursively() }
     }
 
-    @Test fun schema18BackupRetainsActiveAliasesAndCompleteAssignments() = runBlocking {
+    @Test fun currentBackupRetainsActiveAliasesAndCompleteAssignments() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "restore-aliases-${UUID.randomUUID()}.db"
         val fixture = File(context.cacheDir, "$name.zip")
@@ -152,13 +152,7 @@ class RestoreValidationTest {
                 shop.linkBarcode("00pad", product)
 
                 val capture = shop.captureLocalBackup()
-                val historicalName = "$name-schema18"
-                try {
-                    HistoricalSchemaFixture.reconstruct(context, name, 18, historicalName)
-                    HistoricalSchemaFixture.capture(context, historicalName, fixture, LocalBackup.read(context, capture.file).blobs)
-                } finally { context.deleteDatabase(historicalName) }
-
-                shop.validateLocalRestore(fixture).use { staged ->
+                shop.validateLocalRestore(capture.file).use { staged ->
                     assertEquals(shop.snapshot().barcodeAliases, staged.snapshot.barcodeAliases)
                     assertEquals(listOf("00Pad", "00Pad", "00pad"), staged.history.barcodeAssignments.map { it.code })
                     assertEquals(listOf(product.id, template.id, product.id), staged.history.barcodeAssignments.map { it.targetId })
@@ -180,10 +174,14 @@ class RestoreValidationTest {
                 val before = shop.snapshot()
                 val capture = shop.captureLocalBackup()
                 rewriteCapture(capture.file, fixture) { _, manifest, schema ->
-                    schema.put("roomVersion", 17)
-                    manifest.put("roomVersion", 17)
+                    schema.put("roomVersion", 28)
+                    manifest.put("roomVersion", 28)
                 }
                 reject(shop, fixture, "pre-release schema")
+                assertEquals(before, shop.snapshot())
+                // Former Room version 1 archives used export format 1; reject even with a matching Room number.
+                rewriteCapture(capture.file, fixture) { _, manifest, _ -> manifest.put("exportVersion", 1) }
+                reject(shop, fixture, "pre-release export format")
                 assertEquals(before, shop.snapshot())
             }
         } finally { context.deleteDatabase(name); fixture.delete() }
@@ -218,7 +216,9 @@ class RestoreValidationTest {
                 shop.setSellingPrice(product, "99")
                 val live = shop.snapshot()
                 shop.validateLocalRestore(capture.file).use { staged ->
-                    assertEquals(expected, staged.snapshot)
+                    assertTrue(expected.localOriginDeviceId.isNotBlank())
+                    assertEquals("", staged.snapshot.localOriginDeviceId)
+                    assertEquals(expected.copy(localOriginDeviceId = ""), staged.snapshot)
                     assertArrayEquals("shared-photo".toByteArray(), staged.readPhoto(expected.products.single().photo!!))
                     assertEquals(live, shop.snapshot())
                 }

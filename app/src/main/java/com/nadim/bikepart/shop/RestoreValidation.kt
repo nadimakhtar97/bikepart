@@ -49,8 +49,8 @@ internal object RestoreValidation {
     )
 
     /**
-     * Rebuild the backup in isolation using the app's schemas and migrations. A valid archive
-     * can still contain inconsistent history, so check the migrated data and capture identity
+     * Rebuild the backup in isolation using the app's trusted schema. A valid archive
+     * can still contain inconsistent history, so check the staged data and capture identity
      * before offering a preview. Failure discards staging and leaves the active shop alone.
      */
     suspend fun prepare(context: Context, archive: File, parent: File, beforeOpen: suspend () -> Unit = {}): ValidatedRestore = withContext(Dispatchers.IO) {
@@ -63,7 +63,7 @@ internal object RestoreValidation {
             val contents = LocalBackup.readForRestore(context, copy)
             val schema = ZipFile(copy).use { zip -> JSONObject(zip.getInputStream(zip.getEntry("schema.json")).bufferedReader(Charsets.UTF_8).readText()) }
             val version = schema.getInt("roomVersion")
-            require(version in 1..7 || version in 17..SHOP_SCHEMA_VERSION) {
+            require(version == SHOP_SCHEMA_VERSION) {
                 context.getString(R.string.unsupported_shop_schema_version_update_the, version.toString())
             }
             val trusted = context.assets.open("com.nadim.bikepart.shop.ShopDatabase/$version.json").bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
@@ -71,7 +71,7 @@ internal object RestoreValidation {
             val entities = trusted.getJSONArray("entities")
             // Device-local authority (including enrollment) is never accepted from an archive.
             val expectedNames = (0 until entities.length()).map { entities.getJSONObject(it).getString("tableName") }.toSet() - LocalBackup.deviceTables
-            require(contents.tables.keys == expectedNames || contents.tables.keys == expectedNames - "catalog_receive_checkpoint") { context.getString(R.string.missing_or_unexpected_shop_tables) }
+            require(contents.tables.keys == expectedNames) { context.getString(R.string.missing_or_unexpected_shop_tables) }
             val path = File(directory, "shop.db")
             SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
                 // Foreign keys are checked after all rows, allowing arbitrary table order.
@@ -87,7 +87,7 @@ internal object RestoreValidation {
                     for (i in 0 until entities.length()) {
                         val entity = entities.getJSONObject(i)
                         val name = entity.getString("tableName")
-                        if (name in LocalBackup.deviceTables || !contents.tables.containsKey(name)) continue
+                        if (name in LocalBackup.deviceTables) continue
                         val table = contents.tables.getValue(name)
                         val fields = entity.getJSONArray("fields")
                         val columns = (0 until fields.length()).associate { j -> fields.getJSONObject(j).let { it.getString("columnName") to it } }
@@ -131,13 +131,13 @@ internal object RestoreValidation {
             }
             val blobs = File(directory, "blobs").apply { mkdirs() }
             contents.blobs.forEach { (hash, bytes) -> File(blobs, hash).writeBytes(bytes) }
-            // Only trusted application migrations run, and only against the isolated copy.
+            // Room opens and validates the isolated copy against the current schema.
             beforeOpen()
             val database = Shop.openDatabase(context, path.absolutePath)
             try {
                 database.openHelper.writableDatabase.query("PRAGMA integrity_check").use { require(it.moveToFirst() && it.getString(0) == "ok") { context.getString(R.string.staged_database_integrity_check_failed) } }
                 val history = readHistory(database.dao())
-                validate(context, database, history, if (version < 21) database.dao().liveSyncClock()?.deviceId else schema.optString("numberingOriginDeviceId").takeUnless { it.isBlank() || it == "null" })
+                validate(context, database, history, schema.optString("numberingOriginDeviceId").takeUnless { it.isBlank() || it == "null" })
                 val snapshot = Shop.staged(context, database, directory).snapshot()
                 require(snapshot.datasetId == contents.datasetId && snapshot.revision == contents.revision) { context.getString(R.string.staged_migration_changed_the_capture_identity) }
                 ValidatedRestore(directory, snapshot, history)
@@ -173,7 +173,7 @@ internal object RestoreValidation {
                 row[key]?.let { if (name !in setOf("shop_state", "cart_sequence")) uuid(context, it) }
             }
             listOf("archived", "retired", "required", "deleted", "tombstone").filter { it in row }.forEach { require(row[it] in setOf("0", "1")) { "$name: invalid boolean." } }
-            // Schema 1 category keys deliberately survive migration under their original normalizer.
+            // Category keys may retain existing normalized values used by synced catalog records.
             row["normalizedName"]?.let { require(it.isNotBlank() && (name == "categories" || it == LookupNames.key(requireNotNull(row["name"])))) { "$name: invalid normalized name." } }
             row["revision"]?.toLong()?.let { require(it in 1..state.revision || name == "shop_state" && it == 0L) { "$name: invalid revision." } }
             row["operationId"]?.let { require(it.isNotBlank()) { "$name: empty operation identity." } }
