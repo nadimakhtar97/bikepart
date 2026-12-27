@@ -287,10 +287,10 @@ async function stageCheckout(attempt, productId, head, expected = 200) {
   return status
 }
 
-async function finishCheckout(attempt, expected = 200, receiptOverrides = {}) {
+async function finishCheckout(attempt, expected = 200, receiptOverrides = {}, payloadExtras = {}) {
   const { actorUid, datasetId, lines, saleId, requested, totalRupees } = attempt
   const primaryProductId = Object.keys(requested)[0]
-  const payloadJson = JSON.stringify({ saleId })
+  const payloadJson = JSON.stringify({ saleId, ...payloadExtras })
   const receipt = { cartId: saleId, cartNumber: 1, customer: '', recordedAt: 100, totalRupees,
     cashRupees: totalRupees + 50, changeRupees: 50, ...receiptOverrides }
   const sale = { actorUid, datasetId, saleId, operationId: saleId, payloadJson,
@@ -423,7 +423,9 @@ test('checkout stages every line of a large cart before one receipt can commit',
   await finishCheckout(attempt, 403, { totalRupees: attempt.totalRupees - 1, changeRupees: 51 })
   await finishCheckout(attempt, 403, { customerPhone: 123 })
   await finishCheckout(attempt, 403, { customerPhone: '1'.repeat(41) })
-  await finishCheckout(attempt, 200, { customerPhone: '+1 202 555 0100' })
+  const draftDisplay = { version: 1, day: '2028-02-29', ordinal: '1' }
+  await finishCheckout(attempt, 403, { draftDisplay })
+  await finishCheckout(attempt, 200, { customerPhone: '+1 202 555 0100' }, { originDeviceId: 'phone', draftDisplay })
   await denied('staff', salePath(attempt.saleId))
   const receipt = await read('owner', salePath(attempt.saleId))
   assert.equal(receipt.fields.receipt.mapValue.fields.customerPhone.stringValue, '+1 202 555 0100')

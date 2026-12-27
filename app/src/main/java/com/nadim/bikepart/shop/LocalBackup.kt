@@ -40,7 +40,7 @@ object LocalBackup {
     internal val businessTables = setOf("categories", "products", "balances", "opening_stock", "shop_state",
         "category_attributes", "attribute_options", "attribute_values", "motorcycle_makes", "motorcycle_models",
         "storage_locations", "product_fitments", "product_locations", "product_photos", "product_templates",
-        "stock_corrections", "carts", "cart_lines", "cart_sequence", "sales", "sale_lines", "stock_arrivals",
+        "stock_corrections", "carts", "cart_lines", "cart_sequence", "draft_numbers", "sales", "sale_lines", "stock_arrivals",
         "barcode_aliases", "barcode_assignments", "live_record_versions")
 
     fun read(context: android.content.Context, file: File): BackupContents = readContents(context, file, includeBlobs = true)

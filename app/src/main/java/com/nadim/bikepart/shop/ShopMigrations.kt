@@ -95,3 +95,10 @@ internal val SHOP_SCHEMA_26_27 = object : Migration(26, 27) {
         db.execSQL("ALTER TABLE sales ADD COLUMN customerPhone TEXT NOT NULL DEFAULT ''")
     }
 }
+
+internal val SHOP_SCHEMA_27_28 = object : Migration(27, 28) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE draft_numbers (cartId TEXT NOT NULL PRIMARY KEY, origin TEXT NOT NULL, day TEXT NOT NULL, ordinal INTEGER)")
+        db.execSQL("CREATE UNIQUE INDEX index_draft_numbers_origin_day_ordinal ON draft_numbers(origin, day, ordinal)")
+    }
+}

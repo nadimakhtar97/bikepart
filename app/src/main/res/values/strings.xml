@@ -253,6 +253,7 @@
     <string name="cart_selection_cancel">Cancel</string>
     <string name="cart_contents">%1$s · %2$s</string>
     <string name="cart_list_total">Draft total\n₹%1$s</string>
+    <string name="dated_draft_summary">%1$s · %2$s</string>
     <plurals name="cart_products">
         <item quantity="one">%1$d item</item>
         <item quantity="other">%1$d items</item>

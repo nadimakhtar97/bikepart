@@ -132,7 +132,14 @@ class CartWorkflowTest : VerifiedActivityTest() {
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
             await("New draft"); click("New draft")
-            await("Customer label (optional)"); label(customer)
+            await("Customer label (optional)")
+            val preview = snapshot().carts.maxBy { it.number }
+            await("Draft ${preview.displayNumber}")
+            click("Back"); await("New draft"); click("New draft")
+            await("Customer label (optional)")
+            await("Draft ${preview.displayNumber}")
+            assertTrue(snapshot().carts.none { it.id == preview.id })
+            label(customer)
             val first = snapshot().carts.single { it.customer == customer }; cartIds += first.id
             val phone = compose.onNodeWithContentDescription("Customer phone (optional)")
             phone.performScrollTo().performTextReplacement("+1 202 555 0100")
@@ -151,7 +158,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             val second = snapshot().carts.single { it.customer == secondCustomer }; cartIds += second.id
             addProduct(title, "1")
             compose.onNodeWithText("Other drafts: 3 pieces").assertDoesNotExist()
-            click("Save and return to drafts"); click("Draft ${first.number}")
+            click("Save and return to drafts"); click("Draft ${first.displayNumber}")
             phone.assertTextContains("+1 202 555 0100").performScrollTo().performTextClearance()
             compose.waitUntil(15_000) { snapshot().carts.single { it.id == first.id }.customerPhone.isEmpty() }
             await("Saved on this phone")
@@ -164,7 +171,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             scenario.recreate(); await("Saved draft total: ₹475")
             scenario.close()
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("Sales"); click("Sales"); click("Draft ${first.number}")
+            await("Sales"); click("Sales"); click("Draft ${first.displayNumber}")
             await("Saved draft total: ₹475")
             compose.onNodeWithContentDescription("Customer label (optional)").assertTextContains(customer)
             runBlocking { Shop.open(context).use { shop ->
@@ -189,7 +196,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             click("Delete draft")
             compose.onNode(hasText("Delete") and hasClickAction()).performClick()
             compose.waitUntil(15_000) { snapshot().carts.none { it.id == first.id } }
-            click("Draft ${second.number}"); await("Saved draft total: ₹95")
+            click("Draft ${second.displayNumber}"); await("Saved draft total: ₹95")
             assertEquals(5L, snapshot().products.single { it.id == product }.quantity)
             // Hold the real writer lock so typing during a commit is deterministic.
             val storage = ShopStorage(context, "shop.db")
@@ -240,10 +247,10 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
                 scenario = ActivityScenario.launch(MainActivity::class.java)
-                await("Sales"); click("Sales"); await("Draft ${cart.number}")
-                compose.onNodeWithText("Draft ${cart.number}").performScrollTo().assertHeightIsAtLeast(48.dp)
+                await("Sales"); click("Sales"); await("Draft ${cart.displayNumber}")
+                compose.onNodeWithText("Draft ${cart.displayNumber}").performScrollTo().assertHeightIsAtLeast(48.dp)
                 capture("carts-list-${mode.name}-$scale")
-                click("Draft ${cart.number}"); await("Customer label (optional)")
+                click("Draft ${cart.displayNumber}"); await("Customer label (optional)")
                 capture("carts-label-${mode.name}-$scale")
                 compose.onNodeWithContentDescription("Customer phone (optional)").performScrollTo().performClick()
                 compose.waitUntil(10_000) {

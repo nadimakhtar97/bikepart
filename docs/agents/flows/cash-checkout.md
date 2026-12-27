@@ -1,5 +1,8 @@
 # Cash checkout: cart to durable receipt
 
+[Daily draft labels](../../daily-drafts.md) follow the cart UUID into the receipt.
+The display ordinal never identifies a checkout or a stock operation.
+
 **Entry point:** Open a saved cart, review cash and change, and complete the sale. See the [counter guide](../../cash-checkout.md) and [receipt boundary](../../sync/receipt-boundary.md) for more detail.
 
 1. [CheckoutRoute](../../../app/src/main/java/com/nadim/bikepart/ui/checkout/CheckoutRoute.kt) and [ShopViewModel](../../../app/src/main/java/com/nadim/bikepart/ShopViewModel.kt) use the reviewed cart version and current cashier. [ShopRepository](../../../app/src/main/java/com/nadim/bikepart/ShopRepository.kt) checks the active shop and cart origin before choosing online checkout or the permitted offline path.

@@ -1,5 +1,11 @@
 # Shop schema
 
+## Version 28 — daily draft labels
+
+Room adds the portable draft_numbers table and its unique origin/day/ordinal index.
+Existing carts and sales retain their lifetime numbers. See the
+[rollout and restore checklist](../../docs/daily-drafts.md).
+
 ## Version 27 — optional customer phone
 
 Migration 26 → 27 adds a non-null text customerPhone to carts and sales with
