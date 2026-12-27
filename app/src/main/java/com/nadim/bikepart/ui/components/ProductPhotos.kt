@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.MediaStore
@@ -154,10 +155,13 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
     load: PhotoLoader, select: (List<String>) -> Unit, remove: () -> Unit,
     multipleUris: List<String>?, removeSelected: (String) -> Unit,
     editDraft: ProductPhotoDraft? = null, updateDraft: (ProductPhotoDraft) -> Unit = {},
+    recoveredCaptureName: String? = null,
+    recoveredReplacement: Int? = null,
+    persistCameraDraft: ((String?, Int?) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    var replacing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var replacing by rememberSaveable { mutableStateOf(recoveredReplacement) }
     var viewing by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectionError by remember { mutableStateOf<String?>(null) }
     fun accept(selected: List<String>) {
@@ -180,26 +184,31 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
     var showSourceDialog by remember { mutableStateOf(false) }
 
     val cameraLauncher = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
-        val path = pendingCameraPath
+        val path = pendingCameraPath ?: return@rememberLauncherForActivityResult
         pendingCameraPath = null
-        val file = path?.let { File(it) }
+        val file = File(path).takeIf {
+            it.parentFile == File(context.filesDir, DraftCameraFolder) &&
+                it.name.matches(Regex("capture_[a-zA-Z0-9_-]+\\.jpg"))
+        } ?: return@rememberLauncherForActivityResult
         val data = result.data
         if (result.resultCode != Activity.RESULT_OK) {
             diagnosticEvents.record(DiagnosticEvent.CAMERA_CANCELLED)
-            file?.delete()
+            file.delete()
+            replacing = null
+            persistCameraDraft?.invoke(null, null)
             return@rememberLauncherForActivityResult
         }
 
         val selectedUri = try {
             when {
-                file != null && file.isFile && file.length() > 200 ->
+                file.isFile && file.length() > 200 ->
                     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
                 data?.data != null -> data.data
                 else -> {
                     @Suppress("DEPRECATION")
                     val bitmap = data?.extras?.get("data") as? Bitmap
-                    if (bitmap != null && file != null) {
+                    if (bitmap != null) {
                         val saved = file.outputStream().use { out ->
                             bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
                         }
@@ -224,10 +233,12 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             accept(listOf(selectedUri.toString()))
         } else {
             diagnosticEvents.record(DiagnosticEvent.CAMERA_EMPTY_RESULT)
-            file?.delete()
+            file.delete()
+            replacing = null
             timber.log.Timber.w("step=product_camera outcome=failed reason=empty_result")
-            selectionError = "The camera didn't return a photo. Try again or choose from gallery."
+            selectionError = resources.getString(R.string.camera_recovery_empty)
         }
+        persistCameraDraft?.invoke(null, null)
     }
 
     fun launchCamera() {
@@ -240,6 +251,14 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             expiredCameraDraftFiles(directory, protectedPaths, System.currentTimeMillis()).forEach { it.delete() }
             val file = File.createTempFile("capture_", ".jpg", directory)
             pendingCameraPath = file.absolutePath
+            // A low-memory kill can lose both Compose state and ActivityResult state.
+            // Commit the exact form and output file before handing control to the camera.
+            if (persistCameraDraft != null && !persistCameraDraft(file.name, replacing)) {
+                file.delete()
+                pendingCameraPath = null
+                selectionError = resources.getString(R.string.camera_recovery_write_failed)
+                return
+            }
 
             val contentUri = FileProvider.getUriForFile(
                 context,
@@ -258,6 +277,8 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         } catch (e: Exception) {
             pendingCameraPath?.let { File(it).delete() }
             pendingCameraPath = null
+            replacing = null
+            persistCameraDraft?.invoke(null, null)
             diagnosticEvents.record(DiagnosticEvent.CAMERA_LAUNCH_FAILED)
             timber.log.Timber.w("step=product_camera outcome=failed reason=launch_error")
             selectionError = resources.getString(R.string.could_not_open_camera, e.localizedMessage ?: resources.getString(R.string.unknown_error))
@@ -271,6 +292,56 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             diagnosticEvents.record(DiagnosticEvent.CAMERA_PERMISSION_DENIED)
             selectionError = resources.getString(R.string.camera_permission_is_required_to_take)
         }
+    }
+
+    // A cold process cannot infer RESULT_OK from an output file. Offer the
+    // candidate explicitly, instead of automatically adding a canceled photo.
+    var recoveryName by rememberSaveable { mutableStateOf(recoveredCaptureName) }
+    val recoveredFile = recoveryName?.let { name ->
+        if (name.matches(Regex("capture_[a-zA-Z0-9_-]+\\.jpg")))
+            File(File(context.filesDir, DraftCameraFolder), name) else null
+    }
+    val recoveredUri by produceState<Uri?>(null, recoveredFile) {
+        value = withContext(Dispatchers.IO) {
+            recoveredFile?.takeIf { file ->
+                file.isFile && file.length() in 201..MAX_PHOTO_BYTES &&
+                    BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                        BitmapFactory.decodeFile(file.absolutePath, this)
+                    }.let { it.outWidth > 0 && it.outHeight > 0 }
+            }?.let { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
+        }
+    }
+    if (recoveryName != null) {
+        fun finishRecovery(use: Boolean) {
+            val candidate = recoveredUri
+            if (use && candidate != null) accept(listOf(candidate.toString()))
+            else { recoveredFile?.delete(); replacing = null }
+            recoveryName = null
+            persistCameraDraft?.invoke(null, null)
+        }
+        AlertDialog(
+            onDismissRequest = { finishRecovery(false) },
+            title = { Text(stringResource(R.string.camera_recovery_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    Text(stringResource(R.string.camera_recovery_message))
+                    recoveredUri?.let { candidate ->
+                        ProductPhoto(null, load, Modifier.size(160.dp), selectedUri = candidate.toString())
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { finishRecovery(true) }, enabled = recoveredUri != null) {
+                    Text(stringResource(R.string.camera_recovery_use))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { finishRecovery(false) }) {
+                    Text(stringResource(R.string.camera_recovery_discard))
+                }
+            },
+        )
     }
 
     val multiple = multipleUris != null

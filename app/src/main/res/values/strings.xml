@@ -1540,4 +1540,10 @@
     <string name="receipt_choose_whatsapp">Choose WhatsApp</string>
     <string name="receipt_choose_app">Choose an app for the receipt image</string>
     <string name="receipt_share_image_preparing">Preparing receipt image…</string>
+    <string name="camera_recovery_title">Recover camera photo?</string>
+    <string name="camera_recovery_message">Your unsaved form was recovered. If the camera saved a photo, review it before adding it. Otherwise discard the unfinished capture.</string>
+    <string name="camera_recovery_use">Use photo</string>
+    <string name="camera_recovery_discard">Discard capture</string>
+    <string name="camera_recovery_empty">The camera did not return a photo. Try again or choose from gallery.</string>
+    <string name="camera_recovery_write_failed">Could not protect your unsaved form. Try again before opening the camera.</string>
 </resources>

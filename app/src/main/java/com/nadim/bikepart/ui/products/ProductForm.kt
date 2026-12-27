@@ -74,6 +74,8 @@ internal fun ProductForm(
     onManageCategory: (String) -> Unit,
     initialCatalog: CatalogDraft? = null,
     templateMode: Boolean = false,
+    recoveredCameraDraft: CameraRecoveryDraft? = null,
+    persistCameraDraft: ((CameraFormState, String?, Int?) -> Boolean)? = null,
     save: (ProductFormInput) -> Unit
 ) {
     if (product != null && !product.availableForSelection) {
@@ -82,30 +84,37 @@ internal fun ProductForm(
     }
     val canReadBuyingPrices = LocalShopMembership.current?.role == com.nadim.bikepart.sync.ShopRole.Admin
     val fitmentRequired = stringResource(R.string.choose_at_least_one_motorcycle_model)
-    var photoUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val recovered = recoveredCameraDraft?.form
+    val recoveredCatalog = remember(recovered) { recovered?.catalog?.let(::decodeCatalog) }
+    var photoUris by rememberSaveable { mutableStateOf(ArrayList(recovered?.photoUris.orEmpty())) }
     val multiplePhotos = !templateMode
     var draft by rememberSaveable(product?.id, canReadBuyingPrices) {
-        mutableStateOf(product?.takeIf { canReadBuyingPrices }?.let {
+        mutableStateOf(recovered?.editDraft ?: product?.takeIf { canReadBuyingPrices }?.let {
             ProductPhotoDraft(listOfNotNull(it.photo) + it.additionalPhotos)
         })
     }
-    var photoRemoved by rememberSaveable { mutableStateOf(false) }
-    var models by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(product?.modelIds ?: initialCatalog?.modelIds ?: emptySet()) }
-    var locations by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(product?.locationIds ?: emptySet()) }
-    var assigned by rememberSaveable { mutableStateOf(models.isNotEmpty()) }
+    var photoRemoved by rememberSaveable { mutableStateOf(recovered?.photoRemoved ?: false) }
+    var models by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(recoveredCatalog?.modelIds ?: product?.modelIds ?: initialCatalog?.modelIds ?: emptySet()) }
+    var locations by rememberSaveable(stateSaver = idSetSaver) { mutableStateOf(recovered?.locations ?: product?.locationIds ?: emptySet()) }
+    var assigned by rememberSaveable { mutableStateOf(recovered?.assigned ?: models.isNotEmpty()) }
     var findingError by remember { mutableStateOf<ShopError?>(null) }
-    var title by rememberSaveable { mutableStateOf(product?.title ?: initialCatalog?.title ?: "") }
-    var category by rememberSaveable { mutableStateOf(product?.categoryId ?: initialCatalog?.categoryId ?: "") }
-    var description by rememberSaveable { mutableStateOf(product?.description ?: initialCatalog?.description ?: "") }
-    var quantity by rememberSaveable { mutableStateOf(if (initialCatalog != null && !templateMode) "" else "0") }
-    val initialSellingPrice by rememberSaveable { mutableStateOf(product?.priceRupees?.toString()) }
-    var price by rememberSaveable { mutableStateOf(initialSellingPrice.orEmpty()) }
-    var buyingPrice by rememberSaveable { mutableStateOf((product?.buyingPriceRupees ?: 0L).toString()) }
-    var distinct by rememberSaveable { mutableStateOf(false) }
-    var mappings by rememberSaveable(stateSaver = mappingDraftSaver) { mutableStateOf(emptyMap<String, String>()) }
-    var values by rememberSaveable(stateSaver = attributeDraftSaver) { mutableStateOf(product?.attributes ?: initialCatalog?.attributes ?: emptyMap()) }
-    var customPayload by rememberSaveable { mutableStateOf(CatalogDraft(customFields = initialCatalog?.customFields.orEmpty()).encode()) }
+    var title by rememberSaveable { mutableStateOf(recoveredCatalog?.title ?: product?.title ?: initialCatalog?.title ?: "") }
+    var category by rememberSaveable { mutableStateOf(recoveredCatalog?.categoryId ?: product?.categoryId ?: initialCatalog?.categoryId ?: "") }
+    var description by rememberSaveable { mutableStateOf(recoveredCatalog?.description ?: product?.description ?: initialCatalog?.description ?: "") }
+    var quantity by rememberSaveable { mutableStateOf(recovered?.quantity ?: if (initialCatalog != null && !templateMode) "" else "0") }
+    val initialSellingPrice by rememberSaveable { mutableStateOf(if (recovered != null) recovered.initialPrice else product?.priceRupees?.toString()) }
+    var price by rememberSaveable { mutableStateOf(recovered?.price ?: initialSellingPrice.orEmpty()) }
+    var buyingPrice by rememberSaveable { mutableStateOf(recovered?.buyingPrice ?: (product?.buyingPriceRupees ?: 0L).toString()) }
+    var distinct by rememberSaveable { mutableStateOf(recovered?.distinct ?: false) }
+    var mappings by rememberSaveable(stateSaver = mappingDraftSaver) { mutableStateOf(recovered?.mappings ?: emptyMap<String, String>()) }
+    var values by rememberSaveable(stateSaver = attributeDraftSaver) { mutableStateOf(recoveredCatalog?.attributes ?: product?.attributes ?: initialCatalog?.attributes ?: emptyMap()) }
+    var customPayload by rememberSaveable { mutableStateOf(CatalogDraft(customFields = recoveredCatalog?.customFields ?: initialCatalog?.customFields.orEmpty()).encode()) }
     val customFields = decodeCatalog(customPayload).customFields
+    fun cameraFormState() = CameraFormState(
+        CatalogDraft(title, category, description, values, customFields, models, initialCatalog?.photo).encode(),
+        quantity, price, buyingPrice, initialSellingPrice, assigned, distinct, mappings, locations,
+        photoUris.toList(), photoRemoved, draft,
+    )
 
     ShopSection(stringResource(R.string.form_basic_details)) {
         if (templateMode || initialCatalog != null) Text(
@@ -241,6 +250,11 @@ internal fun ProductForm(
             busy,
             loadPhoto,
             editDraft = draft,
+            recoveredCaptureName = recoveredCameraDraft?.pendingName,
+            recoveredReplacement = recoveredCameraDraft?.replacing,
+            persistCameraDraft = persistCameraDraft?.let { persist -> { name, index ->
+                persist(cameraFormState(), name, index)
+            } },
             updateDraft = { draft = it; onChange() },
             select = { selected ->
                 photoUris = ArrayList(if (multiplePhotos) (photoUris + selected).distinct() else selected)
