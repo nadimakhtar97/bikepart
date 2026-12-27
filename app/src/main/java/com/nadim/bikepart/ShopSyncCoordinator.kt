@@ -219,6 +219,7 @@ internal class ShopSyncCoordinator @Inject constructor(
                                 ManagedPhotoProgress.Ready -> ProductPhotoSyncStatus.Ready
                                 ManagedPhotoProgress.Syncing -> ProductPhotoSyncStatus.Syncing
                                 ManagedPhotoProgress.Connect -> ProductPhotoSyncStatus.Connect
+                                ManagedPhotoProgress.CapacityFull -> ProductPhotoSyncStatus.StorageFull
                                 else -> ProductPhotoSyncStatus.Retry
                             }
                         }

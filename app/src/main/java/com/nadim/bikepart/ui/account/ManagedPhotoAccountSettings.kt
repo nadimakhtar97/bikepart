@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nadim.bikepart.sync.ProductPhotoSyncStatus
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.nadim.bikepart.R
@@ -75,7 +77,10 @@ internal fun ManagedPhotoAccountSettings(model: ShopViewModel, generation: Strin
             finally { pending = null; busy = false }
         }
     }
+    val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
     Text(stringResource(R.string.managed_storage_title), style = MaterialTheme.typography.titleMedium)
+    if (photoStatus == ProductPhotoSyncStatus.StorageFull) Text(stringResource(R.string.managed_photo_storage_full), color = MaterialTheme.colorScheme.error)
+    if (photoStatus == ProductPhotoSyncStatus.Connect) Text(stringResource(R.string.managed_storage_connect_needed))
     Text(stringResource(R.string.managed_storage_explanation))
     accounts?.forEachIndexed { index, account ->
         Text(if (account.primary) stringResource(R.string.managed_storage_primary) else stringResource(R.string.managed_storage_secondary, index))

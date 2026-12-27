@@ -48,24 +48,25 @@ internal fun SyncStatusRoute(
                     Text(stringResource(R.string.sync_confirmation_limit))
                     val photoReview = photoStatus != ProductPhotoSyncStatus.Ready &&
                         photoStatus != ProductPhotoSyncStatus.Syncing
-                    if (!photoReview) Text(photoStatusText(photoStatus))
+                    if (!photoReview) Text(photoStatusText(photoStatus, shop.managedPhotoMode))
 
                     val edits = liveSync.edits
                     // The offline-sale total also guards reconciliation and includes conflicted sales.
                     val sales = stockSync.pendingOfflineSales - stockSync.conflicts.count { it.kind == "sale" }
                     val stock = stockSync.pending - sales
-                    if (stockSync.pending > 0 || edits.held > 0 || edits.queued > 0 || edits.awaitingResult > 0) {
+                    if (stockSync.pending > 0 || edits.held > 0 || edits.queued > 0 || edits.awaitingResult > 0 || shop.managedPhotoPendingCount > 0) {
                         Text(stringResource(R.string.sync_queue_heading), style = MaterialTheme.typography.titleMedium)
                         SyncCount(R.plurals.stock_sync_pending, stock)
                         SyncCount(R.plurals.stock_sync_offline_sales_pending, sales)
                         SyncCount(R.plurals.live_sync_held_intents, edits.held)
                         SyncCount(R.plurals.live_sync_queued, edits.queued)
                         SyncCount(R.plurals.live_sync_awaiting_result, edits.awaitingResult)
+                        SyncCount(R.plurals.managed_photo_pending_updates, shop.managedPhotoPendingCount)
                     }
                     if (stockSync.conflicts.isNotEmpty() || photoReview || edits.rejected > 0) {
                         Text(stringResource(R.string.sync_review_heading), style = MaterialTheme.typography.titleMedium)
                         SyncCount(R.plurals.stock_sync_conflicts, stockSync.conflicts.size)
-                        if (photoReview) Text(photoStatusText(photoStatus))
+                        if (photoReview) Text(photoStatusText(photoStatus, shop.managedPhotoMode))
                         if (edits.rejected > 0) {
                             SyncCount(R.plurals.live_sync_rejected, edits.rejected)
                             if (edits.unsupportedRuntime) Text(stringResource(R.string.sync_unsupported_runtime))
@@ -89,13 +90,14 @@ internal fun SyncStatusRoute(
 }
 
 @Composable
-private fun photoStatusText(status: ProductPhotoSyncStatus): String = stringResource(when (status) {
-    ProductPhotoSyncStatus.Connect -> R.string.private_photo_access_needed
+private fun photoStatusText(status: ProductPhotoSyncStatus, managed: Boolean): String = stringResource(when (status) {
+    ProductPhotoSyncStatus.Connect -> if (managed) R.string.managed_storage_connect_needed else R.string.private_photo_access_needed
     ProductPhotoSyncStatus.AccountMismatch -> R.string.private_photo_account_mismatch
-    ProductPhotoSyncStatus.Ready -> R.string.private_photo_ready
+    ProductPhotoSyncStatus.Ready -> if (managed) R.string.managed_photo_ready else R.string.private_photo_ready
     ProductPhotoSyncStatus.Syncing -> R.string.private_photo_syncing
-    ProductPhotoSyncStatus.Retry -> R.string.private_photo_retry
+    ProductPhotoSyncStatus.Retry -> if (managed) R.string.managed_photo_retry else R.string.private_photo_retry
     ProductPhotoSyncStatus.Conflict -> R.string.private_photo_conflict
+    ProductPhotoSyncStatus.StorageFull -> R.string.managed_photo_storage_full
 })
 
 @Composable

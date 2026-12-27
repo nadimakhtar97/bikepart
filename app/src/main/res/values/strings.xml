@@ -1573,4 +1573,9 @@
     <string name="managed_storage_cancelled">Storage consent cancelled. Nothing was connected.</string>
     <string name="managed_storage_connected">Private storage account verified.</string>
     <string name="managed_photo_backup_unavailable">Managed photo backup is not available until portable recovery is configured. Your shop and photos are unchanged.</string>
+    <string name="managed_storage_connect_needed">Private photo storage needs an Admin connection or reconnection. Your local photos remain saved.</string>
+    <string name="managed_photo_ready">Managed photo sync is up to date.</string>
+    <string name="managed_photo_retry">Photo sync will retry. Your local changes and product data are preserved.</string>
+    <string name="managed_photo_storage_full">Photo storage is full. Local photos remain queued; an Admin can connect another storage account or free capacity.</string>
+    <plurals name="managed_photo_pending_updates"><item quantity="one">%d product photo update waiting</item><item quantity="other">%d product photo updates waiting</item></plurals>
 </resources>
