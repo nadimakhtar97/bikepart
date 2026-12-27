@@ -745,6 +745,47 @@ service cloud.firestore {
             : admin(shopId) || resource.data.actorUid == request.auth.uid);
           allow list: if admin(shopId);
         }
+
+        // Contacts are a distinct checkout audience, never public catalog or Admin-only prices.
+        // Requests are immutable, one per confirmed sale, and the server independently
+        // revalidates phone normalization and per-field receipt evidence in its transaction.
+        function validContactRequest(saleId) {
+          let body = request.resource.data;
+          let sale = get(checkoutSalePath(saleId)).data;
+          return body.keys().hasAll(['datasetId', 'epoch', 'actorUid', 'saleId', 'phone', 'address'])
+            && body.keys().hasOnly(['datasetId', 'epoch', 'actorUid', 'saleId', 'phone', 'address'])
+            && body.datasetId == liveMarker().datasetId && body.epoch == epoch
+            && body.actorUid == request.auth.uid && body.saleId == saleId
+            && saleId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+            && body.phone is string && body.phone.matches('^[1-9][0-9]{7,14}$')
+            && body.address is string && body.address.size() <= 160
+            && body.address.matches('^[^\\p{Cc}\\p{Zl}\\p{Zp}]*$')
+            && sale.outcome == 'confirmed' && sale.actorUid == request.auth.uid
+            && sale.datasetId == body.datasetId
+            && sale.receipt.customerPhone is string && sale.receipt.customerPhone.size() > 0;
+        }
+
+        match /customerContacts/{contactId} {
+          // Active generation itself binds the dataset. Only the trusted trigger can write.
+          allow get, list: if activeLive() && hasPermission(shopId, 'checkout');
+        }
+        match /customerContactRequests/{saleId} {
+          allow create: if activeLive() && hasPermission(shopId, 'checkout') && validContactRequest(saleId);
+          allow get: if activeLive() && hasPermission(shopId, 'checkout')
+            && (resource == null || admin(shopId) || resource.data.actorUid == request.auth.uid);
+          allow list: if activeLive() && admin(shopId);
+        }
+        match /customerContactResults/{saleId} {
+          function contactRequestPath() {
+            return /databases/$(database)/documents/shops/$(shopId)/liveGenerations/$(epoch)/customerContactRequests/$(saleId);
+          }
+          allow get: if activeLive() && hasPermission(shopId, 'checkout')
+            && (admin(shopId) || (resource == null
+              ? exists(contactRequestPath()) && get(contactRequestPath()).data.actorUid == request.auth.uid
+              : resource.data.actorUid == request.auth.uid));
+          allow list: if activeLive() && admin(shopId);
+        }
+
         // Raw console input is untrusted; only accepted public heads/commits are member-readable.
         match /publicRecords/{key} { allow read: if admin(shopId); }
         match /publicHeads/{key} { allow read: if activeMember(shopId); }

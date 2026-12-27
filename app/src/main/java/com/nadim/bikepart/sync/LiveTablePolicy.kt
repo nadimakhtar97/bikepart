@@ -8,11 +8,14 @@ internal enum class LiveTablePolicy {
     TransactionalStock,
     ImmutableHistory,
     SharedCart,
+    CheckoutPrivate,
     LocalOnly,
     AcceptedVersionEvidence,
 }
 
 internal val liveTablePolicies = mapOf(
+    "customer_contacts" to LiveTablePolicy.CheckoutPrivate,
+    "customer_contact_outbox" to LiveTablePolicy.LocalOnly,
     "categories" to LiveTablePolicy.PublicEditable,
     "products" to LiveTablePolicy.SplitPublicPrivate,
     "balances" to LiveTablePolicy.TransactionalStock,
@@ -32,6 +35,8 @@ internal val liveTablePolicies = mapOf(
     "carts" to LiveTablePolicy.SharedCart,
     "cart_lines" to LiveTablePolicy.SharedCart,
     "cart_sequence" to LiveTablePolicy.LocalOnly,
+    "draft_numbers" to LiveTablePolicy.ImmutableHistory,
+    "member_profiles" to LiveTablePolicy.LocalOnly,
     "sales" to LiveTablePolicy.ImmutableHistory,
     "sale_lines" to LiveTablePolicy.ImmutableHistory,
     "stock_arrivals" to LiveTablePolicy.ImmutableHistory,

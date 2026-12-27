@@ -1505,6 +1505,10 @@
     <string name="phone_setup_admin_required_body">This account can\'t read the full stock history needed to prove this phone matches the shop, so setup stopped here. Nothing was changed and no partial shop was opened. Ask the shop admin to finish setup on this phone, then retry.</string>
     <string name="cart_phone_error">Enter up to 40 characters using digits, spaces, parentheses, dots or hyphens, with an optional leading +.</string>
     <string name="cart_phone">Customer phone (optional)</string>
+    <string name="cart_customer_address">Customer address (optional)</string>
+    <string name="cart_contact_suggestions">Matching customers</string>
+    <string name="cart_customer_name_error">Enter a customer name of up to 80 characters on one line.</string>
+    <string name="cart_customer_address_error">Enter a customer address of up to 160 characters on one line.</string>
     <string name="receipt_phone">Customer phone: %1$s</string>
     <string name="editor_price">₹%1$s per piece</string>
     <string name="editor_product_total">Item total: ₹%1$s</string>

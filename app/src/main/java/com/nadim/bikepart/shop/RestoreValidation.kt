@@ -20,6 +20,7 @@ internal data class RestoreHistory(
     val arrivals: List<ArrivalRow>,
     val corrections: List<CorrectionRow>,
     val barcodeAssignments: List<BarcodeAssignmentRow>,
+    val customerContacts: List<CustomerContactRow>,
 )
 
 /** A disposable, migrated copy. No operation here can switch the active database or photo root. */
@@ -46,6 +47,7 @@ internal object RestoreValidation {
         arrivals = dao.arrivals(),
         corrections = dao.corrections(),
         barcodeAssignments = dao.barcodeAssignments(),
+        customerContacts = dao.customerContacts(),
     )
 
     /**
@@ -199,6 +201,8 @@ internal object RestoreValidation {
                 }
             }
         }
+        require(history.customerContacts.all(::validCustomerContact)) { "invalid-customer-contacts" }
+        require(dao.carts().all { validCustomerField(it.customerAddress, 160) }) { "invalid-customer-address" }
         val products = dao.products().associateBy { it.id }
         require(tables.getValue("categories").all { requireNotNull(it["position"]).toLong() in 0..Int.MAX_VALUE.toLong() }) { context.getString(R.string.category_position_exceeds_the_supported_whole) }
         require(dao.categories().all { it.name.isNotBlank() && it.position >= 0 }) { context.getString(R.string.invalid_category_name_or_position) }
@@ -264,7 +268,7 @@ internal object RestoreValidation {
             val ordinal = row["ordinal"]
             if (ordinal == null) {
                 require(cart != null && cart.editVersion == 0L && cart.customer.isBlank() &&
-                    cart.customerPhone.isBlank() && cartLines.none { it.cartId == cart.id })
+                    cart.customerPhone.isBlank() && cart.customerAddress.isBlank() && cartLines.none { it.cartId == cart.id })
             } else {
                 require(ordinal.toLong() in 1 until Long.MAX_VALUE)
             }

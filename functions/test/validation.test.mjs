@@ -146,3 +146,21 @@ test('cart groups reject unknown names', () => {
   const fields = cartFieldsFor(cartIdFor())
   assert.throws(() => validateRequest(cartRequestFor(fields, 'edit', ['header', 'bogus']), 2000), /invalid-cart-group/)
 })
+
+// Contacts have a separate privacy audience and deterministic per-field evidence.
+test('customer contact phone and field evidence are deterministic and bounded', async () => {
+  const { normalizeContactPhone, mergeCustomerContact } = await import('../src/customer-contacts.mjs')
+  assert.equal(normalizeContactPhone('98765 43210'), '919876543210')
+  assert.equal(normalizeContactPhone('+1 (415) 555-2671'), '14155552671')
+  for (const bad of ['919876543210','12345','1234567890','+91 1234567890','98765abc43210','0014155552671']) assert.equal(normalizeContactPhone(bad),null)
+  const datasetId=randomUUID(), phone='919876543210', a='00000000-0000-0000-0000-000000000001', b='00000000-0000-0000-0000-000000000002'
+  const newer={datasetId,phone,name:'Synthetic newer',address:'',recordedAt:20,saleId:b}
+  const older={datasetId,phone,name:'Synthetic older',address:'Synthetic address',recordedAt:10,saleId:a}
+  const expected={datasetId,phone,name:'Synthetic newer',address:'Synthetic address',nameAt:20,nameSaleId:b,addressAt:10,addressSaleId:a}
+  assert.deepEqual(mergeCustomerContact(mergeCustomerContact(null,newer),older),expected)
+  assert.deepEqual(mergeCustomerContact(mergeCustomerContact(null,older),newer),expected)
+  const tied={...newer,name:'Synthetic tie',address:'Synthetic later address',saleId:a}
+  assert.equal(mergeCustomerContact(expected,tied).name,'Synthetic newer')
+  assert.equal(mergeCustomerContact(expected,tied).address,'Synthetic later address')
+  assert.deepEqual(mergeCustomerContact(expected,newer),expected)
+})

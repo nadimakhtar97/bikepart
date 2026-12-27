@@ -315,6 +315,7 @@ private fun AuthorizedShopApp(
     val shopOpenError by model.shopOpenError.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
     val cartDraft by model.cartDraft.collectAsStateWithLifecycle()
+    val customerSuggestions by model.customerSuggestions.collectAsStateWithLifecycle()
     val localCapture by model.localCapture.collectAsStateWithLifecycle()
     val recoveryCapture by model.recoveryCapture.collectAsStateWithLifecycle()
     val backupBusy by model.backupBusy.collectAsStateWithLifecycle()
@@ -429,6 +430,9 @@ private fun AuthorizedShopApp(
     LaunchedEffect(route, selectedSale) {
         if (route in listOf(Screen.Cart, Screen.Checkout) && selectedSale != null) { navigateTo(Screen.Receipt) }
     }
+    LaunchedEffect(route, selectedId) {
+        if (route != Screen.Cart) model.clearCustomerLookup()
+    }
     LaunchedEffect(state != null, route) {
         if (state != null && (route in listOf(Screen.Cart, Screen.CartProducts) || route is Screen.Scan && scanPurpose == ScanPurpose.Sale.name) && cartDraft == null) model.openCart(selectedId)
     }
@@ -455,7 +459,7 @@ private fun AuthorizedShopApp(
         if (route is Screen.Cart) {
             val draft = cartDraft
             val isUntouchedNewCart = newCartId == selectedId && draft != null &&
-                draft.cart.editVersion == 0L && draft.customer.isBlank() && draft.phone.isBlank() && draft.quantities.isEmpty()
+                draft.cart.editVersion == 0L && draft.customer.isBlank() && draft.phone.isBlank() && draft.address.isBlank() && draft.quantities.isEmpty()
             if (isUntouchedNewCart) {
                 model.write(ShopPermission.Checkout, { discardCart(draft.cart.id, draft.cart.editVersion) }, {
                     newCartId = ""; selectTab(Screen.Carts)
@@ -1071,6 +1075,9 @@ private fun AuthorizedShopApp(
                                                 error = error,
                                                 edit = { model.editCart(customer = it) },
                                                 editPhone = { model.editCart(phone = it) },
+                                                editAddress = { model.editCart(address = it) },
+                                                customerSuggestions = customerSuggestions,
+                                                selectCustomerContact = model::selectCustomerContact,
                                                 step = model::stepCart,
                                                 pause = ::back,
                                                 addProduct = { navigateTo(Screen.CartProducts) },

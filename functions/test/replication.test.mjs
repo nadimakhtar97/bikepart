@@ -352,3 +352,47 @@ test('duplicate private productPhotos request does not add a head or commit',asy
   assert.equal(store.rows.get(`${base}/privateHeads/${key}`).fields.version,'4')
   assert.equal(store.rows.has(`${base}/publicHeads/${key}`),false)
 })
+
+test('customer contacts converge from confirmed sales without editing receipt, stock or public views',async()=>{
+  const {processCustomerContactRequest,customerContactId}=await import('../src/customer-contacts.mjs')
+  const f=await fixture(), phone='919876543210'
+  const shop=f.base.parent.parent
+  const a='00000000-0000-0000-0000-000000000001', b='00000000-0000-0000-0000-000000000002'
+  const c='00000000-0000-0000-0000-000000000003', d='00000000-0000-0000-0000-000000000004'
+  await shop.collection('members').doc('cashier').set({active:true,role:'staff',permissions:['checkout']})
+  await shop.collection('members').doc('observer').set({active:true,role:'staff',permissions:['readSales']})
+  async function seed(saleId,actorUid,recordedAt,name,address,receiptPhone='98765 43210') {
+    const sale={datasetId:f.datasetId,actorUid,outcome:'confirmed',receipt:{recordedAt,customer:name,customerPhone:receiptPhone}}
+    await shop.collection('sales').doc(saleId).set(sale)
+    await f.base.collection('customerContactRequests').doc(saleId).create({datasetId:f.datasetId,epoch:f.epoch,actorUid,saleId,phone,address})
+    return sale
+  }
+  const newer=await seed(b,'cashier',20,'  Synthetic newer  ','')
+  const older=await seed(a,'admin',10,'Synthetic older','Synthetic address')
+  const blank=await seed(c,'admin',30,'','')
+  await seed(d,'observer',40,'Synthetic denied','Denied address')
+  await Promise.all([a,b,c,d].flatMap(id=>[
+    processCustomerContactRequest(db,f.shopId,f.epoch,id),
+    processCustomerContactRequest(db,f.shopId,f.epoch,id),
+  ]))
+  for (const id of [a,b,c]) assert.equal((await f.base.collection('customerContactResults').doc(id).get()).data().status,'applied')
+  assert.equal((await f.base.collection('customerContactResults').doc(d).get()).data().code,'checkout-denied')
+  const contacts=f.base.collection('customerContacts')
+  assert.equal((await contacts.get()).size,1)
+  assert.deepEqual((await contacts.doc(customerContactId(phone)).get()).data(),{
+    datasetId:f.datasetId,phone,name:'Synthetic newer',address:'Synthetic address',
+    nameAt:20,nameSaleId:b,addressAt:10,addressSaleId:a
+  })
+  assert.deepEqual((await shop.collection('sales').doc(a).get()).data(),older)
+  assert.deepEqual((await shop.collection('sales').doc(b).get()).data(),newer)
+  assert.deepEqual((await shop.collection('sales').doc(c).get()).data(),blank)
+  assert.equal((await f.base.collection('publicCommits').get()).size,0)
+  assert.equal((await f.base.collection('privateCommits').get()).size,0)
+  const noSale=randomUUID()
+  await f.base.collection('customerContactRequests').doc(noSale).create({datasetId:f.datasetId,epoch:f.epoch,actorUid:'admin',saleId:noSale,phone,address:''})
+  assert.equal((await processCustomerContactRequest(db,f.shopId,f.epoch,noSale)).code,'invalid-sale-evidence')
+  const wrongPhone=randomUUID()
+  await seed(wrongPhone,'admin',50,'Synthetic wrong','Wrong','+1 415 555 2671')
+  assert.equal((await processCustomerContactRequest(db,f.shopId,f.epoch,wrongPhone)).code,'invalid-sale-evidence')
+  assert.equal((await contacts.get()).size,1)
+})

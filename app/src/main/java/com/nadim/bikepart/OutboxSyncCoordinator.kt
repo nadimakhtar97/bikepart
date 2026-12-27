@@ -56,11 +56,14 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val liveRemote = session.liveProductOutboxRemote()
                 val needsEnrollment = !enrolled && marker != null && liveRemote != null
                 val live = if (enrolled) enrollment?.let { liveRemote } else null
+                val contacts = session.customerContactSync()?.takeIf {
+                    shop.customerContactOutbox().any { !it.rejected && it.actorUid == actor.uid && it.datasetId == datasetId }
+                }
                 val photos = session.privateProductPhotoSync()
                 val photoPending = photos != null && shop.photoSyncRows(datasetId).values.any {
                     it.pendingId != null && it.actorUid == actor.uid && it.conflictVersion == null
                 }
-                if ((stock == null && live == null && !photoPending && !needsEnrollment) || !current()) {
+                if ((stock == null && live == null && !photoPending && !needsEnrollment && contacts == null) || !current()) {
                     return@withRemoteSubmissions false
                 }
                 suspend fun verify(): ShopMembership? = session.verifyOutboxMembership(actor.uid).also {
@@ -90,7 +93,11 @@ internal class OutboxSyncCoordinator @Inject constructor(
                     val reason = if (liveRetry) "catalog" else "photo"
                     Timber.d("step=publication outcome=retry reason=$reason")
                 }
-                enrollmentRetry || liveRetry || stockRetry || photoRetry
+                val contactRetry = contacts != null && membership?.allows(com.nadim.bikepart.sync.ShopPermission.Checkout) == true && current() &&
+                    (marker == null || retryable(::current) {
+                        contacts.drain(shop, LiveSyncSession(datasetId, marker.epoch, membership), ::current)
+                    })
+                enrollmentRetry || liveRetry || stockRetry || photoRetry || contactRetry
             }
         } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()

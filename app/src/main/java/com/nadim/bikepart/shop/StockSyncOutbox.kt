@@ -19,6 +19,7 @@ internal data class StockSyncOutboxRow(
     val revision: Long,
     val conflict: String? = null,
     val remoteBalance: Long? = null,
+    val customerAddress: String = "",
 )
 
 internal fun checkoutProductIds(payload: JSONObject): Set<String> {

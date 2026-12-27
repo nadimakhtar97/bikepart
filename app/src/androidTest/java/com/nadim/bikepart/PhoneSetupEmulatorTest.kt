@@ -688,6 +688,26 @@ class PhoneSetupEmulatorTest {
         }
     }
 
+    @Test fun freshPhoneDownloadsContactsOnlyWithCheckoutPermission() = runBlocking {
+        for (permissions in listOf(setOf(ShopPermission.ReadSales, ShopPermission.Checkout), setOf(ShopPermission.ReadSales))) {
+            withFixture(role = ShopRole.Staff, permissions = permissions) {
+                val phone = "12025550100"
+                seed("$root/liveGenerations/${session.epoch}/customerContacts/${LocalBackup.hash(phone.toByteArray())}",
+                    JSONObject().put("datasetId", session.datasetId).put("phone", phone)
+                        .put("name", "Synthetic buyer").put("address", "Synthetic address")
+                        .put("nameAt", 2000).put("nameSaleId", saleId)
+                        .put("addressAt", 2000).put("addressSaleId", saleId))
+                assertEquals(SetupResult.Ready, runSetup())
+                Shop.open(context, shopName).use { reopened ->
+                    val contacts = reopened.findCustomerContacts("5550100")
+                    if (ShopPermission.Checkout in permissions) {
+                        assertEquals("Synthetic address", contacts.single().address)
+                    } else assertTrue(contacts.isEmpty())
+                }
+            }
+        }
+    }
+
     @Test fun approvedStaffWithReadSalesCompletesSetup() = runBlocking {
         withFixture(role = ShopRole.Staff, permissions = setOf(ShopPermission.ReadSales)) {
             assertTrue(Shop.open(context, shopName).use { it.isUnsetLocalSeed() })

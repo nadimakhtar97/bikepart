@@ -204,7 +204,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.locations().map { StorageLocation(it.id, it.name, it.retired) },
             dao.templates().map { ProductTemplate(it.id, decodeCatalog(it.catalog), it.retired) }, dao.allOpenings().associate { it.productId to OpeningStock(it.quantity, it.recordedAt, it.buyingPriceRupees) },
             dao.carts().map { cart -> Cart(cart.id, cart.number, cart.customer, cart.editVersion, cartLines[cart.id].orEmpty().map { CartLine(it.productId, it.quantity, it.quotedPriceRupees) },
-                cart.readStockReductions(), cart.originDeviceId, cart.originLabel, cart.customerPhone, display[cart.id]?.ordinal ?: cart.number, display[cart.id]?.day) },
+                cart.readStockReductions(), cart.originDeviceId, cart.originLabel, cart.customerPhone, display[cart.id]?.ordinal ?: cart.number, display[cart.id]?.day, cart.customerAddress) },
             dao.barcodeAliases().map { it.toAlias() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies),
             dao.offlineAllocations().associate { it.productId to OfflineStockAllocation(it.designationId, it.remaining) },
             dao.liveSyncClock()?.deviceId.orEmpty())
@@ -1383,7 +1383,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             require(pending.actorUid == actorUid && pending.datasetId == datasetId &&
                 pending.kind == ONLINE_CHECKOUT_ATTEMPT) { context.getString(R.string.online_checkout_pending) }
         }
-        val (sale, snapshots, _, cartOriginDeviceId) = prepareCheckout(cartId, expectedVersion, cashReceived, cartId, null)
+        val (sale, snapshots, _, cartOriginDeviceId, cart) = prepareCheckout(cartId, expectedVersion, cashReceived, cartId, null)
         val payload = checkoutPayload(sale, snapshots, null, cartOriginDeviceId)
         val products = snapshots.mapTo(mutableSetOf()) { it.productId }
         val previousProducts = pending?.affectedProducts().orEmpty()
@@ -1411,7 +1411,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.acknowledgeStockSync(cartId)
         }
         StockSyncOutboxRow(cartId, "__sale__", actorUid, datasetId, ONLINE_CHECKOUT_ATTEMPT,
-            payload.toString(), pending?.revision ?: sale.revision).also {
+            payload.toString(), pending?.revision ?: sale.revision,
+            customerAddress = cart.customerAddress).also {
             dao.enqueueStockSync(it)
             if (pending == null) advanceRevision()
         }
@@ -1445,6 +1446,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         snapshots.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
         val actor = actorUid ?: offline?.second
+        recordCompletedContact(sale, cart.customerAddress, actor)
         actor?.let { actor ->
             enqueueStockSync(sale.id, "__sale__", actor, "sale", sale.revision,
                 checkoutPayload(sale, snapshots, offline?.first, cartOriginDeviceId))
@@ -1492,6 +1494,64 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             payload.toString(), revision))
     }
 
+    /** Local lookup only; the ViewModel admits current checkout-authorized members. */
+    internal suspend fun findCustomerContacts(query: String): List<CustomerContact> = activeTransaction {
+        val digits = query.filter { it in '0'..'9' }
+        if (digits.length !in 3..15) emptyList() else dao.findCustomerContacts(digits).map { it.contact() }
+    }
+
+    internal suspend fun customerContactOutbox(): List<CustomerContactOutboxRow> =
+        activeTransaction { dao.customerContactOutbox() }
+
+    internal fun observeCustomerContactOutbox() = dao.observeCustomerContactOutbox()
+
+    /** Caller owns the existing completed-sale Room transaction. Draft saves never call this. */
+    private suspend fun recordCompletedContact(sale: SaleRow, address: String, actorUid: String?) {
+        val phone = normalizeCustomerPhone(sale.customerPhone) ?: return
+        val incoming = contactFromSale(phone, sale.customer, address, sale.recordedAt, sale.id)
+        val old = dao.customerContact(phone)
+        val merged = old?.let { mergeCustomerContact(it, incoming) } ?: incoming
+        if (old != merged) dao.putCustomerContact(merged)
+        if (!actorUid.isNullOrBlank()) {
+            dao.enqueueCustomerContact(CustomerContactOutboxRow(sale.id, requireNotNull(dao.state()).datasetId,
+                actorUid, phone, incoming.address))
+        }
+    }
+
+    internal suspend fun applyCustomerContacts(rows: List<CustomerContactRow>,
+        session: com.nadim.bikepart.sync.LiveSyncSession, current: () -> Boolean): Boolean = activeTransaction {
+        if (!current() || !session.member.allows(ShopPermission.Checkout) || dao.datasetId() != session.datasetId) return@activeTransaction false
+        require(rows.map { it.phone }.distinct().size == rows.size && rows.all(::validCustomerContact)) { "invalid-customer-contacts" }
+        var changed = false
+        for (incoming in rows) {
+            val old = dao.customerContact(incoming.phone)
+            val merged = old?.let { mergeCustomerContact(it, incoming) } ?: incoming
+            if (old != merged) { dao.putCustomerContact(merged); changed = true }
+        }
+        if (!current()) throw CancellationException("Customer contact session changed")
+        if (changed) advanceRevision()
+        true
+    }
+
+    internal suspend fun bindCustomerContact(row: CustomerContactOutboxRow, session: com.nadim.bikepart.sync.LiveSyncSession,
+        current: () -> Boolean): Boolean = activeTransaction {
+        if (!current() || !session.member.allows(ShopPermission.Checkout) || row.actorUid != session.member.uid ||
+            row.datasetId != session.datasetId || dao.datasetId() != session.datasetId || row.rejected) return@activeTransaction false
+        val stored = dao.customerContactOutbox().singleOrNull { it.saleId == row.saleId } ?: return@activeTransaction false
+        if (stored != row) return@activeTransaction false
+        if (stored.epoch != null) stored.epoch == session.epoch
+        else dao.bindCustomerContact(row.saleId, row.actorUid, row.datasetId, session.epoch) == 1
+    }
+
+    internal suspend fun settleCustomerContact(row: CustomerContactOutboxRow, session: com.nadim.bikepart.sync.LiveSyncSession,
+        rejected: Boolean, current: () -> Boolean) = activeTransaction {
+        if (!current() || !session.member.allows(ShopPermission.Checkout) || row.actorUid != session.member.uid ||
+            row.datasetId != session.datasetId || dao.datasetId() != session.datasetId) return@activeTransaction
+        if (rejected) dao.rejectCustomerContact(row.saleId, row.actorUid, row.datasetId, session.epoch)
+        else dao.acknowledgeCustomerContact(row.saleId, row.actorUid, row.datasetId, session.epoch)
+        Unit
+    }
+
     internal suspend fun observeStockSyncOutbox() = dao.observeStockSyncOutbox()
     internal suspend fun datasetId() = activeTransaction { requireNotNull(dao.datasetId()) }
     internal suspend fun stockSyncOutbox() = activeTransaction { dao.stockSyncOutbox() }
@@ -1505,12 +1565,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      */
     internal suspend fun isUnsetLocalSeed(): Boolean = activeTransaction {
         val state = dao.state() ?: return@activeTransaction true
-        val queued = dao.stockSyncOutbox().isNotEmpty() ||
+        val queued = dao.customerContactOutbox().isNotEmpty() || dao.stockSyncOutbox().isNotEmpty() ||
             dao.liveSyncOutbox().any { it.state in setOf("pending", "awaiting-result", "awaiting-enrollment") }
         val snapshot = snapshot()
         state.revision == 0L && !queued &&
             snapshot.products.isEmpty() && snapshot.carts.isEmpty() && snapshot.openings.isEmpty() &&
-            dao.sales().isEmpty() &&
+            dao.sales().isEmpty() && dao.customerContacts().isEmpty() &&
             dao.arrivals().isEmpty() && dao.corrections().isEmpty() &&
             dao.barcodeAssignments().isEmpty() && dao.offlineAllocations().isEmpty()
     }
@@ -1768,6 +1828,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
         suspend fun recordOnlineCheckout() {
             if (onlineAttempt != null) {
+                dao.saleById(saleId)?.let { sale -> recordCompletedContact(sale, onlineAttempt.customerAddress, onlineAttempt.actorUid) }
                 dao.insertOnlineCheckoutReceipt(OnlineCheckoutReceiptOwner(saleId, onlineAttempt.actorUid))
                 dao.acknowledgeStockSync(saleId)
             }
@@ -1932,7 +1993,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     /** Compare versions within the transaction; only new lines acquire current prices. */
     suspend fun saveCart(id: String, expectedVersion: Long, customer: String, quantities: Map<String, String>,
-        actorUid: String? = null, customerPhone: String? = null): Long = activeTransaction {
+        actorUid: String? = null, customerPhone: String? = null, customerAddress: String? = null): Long = activeTransaction {
         val cart = requireCurrentCart(id, expectedVersion)
         val old = dao.cartLines().filter { it.cartId == id }.associateBy { it.productId }
         val products = dao.products().associateBy { it.id }
@@ -1960,18 +2021,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         val label = customer.trim()
         val phone = customerPhone?.trim() ?: cart.customerPhone
+        val address = customerAddress?.trim() ?: cart.customerAddress
+        require(validCustomerField(label, 80)) { context.getString(R.string.cart_customer_name_error) }
+        require(validCustomerField(address, 160)) { context.getString(R.string.cart_customer_address_error) }
         require(phone.isEmpty() || (phone.length <= 40 && phone.any(Char::isDigit) &&
             phone.removePrefix("+").all { it.isDigit() || it in " ()-." })) {
             context.getString(R.string.cart_phone_error)
         }
         val customerChanged = cart.customer != label
         val linesChanged = old.values.toSet() != lines.toSet()
-        val changed = customerChanged || linesChanged || phone != cart.customerPhone
+        val changed = customerChanged || linesChanged || phone != cart.customerPhone || address != cart.customerAddress
         val version = if (changed) Math.addExact(cart.editVersion, 1) else cart.editVersion
         if (changed) {
             dao.deleteCartLines(id)
             dao.insertCartLines(lines)
-            dao.updateCart(cart.copy(customer = label, customerPhone = phone, editVersion = version))
+            dao.updateCart(cart.copy(customer = label, customerPhone = phone, customerAddress = address, editVersion = version))
             val actor = actorUid ?: cartActorUid
             val firstSave = dao.commitDraftNumber(id)
             if (actor != null && (firstSave || customerChanged || linesChanged)) dao.queueLiveCartEdit(id, cart.number, label, lines, cart.originDeviceId,

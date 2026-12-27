@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "bea60fdd73b960df1125d74eae25192e",
+    "identityHash": "3f4e2e6d49a8831eb3793dbed75b540a",
     "entities": [
       {
         "tableName": "draft_numbers",
@@ -1123,7 +1123,7 @@
       },
       {
         "tableName": "carts",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `number` INTEGER NOT NULL, `customer` TEXT NOT NULL, `editVersion` INTEGER NOT NULL, `stockReductions` TEXT NOT NULL DEFAULT '{}', `originDeviceId` TEXT NOT NULL DEFAULT '', `originLabel` TEXT NOT NULL DEFAULT '', `customerPhone` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `number` INTEGER NOT NULL, `customer` TEXT NOT NULL, `editVersion` INTEGER NOT NULL, `stockReductions` TEXT NOT NULL DEFAULT '{}', `originDeviceId` TEXT NOT NULL DEFAULT '', `originLabel` TEXT NOT NULL DEFAULT '', `customerPhone` TEXT NOT NULL DEFAULT '', `customerAddress` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -1173,6 +1173,13 @@
           {
             "fieldPath": "customerPhone",
             "columnName": "customerPhone",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "customerAddress",
+            "columnName": "customerAddress",
             "affinity": "TEXT",
             "notNull": true,
             "defaultValue": "''"
@@ -1840,7 +1847,7 @@
       },
       {
         "tableName": "stock_sync_outbox",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `productId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `kind` TEXT NOT NULL, `payload` TEXT NOT NULL, `revision` INTEGER NOT NULL, `conflict` TEXT, `remoteBalance` INTEGER, PRIMARY KEY(`operationId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `productId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `kind` TEXT NOT NULL, `payload` TEXT NOT NULL, `revision` INTEGER NOT NULL, `conflict` TEXT, `remoteBalance` INTEGER, `customerAddress` TEXT NOT NULL, PRIMARY KEY(`operationId`))",
         "fields": [
           {
             "fieldPath": "operationId",
@@ -1893,6 +1900,12 @@
             "fieldPath": "remoteBalance",
             "columnName": "remoteBalance",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "customerAddress",
+            "columnName": "customerAddress",
+            "affinity": "TEXT",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -2398,11 +2411,130 @@
             "uid"
           ]
         }
+      },
+      {
+        "tableName": "customer_contacts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`phone` TEXT NOT NULL, `name` TEXT NOT NULL, `address` TEXT NOT NULL, `nameAt` INTEGER NOT NULL, `nameSaleId` TEXT NOT NULL, `addressAt` INTEGER NOT NULL, `addressSaleId` TEXT NOT NULL, PRIMARY KEY(`phone`))",
+        "fields": [
+          {
+            "fieldPath": "phone",
+            "columnName": "phone",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "address",
+            "columnName": "address",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nameAt",
+            "columnName": "nameAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nameSaleId",
+            "columnName": "nameSaleId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "addressAt",
+            "columnName": "addressAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "addressSaleId",
+            "columnName": "addressSaleId",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "phone"
+          ]
+        }
+      },
+      {
+        "tableName": "customer_contact_outbox",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`saleId` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `phone` TEXT NOT NULL, `address` TEXT NOT NULL, `epoch` TEXT, `rejected` INTEGER NOT NULL, PRIMARY KEY(`saleId`))",
+        "fields": [
+          {
+            "fieldPath": "saleId",
+            "columnName": "saleId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "datasetId",
+            "columnName": "datasetId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "actorUid",
+            "columnName": "actorUid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "phone",
+            "columnName": "phone",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "address",
+            "columnName": "address",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "epoch",
+            "columnName": "epoch",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rejected",
+            "columnName": "rejected",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "saleId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_customer_contact_outbox_datasetId_actorUid",
+            "unique": false,
+            "columnNames": [
+              "datasetId",
+              "actorUid"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_customer_contact_outbox_datasetId_actorUid` ON `${TABLE_NAME}` (`datasetId`, `actorUid`)"
+          }
+        ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bea60fdd73b960df1125d74eae25192e')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3f4e2e6d49a8831eb3793dbed75b540a')"
     ]
   }
 }

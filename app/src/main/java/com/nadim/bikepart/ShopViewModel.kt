@@ -55,7 +55,8 @@ import timber.log.Timber
 data class CartDraft(val cart: Cart, val customer: String = cart.customer,
     val quantities: Map<String, String> = cart.lines.associate { it.productId to it.quantity.toString() }, val dirty: Boolean = false,
     val phone: String = cart.customerPhone, val touchedPhone: Boolean = false,
-    val stale: Boolean = false, val touchedCustomer: Boolean = false, val touchedProducts: Set<String> = emptySet())
+    val stale: Boolean = false, val touchedCustomer: Boolean = false, val touchedProducts: Set<String> = emptySet(),
+    val address: String = cart.customerAddress, val touchedAddress: Boolean = false)
 
 private class CartWriteConflict(val cartId: String, cause: StaleCart) : Exception(cause.message, cause)
 
@@ -200,7 +201,7 @@ class ShopViewModel @Inject internal constructor(
                 phoneReplacement.value = null
                 backupStorage.value = null; cleanupComplete.value = false
                 driveAccount.value = null; driveTransport = null; driveFolders.value = emptyList()
-                cartAutosave?.cancel(); cartDraft.value = null
+                cartAutosave?.cancel(); clearCustomerLookup(); cartDraft.value = null
                 val reopened = shopRepository.currentShop()
                 try { automaticBackup.reconcile(reopened, policyChanged = true) }
                 catch (cancelled: CancellationException) { throw cancelled }
@@ -319,6 +320,7 @@ class ShopViewModel @Inject internal constructor(
     internal fun refreshAccess() = accessObserver.refresh()
 
     private fun resetPhoneSetup() {
+        clearCustomerLookup()
         setupJob?.cancel()
         setupJob = null
         setupSession = PhoneSetupSession()
@@ -333,6 +335,7 @@ class ShopViewModel @Inject internal constructor(
         val member = account.membership ?: return
         val current = readyShop.value ?: return
         val session = setupSession
+        clearCustomerLookup()
         setupJob?.cancel()
         phoneSetup.value = null
         setupBusy.value = true
@@ -498,6 +501,7 @@ class ShopViewModel @Inject internal constructor(
 
     private fun updateAccess(next: ShopAccess) {
         val previous = _access.value
+        if (previous != next) clearCustomerLookup()
         if (previous.uid != next.uid || previous.membership != next.membership) {
             accessRevision++
             writeJob?.cancel()
@@ -580,6 +584,7 @@ class ShopViewModel @Inject internal constructor(
     }
 
     private fun publishSnapshot(snapshot: ShopSnapshot) {
+        if (latestSnapshot?.datasetId != snapshot.datasetId) clearCustomerLookup()
         latestSnapshot = snapshot
         _state.value = snapshot.visibleTo(_access.value.membership)
     }
@@ -594,10 +599,79 @@ class ShopViewModel @Inject internal constructor(
     val cartDraft = kotlinx.coroutines.flow.MutableStateFlow<CartDraft?>(null)
     private var cartAutosave: Job? = null
     private var afterCartSave: (() -> Unit)? = null
+    private val _customerSuggestions = kotlinx.coroutines.flow.MutableStateFlow<List<CustomerContact>>(emptyList())
+    internal val customerSuggestions = _customerSuggestions.asStateFlow()
+    private var customerLookupJob: Job? = null
+    private var customerLookup: CustomerLookup? = null
+
+    private data class CustomerLookup(val shop: Shop, val datasetId: String, val uid: String,
+        val revision: Long, val cartId: String, val phone: String)
+
+    internal fun clearCustomerLookup() {
+        customerLookupJob?.cancel()
+        customerLookupJob = null
+        customerLookup = null
+        _customerSuggestions.value = emptyList()
+    }
+
+    private fun customerLookupCurrent(request: CustomerLookup): Boolean {
+        val account = access.value
+        val snapshot = state.value ?: return false
+        val draft = cartDraft.value ?: return false
+        return customerLookup === request && readyShop.value === request.shop &&
+            shopRepository.isCurrent(request.shop) && accessRevision == request.revision &&
+            account.uid == request.uid && shopSession.actorUid() == request.uid && account.membership?.let {
+                it.uid == request.uid && it.allows(ShopPermission.Checkout)
+            } == true &&
+            account.status in setOf(ShopAccess.Status.Verified, ShopAccess.Status.Offline) &&
+            phoneSetup.value == PhoneSetup.Ready && snapshot.datasetId == request.datasetId &&
+            !draft.stale && !draft.cart.isForeignOrigin(snapshot.localOriginDeviceId) &&
+            draft.cart.id == request.cartId && draft.phone == request.phone
+    }
+
+    /** Only explicitly typed phone input starts a lookup. Never retain results across shops,
+     * accounts, carts, access changes, or a subsequent phone edit.
+     */
+    private fun lookupCustomer(phone: String) {
+        clearCustomerLookup()
+        val digits = phone.filter { it in '0'..'9' }
+        if (digits.length < 3) return
+        val current = readyShop.value ?: return
+        val uid = access.value.uid ?: return
+        val snapshot = state.value ?: return
+        val draft = cartDraft.value ?: return
+        val request = CustomerLookup(current, snapshot.datasetId, uid, accessRevision, draft.cart.id, phone)
+        customerLookup = request
+        if (!customerLookupCurrent(request)) { clearCustomerLookup(); return }
+        customerLookupJob = viewModelScope.launch {
+            delay(150)
+            if (!customerLookupCurrent(request)) return@launch
+            try {
+                if (current.datasetId() != request.datasetId) return@launch
+                val matches = current.findCustomerContacts(digits)
+                if (customerLookupCurrent(request) && current.datasetId() == request.datasetId &&
+                    customerLookupCurrent(request)) {
+                    _customerSuggestions.value = matches
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: ShopReplaced) { /* Results are invalid for a replacement generation. */ }
+            catch (_: Exception) {
+                if (customerLookupCurrent(request)) Timber.w("step=customer_lookup outcome=failed reason=local_read")
+            }
+        }
+    }
+
+    internal fun selectCustomerContact(contact: CustomerContact) {
+        val request = customerLookup ?: return
+        if (!customerLookupCurrent(request) || contact !in _customerSuggestions.value) return
+        clearCustomerLookup()
+        updateCart(customer = contact.name, phone = "+${contact.phone}", address = contact.address, lookupPhone = false)
+    }
 
     fun openCart(id: String) {
         if (!can(ShopPermission.Checkout)) return
         cartAutosave?.cancel()
+        clearCustomerLookup()
         cartDraft.value = state.value?.carts?.find { it.id == id }?.let { CartDraft(it) }
         error.value = null
     }
@@ -608,16 +682,29 @@ class ShopViewModel @Inject internal constructor(
         editCart(productId = productId, quantity = (current + delta).toString())
     }
 
-    fun editCart(customer: String? = null, productId: String? = null, quantity: String? = null, phone: String? = null) {
+    fun editCart(customer: String? = null, productId: String? = null, quantity: String? = null,
+        phone: String? = null, address: String? = null) =
+        updateCart(customer, productId, quantity, phone, address, lookupPhone = true)
+
+    private fun updateCart(customer: String? = null, productId: String? = null, quantity: String? = null,
+        phone: String? = null, address: String? = null, lookupPhone: Boolean) {
         if (!can(ShopPermission.Checkout)) return
         val draft = cartDraft.value ?: return
+        val snapshot = state.value ?: return
         val productEdit = productId != null && quantity != null
-        cartDraft.value = draft.copy(customer = customer ?: draft.customer,
-            phone = phone ?: draft.phone, touchedPhone = draft.touchedPhone || phone != null,
+        val allowedAddress = address?.takeUnless { draft.cart.isForeignOrigin(snapshot.localOriginDeviceId) }
+        val editedPhone = phone?.take(40)
+        cartDraft.value = draft.copy(customer = customer?.filterNot { it.isISOControl() }?.take(80) ?: draft.customer,
+            phone = editedPhone ?: draft.phone, touchedPhone = draft.touchedPhone || phone != null,
+            address = allowedAddress?.replace(Regex("[\r\n]+"), " ")?.filterNot { it.isISOControl() }?.take(160) ?: draft.address,
+            touchedAddress = draft.touchedAddress || allowedAddress != null,
             quantities = if (productEdit) draft.quantities + (productId to quantity) else draft.quantities,
             dirty = true, touchedCustomer = draft.touchedCustomer || customer != null,
             touchedProducts = if (productEdit) draft.touchedProducts + productId else draft.touchedProducts)
         error.value = null
+        if (editedPhone != null) {
+            if (lookupPhone) lookupCustomer(editedPhone) else clearCustomerLookup()
+        }
         cartAutosave?.cancel()
         cartAutosave = viewModelScope.launch { delay(450); flushCart() }
     }
@@ -637,13 +724,17 @@ class ShopViewModel @Inject internal constructor(
         val committed = state.value?.carts?.find { it.id == draft.cart.id }
         if (committed == null || committed.editVersion != draft.cart.editVersion || draft.stale) {
             if (!draft.stale) cartDraft.value = draft.copy(stale = true)
+            clearCustomerLookup()
             afterCartSave = null
             return
         }
+        val localOrigin = state.value?.localOriginDeviceId ?: return
+        val address = draft.address.takeUnless { draft.cart.isForeignOrigin(localOrigin) }
         var committedVersion = draft.cart.editVersion
         write(ShopPermission.Checkout, {
             try {
-                committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities, customerPhone = draft.phone)
+                committedVersion = saveCart(draft.cart.id, draft.cart.editVersion, draft.customer, draft.quantities,
+                    customerPhone = draft.phone, customerAddress = address)
             } catch (stale: StaleCart) {
                 throw CartWriteConflict(draft.cart.id, stale)
             }
@@ -653,6 +744,7 @@ class ShopViewModel @Inject internal constructor(
             // Never rebase a buffered draft over another writer's intervening edit.
             if (committedNow == null || committedNow.editVersion != committedVersion) {
                 cartDraft.value = latest.copy(stale = true)
+                clearCustomerLookup()
                 afterCartSave = null
                 return@write
             }
@@ -660,12 +752,13 @@ class ShopViewModel @Inject internal constructor(
             val pendingProducts = (latest.quantities.keys + draft.quantities.keys)
                 .filterTo(mutableSetOf()) { latest.quantities[it] != draft.quantities[it] }
             val pendingPhone = latest.phone != draft.phone
-            val pending = pendingPhone || pendingCustomer || pendingProducts.isNotEmpty()
+            val pendingAddress = latest.address != draft.address
+            val pending = pendingPhone || pendingAddress || pendingCustomer || pendingProducts.isNotEmpty()
             val quantities = latest.quantities.filter { (id, value) ->
                 committedNow.lines.any { it.productId == id } || id in pendingProducts
             }
             cartDraft.value = latest.copy(cart = committedNow, quantities = quantities, dirty = pending, stale = false,
-                touchedPhone = pendingPhone,
+                touchedPhone = pendingPhone, touchedAddress = pendingAddress,
                 touchedCustomer = latest.touchedCustomer && pendingCustomer,
                 touchedProducts = latest.touchedProducts intersect pendingProducts)
             if (pending) {
@@ -689,7 +782,9 @@ class ShopViewModel @Inject internal constructor(
             val value = draft.quantities[id]
             if (value == null) quantities.remove(id) else quantities[id] = value
         }
+        clearCustomerLookup()
         cartDraft.value = draft.copy(cart = latest, phone = if (draft.touchedPhone) draft.phone else latest.customerPhone,
+            address = if (draft.touchedAddress) draft.address else latest.customerAddress,
             customer = customer, quantities = quantities,
             stale = false, dirty = true)
         flushCart()
@@ -703,10 +798,14 @@ class ShopViewModel @Inject internal constructor(
         val draft = cartDraft.value ?: return
         val saved = snapshot.carts.find { it.id == draft.cart.id }
         if (!draft.dirty) {
-            if (saved != null && (saved != draft.cart || draft.stale)) cartDraft.value = CartDraft(saved)
+            if (saved != null && (saved != draft.cart || draft.stale)) {
+                if (saved.customerPhone != draft.phone || draft.stale) clearCustomerLookup()
+                cartDraft.value = CartDraft(saved)
+            } else if (saved == null) clearCustomerLookup()
             return
         }
         val stale = saved == null || saved.editVersion != draft.cart.editVersion
+        if (stale) clearCustomerLookup()
         if (draft.stale != stale) cartDraft.value = draft.copy(stale = stale)
     }
 
@@ -719,6 +818,7 @@ class ShopViewModel @Inject internal constructor(
     fun reloadCart() {
         val id = cartDraft.value?.cart?.id ?: return
         cartAutosave?.cancel()
+        clearCustomerLookup()
         write(ShopPermission.Checkout, { Unit }, { openCart(id) })
     }
     private val accessObserver = shopSession.observeShopAccess(::updateAccess)
@@ -800,6 +900,7 @@ class ShopViewModel @Inject internal constructor(
         captureJob?.cancel()
         exportJob?.cancel()
         cartAutosave?.cancel()
+        clearCustomerLookup()
         afterCartSave = null
         cartDraft.value = null
         clearCheckoutReceipt()
@@ -991,7 +1092,10 @@ class ShopViewModel @Inject internal constructor(
             catch (e: CartWriteConflict) {
                 WriteFailure.CartConflict.report()
                 val draft = cartDraft.value
-                if (draft?.cart?.id == e.cartId && draft.dirty) cartDraft.value = draft.copy(stale = true)
+                if (draft?.cart?.id == e.cartId && draft.dirty) {
+                    clearCustomerLookup()
+                    cartDraft.value = draft.copy(stale = true)
+                }
             }
             catch (e: IllegalArgumentException) {
                 if (e is StaleCart) WriteFailure.CartConflict.report() else WriteFailure.Validation.report()
@@ -1053,6 +1157,7 @@ class ShopViewModel @Inject internal constructor(
         }
     }
     override fun onCleared() {
+        clearCustomerLookup()
         accessObserver.close()
         clearStagedRestore()
     }

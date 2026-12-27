@@ -13,6 +13,7 @@ failure behaviour has been exercised.
 - **v2-replicated** - table content is projected from a v2 audience record (apply
   adapter) and/or published as one (publish adapter). The record type must exist in the
   v2 wire vocabulary (`requireLiveRecordKey`).
+- **contact-replicated** - distinct checkout-private contact projection, not the catalog v2 vocabulary.
 - **local-only** - never crosses the wire in either direction (queues, cursors, clocks,
   checkpoints, local sequence/enrollment state, locally derived evidence, append-only
   local history with no v2 record type).
@@ -24,6 +25,8 @@ failure behaviour has been exercised.
 
 | Table | Bucket | v2 record type | Audience | Apply adapter | Publish adapter | Notes |
 |---|---|---|---|---|---|---|
+| `customer_contacts` | contact-replicated | `customerContacts-*` | checkout-private | `applyCustomerContacts` | `drain` | Completed-sale contact projection; independent field evidence. |
+| `customer_contact_outbox` | local-only | — | — | — | — | Completed-sale publication journal, never portable. |
 | `attribute_options` | v2-replicated | `options-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Option definitions owned by an attribute; retired travels. |
 | `attribute_values` | v2-replicated | `products-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Rows rebuilt by liveGroupRows from a product's attribute group and history. |
 | `balances` | legacy-immutable | — | — | — | — | onHand projection of immutable stockOperations and stockCheckoutAttempts; inbound via Shop.applyConfirmedStock to applyConfirmedStockProjection; no v2 record type. |
@@ -84,8 +87,9 @@ failure behaviour has been exercised.
 |---|---|
 | v2-replicated | 16 |
 | legacy-immutable | 6 |
-| local-only | 17 |
-| Total | 39 |
+| local-only | 18 |
+| contact-replicated | 1 |
+| Total | 41 |
 
 ## What the automated gate checks
 

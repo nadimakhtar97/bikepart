@@ -1,3 +1,4 @@
+import { processCustomerContactRequest } from './customer-contacts.mjs'
 import { initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore'
@@ -66,3 +67,7 @@ export const memberPendingReviewAlert=onDocumentCreated(
     )
   },
 )
+
+export const customerContactRequestCreated=onDocumentCreated({document:generation+'/customerContactRequests/{saleId}',retry:true},async event=> {
+  if(event.data)await processCustomerContactRequest(db,event.params.shopId,event.params.epoch,event.params.saleId)
+})

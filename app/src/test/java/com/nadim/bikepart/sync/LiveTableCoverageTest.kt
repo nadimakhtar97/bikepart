@@ -42,11 +42,14 @@ private val PUB_CART = AdapterRef("com.nadim.bikepart.shop.LiveSyncWritesKt", "q
 private val PUB_PHOTOS = AdapterRef("com.nadim.bikepart.shop.Shop", "publishProductPhotosHead")
 
 private const val STABLE_ID = "00000000-0000-4000-8000-000000000000"
+private const val CONTACT = "contact-replicated"
 private const val V2 = "v2-replicated"
 private const val LOCAL = "local-only"
 private const val LEGACY = "legacy-immutable"
 
 private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
+    "customer_contacts" to TableCoverage(CONTACT, listOf("customerContacts-*"), "checkout-private", listOf(AdapterRef("com.nadim.bikepart.shop.Shop", "applyCustomerContacts")), listOf(AdapterRef("com.nadim.bikepart.sync.CustomerContactSync", "drain"))),
+    "customer_contact_outbox" to TableCoverage(LOCAL),
     "attribute_options" to TableCoverage(V2, listOf("options-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "attribute_values" to TableCoverage(V2, listOf("products-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "balances" to TableCoverage(LEGACY),
@@ -101,7 +104,7 @@ class LiveTableCoverageTest {
         assertTrue("schema version must be $current but was $version", version == current)
         val schemaTables = Regex("\"tableName\"\\s*:\\s*\"([^\"]+)\"").findAll(schemaText)
             .map { it.groupValues[1] }.toSet()
-        assertEquals("schema table count", 39, schemaTables.size)
+        assertEquals("schema table count", 41, schemaTables.size)
         val unclassified = (schemaTables - coverageMatrix.keys).sorted()
         val stale = (coverageMatrix.keys - schemaTables).sorted()
         assertTrue("unclassified=$unclassified stale=$stale", unclassified.isEmpty() && stale.isEmpty())
@@ -135,6 +138,13 @@ class LiveTableCoverageTest {
     }
 
     @Test
+    fun contactStreamHasRealAdapters() {
+        val loader = requireNotNull(javaClass.classLoader)
+        val coverage = coverageMatrix.getValue("customer_contacts")
+        for (adapter in coverage.applyAdapters + coverage.publishAdapters) assertTrue(adapterResolves(adapter, loader))
+    }
+
+    @Test
     fun documentationMatrixMatchesCodeMatrix() {
         val docText = readRequired("docs/sync/table-coverage.md")
         val doc = parseDocMatrix(docText)
@@ -152,12 +162,14 @@ class LiveTableCoverageTest {
         val codeCounts = coverageMatrix.values.groupingBy { it.bucket }.eachCount()
         assertEquals("code v2-replicated count", 16, codeCounts[V2] ?: -1)
         assertEquals("code legacy-immutable count", 6, codeCounts[LEGACY] ?: -1)
-        assertEquals("code local-only count", 17, codeCounts[LOCAL] ?: -1)
+        assertEquals("code local-only count", 18, codeCounts[LOCAL] ?: -1)
+        assertEquals("code contact count", 1, codeCounts[CONTACT])
         val docCounts = parseDocCounts(docText)
+        assertEquals("documented contact count", 1, docCounts[CONTACT])
         assertEquals("documented v2-replicated count", 16, docCounts[V2] ?: -1)
         assertEquals("documented legacy-immutable count", 6, docCounts[LEGACY] ?: -1)
-        assertEquals("documented local-only count", 17, docCounts[LOCAL] ?: -1)
-        assertEquals("documented total count", 39, docCounts["Total"] ?: -1)
+        assertEquals("documented local-only count", 18, docCounts[LOCAL] ?: -1)
+        assertEquals("documented total count", 41, docCounts["Total"] ?: -1)
     }
 
     @Test
@@ -245,7 +257,7 @@ class LiveTableCoverageTest {
             val line = raw.trim()
             if (!line.startsWith("|") || !line.endsWith("|")) continue
             val cells = line.removePrefix("|").removeSuffix("|").split("|").map { it.trim().trim('*').trim() }
-            if (cells.size != 2 || cells[0] !in setOf(V2, LEGACY, LOCAL, "Total")) continue
+            if (cells.size != 2 || cells[0] !in setOf(V2, LEGACY, LOCAL, CONTACT, "Total")) continue
             cells[1].toIntOrNull()?.let { counts[cells[0]] = it }
         }
         return counts

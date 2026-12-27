@@ -1137,6 +1137,44 @@ class LiveProductOutboundTest : HiltShopTest() {
         }
     }
 
+    @Test fun completedContactAcrossTwoRoomsUsesActualReceiptAndPrivateProjection() = runBlocking {
+        withFixture(role = ShopRole.Admin) {
+            fencedCheckoutRow(7) // seeds the existing accepted catalog and authoritative stock head
+            shop.correctStock(UUID.randomUUID().toString(), productId,
+                com.nadim.bikepart.shop.CorrectionKind.PhysicalCount, "3", "Synthetic stock setup")
+            val cart = shop.createSaleDraft()
+            val version = shop.saveCart(cart, 0L, "Synthetic buyer", mapOf(productId to "1"),
+                customerPhone = "+1 202 555 0100", customerAddress = "Synthetic contact lane")
+            val attempt = shop.prepareOnlineCheckout(cart, version, "80", session.member.uid)
+            val transport = com.nadim.bikepart.sync.CustomerContactSync(remoteShop, auth)
+            assertTrue(shop.customerContactOutbox().isEmpty())
+            val result = com.nadim.bikepart.sync.StagedStockCheckout(remoteShop).upload(attempt, online = true)
+                as com.nadim.bikepart.sync.SaleUploadResult.Confirmed
+            assertTrue(shop.applyConfirmedSale(session.datasetId, result.payload, result.saleLines,
+                settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = session.member.uid))
+            assertTrue(shop.applyConfirmedSale(session.datasetId, result.payload, result.saleLines,
+                settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = session.member.uid))
+            assertEquals(1, shop.customerContactOutbox().size)
+            withTimeout(30_000) {
+                while (shop.customerContactOutbox().isNotEmpty()) { transport.drain(shop, session) { true }; delay(100) }
+            }
+            val remoteReceipt = remoteShop.collection("sales").document(cart).get(Source.SERVER).awaitResult()
+            assertFalse(remoteReceipt.data.toString().contains("Synthetic contact lane"))
+            assertEquals(1, remoteShop.collection("sales").get(Source.SERVER).awaitResult().size())
+            assertEquals(2L, remoteShop.collection("stockBalances").document(productId).get(Source.SERVER).awaitResult().getLong("onHand"))
+            val receiverName = "contact-receiver-${UUID.randomUUID()}.db"
+            try {
+                seedCatalog(context, receiverName, shop.snapshot())
+                Shop.open(context, receiverName).use { receiver ->
+                    val records = requireNotNull(transport.read(session) { true })
+                    assertTrue(receiver.applyCustomerContacts(records, session) { true })
+                    assertEquals("Synthetic contact lane", receiver.findCustomerContacts("5550100").single().address)
+                    assertEquals("Synthetic buyer", receiver.findCustomerContacts("5550100").single().name)
+                }
+            } finally { context.deleteDatabase(receiverName) }
+        }
+    }
+
     @Test fun onlineAttemptCapturesTheAuthoritativeLifecycleFenceBeforeStaging() = runBlocking {
         withFixture {
             val row = fencedCheckoutRow(7)

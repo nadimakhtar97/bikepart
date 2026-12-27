@@ -61,6 +61,7 @@ internal interface ShopSession {
         stockSync()?.catalogReadyForStock(shop, member, current) == true
     fun liveProductOutboxRemote(): LiveProductOutboxDrain? = null
     fun liveShopSync(): LiveShopSync? = null
+    fun customerContactSync(): com.nadim.bikepart.sync.CustomerContactSync? = null
     suspend fun liveMarker(datasetId: String): LiveMarker? = null
     /** Server-verified configured shop for setup gating (#156); null = unverifiable. */
     suspend fun verifiedShop(member: ShopMembership, current: () -> Boolean): VerifiedShop? = null
@@ -92,6 +93,8 @@ internal class DefaultShopSession @Inject constructor(
         privatePhotoBlobs = { shop, session, records, current ->
             privateProductPhotoSync().cacheInboundHeads(shop, session.member, records, current)
         })
+
+    override fun customerContactSync() = com.nadim.bikepart.sync.CustomerContactSync(sharedShop.shop(), auth)
 
     override fun liveShopSync(): LiveShopSync = LiveShopSync(sharedShop.shop(), auth,
         privatePhotoBlobs = { shop, session, records, current ->

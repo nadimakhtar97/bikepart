@@ -73,7 +73,8 @@ internal data class CartRow(@PrimaryKey val id: String, val number: Long, val cu
     @ColumnInfo(defaultValue = "'{}'") val stockReductions: String = "{}",
     @ColumnInfo(defaultValue = "''") val originDeviceId: String = "",
     @ColumnInfo(defaultValue = "''") val originLabel: String = "",
-    @ColumnInfo(defaultValue = "''") val customerPhone: String = "")
+    @ColumnInfo(defaultValue = "''") val customerPhone: String = "",
+    @ColumnInfo(defaultValue = "''") val customerAddress: String = "")
 
 @Entity(tableName = "cart_lines", primaryKeys = ["cartId", "productId"], foreignKeys = [ForeignKey(entity = CartRow::class, parentColumns = ["id"], childColumns = ["cartId"], onDelete = ForeignKey.CASCADE), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class CartLineRow(val cartId: String, val productId: String, val quantity: Long, val quotedPriceRupees: Long)
@@ -123,6 +124,25 @@ private const val SALES_FILTER = """
 
 @Dao
 internal interface ShopDao {
+    @Query("SELECT * FROM customer_contacts ORDER BY phone")
+    suspend fun customerContacts(): List<CustomerContactRow>
+    @Query("SELECT * FROM customer_contacts WHERE phone = :phone")
+    suspend fun customerContact(phone: String): CustomerContactRow?
+    @Query("SELECT * FROM customer_contacts WHERE phone LIKE '%' || :digits || '%' ORDER BY CASE WHEN phone = :digits THEN 0 WHEN phone LIKE :digits || '%' THEN 1 ELSE 2 END, phone LIMIT 8")
+    suspend fun findCustomerContacts(digits: String): List<CustomerContactRow>
+    @Upsert suspend fun putCustomerContact(row: CustomerContactRow)
+    @Query("SELECT * FROM customer_contact_outbox ORDER BY saleId")
+    suspend fun customerContactOutbox(): List<CustomerContactOutboxRow>
+    @Query("SELECT * FROM customer_contact_outbox WHERE rejected = 0 ORDER BY saleId")
+    fun observeCustomerContactOutbox(): Flow<List<CustomerContactOutboxRow>>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun enqueueCustomerContact(row: CustomerContactOutboxRow)
+    @Query("UPDATE customer_contact_outbox SET epoch = :epoch WHERE saleId = :saleId AND epoch IS NULL AND actorUid = :actorUid AND datasetId = :datasetId")
+    suspend fun bindCustomerContact(saleId: String, actorUid: String, datasetId: String, epoch: String): Int
+    @Query("DELETE FROM customer_contact_outbox WHERE saleId = :saleId AND actorUid = :actorUid AND datasetId = :datasetId AND epoch = :epoch")
+    suspend fun acknowledgeCustomerContact(saleId: String, actorUid: String, datasetId: String, epoch: String): Int
+    @Query("UPDATE customer_contact_outbox SET rejected = 1 WHERE saleId = :saleId AND actorUid = :actorUid AND datasetId = :datasetId AND epoch = :epoch")
+    suspend fun rejectCustomerContact(saleId: String, actorUid: String, datasetId: String, epoch: String): Int
+
     @Insert suspend fun insertDraftNumber(row: DraftNumberRow)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -520,7 +540,7 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
 
 internal const val SHOP_SCHEMA_VERSION = 1
 
-@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])
