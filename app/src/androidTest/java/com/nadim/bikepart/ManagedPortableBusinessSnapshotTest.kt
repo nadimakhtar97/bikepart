@@ -55,6 +55,19 @@ class ManagedPortableBusinessSnapshotTest {
                     assertArrayEquals(fullBytes, staged.readPhoto(ref))
                 }
                 assertNotNull(runCatching { shop.captureManagedBusinessSnapshot(scope, ShopMembership("staff", ShopRole.Staff, emptySet())) { true } }.exceptionOrNull())
+                val draft = shop.startManagedBackupDraft(scope, member, UUID.randomUUID().toString()) { true }
+                assertEquals(draft.snapshot.captureId, shop.managedBackupDrafts(scope, member) { true }.single().snapshot.captureId)
+                assertTrue(shop.managedBackupDrafts(scope, ShopMembership("other-admin", ShopRole.Admin, emptySet())) { true }.isEmpty())
+                val started = shop.markManagedBackupStarted(draft, member) { true }
+                assertTrue(shop.managedBackupDrafts(scope, member) { true }.single().serverStarted)
+                assertNotNull(runCatching { shop.retireManagedBackupDraft(started, member) { false } }.exceptionOrNull())
+                assertTrue(started.snapshot.file.exists())
+                // Synthetic terminal acknowledgement, no actual backup/provider data deleted.
+                shop.retireManagedBackupDraft(started, member) { true }
+                shop.retireManagedBackupDraft(started, member) { true }
+                assertFalse(started.snapshot.file.exists())
+                assertTrue(shop.managedBackupDrafts(scope, member) { true }.isEmpty())
+                assertArrayEquals(fullBytes, shop.readPhoto(ref))
             }
         } finally { parent.deleteRecursively(); context.deleteDatabase(name) }
     }
