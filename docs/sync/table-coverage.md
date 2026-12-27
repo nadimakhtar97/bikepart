@@ -90,9 +90,9 @@ failure behaviour has been exercised.
 |---|---|
 | v2-replicated | 16 |
 | legacy-immutable | 6 |
-| local-only | 18 |
+| local-only | 21 |
 | contact-replicated | 1 |
-| Total | 41 |
+| Total | 44 |
 
 ## What the automated gate checks
 

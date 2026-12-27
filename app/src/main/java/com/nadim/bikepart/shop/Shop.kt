@@ -740,6 +740,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         dao.putManagedPhotoState(ManagedPhotoStateRow(projectId = scope.projectId, shopId = scope.shopId,
             datasetId = scope.datasetId, epoch = scope.epoch,
             editorUid = member.takeIf { it.role == com.nadim.bikepart.sync.ShopRole.Admin }?.uid))
+        advanceRevision()
         true
     }
 
