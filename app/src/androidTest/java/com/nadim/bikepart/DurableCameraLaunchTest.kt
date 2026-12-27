@@ -48,12 +48,13 @@ class DurableCameraLaunchTest {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     PhotoField(null, null, false, false, { null }, select = { selected += it.size },
                         remove = {}, multipleUris = emptyList(), removeSelected = {},
-                        persistCameraDraft = { name, _ -> persistedName = name; commits++; true })
+                        persistCameraDraft = { name, _, _ -> persistedName = name; commits++; true })
                 }
             }
         }
         compose.onNodeWithText("Add photos").performClick()
         compose.onNodeWithText("Take photo").performClick()
+        compose.waitUntil(5_000) { registry.pendingRequest != null }
         val original = requireNotNull(persistedName)
         compose.runOnIdle {
             assertTrue(registry.dispatchResult(requireNotNull(registry.pendingRequest), Activity.RESULT_CANCELED, Intent()))
@@ -63,6 +64,40 @@ class DurableCameraLaunchTest {
             assertNull(persistedName)
             assertEquals(0, selected)
             assertFalse(File(File(context.filesDir, "product-camera-drafts"), original).exists())
+        }
+    }
+    @Test fun unavailablePriorGalleryImagePreventsExternalCameraLaunch() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            context.packageName, Manifest.permission.CAMERA)
+        var started = false
+        var finished = false
+        var persisted = 0
+        var launched = 0
+        var selected = 0
+        val original = "content://com.nadim.bikepart.synthetic-unavailable-gallery/photo"
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                input: I, options: ActivityOptionsCompat?) { launched++ }
+        }
+        val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+        compose.setContent {
+            BikepartTheme {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    PhotoField(null, original, false, false, { null }, select = { selected += it.size },
+                        remove = {}, multipleUris = listOf(original), removeSelected = {},
+                        persistCameraDraft = { _, _, _ -> persisted++; true },
+                        onPreparingCamera = { preparing -> if (preparing) started = true else finished = true })
+                }
+            }
+        }
+        compose.onNodeWithText("Add photos").performClick()
+        compose.onNodeWithText("Take photo").performClick()
+        compose.waitUntil(5_000) { started && finished }
+        compose.runOnIdle {
+            assertEquals(0, launched)
+            assertEquals(0, persisted)
+            assertEquals(0, selected)
         }
     }
 }

@@ -17,6 +17,8 @@ internal const val CAMERA_DRAFT_DIRECTORY = "product-camera-drafts"
 private const val CAMERA_JOURNAL_MAX_BYTES = 256 * 1024
 private const val CAMERA_JOURNAL_LIFETIME = 24L * 60 * 60 * 1000
 private val captureName = Regex("capture_[a-zA-Z0-9_-]+\\.jpg")
+private val galleryCopyName = Regex("gallery_[a-zA-Z0-9_-]+\\.img")
+internal fun isOwnedProductDraftName(name: String) = captureName.matches(name) || galleryCopyName.matches(name)
 private val cameraProcessToken = UUID.randomUUID().toString()
 private val claimedCaptures = java.util.concurrent.ConcurrentHashMap.newKeySet<Pair<String, String>>()
 
@@ -34,7 +36,15 @@ internal data class CameraFormState(
     val photoUris: List<String>,
     val photoRemoved: Boolean,
     val editDraft: ProductPhotoDraft?,
-)
+) {
+    /** Preserve order and frozen edit references; only replace selected URI identities. */
+    fun withGalleryCopies(copies: Map<String, String>) = copy(
+        photoUris = photoUris.map { copies[it] ?: it },
+        editDraft = editDraft?.copy(items = editDraft.items.map { item ->
+            item.uri?.let { uri -> DraftPhoto(uri = copies[uri] ?: uri) } ?: item
+        }),
+    )
+}
 
 internal data class CameraRecoveryDraft(
     val workspace: String,
@@ -128,7 +138,8 @@ internal class CameraRecoveryStore(
         val uri = Uri.parse(value)
         if (authority == null || uri.scheme != "content" || uri.authority != authority) return null
         val path = uri.pathSegments
-        return if (path.size == 2 && path.first() == CAMERA_DRAFT_DIRECTORY) captureFile(path.last()) else null
+        return if (path.size == 2 && path.first() == CAMERA_DRAFT_DIRECTORY && isOwnedProductDraftName(path.last()))
+            File(images, path.last()) else null
     }
 
     private fun read(): CameraRecoveryDraft? = try {

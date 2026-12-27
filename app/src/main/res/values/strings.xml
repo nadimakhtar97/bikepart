@@ -1546,4 +1546,6 @@
     <string name="camera_recovery_discard">Discard capture</string>
     <string name="camera_recovery_empty">The camera did not return a photo. Try again or choose from gallery.</string>
     <string name="camera_recovery_write_failed">Could not protect your unsaved form. Try again before opening the camera.</string>
+    <string name="camera_recovery_gallery_failed">Could not protect a selected gallery photo. Check its availability or reselect it before opening the camera.</string>
+    <string name="camera_recovery_preparing">Protecting selected photos…</string>
 </resources>

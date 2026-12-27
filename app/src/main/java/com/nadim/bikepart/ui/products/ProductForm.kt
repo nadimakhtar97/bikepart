@@ -86,6 +86,7 @@ internal fun ProductForm(
     val fitmentRequired = stringResource(R.string.choose_at_least_one_motorcycle_model)
     val recovered = recoveredCameraDraft?.form
     val recoveredCatalog = remember(recovered) { recovered?.catalog?.let(::decodeCatalog) }
+    var preparingCamera by remember { mutableStateOf(false) }
     var photoUris by rememberSaveable { mutableStateOf(ArrayList(recovered?.photoUris.orEmpty())) }
     val multiplePhotos = !templateMode
     var draft by rememberSaveable(product?.id, canReadBuyingPrices) {
@@ -252,8 +253,15 @@ internal fun ProductForm(
             editDraft = draft,
             recoveredCaptureName = recoveredCameraDraft?.pendingName,
             recoveredReplacement = recoveredCameraDraft?.replacing,
-            persistCameraDraft = persistCameraDraft?.let { persist -> { name, index ->
-                persist(cameraFormState(), name, index)
+            onPreparingCamera = { preparingCamera = it },
+            persistCameraDraft = persistCameraDraft?.let { persist -> { name, index, copies ->
+                val protected = cameraFormState().withGalleryCopies(copies)
+                val committed = persist(protected, name, index)
+                if (committed && copies.isNotEmpty()) {
+                    photoUris = ArrayList(protected.photoUris)
+                    draft = protected.editDraft
+                }
+                committed
             } },
             updateDraft = { draft = it; onChange() },
             select = { selected ->
@@ -287,7 +295,7 @@ internal fun ProductForm(
         Checkbox(checked = distinct, onCheckedChange = null)
         Text(stringResource(R.string.form_save_distinct), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(ShopSpacing.medium))
     }
-    ShopPrimaryButton(if (busy) stringResource(R.string.form_saving) else if (templateMode) stringResource(R.string.form_save_template) else stringResource(R.string.form_save_product), enabled = !busy) {
+    ShopPrimaryButton(if (busy) stringResource(R.string.form_saving) else if (templateMode) stringResource(R.string.form_save_template) else stringResource(R.string.form_save_product), enabled = !busy && !preparingCamera) {
         if (assigned && models.isEmpty()) {
             findingError = ShopError(fitmentRequired, ProductField.Fitment)
             return@ShopPrimaryButton
