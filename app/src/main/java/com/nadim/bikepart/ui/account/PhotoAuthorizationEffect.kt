@@ -27,6 +27,7 @@ import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.privatePhotoAuthorization
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
+import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 
@@ -44,9 +45,10 @@ internal fun <T> VerifiedAdminPhotoAuthorization(
     datasetId: String,
     generation: String,
     status: ProductPhotoSyncStatus,
-    request: () -> T?,
+    request: suspend () -> T?,
     connect: (T, String) -> Unit,
     requester: PhotoAuthorizationRequester? = null,
+    accessNeededMessage: Int = R.string.private_photo_access_needed,
 ) {
     val context = LocalContext.current
     val client = remember(context) { Identity.getAuthorizationClient(context) }
@@ -103,7 +105,7 @@ internal fun <T> VerifiedAdminPhotoAuthorization(
     }
     if (eligible && denied) {
         Text(
-            stringResource(R.string.private_photo_access_needed),
+            stringResource(accessNeededMessage),
             modifier = Modifier.testTag("photo-access-needed").semantics { liveRegion = LiveRegionMode.Polite },
         )
         ShopSecondaryButton(
@@ -117,5 +119,30 @@ internal fun <T> VerifiedAdminPhotoAuthorization(
         ) {
             Text(stringResource(R.string.private_photo_access_retry))
         }
+    }
+}
+
+/** Setup never opens Google consent automatically, even when the verified photo gate reappears. */
+@Composable
+internal fun <T> ExplicitSetupPhotoAuthorization(
+    access: ShopAccess, uid: String, email: String, datasetId: String, generation: String,
+    request: suspend () -> T?, connect: (T, String) -> Unit,
+    requester: PhotoAuthorizationRequester? = null,
+) {
+    if (access.uid != uid || access.status != ShopAccess.Status.Verified ||
+        access.membership?.role != ShopRole.Admin) return
+    var requested by remember(uid, datasetId, generation, access) { mutableStateOf(false) }
+    if (!requested) {
+        ShopPrimaryButton(
+            label = stringResource(R.string.private_photo_access_retry),
+            modifier = Modifier.testTag("setup-photo-authorize"),
+            enabled = true,
+            onClick = { requested = true },
+        )
+    } else {
+        VerifiedAdminPhotoAuthorization(
+            access, uid, email, datasetId, generation, ProductPhotoSyncStatus.Connect,
+            request, connect, requester, R.string.phone_setup_photo_consent_body,
+        )
     }
 }

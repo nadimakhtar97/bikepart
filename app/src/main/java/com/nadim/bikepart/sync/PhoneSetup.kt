@@ -24,6 +24,7 @@ internal sealed interface SetupFailure {
     data object NotReady : SetupFailure
     data object Offline : SetupFailure
     data object LoadFailed : SetupFailure
+    data object PhotoConsentRequired : SetupFailure
     data object SessionChanged : SetupFailure
     /**
      * Staff-visible data cannot prove a complete baseline under unchanged rules

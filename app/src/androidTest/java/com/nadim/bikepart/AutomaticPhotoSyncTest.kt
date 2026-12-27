@@ -28,6 +28,7 @@ import com.nadim.bikepart.sync.SharedShop
 import com.nadim.bikepart.ui.account.PhotoAuthorizationRequestResult
 import com.nadim.bikepart.ui.account.PhotoAuthorizationRequester
 import com.nadim.bikepart.ui.account.VerifiedAdminPhotoAuthorization
+import com.nadim.bikepart.ui.account.ExplicitSetupPhotoAuthorization
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -88,6 +89,35 @@ class AutomaticPhotoSyncTest : HiltShopTest() {
         compose.waitForIdle()
         assertEquals(1, requests.get())
         assertEquals(1, connections.size)
+    }
+
+    @Test fun setupConsentRequiresExplicitTapAndCancellationDoesNotPromptAgain() {
+        val prompts = AtomicInteger()
+        val connections = AtomicInteger()
+        val requester = PhotoAuthorizationRequester { prompts.incrementAndGet(); null }
+        val admin = ShopMembership("synthetic-admin", ShopRole.Admin, emptySet())
+        val verified = ShopAccess(admin.uid, admin, ShopAccess.Status.Verified)
+        var access by mutableStateOf(verified)
+        compose.setContent {
+            ExplicitSetupPhotoAuthorization(
+                access, admin.uid, "admin@example.test", "dataset", "setup-generation",
+                { Unit }, { _, _ -> connections.incrementAndGet() }, requester,
+            )
+        }
+        compose.waitForIdle()
+        assertEquals(0, prompts.get())
+        compose.onNodeWithTag("setup-photo-authorize").performClick()
+        compose.waitForIdle()
+        assertEquals(1, prompts.get())
+        assertEquals(0, connections.get())
+        compose.onNodeWithTag("photo-access-retry").assertIsDisplayed()
+        compose.runOnUiThread { access = verified.copy(membership = admin.copy(role = ShopRole.Staff)) }
+        compose.waitForIdle()
+        assertEquals(1, prompts.get())
+        compose.runOnUiThread { access = verified }
+        compose.onNodeWithTag("setup-photo-authorize").assertIsDisplayed()
+        assertEquals(1, prompts.get())
+        assertEquals(0, connections.get())
     }
 
     @Test fun alreadyConnectedPhotoSyncStartsSilentlyWithoutConsent() {

@@ -166,6 +166,29 @@ internal class PrivateProductPhotoSync(
 
     internal suspend fun cacheInboundHeads(shop: Shop, member: ShopMembership, records: List<LiveRecord>,
         sessionCurrent: () -> Boolean,
+    ): PhotoBlobCache = cacheHeads(shop, member, records, sessionCurrent) {}
+
+    /** Connected Staging setup runs before normal private listeners can access Room.
+     * Only missing silent consent is actionable as an authorization prompt. */
+    internal suspend fun cacheSetupHeads(shop: Shop, session: LiveSyncSession, records: List<LiveRecord>,
+        sessionCurrent: () -> Boolean,
+    ): SetupFailure? {
+        if (!stagingPhotoSync || !authorized(session.member, sessionCurrent) ||
+            shop.datasetId() != session.datasetId ||
+            !ActiveShopProtocol(remoteShop, auth).verify(session, sessionCurrent) || !sessionCurrent()) {
+            return SetupFailure.SessionChanged
+        }
+        var consentNeeded = false
+        return when (cacheHeads(shop, session.member, records, sessionCurrent) { consentNeeded = true }) {
+            PhotoBlobCache.Cached -> if (sessionCurrent()) null else SetupFailure.SessionChanged
+            PhotoBlobCache.Denied -> SetupFailure.NoShopAccess
+            PhotoBlobCache.Retry -> if (consentNeeded && sessionCurrent()) SetupFailure.PhotoConsentRequired
+                else SetupFailure.LoadFailed
+        }
+    }
+
+    private suspend fun cacheHeads(shop: Shop, member: ShopMembership, records: List<LiveRecord>,
+        sessionCurrent: () -> Boolean, onConsentNeeded: () -> Unit,
     ): PhotoBlobCache {
         if (member.role != ShopRole.Admin || !sessionCurrent() || auth.currentUser?.uid != member.uid) return PhotoBlobCache.Denied
         val expected = runCatching {
@@ -237,12 +260,18 @@ internal class PrivateProductPhotoSync(
             return PhotoBlobCache.Denied
         } catch (_: Exception) {
             return PhotoBlobCache.Retry
-        } ?: return PhotoBlobCache.Retry
+        } ?: run {
+            if (active()) onConsentNeeded()
+            return PhotoBlobCache.Retry
+        }
         return try {
             drive.verifyPrivatePhotoFolder(folder)
             val transfers = DriveProductPhotos(shop, drive)
-            for (photo in expected) if (shop.readPhoto(photo.reference) == null) transfers.cache(folder, photo)
-            PhotoBlobCache.Cached
+            for (photo in expected) {
+                if (stagingPhotoSync && !active()) return PhotoBlobCache.Denied
+                if (shop.readPhoto(photo.reference) == null) transfers.cache(folder, photo)
+            }
+            if (!stagingPhotoSync || active()) PhotoBlobCache.Cached else PhotoBlobCache.Denied
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (replaced: ShopReplaced) {

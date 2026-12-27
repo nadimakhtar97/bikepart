@@ -38,6 +38,8 @@ internal fun PhoneSetupRoute(model: ShopViewModel) {
     val setup by model.phoneSetup.collectAsStateWithLifecycle()
     val failure by model.setupFailure.collectAsStateWithLifecycle()
     val busy by model.setupBusy.collectAsStateWithLifecycle()
+    val photoConsent by model.setupPhotoConsent.collectAsStateWithLifecycle()
+    val access by model.access.collectAsStateWithLifecycle()
     val auth = model.auth
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -92,6 +94,7 @@ internal fun PhoneSetupRoute(model: ShopViewModel) {
                         SetupFailure.LoadFailed, SetupFailure.SessionChanged -> R.string.phone_setup_load_failed_title
                         SetupFailure.AdminRequired -> R.string.phone_setup_admin_required_title
                         SetupFailure.Offline -> R.string.phone_setup_offline
+                        SetupFailure.PhotoConsentRequired -> R.string.phone_setup_photo_consent_title
                         null -> if (setup == null) R.string.phone_setup_checking else R.string.phone_setup_title
                     }
                     Text(
@@ -105,12 +108,29 @@ internal fun PhoneSetupRoute(model: ShopViewModel) {
                             SetupFailure.NotReady, SetupFailure.SessionChanged, SetupFailure.NoShopAccess ->
                                 stringResource(R.string.phone_setup_verify_body)
                             SetupFailure.AdminRequired -> stringResource(R.string.phone_setup_admin_required_body)
+                            SetupFailure.PhotoConsentRequired -> stringResource(R.string.phone_setup_photo_consent_body)
                             else -> stringResource(R.string.phone_setup_body)
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (failed == null) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else if (failed == SetupFailure.PhotoConsentRequired && photoConsent != null) {
+                        val proof = requireNotNull(photoConsent)
+                        val user = auth.currentUser
+                        val email = user?.email
+                        if (com.nadim.bikepart.BuildConfig.CONNECTED_STAGING && !busy && !signingOut &&
+                            email != null && user.uid == proof.account.uid && access == proof.account) {
+                            ExplicitSetupPhotoAuthorization(
+                                access, user.uid, email, proof.verified.datasetId,
+                                model.photoAuthorizationGeneration(),
+                                { model.requestSetupPhotoAuthorization(proof) }, model::completeSetupPhotoAuthorization,
+                            )
+                        }
+                        ShopSecondaryButton(enabled = !busy && !signingOut, modifier = Modifier.fillMaxWidth(),
+                            onClick = model::retryPhoneSetup) {
+                            Text(stringResource(R.string.phone_setup_retry))
+                        }
                     } else {
                         ShopPrimaryButton(
                             label = stringResource(R.string.phone_setup_retry),

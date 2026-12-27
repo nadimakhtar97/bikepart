@@ -122,9 +122,16 @@ In the Google Cloud project linked to **bikepart-staging-97 only**, verify:
 ### Two-phone acceptance (not performed by this PR)
 
 Install the same signed Connected Staging build on two authorized test phones
-with the same dataset and designated Admin Google account. On each phone open
-**More → Google Account** and approve private photo access when prompted; the
-receiver must also authorize even when it has no queued edits. Check Sync status
+with the same dataset and designated Admin Google account. If the receiving phone
+is a fresh installation and the existing shop already contains photo records,
+setup first verifies the private blobs in its isolated staged shop. If consent is
+missing, choose **Allow photo access** on the setup screen for that same verified
+Admin; returning from the Google consent screen retries setup, and cancellation
+or failure leaves checkout locked. The original private history and revision
+checks are still required. No partial shop is activated. On an already-set-up
+phone, open **More → Google Account** and approve private photo access when
+prompted; the receiver must also authorize even when it has no queued edits.
+Check Sync status
 after consent. Create a synthetic product with a photo on phone A; confirm the
 photo appears on phone B without manually transferring it. Replace and remove
 it, restart both phones, verify ordered multi-photo manifests and reconnection.
@@ -133,6 +140,9 @@ owner-only in My Drive and distinct from any normal app folder. Confirm Drive
 backup/restore controls remain unavailable in both Staging modes and that
 Offline Staging still has no network access.
 
+Setup replays all historical private photo versions, so referenced historical
+blobs must remain available and hash-verifiable; missing or corrupt blobs stop
+setup rather than silently advancing the checkpoint.
 Local tests use synthetic Auth/Firestore and intercepted or in-memory Drive
 transport; they cannot prove real OAuth grants, cloud Drive permissions, or
 the signed Connected Staging package on physical phones.

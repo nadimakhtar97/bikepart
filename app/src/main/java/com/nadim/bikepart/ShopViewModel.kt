@@ -69,6 +69,14 @@ internal data class PhotoAuthorizationRequest(
     val revision: Long,
 )
 
+internal data class SetupPhotoAuthorizationRequest(
+    val account: ShopAccess,
+    val shop: Shop,
+    val verified: VerifiedShop,
+    val revision: Long,
+    val setupSession: PhoneSetupSession,
+)
+
 class ShopError(val message: String, val field: ProductField? = null, val similar: Boolean = false, val definitionId: String? = null)
 enum class DriveAction { Connect, Publish, ListRestorePoints, ValidateRestore, ReviewPhone, ActivatePhone, CheckPhone, InspectStorage, CleanupStorage }
 @HiltViewModel
@@ -258,6 +266,7 @@ class ShopViewModel @Inject internal constructor(
     /** Phone-setup gate (#156): null until first classified; shop UI/sync wait for Ready. */
     internal val phoneSetup = kotlinx.coroutines.flow.MutableStateFlow<PhoneSetup?>(null)
     internal val setupFailure = kotlinx.coroutines.flow.MutableStateFlow<SetupFailure?>(null)
+    internal val setupPhotoConsent = kotlinx.coroutines.flow.MutableStateFlow<SetupPhotoAuthorizationRequest?>(null)
     internal val setupBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
     private var setupJob: Job? = null
     private var setupSession = PhoneSetupSession()
@@ -326,6 +335,7 @@ class ShopViewModel @Inject internal constructor(
         setupSession = PhoneSetupSession()
         phoneSetup.value = null
         setupFailure.value = null
+        setupPhotoConsent.value = null
         setupBusy.value = false
     }
 
@@ -340,7 +350,9 @@ class ShopViewModel @Inject internal constructor(
         phoneSetup.value = null
         setupBusy.value = true
         val previousFailure = setupFailure.value
+        val previousConsent = setupPhotoConsent.value
         setupFailure.value = null
+        setupPhotoConsent.value = null
         setupJob = viewModelScope.launch {
             fun active() = isActive && setupSession === session && _access.value == account &&
                 readyShop.value === current && auth.currentUser?.uid == member.uid
@@ -360,7 +372,10 @@ class ShopViewModel @Inject internal constructor(
                 val started = session.start(setup, verified, retry) {
                     runPhoneSetup(current, member, verified, ::active)
                 }
-                if (!started && active()) setupFailure.value = previousFailure ?: SetupFailure.SessionChanged
+                if (!started && active()) {
+                    setupFailure.value = previousFailure ?: SetupFailure.SessionChanged
+                    if (previousConsent?.verified == verified && previousConsent.account == account) setupPhotoConsent.value = previousConsent
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -378,6 +393,28 @@ class ShopViewModel @Inject internal constructor(
     internal fun retryPhoneSetup() {
         if (setupBusy.value || phoneSetup.value == PhoneSetup.Ready) return
         refreshPhoneSetup(retry = true)
+    }
+
+    private fun isSetupPhotoConsentCurrent(request: SetupPhotoAuthorizationRequest): Boolean =
+        BuildConfig.CONNECTED_STAGING && com.nadim.bikepart.shop.productPhotoDriveAvailable(context) &&
+            setupFailure.value == SetupFailure.PhotoConsentRequired && phoneSetup.value == PhoneSetup.NeedsSetup &&
+            !setupBusy.value && setupPhotoConsent.value === request && setupSession === request.setupSession &&
+            accessRevision == request.revision && access.value == request.account &&
+            request.account.status == ShopAccess.Status.Verified && request.account.membership?.role == ShopRole.Admin &&
+            auth.currentUser?.uid == request.account.uid && readyShop.value === request.shop &&
+            shopRepository.isCurrent(request.shop)
+
+    /** Before prompting, re-read the configured staging marker for this exact setup and Admin. */
+    internal suspend fun requestSetupPhotoAuthorization(request: SetupPhotoAuthorizationRequest): SetupPhotoAuthorizationRequest? {
+        if (!isSetupPhotoConsentCurrent(request)) return null
+        val member = request.account.membership ?: return null
+        val verified = shopSession.verifiedShop(member) { isSetupPhotoConsentCurrent(request) }
+        return request.takeIf { verified == request.verified && isSetupPhotoConsentCurrent(request) }
+    }
+
+    /** Google consent is retained by Identity; neither this token nor a grant is persisted by BikePart. */
+    internal fun completeSetupPhotoAuthorization(request: SetupPhotoAuthorizationRequest, token: String) {
+        if (token.isNotBlank() && isSetupPhotoConsentCurrent(request)) retryPhoneSetup()
     }
 
     /** Recheck the original grant and marker after validation, immediately before activation. */
@@ -429,6 +466,11 @@ class ShopViewModel @Inject internal constructor(
                 is SetupResult.Failed -> {
                     if (active()) {
                         stage.logFailure(reason)
+                        if (BuildConfig.CONNECTED_STAGING && result.failure == SetupFailure.PhotoConsentRequired &&
+                            member.role == ShopRole.Admin && access.value.status == ShopAccess.Status.Verified) {
+                            setupPhotoConsent.value = SetupPhotoAuthorizationRequest(access.value, current, expected,
+                                accessRevision, setupSession)
+                        }
                         setupFailure.value = result.failure
                     } else if (reason == SetupReadReason.SessionChanged && currentCoroutineContext().isActive) {
                         stage.logFailure(reason)

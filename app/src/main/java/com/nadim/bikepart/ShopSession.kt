@@ -109,7 +109,12 @@ internal class DefaultShopSession @Inject constructor(
         VerifiedShopReader(sharedShop.shop(), auth).verifiedShop(member, current)
 
     override fun phoneSetupDownloader(): PhoneSetupDownloader =
-        PhoneSetupDownloader(context, sharedShop.shop(), auth)
+        PhoneSetupDownloader(context, sharedShop.shop(), auth, stagingPhotoCache =
+            if (BuildConfig.CONNECTED_STAGING && productPhotoDriveAvailable(context)) {
+                { staged, session, records, current ->
+                    privateProductPhotoSync().cacheSetupHeads(staged, session, records, current)
+                }
+            } else null)
 
     override val outboxActorChanges: Flow<String?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { source -> trySend(source.currentUser?.uid) }

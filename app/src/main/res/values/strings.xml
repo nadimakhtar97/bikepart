@@ -1489,6 +1489,8 @@
     <string name="report_retry">Retry</string>
     <string name="last_7_days">Last 7 days</string>
     <string name="report_now_pieces">Now: %1$s pieces</string>
+    <string name="phone_setup_photo_consent_title">Private product photos need access</string>
+    <string name="phone_setup_photo_consent_body">This staging shop already has private product photos. Allow access for this Admin Google account so setup can verify the complete shop. Checkout stays locked until the photos and other records are verified.</string>
     <string name="phone_setup_title">Downloading shop data…</string>
     <string name="phone_setup_body">Checkout and changes stay locked until verification finishes. Drafts from other phones won’t be restored.</string>
     <string name="phone_setup_verify_body">Reconnect and retry, or sign in with the correct account. If verification still fails, ask the shop admin to check access and shop readiness.</string>
