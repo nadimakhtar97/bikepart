@@ -284,10 +284,10 @@ private fun stagingManagedPhotoBase(projectId: String): String {
     return "https://asia-south2-bikepart-staging-97.cloudfunctions.net/managedPhoto"
 }
 
-private class ManagedPhotoHttpTransport(private val auth: FirebaseAuth, private val actorUid: String,
-    private val base: String) : ManagedPhotoTransport {
+internal class ManagedPhotoHttpTransport(private val auth: FirebaseAuth, private val actorUid: String,
+    private val base: String, private val allowedMethods: Set<String> = setOf("Mode", "ListAccounts", "BeginEnrollment", "FinishEnrollment", "PreviewMove", "ListMoveJobs", "ReadMove", "ConfirmMove", "RunMove", "PauseMove", "ResumeMove", "ListAssets", "ReconcileBytes", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob")) : ManagedPhotoTransport {
     override suspend fun call(method: String, data: JSONObject): Any? = withContext(Dispatchers.IO) {
-        require(method in setOf("Mode", "ListAccounts", "BeginEnrollment", "FinishEnrollment", "PreviewMove", "ListMoveJobs", "ReadMove", "ConfirmMove", "RunMove", "PauseMove", "ResumeMove", "ListAssets", "ReconcileBytes", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
+        require(method in allowedMethods)
         val actor = auth.currentUser?.takeIf { it.uid == actorUid } ?: throw ManagedPhotoFailure("denied")
         val token = actor.getIdToken(false).awaitResult().token ?: throw ManagedPhotoFailure("denied")
         if (auth.currentUser !== actor) throw ManagedPhotoFailure("session-changed")
@@ -313,7 +313,7 @@ private class ManagedPhotoHttpTransport(private val auth: FirebaseAuth, private 
             if (status !in 200..299) {
                 val reason = response.optJSONObject("error")?.optString("message")
                 throw ManagedPhotoFailure(reason?.takeIf { it in setOf("denied", "session-changed", "invalid-photo",
-                    "verification-failed", "reconnect-required", "identity-reuse", "capacity-exhausted", "retry") } ?: "retry")
+                    "verification-failed", "reconnect-required", "identity-reuse", "capacity-exhausted", "retry", "invalid-portable-backup", "backup-consent-required") } ?: "retry")
             }
             response.exact("result")
             response.get("result").takeUnless { it == JSONObject.NULL }
