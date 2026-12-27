@@ -66,6 +66,7 @@ android {
         versionName = "1.0"
 
         buildConfigField("boolean", "CONNECTED_STAGING", "false")
+        buildConfigField("String", "STAGING_APP_ID", "\"\"")
         testInstrumentationRunner = "com.nadim.bikepart.ShopTestRunner"
     }
 

@@ -6,6 +6,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.DriveTransportFactory
+import com.nadim.bikepart.shop.productPhotoDriveAvailable
 import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
@@ -108,7 +109,12 @@ internal class DefaultShopSession @Inject constructor(
         VerifiedShopReader(sharedShop.shop(), auth).verifiedShop(member, current)
 
     override fun phoneSetupDownloader(): PhoneSetupDownloader =
-        PhoneSetupDownloader(context, sharedShop.shop(), auth)
+        PhoneSetupDownloader(context, sharedShop.shop(), auth, stagingPhotoCache =
+            if (BuildConfig.CONNECTED_STAGING && productPhotoDriveAvailable(context)) {
+                { staged, session, records, current ->
+                    privateProductPhotoSync().cacheSetupHeads(staged, session, records, current)
+                }
+            } else null)
 
     override val outboxActorChanges: Flow<String?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { source -> trySend(source.currentUser?.uid) }
@@ -133,16 +139,16 @@ internal class DefaultShopSession @Inject constructor(
     }
 
     override fun privateProductPhotoSync(): PrivateProductPhotoSync =
-        PrivateProductPhotoSync(sharedShop.shop(), auth, { uid, active ->
+        PrivateProductPhotoSync(sharedShop.shop(), auth, { uid, datasetId, active ->
             val account = auth.currentUser?.takeIf { it.uid == uid }?.email
-            if (BuildConfig.BUILD_TYPE == "staging" || account == null || !active()) null else {
+            if (!productPhotoDriveAvailable(context) || account == null || !active()) null else {
                 val client = Identity.getAuthorizationClient(context)
                 val result = client.authorize(privatePhotoAuthorization(account)).awaitResult()
                 result.accessToken?.takeIf { !result.hasResolution() && active() }?.let { token ->
-                    driveTransport.forProductPhotos(token) { check(active()) }
+                    driveTransport.forProductPhotos(token, datasetId, uid, account) { check(active()) }
                 }
             }
-        }, liveMarker = { datasetId -> liveMarker(datasetId) })
+        }, liveMarker = { datasetId -> liveMarker(datasetId) }, stagingPhotoSync = BuildConfig.CONNECTED_STAGING)
 
     override fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription =
         ShopAccessObserver(context, auth, sharedShop, update)

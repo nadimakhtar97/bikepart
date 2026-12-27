@@ -57,8 +57,9 @@ mode consecutively. Inspect the packaged project after each build with
 Select-String 'bikepart-staging-97|demo-bikepart-staging'`. Expect only
 `bikepart-staging-97` for connected and `demo-bikepart-staging` for offline.
 The connected APK remains debuggable and uses the existing Timber tree.
-Drive backup and private photo access, the production updater and production
-notifications are disabled. Offline Staging still has no internet permission.
+Drive backup, restore, automatic Drive backup, the production updater and production
+notifications are disabled. Connected Staging alone can authorize private product-photo
+Drive access as described below. Offline Staging still has no internet permission.
 
 ## 2. Verify the backend before any cloud deployment
 
@@ -84,7 +85,69 @@ staging account. Check that staging test data is not accessible from the normal
 build and that the connected staging build rejects a wrong project
 configuration. Do not inspect or copy credentials into Git or test evidence.
 
-## 4. Exercise the sample deletion
+## 4. Verify private product photos on both connected staging phones
+
+**Implementation boundary:** the existing Admin-only private photo protocol is enabled
+in Connected Staging. The standard staging identity check still validates installed
+package, dedicated test signature, project and Firebase app before clients start.
+The private transport additionally requires that staging identity and a verified
+active dataset, and rejects backup/restore/list/delete operations. It requests
+only the existing [`drive.file` scope](https://developers.google.com/workspace/drive/api/guides/api-specific-auth).
+Before reserving a folder ID or reading photos, it checks the token's own Google
+account via [Drive about.get](https://developers.google.com/workspace/drive/api/reference/rest/v3/about/get)
+against the signed-in Admin email; no additional OAuth scope is requested.
+
+Drive settings remain the immutable owner UID and folder ID for the dataset in
+the staging Firestore project. New folders are named **BikePart Staging - Private
+product photos** with an [app-private metadata marker](https://developers.google.com/workspace/drive/api/guides/properties)
+bound to staging dataset and Admin UID. Existing IDs without that exact marker
+and name, foreign datasets/accounts, shared folders, and files outside that
+folder all fail closed. No name search, Production folder reuse, folder
+relabeling, sharing, or Firestore rule/schema changes are part of this feature.
+A stale staging setting that points to an unmarked folder requires a reviewed
+migration; do not manually delete or replace the setting to troubleshoot.
+
+### Cloud prerequisites (separate approval before changing any hosted settings)
+
+In the Google Cloud project linked to **bikepart-staging-97 only**, verify:
+1. Google Drive API is enabled.
+2. OAuth consent is configured for the staging app, the existing
+   `https://www.googleapis.com/auth/drive.file` scope is declared, and the
+   designated test Admin is allowed if the consent screen is in testing mode.
+3. A separate Android OAuth client uses `com.nadim.bikepart.staging` and the
+   dedicated connected-staging SHA-1 above; the web client used for Firebase
+   sign-in also belongs to this staging project. Refresh the staging SDK config
+   if needed, never the Production one. Do not widen Drive scope.
+
+### Two-phone acceptance (not performed by this PR)
+
+Install the same signed Connected Staging build on two authorized test phones
+with the same dataset and designated Admin Google account. If the receiving phone
+is a fresh installation and the existing shop already contains photo records,
+setup first verifies the private blobs in its isolated staged shop. If consent is
+missing, choose **Allow photo access** on the setup screen for that same verified
+Admin; returning from the Google consent screen retries setup, and cancellation
+or failure leaves checkout locked. The original private history and revision
+checks are still required. No partial shop is activated. On an already-set-up
+phone, open **More → Google Account** and approve private photo access when
+prompted; the receiver must also authorize even when it has no queued edits.
+Check Sync status
+after consent. Create a synthetic product with a photo on phone A; confirm the
+photo appears on phone B without manually transferring it. Replace and remove
+it, restart both phones, verify ordered multi-photo manifests and reconnection.
+A Staff/non-owning Admin must not access the private image. The folder must remain
+owner-only in My Drive and distinct from any normal app folder. Confirm Drive
+backup/restore controls remain unavailable in both Staging modes and that
+Offline Staging still has no network access.
+
+Setup replays all historical private photo versions, so referenced historical
+blobs must remain available and hash-verifiable; missing or corrupt blobs stop
+setup rather than silently advancing the checkpoint.
+Local tests use synthetic Auth/Firestore and intercepted or in-memory Drive
+transport; they cannot prove real OAuth grants, cloud Drive permissions, or
+the signed Connected Staging package on physical phones.
+
+## 5. Exercise the sample deletion
 
 Follow the [demo steps in issue #136](https://github.com/nadimakhtar97/bikepart/issues/136#issue-body).
 Use a zero-stock sample product with no cart lines. Delete only its editable

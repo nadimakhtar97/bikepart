@@ -1,6 +1,5 @@
 package com.nadim.bikepart.ui.account
 
-import com.nadim.bikepart.BuildConfig
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -73,7 +72,7 @@ internal fun GoogleAccountRoute(
                 }
                 ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, model)
                 val email = account.email
-                if (BuildConfig.BUILD_TYPE != "staging" && email != null && access.uid == account.uid && access.status == ShopAccess.Status.Verified &&
+                if (com.nadim.bikepart.shop.productPhotoDriveAvailable(context) && email != null && access.uid == account.uid && access.status == ShopAccess.Status.Verified &&
                     access.membership?.role == ShopRole.Admin) {
                     val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
                     if (photoStatus == ProductPhotoSyncStatus.AccountMismatch) {

@@ -297,8 +297,9 @@ class PhoneSetupEmulatorTest {
         onReadFailure: (SetupReadReason) -> Unit = {},
         onStaged: (suspend (Shop) -> Unit)? = null,
         onBeforeActivate: (suspend () -> Unit)? = null,
+        stagingPhotoCache: (suspend (Shop, LiveSyncSession, List<com.nadim.bikepart.sync.LiveRecord>, () -> Boolean) -> SetupFailure?)? = null,
     ): SetupResult {
-        val downloader = PhoneSetupDownloader(context, remote, auth)
+        val downloader = PhoneSetupDownloader(context, remote, auth, stagingPhotoCache = stagingPhotoCache)
         // The placeholder shop (fresh-install seed) we activate over.
         val target = Shop.open(context, shopName)
         return try {
@@ -358,6 +359,111 @@ class PhoneSetupEmulatorTest {
         Shop.open(context, shopName).use {
             assertTrue(it.isUnsetLocalSeed())
             assertEquals(original, it.datasetId())
+        }
+    }
+
+    @Test fun freshConnectedStagingAdminRequiresConsentBeforePrivatePhotoAndCostReplay() = runBlocking {
+        withFixture {
+            val base = "$root/liveGenerations/${session.epoch}"
+            val bitmap = android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.BLUE)
+            val bytes = java.io.ByteArrayOutputStream().use {
+                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                it.toByteArray()
+            }
+            bitmap.recycle()
+            val reference = com.nadim.bikepart.shop.PhotoReference(LocalBackup.hash(bytes), bytes.size.toLong())
+            val photoKey = "productPhotos-${product.id}"
+            val costKey = "productCosts-${product.id}"
+            val folder = "stage-photo-folder"
+            val file = "stage-photo-file"
+            val operation = UUID.randomUUID().toString()
+            val dependency = "products-${product.id}"
+            val photoFields = JSONObject().put("productId", product.id).put("operationId", operation)
+                .put("version", "1").put("photos", JSONArray().put(JSONObject().put("fileId", file)
+                    .put("sha256", reference.sha256).put("sizeBytes", reference.sizeBytes.toString())))
+            val photoHead = head(photoKey, photoFields, listOf(dependency))
+            val costHead = head(costKey, JSONObject().put("buyingPrice", "73"), listOf(dependency))
+            for (record in listOf(photoHead, costHead)) {
+                val stamps = record.getJSONObject("stamps")
+                for (key in stamps.keys().asSequence().toList()) {
+                    stamps.put(key, JSONObject().put("editedAtMillis", "1000").put("counter", "0")
+                        .put("actorId", session.member.uid).put("operationId", operation))
+                }
+            }
+            seed("$base/privateHeads/$photoKey", photoHead)
+            seed("$base/privateHeads/$costKey", costHead)
+            val changes = JSONArray(listOf(photoHead, costHead).map {
+                JSONObject(it.toString()).apply { remove("recordedAtMillis") }
+            })
+            val commit = JSONObject().put("schemaVersion", 2).put("datasetId", session.datasetId)
+                .put("epoch", session.epoch).put("audience", "private").put("revision", 1)
+                .put("operationId", operation).put("complete", true).put("dependencies", JSONArray(listOf(dependency)))
+                .put("chunks", JSONArray().put(JSONObject().put("id", "0").put("changes", changes)))
+            commit.put("digest", LocalBackup.hash(canonicalLiveJson(commit).toByteArray(Charsets.UTF_8)))
+            seed("$base/privateCommits/0000000000000001", commit)
+            seed("$base/head/private", JSONObject().put("revision", 1).put("operationId", operation))
+            seed("$root/photoSync/${session.datasetId}", JSONObject().put("ownerUid", session.member.uid).put("folderId", folder))
+
+            val original = Shop.open(context, shopName).use { it.datasetId() }
+            // Previously, setup could never complete even with the correct assignment.
+            val oldResult = runSetup()
+            assertEquals(SetupFailure.LoadFailed, (oldResult as SetupResult.Failed).failure)
+            Shop.open(context, shopName).use { assertEquals(original, it.datasetId()) }
+
+            val consent = AtomicBoolean(false)
+            var silentRequests = 0
+            var downloads = 0
+            val drive = object : com.nadim.bikepart.sync.PrivatePhotoDrive {
+                override suspend fun newId(): String = error("Existing folder must be reused")
+                override suspend fun ensurePrivatePhotoFolder(id: String) = error("Setup must not create a folder")
+                override suspend fun verifyPrivatePhotoFolder(id: String) { assertEquals(folder, id) }
+                override suspend fun verifyPrivatePhotoFile(id: String, folderId: String) {
+                    assertEquals(folder, folderId); assertEquals(file, id)
+                }
+                override suspend fun list(folder: String): List<com.nadim.bikepart.shop.DriveEntry> = error("No listing")
+                override suspend fun download(id: String): ByteArray? {
+                    assertEquals(file, id); downloads++; return bytes
+                }
+                override suspend fun upload(id: String, folder: String, name: String, bytes: ByteArray,
+                    session: String?, progress: suspend (String?, Long) -> Unit): Unit = error("No upload in setup")
+            }
+            val photos = com.nadim.bikepart.sync.PrivateProductPhotoSync(remote, auth, { uid, dataset, _ ->
+                assertEquals(session.member.uid, uid); assertEquals(session.datasetId, dataset)
+                silentRequests++; drive.takeIf { consent.get() }
+            }, liveMarker = { requested -> com.nadim.bikepart.sync.LiveMarkerReader(remote, auth).read(requested) },
+                stagingPhotoSync = true)
+            val cache: suspend (Shop, LiveSyncSession, List<com.nadim.bikepart.sync.LiveRecord>, () -> Boolean) -> SetupFailure? =
+                { staged, verified, records, current -> photos.cacheSetupHeads(staged, verified, records, current) }
+            var activated = false
+            repeat(2) {
+                val denied = runSetup(stagingPhotoCache = cache, onStaged = { activated = true })
+                assertEquals(SetupFailure.PhotoConsentRequired, (denied as SetupResult.Failed).failure)
+                assertFalse(activated)
+                assertEquals(0, downloads)
+                Shop.open(context, shopName).use {
+                    assertEquals(original, it.datasetId())
+                    assertTrue(it.isUnsetLocalSeed())
+                }
+            }
+            assertTrue(silentRequests >= 2)
+            consent.set(true)
+            assertEquals(SetupResult.Ready, runSetup(stagingPhotoCache = cache, onStaged = { staged ->
+                activated = true
+                assertEquals(73L, staged.snapshot().products.single { it.id == product.id }.buyingPriceRupees)
+                assertEquals(1L, staged.liveSyncAppliedRevision(session, "private"))
+            }))
+            assertTrue(activated)
+            assertEquals(1, downloads)
+            Shop.open(context, shopName).use { restored ->
+                val restoredProduct = restored.snapshot().products.single { it.id == product.id }
+                assertEquals(session.datasetId, restored.datasetId())
+                assertEquals(reference, restoredProduct.photo)
+                assertEquals(73L, restoredProduct.buyingPriceRupees)
+                org.junit.Assert.assertArrayEquals(bytes, restored.readPhoto(reference))
+                assertEquals(9L, restoredProduct.quantity)
+                assertNotNull(restored.receipt(cartId))
+            }
         }
     }
 

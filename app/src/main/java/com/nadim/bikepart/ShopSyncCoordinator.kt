@@ -225,7 +225,8 @@ internal class ShopSyncCoordinator @Inject constructor(
                 if (!active()) return@launch
                 _photoSyncStatus.value = ProductPhotoSyncStatus.Syncing
                 repository.withRemoteSubmissions(shop, ::active) {
-                    val drive = driveTransports.forProductPhotos(token) { check(active()) }
+                    val drive = driveTransports.forProductPhotos(token, datasetId, member.uid,
+                        auth.currentUser?.takeIf { it.uid == member.uid }?.email) { check(active()) }
                     receiver.connect(datasetId, member, drive, ::active)
                 }
                 if (active()) photoConnection.value++

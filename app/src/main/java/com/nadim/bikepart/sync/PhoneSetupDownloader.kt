@@ -45,6 +45,7 @@ internal class PhoneSetupDownloader(
     private val auth: FirebaseAuth,
     private val reader: VerifiedShopReader = VerifiedShopReader(remoteShop, auth),
     private val protocol: ActiveShopProtocol = ActiveShopProtocol(remoteShop, auth),
+    private val stagingPhotoCache: (suspend (Shop, LiveSyncSession, List<LiveRecord>, () -> Boolean) -> SetupFailure?)? = null,
 ) {
     private fun current(uid: String, sessionCurrent: () -> Boolean) =
         sessionCurrent() && auth.currentUser?.uid == uid
@@ -172,7 +173,14 @@ internal class PhoneSetupDownloader(
             }
             if (isAdmin) {
                 onStage(SetupStage.PrivateApply)
-                staged.applySetupCatalogBaseline("private", catalogBaseline(privateHeads, privateCommits), session)
+                val baseline = catalogBaseline(privateHeads, privateCommits)
+                // Preserve the existing proof and replay. Connected Staging must first cache
+                // every referenced historical/current blob inside the isolated staged shop.
+                val photoFailure = stagingPhotoCache?.invoke(staged, session,
+                    baseline + privateCommits.flatMap { it.records }, ::ok)
+                if (photoFailure != null) return SetupResult.Failed(photoFailure, "private-photo-preflight")
+                if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-photo-cache")
+                staged.applySetupCatalogBaseline("private", baseline, session)
                 for (commit in privateCommits) {
                     if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "mid-private")
                     staged.stageLiveCommit(commit.payloadJson, session) { ok() }

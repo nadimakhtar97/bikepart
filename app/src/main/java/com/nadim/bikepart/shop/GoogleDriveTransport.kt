@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -51,6 +52,8 @@ private data class DriveFileMetadata(
     val ownedByMe: Boolean = false,
     val capabilities: DriveCapabilities? = null,
     val parents: List<String>? = null,
+    val name: String? = null,
+    val appProperties: Map<String, String>? = null,
 )
 
 @Serializable
@@ -81,6 +84,7 @@ private data class DriveFileCreate(
     val mimeType: String,
     val id: String? = null,
     val parents: List<String>? = null,
+    val appProperties: Map<String, String>? = null,
 )
 
 @Serializable
@@ -167,9 +171,35 @@ internal class GoogleDriveTransport(
     private val privateUploads: Boolean = false,
     interceptor: Interceptor? = null,
     private val beforeRequest: suspend () -> Unit = {},
+    private val stagingBinding: StagingPhotoBinding? = null,
 ) : PrivatePhotoDrive {
     init {
-        check(BuildConfig.BUILD_TYPE != "staging") { "Drive is disabled in Staging" }
+        check(driveTransportAllowed(BuildConfig.BUILD_TYPE, BuildConfig.CONNECTED_STAGING, privateUploads,
+            connectedStagingDriveIdentity(context))) { "Drive transport is disabled for this build" }
+        check(stagingBinding == null || privateUploads && !fullMetadataAccess)
+        check(BuildConfig.BUILD_TYPE != "staging" || stagingBinding != null)
+    }
+    private var verifiedStagingFolder: String? = null
+    private var verifiedStagingAccount = false
+
+    private suspend fun verifyStagingAccount() {
+        val binding = stagingBinding ?: return
+        if (verifiedStagingAccount) return
+        val about = request("$API/about?fields=user(emailAddress)").decode<JsonObject>()
+        val email = (about["user"] as? JsonObject)?.get("emailAddress")?.jsonPrimitive?.contentOrNull
+        if (!binding.matchesEmail(email)) throw com.nadim.bikepart.sync.PrivatePhotoAccountMismatch()
+        verifiedStagingAccount = true
+    }
+
+    private fun requireBackupTransport() {
+        check(stagingBinding == null) { "Drive backup is disabled in Staging" }
+    }
+
+    private fun requireVerifiedStagingFolder(folder: String? = null): String? {
+        if (stagingBinding == null) return null
+        val verified = checkNotNull(verifiedStagingFolder) { "Staging photo folder not verified" }
+        check(folder == null || folder == verified) { "Staging photo folder mismatch" }
+        return verified
     }
 
     private val api = if (interceptor == null) {
@@ -182,8 +212,9 @@ internal class GoogleDriveTransport(
         private const val API = "${DRIVE_BASE_URL}drive/v3"
         private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 
-        fun forProductPhotos(context: Context, token: String, beforeRequest: () -> Unit) =
-            GoogleDriveTransport(context, token, privateUploads = true, beforeRequest = { beforeRequest() })
+        fun forProductPhotos(context: Context, token: String, datasetId: String, ownerUid: String, accountEmail: String?, beforeRequest: () -> Unit) =
+            GoogleDriveTransport(context, token, privateUploads = true, beforeRequest = { beforeRequest() },
+                stagingBinding = if (BuildConfig.CONNECTED_STAGING) StagingPhotoBinding(datasetId, ownerUid, requireNotNull(accountEmail)) else null)
     }
 
     private fun validateDriveUrl(url: String) {
@@ -235,23 +266,34 @@ internal class GoogleDriveTransport(
     private inline fun <reified T> DriveHttpResponse.decode(): T =
         driveJson.decodeFromString(checked().bytes.decodeToString())
 
-    override suspend fun newId(): String =
-        request("$API/files/generateIds?count=1&space=drive&type=files")
+    override suspend fun newId(): String {
+        verifyStagingAccount()
+        return request("$API/files/generateIds?count=1&space=drive&type=files")
             .decode<DriveGeneratedIds>().ids.first()
+    }
     override suspend fun download(id: String): ByteArray? {
+        requireBackupTransport()
         val response = request("$API/files/${encode(id)}?alt=media")
         return if (response.code == 404) null else response.checked().bytes
     }
     override suspend fun downloadPhoto(id: String): ByteArray? {
+        requireVerifiedStagingFolder()?.let { folder ->
+            if (!verifyPrivatePhotoEntry(id, folder, allowMissing = true)) return null
+        }
         val response = request("$API/files/${encode(id)}?alt=media", maxResponseBytes = MAX_PHOTO_BYTES.toInt())
         return if (response.code == 404) null else response.checked().bytes
     }
     override suspend fun replace(id: String, bytes: ByteArray) {
+        requireBackupTransport()
         request("https://www.googleapis.com/upload/drive/v3/files/${encode(id)}?uploadType=media", "PATCH", bytes,
             mapOf("Content-Type" to "application/json; charset=UTF-8")).checked()
     }
-    override suspend fun list(folder: String): List<DriveEntry> = listQuery("'${folder.replace("'", "\\'")}' in parents and trashed = false")
+    override suspend fun list(folder: String): List<DriveEntry> {
+        requireBackupTransport()
+        return listQuery("'${folder.replace("'", "\\'")}' in parents and trashed = false")
+    }
     override suspend fun inventory(folder: String): DriveInventory {
+        requireBackupTransport()
         check(fullMetadataAccess) { context.getString(R.string.complete_drive_metadata_access_is_required) }
         val metadata = request("$API/files/${encode(folder)}?fields=id,mimeType,trashed,ownedByMe,capabilities(canListChildren)")
             .decode<DriveFileMetadata>()
@@ -270,9 +312,13 @@ internal class GoogleDriveTransport(
         return DriveInventory(entries, owner)
     }
     override suspend fun delete(id: String) {
+        requireBackupTransport()
         request("$API/files/${encode(id)}", "DELETE").checked()
     }
-    suspend fun folders(): List<DriveEntry> = listQuery("mimeType = 'application/vnd.google-apps.folder' and trashed = false")
+    suspend fun folders(): List<DriveEntry> {
+        requireBackupTransport()
+        return listQuery("mimeType = 'application/vnd.google-apps.folder' and trashed = false")
+    }
     private suspend fun listQuery(query: String): List<DriveEntry> =
         queryFiles(query, "id,name").map { DriveEntry(it.id, it.name) }
 
@@ -293,6 +339,7 @@ internal class GoogleDriveTransport(
     }
 
     suspend fun createFolder(name: String): DriveEntry {
+        requireBackupTransport()
         require(name.isNotBlank())
         val metadata = DriveFileCreate(name.trim(), FOLDER_MIME_TYPE)
         val file = request(
@@ -302,10 +349,15 @@ internal class GoogleDriveTransport(
         return DriveEntry(file.id, file.name)
     }
     override suspend fun ensurePrivatePhotoFolder(id: String) {
+        verifyStagingAccount()
         requireDriveId(id)
         val existing = request("$API/files/$id?fields=id")
         if (existing.code == 404) {
-            val folder = DriveFileCreate(context.getString(R.string.private_product_photos), FOLDER_MIME_TYPE, id)
+            val folder = DriveFileCreate(
+                if (stagingBinding != null) context.getString(R.string.private_product_photos_staging)
+                else context.getString(R.string.private_product_photos),
+                FOLDER_MIME_TYPE, id, appProperties = stagingBinding?.properties,
+            )
             val created = request("$API/files?ignoreDefaultVisibility=true&fields=id", "POST", driveJson.encodeToString(folder).encodeToByteArray(),
                 mapOf("Content-Type" to "application/json; charset=UTF-8"))
             if (created.code != 409) created.checked()
@@ -313,18 +365,30 @@ internal class GoogleDriveTransport(
         verifyPrivatePhotoFolder(id)
     }
 
-    override suspend fun verifyPrivatePhotoFolder(id: String) = verifyPrivatePhotoEntry(id, parent = null)
+    override suspend fun verifyPrivatePhotoFolder(id: String) {
+        verifiedStagingFolder = null
+        verifyStagingAccount()
+        verifyPrivatePhotoEntry(id, parent = null)
+        if (stagingBinding != null) verifiedStagingFolder = id
+    }
 
-    override suspend fun verifyPrivatePhotoFile(id: String, folderId: String) = verifyPrivatePhotoEntry(id, parent = folderId)
+    override suspend fun verifyPrivatePhotoFile(id: String, folderId: String) {
+        requireVerifiedStagingFolder(folderId)
+        verifyPrivatePhotoEntry(id, parent = folderId)
+    }
 
-    private suspend fun verifyPrivatePhotoEntry(id: String, parent: String?) {
+    private suspend fun verifyPrivatePhotoEntry(id: String, parent: String?, allowMissing: Boolean = false): Boolean {
         requireDriveId(id)
-        val metadata = request("$API/files/$id?fields=id,mimeType,trashed,ownedByMe,driveId,parents")
-            .decode<JsonObject>()
+        val extra = if (stagingBinding != null && parent == null) ",name,appProperties" else ""
+        val responseMetadata = request("$API/files/$id?fields=id,mimeType,trashed,ownedByMe,driveId,parents$extra")
+        if (allowMissing && responseMetadata.code == 404) return false
+        val metadata = responseMetadata.decode<JsonObject>()
         val file = driveJson.decodeFromJsonElement<DriveFileMetadata>(metadata)
         val expectedType = if (parent == null) FOLDER_MIME_TYPE else "application/octet-stream"
         val belongsToFolder = parent == null || file.parents?.singleOrNull() == parent
-        if (file.id != id || file.trashed || !file.ownedByMe ||
+        val correctStagingFolder = stagingBinding == null || parent != null ||
+            stagingBinding.matches(file.appProperties) && file.name == context.getString(R.string.private_product_photos_staging)
+        if (!correctStagingFolder || file.id != id || file.trashed || !file.ownedByMe ||
             "driveId" in metadata || file.mimeType != expectedType || !belongsToFolder) {
             throw IOException(context.getString(R.string.private_photo_drive_error))
         }
@@ -334,9 +398,11 @@ internal class GoogleDriveTransport(
         if ("nextPageToken" in response || permissions.singleOrNull() != DrivePermission("user", "owner")) {
             throw IOException(context.getString(R.string.private_photo_drive_error))
         }
+        return true
     }
 
     override suspend fun upload(id: String, folder: String, name: String, bytes: ByteArray, session: String?, progress: suspend (String?, Long) -> Unit) {
+        requireVerifiedStagingFolder(folder)
         var uri = session
         var offset = 0L
         if (uri != null) {
