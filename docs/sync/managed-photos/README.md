@@ -11,6 +11,7 @@
 | Drive-specific implementation prerequisites | [Drive adapter notes](drive-adapter.md) |
 | Canonical JPEG validation | [Image validation](image-validation.md) |
 | Internal callable/service and local-only harness | [Callable service](callable-service.md) |
+| Android encoder and wire compatibility | [Android encoder](android-encoder.md) |
 | Connect account, capacity, move, reconcile, prerequisites and cost | [Operations](operations.md) |
 | Portable backup and restore | [Backup](backup.md) |
 
