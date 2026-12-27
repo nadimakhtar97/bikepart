@@ -1,14 +1,6 @@
 package com.nadim.bikepart.ui.catalog
 
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Column
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -17,22 +9,17 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.ShopPermission
-import com.nadim.bikepart.ui.theme.ShopSpacing
-import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopPageHeader
 import com.nadim.bikepart.ui.components.ShopOverflowMenu
 import com.nadim.bikepart.ui.components.ShopMenuAction
 import com.nadim.bikepart.ui.components.ShopSectionHeader
@@ -60,6 +47,16 @@ internal fun CategorySettings(
                 val productCount = shop.products.count { it.categoryId == category.id && it.availableForSelection }
                 val fieldCount =
                     shop.attributes.count { it.categoryId == category.id && it.productId == null && !it.retired }
+                val actions = buildList {
+                    if (!category.deleted && canEdit) {
+                        add(ShopMenuAction(stringResource(R.string.rename, category.name), R.drawable.ic_edit) { editing = true })
+                        add(ShopMenuAction(stringResource(R.string.category_lifecycle_delete_short), R.drawable.ic_close) { deleting = true })
+                    } else if (category.deleted && canRestore) {
+                        add(ShopMenuAction(stringResource(R.string.category_lifecycle_restore_named, category.name), R.drawable.ic_check) {
+                            onRestore(category.id)
+                        })
+                    }
+                }
                 ShopListRow(
                     category.name,
                     supporting = if (category.deleted) stringResource(R.string.category_lifecycle_deleted)
@@ -68,35 +65,14 @@ internal fun CategorySettings(
                             pluralStringResource(R.plurals.category_shared_fields, fieldCount, fieldCount),
                         ).joinToString(" · "),
                     icon = R.drawable.ic_category,
-                    trailing = {
-                        Column {
-                            if (!category.deleted && canEdit) {
-                                IconButton(onClick = { editing = true }, enabled = !busy) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_edit),
-                                        contentDescription = stringResource(R.string.rename, category.name),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                                ShopOverflowMenu(
-                                    label = stringResource(R.string.actions_for_2, category.name),
-                                    actions = listOf(ShopMenuAction(
-                                        stringResource(R.string.category_lifecycle_delete_short), R.drawable.ic_close,
-                                    ) { deleting = true }),
-                                    enabled = !busy,
-                                )
-                            }
-                            if (category.deleted && canRestore) {
-                                val restoreLabel = stringResource(R.string.category_lifecycle_restore_named, category.name)
-                                TextButton(
-                                    onClick = { onRestore(category.id) }, enabled = !busy,
-                                    modifier = Modifier.semantics { contentDescription = restoreLabel },
-                                ) { Text(stringResource(R.string.category_lifecycle_restore_action)) }
-                            }
-                        }
-                    },
-                    showChevron = true,
+                    trailing = if (actions.isEmpty()) null else ({
+                        ShopOverflowMenu(
+                            label = stringResource(R.string.actions_for_2, category.name),
+                            actions = actions,
+                            enabled = !busy,
+                        )
+                    }),
+                    wrapText = true,
                     enabled = !busy,
                     actionLabel = stringResource(R.string.manage_fields_for, category.name),
                     onClick = { onOpen(category.id) },

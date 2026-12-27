@@ -122,6 +122,7 @@ internal fun ShopListRow(
     metaMaxLines: Int = 2,
     counterRow: Boolean = false,
     emphasizeMeta: Boolean = false,
+    wrapText: Boolean = false,
 ) {
     val metaStyle = if (emphasizeMeta) {
         MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
@@ -205,7 +206,7 @@ internal fun ShopListRow(
         val colors = shopSegmentedListColors()
         val label: @Composable () -> Unit = {
             if (counterRow) Text(title, style = MaterialTheme.typography.titleMedium)
-            else Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            else Text(title, maxLines = if (wrapText) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
         }
         val leadingContent = leading ?: icon?.let { { ShopIconTile(it) } }
         val supportingContent: (@Composable () -> Unit)? =
@@ -214,7 +215,7 @@ internal fun ShopListRow(
                     Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
                         if (supporting != null) Text(
                             supporting,
-                            maxLines = if (counterRow) Int.MAX_VALUE else 2,
+                            maxLines = if (counterRow || wrapText) Int.MAX_VALUE else 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         bottomContent?.invoke()
