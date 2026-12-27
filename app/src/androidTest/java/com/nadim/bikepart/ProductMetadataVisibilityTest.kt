@@ -249,6 +249,16 @@ class ProductMetadataVisibilityTest(
     }
 
     @Test
+    fun tappingPickerProductImmediatelyAddsOneWithoutQuantityForm() {
+        val added = mutableListOf<Pair<String, String>>()
+        show { CartProductPicker(shop, cart, false, null, { null }, {}, { id, count -> added.add(id to count) }) }
+        compose.onNodeWithText(product.title).performScrollTo().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf(product.id to "1"), added) }
+        compose.onNodeWithText("Selected product").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Pieces to add").assertDoesNotExist()
+    }
+
+    @Test
     fun pickerDistinguishesSameNumberDraftsAndRechecksStock() {
         val local = cart.copy(originDeviceId = "local")
         val foreign = cart.copy(id = "second", originDeviceId = "remote")
@@ -265,24 +275,22 @@ class ProductMetadataVisibilityTest(
         compose.onNodeWithText("Draft 1 · Other phone · Test customer").assertExists()
         compose.onNodeWithText(product.title).performScrollTo().assertIsNotEnabled().performTouchInput { click() }
         compose.onNodeWithText("Out of stock").assertExists()
-        compose.onNodeWithText("Add to draft").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Pieces to add").assertDoesNotExist()
         compose.runOnIdle { quantity.value = 5 }
         compose.onNodeWithText(product.title).performScrollTo().assertIsEnabled().performClick()
-        compose.onNodeWithText("Add to draft").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { quantity.value = 0 }
-        compose.onNodeWithText("Add to draft").performScrollTo().assertIsNotEnabled().performTouchInput { click() }
+        compose.onNodeWithText(product.title).performScrollTo().assertIsNotEnabled().performTouchInput { click() }
         compose.runOnIdle { org.junit.Assert.assertEquals(listOf(product.id to "1"), added) }
     }
 
     @Test
-    fun selectedCartProductShowsCategoryWithoutSku() {
+    fun cartPickerRowShowsCategoryWithoutSku() {
         show { CartProductPicker(shop, cart, false, null, { null }, {}, { _, _ -> }) }
-        compose.onNodeWithText(product.title).performClick()
         assertTrue(
             compose.onAllNodesWithText("Brakes", substring = true).fetchSemanticsNodes()
                 .isNotEmpty()
         )
-        compose.onNodeWithText("On hand: 5 pieces").assertExists()
+        compose.onNodeWithText("On hand: 5 pieces", substring = true).assertExists()
         assertNoProductIdentifiers()
     }
 
