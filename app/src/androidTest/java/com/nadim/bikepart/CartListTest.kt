@@ -206,7 +206,7 @@ class CartListTest {
     }
 
     @Test fun accessibleSelectionPinsActionsAtDoubleTextSize() {
-        carts.value = (1L..40L).map { named.copy(id = "id$it", number = it, customer = "Long workshop customer name $it") }
+        carts.value = (1L..40L).map { named.copy(id = "id$it", number = it, displayNumber = it, customer = "Long workshop customer name $it") }
         show(Appearance.Dark, 2f)
         val last = node("Draft 40").performScrollTo()
         assertEquals("Select draft", last.fetchSemanticsNode().config[SemanticsActions.OnLongClick].label)
