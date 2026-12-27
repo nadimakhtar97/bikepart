@@ -20,6 +20,7 @@ import org.junit.Before
 /** Uses DebugFirebaseInitializer's loopback clients and the same server verification as MainActivity. */
 abstract class VerifiedActivityTest : HiltShopTest() {
     protected open val fixtureDatabase = "shop.db"
+    internal open fun fixtureMembership(uid: String) = TestShopSession.admin.copy(uid = uid)
     private var fixtureAuth: FirebaseAuth? = null
 
     @Before fun prepareVerifiedPhone() = runBlocking {
@@ -31,7 +32,7 @@ abstract class VerifiedActivityTest : HiltShopTest() {
         fixtureAuth = auth
         withTimeout(30_000) {
             val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
-            val member = TestShopSession.admin.copy(uid = uid)
+            val member = fixtureMembership(uid)
             val dataset = Shop.open(context, shopSession.databaseName).use { it.datasetId() }
             val shop = FirebaseFirestore.getInstance(app).collection("shops").document()
             val root = "http://127.0.0.1:8080/v1/projects/demo-bikepart-ci/databases/(default)/documents/${shop.path}"

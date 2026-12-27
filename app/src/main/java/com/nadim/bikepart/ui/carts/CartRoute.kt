@@ -50,6 +50,7 @@ internal fun CartRoute(
     editAddress: ((String) -> Unit)? = null,
     customerSuggestions: List<CustomerContact> = emptyList(),
     selectCustomerContact: (CustomerContact) -> Unit = {},
+    removeProduct: (String) -> Unit,
 ) {
     val cart = draft?.cart
     val density = LocalDensity.current
@@ -114,7 +115,8 @@ internal fun CartRoute(
                 CartEditor(shop, cart, draft, busy, error, edit, addProduct, retry, reload, editPhone, step,
                     editAddress = editAddress.takeUnless { originLocked },
                     customerSuggestions = if (originLocked) emptyList() else customerSuggestions,
-                    selectCustomerContact = selectCustomerContact)
+                    selectCustomerContact = selectCustomerContact,
+                    removeProduct = removeProduct)
                 if (needsEditingSpace) footer()
             }
         }

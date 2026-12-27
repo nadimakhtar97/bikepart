@@ -219,6 +219,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
     }
 
     @Test fun rapidStepsRemoveOnlyTheSelectedProductAndKeepCheckoutReachable() {
+        grantNotificationPermission()
         val token = System.nanoTime()
         val id = runBlocking {
             Shop.open(context).use { shop ->
@@ -232,10 +233,12 @@ class CartWorkflowTest : VerifiedActivityTest() {
         }
         fun cart() = snapshot().carts.single { it.id == id }
         try {
-            ActivityScenario.launch(MainActivity::class.java).use {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var model: ShopViewModel
+                scenario.onActivity { model = androidx.lifecycle.ViewModelProvider(it)[ShopViewModel::class.java] }
                 await("Sales")
                 click("Sales")
-                click(cart().name)
+                click("Draft ${cart().displayNumber}")
                 await("Customer phone (optional)")
                 compose.onNodeWithContentDescription("Decrease quantity of Mounting bolt $token")
                     .performScrollTo().performClick()
@@ -248,12 +251,14 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 await("Saved draft total: ₹1,000")
                 capture("cart-editor")
                 assertEquals(5L, cart().lines.single().quantity)
-                increase.performScrollTo().performClick()
-                await("Changes not saved")
-                await("Current stock allows up to 5 pieces")
-                await("Saved draft total: ₹1,000")
-                click("Reload saved draft")
+                increase.performScrollTo().assertIsNotEnabled()
+                val productId = cart().lines.single().productId
+                compose.runOnIdle {
+                    repeat(10) { model.stepCart(productId, 1) }
+                    assertEquals("5", model.cartDraft.value?.quantities?.get(productId))
+                }
                 await("Saved on this phone")
+                compose.onNodeWithText("Changes not saved").assertDoesNotExist()
                 compose.onNodeWithText("Checkout").assertIsEnabled().performClick()
                 await("Cash received (₹)")
             }

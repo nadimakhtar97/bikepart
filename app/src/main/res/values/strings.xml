@@ -306,6 +306,8 @@
     <string name="cart_hide_details">Hide details</string>
     <string name="cart_increase_quantity">Increase quantity of %1$s</string>
     <string name="cart_decrease_quantity">Decrease quantity of %1$s</string>
+    <string name="cart_product_actions">Actions for %1$s</string>
+    <string name="cart_remove_product">Remove product</string>
     <string name="cart_quantity_nonnegative">Item quantity must be a nonnegative whole number within the supported limit</string>
     <plurals name="cart_stock_maximum">
         <item quantity="one">Current stock allows up to %1$s piece</item>

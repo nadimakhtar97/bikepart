@@ -147,6 +147,7 @@ class SharedCartCheckoutTest {
                     reload = {},
                     checkout = {},
                     discard = {},
+                    removeProduct = {},
                 )
             }
         }
