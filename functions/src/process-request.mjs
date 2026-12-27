@@ -16,6 +16,14 @@ export async function processRequest(db, shopId, request, options = {}) {
     if (!active || active.state!=='active' || active.schemaVersion!==2 || active.minimumClientProtocol!==2 || active.epoch!==request.epoch || active.datasetId!==request.datasetId) return reject('inactive-protocol')
     if (!options.source && request.changes.some(c=>!canWrite(member.data(),c.audience))) return reject('permission-denied')
     if (request.kind==='restore' && !options.source && member.data()?.role!=='admin') return reject('restore-requires-admin')
+    // One photo authority per generation. The new server-owned marker is absent
+    // on existing datasets; only an explicitly active marker fences new legacy
+    // photo mutations, including console edits. Prior terminal results stay immutable.
+    if (request.changes.some(c=>recordType(c.recordKey)==='productPhotos')) {
+      const [photoProtocol,photoCursor]=await tx.getAll(base.collection('managedPhotoProtocol').doc('current'),
+        base.collection('managedPhotoCursor').doc('current'))
+      if (photoProtocol.data()?.state==='active' || photoCursor.exists) return reject('managed-photo-active')
+    }
     const openingChange=request.kind==='create-product' ? request.changes.find(c=>recordType(c.recordKey)==='products') : null
     const opening=openingChange ? {productId:openingChange.recordKey.slice('products-'.length),...openingChange.fields.openingStock} : null
     const changes=request.changes.map(c=> {

@@ -21,26 +21,27 @@ export async function verifyManagedPhotoToken(auth, config, idToken) {
  * UID is from verifyManagedPhotoToken (or a verified callable context), never JSON.
  */
 export async function authorizeManagedPhoto(tx, db, config, {scope,uid,action,productId}) {
-  if (!scope || scope.projectId!==config?.projectId || scope.shopId!==config?.shopId ||
+  if (!scope || Object.keys(scope).length!==4 ||
+      scope.projectId!==config?.projectId || scope.shopId!==config?.shopId ||
       typeof config.shopId!=='string' || !/^[A-Za-z0-9_-]{1,128}$/.test(config.shopId) ||
       !uuid(scope.datasetId) || !uuid(scope.epoch) ||
       typeof uid!=='string' || !uid || uid.length>128 || uid.includes('/') ||
-      !['read','write','manage'].includes(action) ||
-      (action==='manage'?productId!==null:!uuid(productId))) deny()
+      !['read','list','write','manage'].includes(action) ||
+      (['manage','list'].includes(action)?productId!==null:!uuid(productId))) deny()
   const shop=db.doc('shops/'+config.shopId)
   const base=shop.collection('liveGenerations').doc(scope.epoch)
   const refs=[shop.collection('sync').doc('live'),shop.collection('members').doc(uid),
     base.collection('managedPhotoProtocol').doc('current')]
-  if (action!=='manage') refs.push(base.collection('publicHeads').doc('products-'+productId))
+  if (['read','write'].includes(action)) refs.push(base.collection('publicHeads').doc('products-'+productId))
   const [live,member,managed,product]=await tx.getAll(...refs)
   const m=member.data(), liveData=live.data(), managedData=managed.data()
   if (m?.active!==true || !['admin','owner','staff'].includes(m.role) ||
-      (action!=='read' && m.role!=='admin')) deny()
+      (['write','manage'].includes(action) && m.role!=='admin')) deny()
   if (liveData?.state!=='active' || liveData.schemaVersion!==2 || liveData.minimumClientProtocol!==2 ||
       liveData.datasetId!==scope.datasetId || liveData.epoch!==scope.epoch ||
       managedData?.state!=='active' || managedData.schemaVersion!==1 ||
       managedData.datasetId!==scope.datasetId || managedData.epoch!==scope.epoch) changed()
-  if (action!=='manage' && (product.data()?.deleted!==false ||
+  if (['read','write'].includes(action) && (product.data()?.deleted!==false ||
       product.data()?.recordKey!=='products-'+productId)) deny()
   return {base,role:m.role}
 }

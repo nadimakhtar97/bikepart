@@ -5,14 +5,14 @@ import { authorizeManagedPhoto, verifyManagedPhotoToken } from './managed-photo-
 import { readVerifiedAsset, stageVerifiedAsset, verifyAssetBytes } from './managed-photo-assets.mjs'
 
 const token=value=>typeof value==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
-function accountDestination(data, scope, accountKey, provider) {
+export function accountDestination(data, scope, accountKey, provider) {
   if (data?.schemaVersion!==1 || data.datasetId!==scope.datasetId || data.epoch!==scope.epoch ||
       data.purpose!=='live' || data.enabled!==true || data.provider!==provider ||
       !token(provider) || !token(accountKey) || !token(data.folderKey)) throw new Error('denied')
   return {provider,accountKey,folderKey:data.folderKey}
 }
 function same(a,b) {return digest(a)===digest(b)}
-function matchesAsset(asset, scope, reference) {
+export function matchesAsset(asset, scope, reference) {
   return asset?.schemaVersion===1 && asset.datasetId===scope.datasetId && asset.epoch===scope.epoch &&
     same(asset.reference,reference) && Number.isSafeInteger(asset.locationRevision) &&
     asset.locationRevision>=1 && !!asset.location
