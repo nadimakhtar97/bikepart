@@ -47,7 +47,10 @@ object LocalBackup {
 
     internal fun readForRestore(context: android.content.Context, file: File): BackupContents = read(context, file)
 
-    private fun readContents(context: android.content.Context, file: File, includeBlobs: Boolean): BackupContents = ZipFile(file).use { zip ->
+    internal fun readForRestore(context: android.content.Context, file: File, verifiedBlobDirectory: File): BackupContents =
+        readContents(context, file, includeBlobs = false, verifiedBlobDirectory = verifiedBlobDirectory)
+
+    private fun readContents(context: android.content.Context, file: File, includeBlobs: Boolean, verifiedBlobDirectory: File? = null): BackupContents = ZipFile(file).use { zip ->
         val names = zip.entries().asSequence().map { it.name }.toList()
         require(names.size == names.toSet().size) { context.getString(R.string.duplicate_backup_file) }
         val manifest = JSONObject(utf8(zip.getInputStream(requireNotNull(zip.getEntry("manifest.json")) { context.getString(R.string.missing_backup_manifest) }).use { it.readBytes() }))
@@ -67,16 +70,25 @@ object LocalBackup {
             require(path !in sizes)
             val digest = MessageDigest.getInstance("SHA-256")
             var size = 0L
-            val collected = if (!path.startsWith("blobs/") || includeBlobs) java.io.ByteArrayOutputStream() else null
-            zip.getInputStream(requireNotNull(zip.getEntry(path))).use { input ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    size = Math.addExact(size, count.toLong())
-                    digest.update(buffer, 0, count); collected?.write(buffer, 0, count)
+            val isBlob = path.startsWith("blobs/")
+            val collected = if (!isBlob || includeBlobs) java.io.ByteArrayOutputStream() else null
+            val declared = item.getLong("size")
+            if (isBlob) require(declared in 1..MAX_PHOTO_BYTES)
+            val target = if (isBlob && verifiedBlobDirectory != null) File(verifiedBlobDirectory, path.removePrefix("blobs/")) else null
+            target?.let { require(it.parentFile == verifiedBlobDirectory && !it.exists()) }
+            val output = target?.outputStream()
+            try {
+                zip.getInputStream(requireNotNull(zip.getEntry(path))).use { input ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        size = Math.addExact(size, count.toLong())
+                        require(size <= declared) { context.getString(R.string.backup_content_failed_verification, path) }
+                        digest.update(buffer, 0, count); collected?.write(buffer, 0, count); output?.write(buffer, 0, count)
+                    }
                 }
-            }
+            } finally { output?.close() }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             require(size == item.getLong("size") && hash == item.getString("sha256")) { context.getString(R.string.backup_content_failed_verification, path) }
             if (path.startsWith("blobs/")) require(path == "blobs/$hash")
@@ -175,14 +187,15 @@ object LocalBackup {
     }
 }
 
-private data class CapturedShop(val revision: Long, val time: Long, val dataset: String, val schema: JSONObject,
+internal data class CapturedShop(val revision: Long, val time: Long, val dataset: String, val schema: JSONObject,
     val tables: Map<String, List<List<String?>>>, val photos: List<PhotoReference>)
 
-/** Only the in-memory read is transactional. Disk staging never holds the business transaction. */
-internal suspend fun captureBackup(context: android.content.Context, database: ShopDatabase, photos: ProductPhotos, directory: File,
-    onCaptured: suspend (Long) -> Unit): LocalCapture {
-    val captured = database.withTransaction {
-        check(database.dao().managedPhotoState() == null) { context.getString(R.string.managed_photo_backup_unavailable) }
+/** Shared trusted business-table capture, with managed caller-specific scope validation and a bounded deterministic mode. */
+internal suspend fun readCapturedShop(context: android.content.Context, database: ShopDatabase,
+    deterministic: Boolean = false, maxTextBytes: Long? = null, validate: suspend (ShopDao) -> Unit): CapturedShop {
+    return database.withTransaction {
+        validate(database.dao())
+        var capturedTextBytes = 0L
         val db = database.openHelper.writableDatabase
         val actual = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('android_metadata', 'room_master_table')").use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
@@ -200,17 +213,27 @@ internal suspend fun captureBackup(context: android.content.Context, database: S
             db.query("PRAGMA foreign_key_list(`$name`)").use { cursor -> while (cursor.moveToNext()) {
                 dependencies.put(JSONObject().put("table", cursor.getString(2)).put("from", cursor.getString(3)).put("to", cursor.getString(4)))
             } }
-            val rows = db.query("SELECT * FROM `$name`").use { cursor ->
+            val primary = (0 until columns.length()).map { columns.getJSONObject(it) }.filter { it.getInt("primaryKey") > 0 }
+                .sortedBy { it.getInt("primaryKey") }.map { it.getString("name") }
+            val order = if (deterministic && primary.isNotEmpty()) " ORDER BY " + primary.joinToString(",") { "`$it`" } else ""
+            val rows = db.query("SELECT * FROM `$name`$order").use { cursor ->
                 buildList {
                     add(cursor.columnNames.toList())
-                    while (cursor.moveToNext()) add((0 until cursor.columnCount).map { index ->
+                    while (cursor.moveToNext()) {
+                        val row = (0 until cursor.columnCount).map { index ->
                         when (cursor.getType(index)) {
                             Cursor.FIELD_TYPE_NULL -> null
                             Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index).toString()
                             Cursor.FIELD_TYPE_STRING -> cursor.getString(index)
                             else -> error("Unsupported portable column type")
                         }
-                    })
+                        }
+                        if (maxTextBytes != null) {
+                            capturedTextBytes = Math.addExact(capturedTextBytes, LocalBackup.csv(listOf(row)).size.toLong())
+                            require(capturedTextBytes <= maxTextBytes) { context.getString(R.string.managed_backup_snapshot_too_large) }
+                        }
+                        add(row)
+                    }
                 }
             }
             metadata.put(JSONObject().put("name", name).put("columns", columns).put("foreignKeys", dependencies).put("rowCount", rows.size - 1))
@@ -226,6 +249,14 @@ internal suspend fun captureBackup(context: android.content.Context, database: S
         val schema = JSONObject().put("roomVersion", db.version).put("roomIdentity", roomIdentity).put("sqliteSchema", ddl).put("tables", metadata)
             .put("numberingOriginDeviceId", database.dao().liveSyncClock()?.deviceId ?: JSONObject.NULL)
         CapturedShop(state.revision, System.currentTimeMillis(), state.datasetId, schema, data, references)
+    }
+}
+
+/** Only the in-memory read is transactional. Disk staging never holds the business transaction. */
+internal suspend fun captureBackup(context: android.content.Context, database: ShopDatabase, photos: ProductPhotos, directory: File,
+    onCaptured: suspend (Long) -> Unit): LocalCapture {
+    val captured = readCapturedShop(context, database) { dao ->
+        check(dao.managedPhotoState() == null) { context.getString(R.string.managed_photo_backup_unavailable) }
     }
     return withContext(Dispatchers.IO) {
         check(directory.isDirectory || directory.mkdirs()) { context.getString(R.string.could_not_create_local_backup_storage) }
@@ -270,7 +301,7 @@ internal suspend fun captureBackup(context: android.content.Context, database: S
     }
 }
 
-private fun syncDirectory(directory: File) {
+internal fun syncDirectory(directory: File) {
     val descriptor = Os.open(directory.path, OsConstants.O_RDONLY, 0)
     try { Os.fsync(descriptor) } finally { Os.close(descriptor) }
 }
