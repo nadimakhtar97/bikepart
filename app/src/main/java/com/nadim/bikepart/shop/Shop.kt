@@ -153,7 +153,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun startManagedBackupDraft(scope: com.nadim.bikepart.sync.ManagedPhotoScope, member: ShopMembership,
         accountKey: String, current: () -> Boolean): ManagedBackupDraft {
         val store = ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets"))
-        check(store.list(scope, member.uid, current).size < 5) { context.getString(R.string.managed_backup_pending_limit) }
+        check(store.list(scope, member.uid, current).size < 2) { context.getString(R.string.managed_backup_pending_limit) }
         val capture = captureManagedBusinessSnapshot(scope, member, current)
         val draft = ManagedBackupDraft(capture, member.uid, accountKey)
         store.save(draft, current)
@@ -166,9 +166,16 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).list(scope, member.uid, current)
     }
 
-    internal suspend fun markManagedBackupComplete(draft: ManagedBackupDraft, planDigest: String, member: ShopMembership, current: () -> Boolean) {
+    internal suspend fun markManagedBackupStarted(draft: ManagedBackupDraft, member: ShopMembership, current: () -> Boolean): ManagedBackupDraft {
         checkActive(); check(current() && member.role == com.nadim.bikepart.sync.ShopRole.Admin && member.uid == draft.actorUid)
-        ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).save(draft.copy(planDigest = planDigest), current)
+        val next = draft.copy(serverStarted = true)
+        ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).save(next, current)
+        return next
+    }
+
+    internal suspend fun retireManagedBackupDraft(draft: ManagedBackupDraft, member: ShopMembership, current: () -> Boolean) {
+        checkActive(); check(current() && member.role == com.nadim.bikepart.sync.ShopRole.Admin && member.uid == draft.actorUid)
+        ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).retire(draft, current)
     }
 
     internal fun managedRestoreStagingDirectory(): java.io.File = java.io.File(driveDirectory, "managed-restore-staging")

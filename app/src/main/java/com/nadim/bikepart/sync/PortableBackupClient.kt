@@ -51,7 +51,7 @@ private fun JSONObject.completed(expected: PortableBackupScope): PortableComplet
     return PortableCompletedCapture(getJSONObject("source").sourceScope(expected), getJSONObject("capture").captureIdentity(),
         getJSONObject("snapshot").reference(), number("dependencyCount").also { require(it <= 10_000) }.toInt(), hash(getString("planDigest")))
 }
-private val backupMethods = setOf("BeginEnrollment", "FinishEnrollment", "ListAccounts", "DisableAccount", "BeginCapture", "AppendChunk", "SealSnapshot", "ListDependencies", "BeginPhoto", "SealPhoto", "CompleteCapture", "ListCompletedCaptures", "OpenRestore", "ListRestoreDependencies", "ReadRestoreChunk")
+private val backupMethods = setOf("BeginEnrollment", "FinishEnrollment", "ListAccounts", "DisableAccount", "BeginCapture", "AppendChunk", "SealSnapshot", "ListDependencies", "BeginPhoto", "SealPhoto", "CompleteCapture", "CancelCapture", "ListCompletedCaptures", "OpenRestore", "ListRestoreDependencies", "ReadRestoreChunk")
 internal class PortableBackupStagingTransport(auth: FirebaseAuth, actorUid: String, projectId: String) :
     ManagedPhotoTransport by ManagedPhotoHttpTransport(auth, actorUid, portableStagingBase(projectId), backupMethods)
 private fun portableStagingBase(projectId: String): String {
@@ -138,6 +138,10 @@ internal class PortableBackupClient(private val scope: PortableBackupScope, priv
         val result = call("CompleteCapture", JSONObject().put("captureId", uuid(captureId)))
         result.exact("status", "captureId", "planDigest"); require(result.getString("status") == "complete" && result.getString("captureId") == captureId)
         return hash(result.getString("planDigest"))
+    }
+    suspend fun cancelCapture(captureId: String) {
+        val result = call("CancelCapture", JSONObject().put("captureId", uuid(captureId)))
+        result.exact("status", "captureId"); require(result.getString("status") == "cancelled" && result.getString("captureId") == captureId)
     }
     suspend fun listCompletedCaptures(accountKey: String, afterCaptureId: String? = null): PortableCapturePage {
         val result = call("ListCompletedCaptures", JSONObject().put("scope", scope.json()).put("accountKey", uuid(accountKey))

@@ -13,7 +13,7 @@ import org.json.JSONObject
 /** Local, app-private no-backup draft journal. Capture bytes never change and
  * retries reuse the server capture identity. No OAuth secrets, provider paths,
  * or untrusted external file paths are persisted. */
-internal data class ManagedBackupDraft(val snapshot: ManagedBusinessSnapshot, val actorUid: String, val accountKey: String, val planDigest: String? = null)
+internal data class ManagedBackupDraft(val snapshot: ManagedBusinessSnapshot, val actorUid: String, val accountKey: String, val planDigest: String? = null, val serverStarted: Boolean = false)
 internal class ManagedBackupDrafts(private val context: Context, private val directory: File) {
     private fun validId(id: String) = UUID.fromString(id).toString() == id
     private fun descriptor(id: String): File { require(validId(id)); return File(directory, "$id.backup-draft.json") }
@@ -29,10 +29,28 @@ internal class ManagedBackupDrafts(private val context: Context, private val dir
             val json = JSONObject().put("version", 1).put("actorUid", draft.actorUid).put("accountKey", draft.accountKey)
                 .put("scope", capture.scope.json()).put("captureId", capture.captureId).put("revision", capture.revision.toString())
                 .put("capturedAt", capture.capturedAt.toString()).put("roomVersion", capture.roomVersion).put("roomIdentity", capture.roomIdentity)
-                .put("sha256", capture.sha256).put("sizeBytes", capture.sizeBytes).put("planDigest", draft.planDigest ?: JSONObject.NULL)
+                .put("sha256", capture.sha256).put("sizeBytes", capture.sizeBytes).put("planDigest", draft.planDigest ?: JSONObject.NULL).put("serverStarted", draft.serverStarted)
             FileOutputStream(temporary).use { output -> output.write(json.toString().encodeToByteArray()); output.fd.sync() }
             check(current()); Os.rename(temporary.path, target.path); syncDirectory(directory)
         } finally { temporary.delete() }
+    }
+    suspend fun retire(draft: ManagedBackupDraft, current: () -> Boolean) = withContext(Dispatchers.IO) {
+        check(current()); val snapshot = draft.snapshot
+        val file = snapshot.file
+        require(file.name == "${snapshot.captureId}.managed-subset.zip" && file.canonicalFile.parentFile == directory.canonicalFile)
+        val journal = descriptor(snapshot.captureId)
+        if (journal.exists()) {
+            val json = JSONObject(journal.readText())
+            require(json.getString("actorUid") == draft.actorUid && json.getString("captureId") == snapshot.captureId &&
+                json.getString("accountKey") == draft.accountKey && json.getString("sha256") == snapshot.sha256 && json.getLong("sizeBytes") == snapshot.sizeBytes)
+            require(json.getJSONObject("scope").toString() == snapshot.scope.json().toString())
+        }
+        check(current())
+        // Only temporary app-owned subset and journal. Never provider assets,
+        // local product photo cache or a completed portable backup object.
+        if (file.exists()) check(file.delete())
+        if (journal.exists()) check(journal.delete())
+        if (directory.isDirectory) syncDirectory(directory)
     }
     suspend fun list(scope: ManagedPhotoScope, actorUid: String, current: () -> Boolean): List<ManagedBackupDraft> = withContext(Dispatchers.IO) {
         if (!current()) return@withContext emptyList()
@@ -43,7 +61,7 @@ internal class ManagedBackupDrafts(private val context: Context, private val dir
             try {
                 require(file.length() in 1..16_384)
                 val json = JSONObject(file.readText())
-                require(json.keys().asSequence().toSet() == setOf("version", "actorUid", "accountKey", "scope", "captureId", "revision", "capturedAt", "roomVersion", "roomIdentity", "sha256", "sizeBytes", "planDigest"))
+                require(json.keys().asSequence().toSet() == setOf("version", "actorUid", "accountKey", "scope", "captureId", "revision", "capturedAt", "roomVersion", "roomIdentity", "sha256", "sizeBytes", "planDigest", "serverStarted"))
                 if (json.getInt("version") != 1 || json.getString("actorUid") != actorUid) continue
                 val raw = json.getJSONObject("scope")
                 val actual = ManagedPhotoScope(raw.getString("projectId"), raw.getString("shopId"), raw.getString("datasetId"), raw.getString("epoch"))
@@ -57,7 +75,7 @@ internal class ManagedBackupDrafts(private val context: Context, private val dir
                 val subset = File(directory, "$id.managed-subset.zip")
                 val capture = inspectManagedBusinessSnapshot(context, subset, scope, id, json.getString("revision").toLong(),
                     json.getString("capturedAt").toLong(), json.getInt("roomVersion"), json.getString("roomIdentity"), json.getString("sha256"), json.getLong("sizeBytes"))
-                if (current()) results += ManagedBackupDraft(capture, actorUid, account)
+                if (current()) results += ManagedBackupDraft(capture, actorUid, account, serverStarted = json.getBoolean("serverStarted"))
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { /* Invalid or foreign staging never becomes a resumable draft. */ }
         }
