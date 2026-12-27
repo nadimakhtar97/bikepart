@@ -43,7 +43,7 @@ class LiveProductLifecycleWorkflowTest : HiltShopTest() {
         }
         val label = snapshot().carts.single().name
         try { ActivityScenario.launch(MainActivity::class.java).use {
-            await("New draft")
+            await("New sale")
             compose.onNode(hasText("Sales") and SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)).performClick()
             await(label)
@@ -74,7 +74,7 @@ class LiveProductLifecycleWorkflowTest : HiltShopTest() {
         }
         val cartId = receipt.cartId
         try { ActivityScenario.launch(MainActivity::class.java).use {
-            await("New draft")
+            await("New sale")
             compose.onNodeWithText("Stock").performClick()
             await("Synthetic retained brake pad")
             compose.onNode(hasText("Synthetic retained brake pad") and hasClickAction()).performScrollTo().performClick()

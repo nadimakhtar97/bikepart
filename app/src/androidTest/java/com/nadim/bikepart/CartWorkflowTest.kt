@@ -42,7 +42,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             }
             else -> {
                 compose.waitUntil(15_000) { compose.onAllNodes(target).fetchSemanticsNodes().size == 1 }
-                if (text !in listOf("Sales", "Home", "Back", "New draft")) node.performScrollTo()
+                if (text !in listOf("Sales", "Home", "Back", "New sale")) node.performScrollTo()
                 node.performClick()
             }
         }
@@ -131,11 +131,11 @@ class CartWorkflowTest : VerifiedActivityTest() {
         val cartIds = mutableSetOf<String>()
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("New draft"); click("New draft")
+            await("New sale"); click("New sale")
             await("Customer label (optional)")
             val preview = snapshot().carts.maxBy { it.number }
             await("Draft ${preview.displayNumber}")
-            click("Back"); await("New draft"); click("New draft")
+            click("Back"); await("New sale"); click("New sale")
             await("Customer label (optional)")
             await("Draft ${preview.displayNumber}")
             assertTrue(snapshot().carts.none { it.id == preview.id })
@@ -154,7 +154,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             compose.onNodeWithContentDescription("Decrease quantity of $title").performScrollTo().performClick()
             await("Saved draft total: ₹240")
             click("Save and return to drafts")
-            click("New draft"); await("Customer label (optional)"); label(secondCustomer)
+            click("New sale"); await("Customer label (optional)"); label(secondCustomer)
             val second = snapshot().carts.single { it.customer == secondCustomer }; cartIds += second.id
             addProduct(title, "1")
             compose.onNodeWithText("Other drafts: 3 pieces").assertDoesNotExist()
@@ -212,7 +212,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             await("Saved on this phone")
             compose.onNodeWithContentDescription("Customer label (optional)").assertIsFocused().assertTextContains("$secondCustomer queued ")
             compose.onNodeWithContentDescription("Customer label (optional)").performTextInput("urgent")
-            click("Back"); await("New draft")
+            click("Back"); await("New sale")
             assertEquals("$secondCustomer queued urgent", snapshot().carts.single { it.id == second.id }.customer)
         } finally {
             scenario?.close()

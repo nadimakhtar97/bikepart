@@ -51,7 +51,7 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
                     scenario.recreate(); await("Receipt saved on this phone")
                     click("Back")
                 } else androidx.test.espresso.Espresso.pressBack()
-                await("New draft")
+                await("New sale")
                 compose.onNodeWithText("Receipt saved on this phone").assertDoesNotExist()
                 assertEquals(sale, receipt(cart.id))
                 assertEquals(1L - index, snapshot().products.single { it.id == product }.quantity)
