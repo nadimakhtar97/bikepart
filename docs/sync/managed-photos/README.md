@@ -1,6 +1,6 @@
 # Managed product photos and portable recovery
 
-**Start here.** This planned replacement for phone-owned Google Drive sync keeps photo identity independent of storage. It is not active yet. No changes to stock, sales, buying-cost or contact permissions.
+**Start here.** This implemented but inactive replacement for phone-owned Google Drive sync keeps photo identity independent of storage. It is not active yet. No changes to stock, sales, buying-cost or contact permissions.
 
 | What do I need? | Read |
 | --- | --- |
@@ -36,4 +36,4 @@ A product's ordered photo list contains SHA-256 + byte size, never a Drive link.
 
 **Vocabulary:** canonical photo = exact compressed bytes; asset = one verified hash/size per shop/dataset; locator = provider/account/folder/object IDs + revision; pin = evidence an operation or backup still needs a location; reconcile = explicit Admin recovery of specifically granted missing files; restore point = complete business snapshot plus all verified blobs.
 
-Current app still uses private phone-owned Drive photos. The new path stays inactive until compatible server/client gates are verified and a separate rollout is approved. No live data, credentials, billing, deployment, resets or deletions authorized by these PRs.
+**Implementation now exists:** server-authorized photo storage, Android offline queue and Staff reads, account capacity/fallback, explicit verified move/reconcile, separate portable backup and isolated historical restore preview. Synthetic local Android/Firebase tests verify these contracts. Current app remains on private phone-owned Drive photos until compatible reviewed Staging server/client gates are explicitly approved and activated. Real Google consent, Drive permissions/quota and physical two-phone acceptance are still pending. No live replacement by portable restore preview. No live data, credentials, billing, deployment, resets or deletions authorized by these PRs.
