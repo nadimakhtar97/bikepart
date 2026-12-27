@@ -48,7 +48,10 @@ function makePhotoSecretStore({projectId,projectNumber,credential,fetch},backup)
     const hash=createHash('sha256').update(JSON.stringify(backup?['bikepart-backup-secret-v1',projectId,scope.shopId,accountKey,'backup']:
       ['bikepart-photo-secret-v1',projectId,scope.shopId,scope.datasetId,scope.epoch,accountKey])).digest('hex')
     const secretId=(backup?'bikepart-backup-':'bikepart-photo-')+hash
-    return {secretId,name:'projects/'+projectNumber+'/secrets/'+secretId,scopeKeys,
+    // Requests are always anchored to the trusted textual project ID.
+    // Numeric resource names are only canonical response/ref evidence, never
+    // a destination chosen by a configuration typo or stored reference.
+    return {secretId,path:'projects/'+projectId+'/secrets/'+secretId,name:'projects/'+projectNumber+'/secrets/'+secretId,scopeKeys,
       labels:{scope:hash.slice(0,48),purpose:backup?'bikepart-backup':'bikepart-photo'}}
   }
   async function request(path,{method='GET',body,allowConflict=false}={}) {
@@ -71,13 +74,13 @@ function makePhotoSecretStore({projectId,projectNumber,credential,fetch},backup)
     async store({scope,accountKey,subject,refreshToken,purpose}) {
       const bound=binding(scope,accountKey,subject,purpose)
       if(!credentialValue(refreshToken))deny()
-      const metadata=await request('projects/'+projectNumber+'/secrets?secretId='+bound.secretId,
+      const metadata=await request('projects/'+projectId+'/secrets?secretId='+bound.secretId,
         {method:'POST',body:{labels:bound.labels,replication:{automatic:{}}},allowConflict:true})
-        ??await request(bound.name)
+        ??await request(bound.path)
       if(metadata?.name!==bound.name||metadata.labels?.scope!==bound.labels.scope||
           metadata.labels?.purpose!==bound.labels.purpose)deny()
       const bytes=Buffer.from(JSON.stringify({schemaVersion:1,scope,accountKey,subject,refreshToken,...(backup?{purpose:'backup'}:{})}))
-      const result=await request(bound.name+':addVersion',{method:'POST',body:{payload:{
+      const result=await request(bound.path+':addVersion',{method:'POST',body:{payload:{
         data:bytes.toString('base64'),dataCrc32c:String(crc32c(bytes)),
       }}})
       if(!versionMatches(result?.name,bound.name)||result.state!=='ENABLED'||
@@ -87,7 +90,8 @@ function makePhotoSecretStore({projectId,projectNumber,credential,fetch},backup)
     async read({scope,accountKey,subject,secretRef,purpose}) {
       const bound=binding(scope,accountKey,subject,purpose)
       if(!versionMatches(secretRef,bound.name))deny()
-      const result=await request(secretRef+':access')
+      const version=secretRef.slice((bound.name+'/versions/').length)
+      const result=await request(bound.path+'/versions/'+version+':access')
       const data=result?.payload?.data
       if(result?.name!==secretRef||typeof data!=='string'||data.length>32768||
           !/^[A-Za-z0-9+/]+={0,2}$/.test(data))fail()
