@@ -74,6 +74,12 @@ class PortableBackupCallableEmulatorTest {
                         capture.file.copyTo(File(context.cacheDir, "portable-http-synthetic-subset.zip"), overwrite = true)
                         File(context.cacheDir, "portable-http-synthetic-photo.jpg").writeBytes(photoBytes)
                     }
+                    // A phone-local marker alone is not authoritative: require the actual
+                    // active server generation before any backup bytes can be accepted.
+                    val refused = runCatching { client.beginCapture(capture, account) }.exceptionOrNull() as? ManagedPhotoFailure
+                    assertEquals("session-changed", refused?.reason)
+                    seed("$root/liveGenerations/${source.epoch}/managedPhotoProtocol/current", JSONObject()
+                        .put("schemaVersion", 1).put("datasetId", source.datasetId).put("epoch", source.epoch).put("state", "active"))
                     // Upload one exact chunk first, then the normal producer resumes the same capture.
                     val begin = client.beginCapture(capture, account)
                     val first = capture.file.inputStream().use { it.readNBytes(PORTABLE_BACKUP_CHUNK_BYTES) }
