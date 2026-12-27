@@ -691,12 +691,11 @@
     <string name="current_stock_pieces">Current stock: %1$s pieces</string>
     <string name="pieces_2">%1$s pieces × ₹%2$s = ₹%3$s</string>
     <string name="cart_total">Draft total: ₹%1$s</string>
-    <string name="cash_sale_cart">Cash sale · Draft %1$s</string>
-    <string name="receipt">Receipt: %1$s</string>
+    <string name="cash_sale_cart">Cash sale · Sale %1$s</string>
     <string name="total">Total: ₹%1$s</string>
     <string name="cash_received_2">Cash received: ₹%1$s</string>
     <string name="change">Change: ₹%1$s</string>
-    <string name="cash_sale_cart_2">Cash sale · Draft %1$s · %2$s</string>
+    <string name="cash_sale_cart_2">Cash sale · Sale %1$s · %2$s</string>
     <string name="removed_pieces_pieces">Removed %1$s pieces · %2$s → %3$s pieces</string>
     <string name="choose_a_folder_for_only_folders_granted">Choose a folder for %1$s. Only folders granted to this app are listed.</string>
     <string name="formatted_text_2">%1$s · %2$s</string>
@@ -857,11 +856,12 @@
     <string name="fitment_unknown">Fitment: Unknown</string>
     <string name="fitment_assigned">Fitment: Assigned</string>
     <string name="cart_3">Draft %1$s</string>
+    <string name="sale_number">Sale %1$s</string>
     <string name="cart_origin_other_phone">Other phone</string>
     <string name="cart_origin_checkout_only">This draft was created on another phone. Only that phone can take payment for it. You can still edit and save it.</string>
     <string name="cart_number_with_origin">Draft %1$d · %2$s</string>
     <string name="lines_2">%1$s lines</string>
-    <string name="open_receipt_cart">Open receipt · Draft %1$s</string>
+    <string name="open_receipt_cart">Open receipt · Sale %1$s</string>
     <string name="product_label_qr">Product label QR: %1$s</string>
     <string name="usb_access_granted_confirm_media_and">USB access granted. Confirm media and copies, then tap Print confirmed labels.</string>
     <string name="usb_permission_denied_no_labels_sent">USB permission denied. No labels sent. Allow USB access to print.</string>

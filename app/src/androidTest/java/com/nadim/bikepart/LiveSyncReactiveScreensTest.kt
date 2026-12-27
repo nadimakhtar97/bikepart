@@ -147,10 +147,11 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                         settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = session.member.uid)
                 })
                 await("Receipt saved on this phone")
-                await("Receipt: ${cart.id}")
                 val receipt = runBlocking { shop.receipt(cart.id) }
                 assertNotNull(receipt)
                 assertEquals(100L, receipt!!.totalRupees)
+                await("Cash sale · Sale ${receipt.displayNumber}")
+                compose.onNodeWithText(receipt.id, substring = true).assertDoesNotExist()
                 applyProduct(shop, session, 6, "Synthetic later catalog title", "Later catalog description", 120)
                 compose.waitForIdle()
                 compose.onNodeWithText("Synthetic pad picker update").performScrollTo().assertIsDisplayed()
