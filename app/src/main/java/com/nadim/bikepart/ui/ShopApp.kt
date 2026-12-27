@@ -216,8 +216,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                 val phoneSetup by model.phoneSetup.collectAsStateWithLifecycle()
                 val setupFailure by model.setupFailure.collectAsStateWithLifecycle()
                 val photoMode by model.managedPhotoMode.collectAsStateWithLifecycle()
-                val photoMetadataReady = if (snapshot?.managedPhotoMode == true) snapshot.managedPhotoMetadataReady
-                    else !model.managedPhotosEnabled || photoMode == com.nadim.bikepart.sync.ManagedPhotoMode.Legacy
+                val photoMetadataReady = snapshot?.takeIf { it.managedPhotoMode }?.managedPhotoMetadataReady
+                    ?: (!model.managedPhotosEnabled || photoMode == com.nadim.bikepart.sync.ManagedPhotoMode.Legacy)
                 CompositionLocalProvider(LocalShopMembership provides authorized,
                     com.nadim.bikepart.ui.components.LocalManagedPhotoCacheRevision provides snapshot?.takeIf { it.managedPhotoMode }?.managedPhotoCacheRevision,
                     com.nadim.bikepart.ui.components.LocalManagedPhotoMetadataReady provides photoMetadataReady) {
