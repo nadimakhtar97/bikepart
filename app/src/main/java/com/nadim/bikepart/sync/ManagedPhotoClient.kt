@@ -33,6 +33,8 @@ internal data class ManagedMoveJob(val jobId: String, val sourceAccountKey: Stri
     val state: String, val assetCount: Int, val totalBytes: Long, val verifiedCount: Int, val conflictCount: Int,
     val pendingCount: Int, val blockedReason: String?, val nextAfterSha256: String?, val assets: List<ManagedMoveAsset>? = null)
 internal data class ManagedMoveJobs(val jobs: List<ManagedMoveJob>, val nextAfterJobId: String?)
+internal data class ManagedStoredAsset(val reference: PhotoReference, val locationRevision: Long)
+internal data class ManagedStoredAssets(val assets: List<ManagedStoredAsset>, val nextAfterSha256: String?)
 internal data class ManagedPhotoEnrollment(val attemptId: String, val serverClientId: String)
 internal class ManagedPhotoFailure(val reason: String) : IOException(reason)
 
@@ -172,6 +174,19 @@ internal class ManagedPhotoClient(private val scope: ManagedPhotoScope, private 
         val result = transport.call(method, data) as? JSONObject ?: error("invalid-photo-result")
         return result.moveJob(includeAssets).also { require(it.jobId == jobId) }
     }
+    suspend fun listAssets(accountKey: String, afterSha256: String? = null): ManagedStoredAssets {
+        stableUuid(accountKey); afterSha256?.let { require(it.matches(Regex("[0-9a-f]{64}"))) }
+        val result = transport.call("ListAssets", JSONObject().put("scope", scope.json()).put("accountKey", accountKey)
+            .put("afterSha256", afterSha256 ?: JSONObject.NULL).put("limit", 50)) as? JSONObject ?: error("invalid-photo-result")
+        result.exact("assets", "nextAfterSha256")
+        val rows = result.getJSONArray("assets"); require(rows.length() <= 50)
+        val assets = List(rows.length()) { index ->
+            val row = rows.getJSONObject(index); row.exact("reference", "locationRevision")
+            ManagedStoredAsset(row.getJSONObject("reference").managedReference(), row.integer("locationRevision").also { require(it > 0) })
+        }
+        require(assets.map { it.reference.sha256 }.distinct().size == assets.size)
+        return ManagedStoredAssets(assets, result.optionalText("nextAfterSha256")?.also { require(it.matches(Regex("[0-9a-f]{64}"))) })
+    }
     suspend fun reconcileBytes(reference: PhotoReference, operationId: String, destinationAccountKey: String, expectedLocationRevision: Long, bytes: ByteArray): Long {
         stableUuid(operationId); stableUuid(destinationAccountKey); require(expectedLocationRevision > 0)
         require(reference.sizeBytes <= MAX_MANAGED_PHOTO_BYTES && reference.sizeBytes == bytes.size.toLong() && LocalBackup.hash(bytes) == reference.sha256)
@@ -272,7 +287,7 @@ private fun stagingManagedPhotoBase(projectId: String): String {
 private class ManagedPhotoHttpTransport(private val auth: FirebaseAuth, private val actorUid: String,
     private val base: String) : ManagedPhotoTransport {
     override suspend fun call(method: String, data: JSONObject): Any? = withContext(Dispatchers.IO) {
-        require(method in setOf("Mode", "ListAccounts", "BeginEnrollment", "FinishEnrollment", "PreviewMove", "ListMoveJobs", "ReadMove", "ConfirmMove", "RunMove", "PauseMove", "ResumeMove", "ReconcileBytes", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
+        require(method in setOf("Mode", "ListAccounts", "BeginEnrollment", "FinishEnrollment", "PreviewMove", "ListMoveJobs", "ReadMove", "ConfirmMove", "RunMove", "PauseMove", "ResumeMove", "ListAssets", "ReconcileBytes", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
         val actor = auth.currentUser?.takeIf { it.uid == actorUid } ?: throw ManagedPhotoFailure("denied")
         val token = actor.getIdToken(false).awaitResult().token ?: throw ManagedPhotoFailure("denied")
         if (auth.currentUser !== actor) throw ManagedPhotoFailure("session-changed")
