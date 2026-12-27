@@ -21,6 +21,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import com.nadim.bikepart.sync.ManagedPhotoMode
+import com.nadim.bikepart.sync.ManagedPhotoProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,10 +93,11 @@ internal class ShopSyncCoordinator @Inject constructor(
             val member = account.membership
             val verified = account.status == ShopAccess.Status.Verified
             coroutineScope {
-                if (member != null) {
-                    if (member.role == ShopRole.Admin) {
-                        if (verified) launch { observePhotos(shop, member, ::active) }
-                    }
+                shop.confirmLegacyPhotoMode(false)
+                if (verified && member != null) {
+                    if (session.managedPhotosEnabled) launch { observeManagedPhotos(shop, member, ::active) }
+                    else if (member.role == ShopRole.Admin && shop.managedPhotoState() == null)
+                        launch { observePhotos(shop, member, ::active) }
                 }
                 launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
                 if (member != null && verified) launch {
@@ -122,6 +127,7 @@ internal class ShopSyncCoordinator @Inject constructor(
                         combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
                             shop.observePublicCatalogProgress().distinctUntilChanged(),
                             shop.observeLiveProductOutbox(), shop.observeCustomerContactOutbox()) { _, _, _, _ -> Unit }
+                            .combine(shop.observeManagedPhotoPending()) { _, _ -> Unit }
                             .conflate().collect {
                                 if (active()) outbox.drain(shop) { active() && session.outboxActor()?.uid == account.uid }
                             }
@@ -190,6 +196,43 @@ internal class ShopSyncCoordinator @Inject constructor(
                     _stockSync.value = it
                 }
             }
+        }
+    }
+
+    /** Bounded rechecks ensure an explicit legacy probe cannot outlive a later mode change.
+     * Managed foreground and WorkManager drains share the same operation mutex. */
+    private suspend fun observeManagedPhotos(shop: Shop, member: ShopMembership, active: () -> Boolean) {
+        while (active()) {
+            try {
+                val mode = outbox.withManagedPhotoLock {
+                    repository.withRemoteSubmissions(shop, active) {
+                        val sync = session.managedPhotoSync(shop.datasetId(), member, active)
+                            ?: return@withRemoteSubmissions ManagedPhotoMode.Blocked
+                        val mode = sync.prepare(shop, member, active)
+                        if (mode == ManagedPhotoMode.Managed) sync.runPrepared(shop, member, active) { progress ->
+                            if (active()) _photoSyncStatus.value = when (progress) {
+                                ManagedPhotoProgress.Ready -> ProductPhotoSyncStatus.Ready
+                                ManagedPhotoProgress.Syncing -> ProductPhotoSyncStatus.Syncing
+                                ManagedPhotoProgress.Connect -> ProductPhotoSyncStatus.Connect
+                                else -> ProductPhotoSyncStatus.Retry
+                            }
+                        }
+                        mode
+                    }
+                }
+                if (!active()) return
+                if (mode == ManagedPhotoMode.Legacy && member.role == ShopRole.Admin) {
+                    withTimeoutOrNull(60_000) { observePhotos(shop, member, active) }
+                } else {
+                    if (mode == ManagedPhotoMode.Blocked) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry
+                    delay(60_000)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: ShopReplaced) { return }
+            catch (_: Exception) {
+                if (active()) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry
+                delay(60_000)
+            } finally { shop.confirmLegacyPhotoMode(false) }
         }
     }
 

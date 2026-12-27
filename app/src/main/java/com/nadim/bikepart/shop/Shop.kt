@@ -756,6 +756,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     internal fun observeManagedPhotoPending() = dao.observeManagedPhotoPending()
+    internal suspend fun hasManagedPhotoPending(uid: String, datasetId: String): Boolean = activeTransaction {
+        dao.managedPhotoPendingRows().any { it.actorUid == uid && it.datasetId == datasetId && dao.product(it.productId)?.deleted == false }
+    }
+    internal fun legacyPhotoModeConfirmed(): Boolean = verifiedLegacyPhotoMode
 
     /** Pending optimistic photos belong to their captured Admin. Keep the
      * durable intent on actor/role change but present only accepted refs to

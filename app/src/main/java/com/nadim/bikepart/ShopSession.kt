@@ -75,6 +75,8 @@ internal interface ShopSession {
     /** Authenticated actor for this session; authorization callbacks must still match this identity. */
     fun actorUid(): String? = null
     suspend fun verifyOutboxMembership(uid: String): ShopMembership? = error("Outbox sync is unavailable")
+    val managedPhotosEnabled: Boolean get() = false
+    suspend fun managedPhotoSync(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoSync? = null
     fun privateProductPhotoSync(): PrivateProductPhotoSync?
     fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription
 }
@@ -136,6 +138,18 @@ internal class DefaultShopSession @Inject constructor(
         }
         if (!document.exists() || document.get("active") == false) return null
         return checkNotNull(sharedShop.member(document)?.membership()) { "Invalid server membership" }
+    }
+
+    override val managedPhotosEnabled: Boolean get() = BuildConfig.MANAGED_PHOTO_SYNC
+
+    override suspend fun managedPhotoSync(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoSync? {
+        if (!managedPhotosEnabled || !com.nadim.bikepart.shop.connectedStagingDriveIdentity(context) ||
+            auth.currentUser?.uid != member.uid || !current()) return null
+        val marker = liveMarker(datasetId) ?: return null
+        if (auth.currentUser?.uid != member.uid || !current()) return null
+        val scope = com.nadim.bikepart.sync.ManagedPhotoScope("bikepart-staging-97", sharedShop.shop().id, datasetId, marker.epoch)
+        return com.nadim.bikepart.sync.ManagedPhotoSync(scope, com.nadim.bikepart.sync.ManagedPhotoClient(scope,
+            com.nadim.bikepart.sync.ManagedPhotoStagingTransport(auth, member.uid, scope.projectId)))
     }
 
     override fun privateProductPhotoSync(): PrivateProductPhotoSync =

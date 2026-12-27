@@ -61,6 +61,7 @@ internal class OutboxSyncScheduler @Inject constructor(
                 launch { shop.observeLiveProductOutbox().filter { it.isNotEmpty() }.collect { enqueue() } }
                 launch { shop.observeCustomerContactOutbox().filter { it.isNotEmpty() }.collect { enqueue() } }
                 launch { shop.observePendingPhotoManifests().filter { it.isNotEmpty() }.collect { enqueue() } }
+                if (session.managedPhotosEnabled) launch { shop.observeManagedPhotoPending().filter { it.isNotEmpty() }.collect { enqueue() } }
             }
         }
     }
