@@ -288,6 +288,8 @@ class ShopViewModel @Inject internal constructor(
     private var captureJob: Job? = null
     private var exportJob: Job? = null
     internal val photoSyncStatus = syncCoordinator.photoSyncStatus
+    internal val managedPhotoMode = syncCoordinator.managedPhotoMode
+    internal val managedPhotosEnabled get() = shopSession.managedPhotosEnabled
     internal val stockSync = syncCoordinator.stockSync
     internal val liveSync = syncCoordinator.liveSync
     private val stockReceiver get() = syncCoordinator.stockReceiver

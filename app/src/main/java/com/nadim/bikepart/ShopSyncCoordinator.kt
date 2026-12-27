@@ -70,6 +70,8 @@ internal class ShopSyncCoordinator @Inject constructor(
     val stockSync = _stockSync.asStateFlow()
     private val _photoSyncStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
     val photoSyncStatus = _photoSyncStatus.asStateFlow()
+    private val _managedPhotoMode = MutableStateFlow<ManagedPhotoMode?>(null)
+    val managedPhotoMode = _managedPhotoMode.asStateFlow()
     private val _liveSync = MutableStateFlow(LiveSyncOverview())
     val liveSync = _liveSync.asStateFlow()
     private val photoConnection = MutableStateFlow(0L)
@@ -79,6 +81,7 @@ internal class ShopSyncCoordinator @Inject constructor(
         photoConnectJob?.cancel()
         _stockSync.value = StockSyncOverview()
         _photoSyncStatus.value = ProductPhotoSyncStatus.Connect
+        _managedPhotoMode.value = null
         _liveSync.value = LiveSyncOverview()
     }
 
@@ -94,6 +97,7 @@ internal class ShopSyncCoordinator @Inject constructor(
             val verified = account.status == ShopAccess.Status.Verified
             coroutineScope {
                 shop.confirmLegacyPhotoMode(false)
+                _managedPhotoMode.value = null
                 if (verified && member != null) {
                     if (session.managedPhotosEnabled) launch { observeManagedPhotos(shop, member, ::active) }
                     else if (member.role == ShopRole.Admin && shop.managedPhotoState() == null)
@@ -209,6 +213,7 @@ internal class ShopSyncCoordinator @Inject constructor(
                         val sync = session.managedPhotoSync(shop.datasetId(), member, active)
                             ?: return@withRemoteSubmissions ManagedPhotoMode.Blocked
                         val mode = sync.prepare(shop, member, active)
+                        if (active()) _managedPhotoMode.value = mode
                         if (mode == ManagedPhotoMode.Managed) sync.runPrepared(shop, member, active) { progress ->
                             if (active()) _photoSyncStatus.value = when (progress) {
                                 ManagedPhotoProgress.Ready -> ProductPhotoSyncStatus.Ready
@@ -224,13 +229,13 @@ internal class ShopSyncCoordinator @Inject constructor(
                 if (mode == ManagedPhotoMode.Legacy && member.role == ShopRole.Admin) {
                     withTimeoutOrNull(60_000) { observePhotos(shop, member, active) }
                 } else {
-                    if (mode == ManagedPhotoMode.Blocked) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry
+                    if (mode == ManagedPhotoMode.Blocked) { _managedPhotoMode.value = mode; _photoSyncStatus.value = ProductPhotoSyncStatus.Retry }
                     delay(60_000)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: ShopReplaced) { return }
             catch (_: Exception) {
-                if (active()) _photoSyncStatus.value = ProductPhotoSyncStatus.Retry
+                if (active()) { _managedPhotoMode.value = ManagedPhotoMode.Blocked; _photoSyncStatus.value = ProductPhotoSyncStatus.Retry }
                 delay(60_000)
             } finally { shop.confirmLegacyPhotoMode(false) }
         }
