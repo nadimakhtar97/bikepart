@@ -320,3 +320,24 @@ test('actual Auth/Firestore one-use enrollment reserves subject and folder befor
   assert.deepEqual(await listManagedPhotoAccounts(options,{scope:f.scope}),{accounts:[
     {accountKey:result.accountKey,primary:true,enabled:true},{accountKey:secondary.accountKey,primary:false,enabled:true}]})
 })
+
+import { inspectManagedPhotoActivation } from '../src/managed-photo-activation.mjs'
+test('actual Firestore cutover preflight never changes legacy photo evidence and activates empty photo stream once',async()=>{
+  const f=await setup()
+  await f.marker.delete() // synthetic fixture only: start before managed activation
+  const legacy=f.base.collection('privateHeads').doc('productPhotos-'+f.productId)
+  await legacy.set({recordKey:'productPhotos-'+f.productId,deleted:false})
+  assert.deepEqual(await inspectManagedPhotoActivation({db,config:f.config},f.scope,{confirm:true}),{status:'blocked',reason:'legacy-photo-evidence'})
+  assert.equal((await legacy.get()).exists,true)
+  assert.equal((await f.marker.get()).exists,false)
+  await legacy.delete() // synthetic separate fixture state; not production behavior
+  await f.base.collection('privateHeads').doc('productCosts-'+f.productId).set({recordKey:'productCosts-'+f.productId,deleted:false})
+  assert.deepEqual(await inspectManagedPhotoActivation({db,config:f.config},f.scope),{status:'ready'})
+  assert.equal((await f.marker.get()).exists,false)
+  const results=await Promise.all([inspectManagedPhotoActivation({db,config:f.config},f.scope,{confirm:true}),
+    inspectManagedPhotoActivation({db,config:f.config},f.scope,{confirm:true})])
+  assert.equal(results.filter(value=>value.status==='activated').length,1)
+  assert.equal(results.filter(value=>value.reason==='managed-evidence-exists').length,1)
+  assert.equal((await f.marker.get()).data().state,'active')
+  assert.equal((await f.base.collection('privateHeads').doc('productCosts-'+f.productId).get()).exists,true)
+})
