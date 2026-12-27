@@ -53,14 +53,15 @@ private fun JSONObject.completed(expected: PortableBackupScope): PortableComplet
         getJSONObject("snapshot").reference(), number("dependencyCount").also { require(it <= 10_000) }.toInt(), hash(getString("planDigest")))
 }
 private val backupMethods = setOf("BeginEnrollment", "FinishEnrollment", "ListAccounts", "DisableAccount", "BeginCapture", "AppendChunk", "SealSnapshot", "ListDependencies", "BeginPhoto", "SealPhoto", "CompleteCapture", "CancelCapture", "ListPendingCaptures", "ListCompletedCaptures", "OpenRestore", "ListRestoreDependencies", "ReadRestoreChunk")
+private val backupLongMethods = setOf("SealSnapshot", "SealPhoto", "CompleteCapture", "OpenRestore", "CancelCapture")
 internal class PortableBackupStagingTransport(auth: FirebaseAuth, actorUid: String, projectId: String) :
-    ManagedPhotoTransport by ManagedPhotoHttpTransport(auth, actorUid, portableStagingBase(projectId), backupMethods)
+    ManagedPhotoTransport by ManagedPhotoHttpTransport(auth, actorUid, portableStagingBase(projectId), backupMethods, backupLongMethods)
 private fun portableStagingBase(projectId: String): String {
     require(BuildConfig.CONNECTED_STAGING && BuildConfig.MANAGED_PHOTO_SYNC && projectId == "bikepart-staging-97")
     return "https://asia-south2-bikepart-staging-97.cloudfunctions.net/portableBackup"
 }
 internal class PortableBackupEmulatorTransport(auth: FirebaseAuth, actorUid: String, projectId: String, port: Int) :
-    ManagedPhotoTransport by ManagedPhotoHttpTransport(auth, actorUid, portableEmulatorBase(projectId, port), backupMethods)
+    ManagedPhotoTransport by ManagedPhotoHttpTransport(auth, actorUid, portableEmulatorBase(projectId, port), backupMethods, backupLongMethods)
 private fun portableEmulatorBase(projectId: String, port: Int): String {
     require(BuildConfig.DEBUG && BuildConfig.BUILD_TYPE == "debug" && projectId == "demo-bikepart-permissions" && port in 1..65535)
     return "http://127.0.0.1:$port/$projectId/asia-south2/portableBackup"
