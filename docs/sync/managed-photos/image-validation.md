@@ -1,0 +1,5 @@
+# Canonical image validation
+
+[Start here](README.md). Inactive backend validator for new managed imports. Maximum 500000 bytes; single-scan baseline JPEG only, max 1600 pixels per edge, metadata-free canonical pixel image. Verify SHA/size, bounded JPEG markers and full native decoder before provider I/O. Reject EXIF/application metadata, progressive images, embedded thumbnails, invalid entropy or trailing bytes. Decoder supports only already bounded canonical image, not original camera-resolution input. Pinned sharp 0.35.6; [security and input limits](https://sharp.pixelplumbing.com/security/). Separate callable instance/concurrency/rate/deadline controls still required.
+
+4/4 actual synthetic JPEG tests pass (valid, truncated/wrong digest, progressive/oversized/metadata, bad entropy). Full Functions CI script on Node22.15.1, ICU parity and 94/94 units passed. Actual Android encoder JPEG compatibility pending instrumented Android + callable test; no provider or live endpoint touched. Older photo protocol remains unaffected.
