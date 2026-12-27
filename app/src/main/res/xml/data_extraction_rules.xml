@@ -5,11 +5,13 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="app-updates/" />
+        <exclude domain="file" path="product-camera-drafts/" />
         <exclude domain="sharedpref" path="bikepart_update_reminders.xml" />
         <exclude domain="sharedpref" path="bikepart_verified_memberships.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="app-updates/" />
+        <exclude domain="file" path="product-camera-drafts/" />
         <exclude domain="sharedpref" path="bikepart_update_reminders.xml" />
         <exclude domain="sharedpref" path="bikepart_verified_memberships.xml" />
     </device-transfer>
