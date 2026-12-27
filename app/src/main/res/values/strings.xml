@@ -1561,4 +1561,15 @@
     <string name="camera_recovery_write_failed">Could not protect your unsaved form. Try again before opening the camera.</string>
     <string name="camera_recovery_gallery_failed">Could not protect a selected gallery photo. Check its availability or reselect it before opening the camera.</string>
     <string name="camera_recovery_preparing">Protecting selected photos…</string>
+    <string name="managed_storage_title">Product photo storage</string>
+    <string name="managed_storage_explanation">Choose a Google account you authorize for private product photo storage. Other phones use the verified shop connection without signing into Drive. Reconnect only when requested or if access was revoked.</string>
+    <string name="managed_storage_primary">Primary account</string>
+    <string name="managed_storage_secondary">Secondary account %1$d</string>
+    <string name="managed_storage_reconnect">Reconnect this account</string>
+    <string name="managed_storage_connect_primary">Connect primary account</string>
+    <string name="managed_storage_connect_secondary">Connect another account</string>
+    <string name="managed_storage_refresh">Refresh storage accounts</string>
+    <string name="managed_storage_retry">Storage connection not verified. Try again and choose the intended Google account.</string>
+    <string name="managed_storage_cancelled">Storage consent cancelled. Nothing was connected.</string>
+    <string name="managed_storage_connected">Private storage account verified.</string>
 </resources>

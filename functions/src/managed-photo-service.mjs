@@ -1,7 +1,7 @@
 import { authorizeManagedPhoto,verifyManagedPhotoToken } from './managed-photo-auth.mjs'
 import { accountDestination,uploadManagedAsset } from './managed-photo-registry.mjs'
 import { publishManagedPhotoHead,readManagedPhotoHead,readManagedPhotoBlob,readManagedPhotoChanges } from './managed-photo-heads.mjs'
-import { beginManagedPhotoEnrollment,finishManagedPhotoEnrollment } from './managed-photo-enrollment.mjs'
+import { beginManagedPhotoEnrollment,finishManagedPhotoEnrollment,listManagedPhotoAccounts } from './managed-photo-enrollment.mjs'
 import { exchangeManagedDriveCode,refreshManagedDriveToken } from './managed-photo-oauth.mjs'
 import { makeManagedDriveAdapter,makeManagedDriveFolderBinder } from './managed-photo-drive.mjs'
 import { validateManagedPhotoImage } from './managed-photo-image.mjs'
@@ -110,6 +110,7 @@ export function makeManagedPhotoService({db,auth,config,oauthConfig,secretStore,
       const result=await db.runTransaction(tx=>authorizeManagedPhoto(tx,db,config,{scope:request.scope,uid,productId:null,action:'probe'}))
       return {mode:result.mode}
     },
+    listAccounts:(idToken,request)=>listManagedPhotoAccounts(enrollment(context(idToken)),request),
     beginEnrollment:(idToken,request)=>beginManagedPhotoEnrollment(enrollment(context(idToken)),request),
     finishEnrollment:(idToken,request)=>finishManagedPhotoEnrollment(enrollment(context(idToken)),request),
     upload:(idToken,request)=>upload(context(idToken),request),

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { memoryStore } from './memory-store.mjs'
-import { beginManagedPhotoEnrollment,finishManagedPhotoEnrollment } from '../src/managed-photo-enrollment.mjs'
+import { beginManagedPhotoEnrollment,finishManagedPhotoEnrollment,listManagedPhotoAccounts } from '../src/managed-photo-enrollment.mjs'
 
 function fixture() {
   const db=memoryStore(),scope={projectId:'demo-bikepart-permissions',shopId:'synthetic',datasetId:randomUUID(),epoch:randomUUID()}
@@ -59,4 +59,21 @@ test('reconnect binds same subject and same existing folder; duplicate new subje
   f.options.exchange=async ({expectedSubject})=>{assert.equal(expectedSubject,'google-subject');return {subject:'wrong-subject',accessToken:'fake-access',refreshToken:'fake-refresh'}}
   await assert.rejects(finishManagedPhotoEnrollment(f.options,{scope:f.scope,attemptId:c.attemptId,code:'code'}),/denied/)
   assert.equal(f.effects.folder,1)
+})
+
+test('account list is ordered, Admin-only and contains no provider identity, locator or secret',async()=>{
+  const f=fixture()
+  assert.deepEqual(await listManagedPhotoAccounts(f.options,{scope:f.scope}),{accounts:[]})
+  const first=await beginManagedPhotoEnrollment(f.options,{scope:f.scope,accountKey:null})
+  const primary=await finishManagedPhotoEnrollment(f.options,{scope:f.scope,attemptId:first.attemptId,code:'first-code'})
+  f.options.exchange=async()=>({subject:'secondary-google-subject',accessToken:'fake-access',refreshToken:'fake-refresh'})
+  const second=await beginManagedPhotoEnrollment(f.options,{scope:f.scope,accountKey:null})
+  const secondary=await finishManagedPhotoEnrollment(f.options,{scope:f.scope,attemptId:second.attemptId,code:'second-code'})
+  assert.deepEqual(await listManagedPhotoAccounts(f.options,{scope:f.scope}),{accounts:[
+    {accountKey:primary.accountKey,primary:true,enabled:true},{accountKey:secondary.accountKey,primary:false,enabled:true}]})
+  await assert.rejects(listManagedPhotoAccounts({...f.options,idToken:'staff'},{scope:f.scope}),/denied/)
+  await assert.rejects(beginManagedPhotoEnrollment(f.options,{scope:f.scope,accountKey:randomUUID()}),/denied/)
+  const keys=f.db.rows.get(f.base+'/managedPhotoSettings/current').accountKeys
+  while(keys.length<5)keys.push(randomUUID())
+  await assert.rejects(beginManagedPhotoEnrollment(f.options,{scope:f.scope,accountKey:null}),/denied/)
 })
