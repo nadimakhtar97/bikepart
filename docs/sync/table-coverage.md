@@ -48,7 +48,7 @@ failure behaviour has been exercised.
 | `offline_allocations` | local-only | — | — | — | — | Local projection of the server allocation. |
 | `offline_sale_queue` | local-only | — | — | — | — | Offline sale queue drained by the legacy stock outbox. |
 | `online_checkout_receipts` | local-only | — | — | — | — | Local online-receipt ledger. |
-| `opening_stock` | legacy-immutable | — | — | — | — | Local immutable opening evidence; published ONCE inside the v2 product-create commit as stockInitializations; never LWW-edited and never applied inbound. |
+| `opening_stock` | v2-replicated | `openingCosts-*` | private | `applyLiveOpeningCost` | `queueLiveProductEdit` | Quantity and time arrive once through public stockInitializations; immutable Admin-only historical buying cost is bound to that accepted opening. |
 | `product_fitments` | v2-replicated | `products-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Model ids inside the product record. |
 | `product_locations` | v2-replicated | `products-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Location ids inside the product record. |
 | `product_photo_sync` | local-only | — | — | — | — | Legacy Drive photo manifest bookkeeping (version/operationId/uploads). |
@@ -82,8 +82,8 @@ failure behaviour has been exercised.
 
 | Bucket | Tables |
 |---|---|
-| v2-replicated | 15 |
-| legacy-immutable | 7 |
+| v2-replicated | 16 |
+| legacy-immutable | 6 |
 | local-only | 17 |
 | Total | 39 |
 
@@ -98,7 +98,7 @@ The JVM test `LiveTableCoverageTest` fails when:
    its source declaration.
 3. The documentation matrix drifts from the code-backed matrix in table set, bucket,
    record types, audience or adapter method names, or the Counts table stops showing
-   15 / 7 / 17 / 39.
+   16 / 6 / 17 / 39.
 
 ## Is `table-coverage` attestable?
 
@@ -121,7 +121,7 @@ tests named in the anchors and their own cards.
 ## Reconciliation with docs/sync/implementation-status.md
 
 - Added an "Implemented and exercised" bullet naming this matrix and the JVM gate, with
-  the 39-table 15/7/17 classification and the classification-only scope.
+  the 39-table 16/6/17 classification and the classification-only scope.
 - Replaced the "shared cart aggregates" item in "Still required before claiming the plan
   complete" with the implemented and emulator-exercised marker-ACTIVE path and its
   remaining multi-device/deployed-rules/UI limits.

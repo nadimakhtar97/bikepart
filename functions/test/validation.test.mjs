@@ -10,6 +10,19 @@ test('strict request shape and immutable financial surfaces', () => {
   assert.doesNotThrow(() => validateRequest(request(), 1000))
   for (const data of [ {...request(), unknown:1}, request({onHand:'1'}), request({buyingPrice:'1'}), request({priceRupees:'9223372036854775808'}), request({priceRupees:5}), request({priceRupees:'01'}) ]) assert.throws(() => validateRequest(data, 1000))
 })
+test('initial opening costs are complete, private-only, parent-bound edit evidence',()=> {
+  const product=randomUUID(), openingOperationId=randomUUID()
+  const r={...request(),kind:'edit',changes:[{audience:'private',recordKey:`openingCosts-${product}`,fields:{openingOperationId,buyingPrice:'100'},dependencies:[`products-${product}`]}]}
+  assert.doesNotThrow(()=>validateRequest(r,1000))
+  assert.doesNotThrow(()=>validateHead(r.changes[0].recordKey,'private',r.changes[0].fields))
+  for(const mutate of [x=>x.kind='create-product',x=>x.kind='delete',x=>x.kind='restore',x=>x.changes[0].audience='public',
+    x=>delete x.changes[0].fields.openingOperationId,x=>x.changes[0].fields.buyingPrice='-1',
+    x=>x.changes[0].dependencies=[],x=>x.changes[0].dependencies=[`products-${randomUUID()}`]]) {
+    const bad=structuredClone(r);mutate(bad);assert.throws(()=>validateRequest(bad,1000))
+  }
+  const publicLeak=request();publicLeak.changes[0].dependencies=[r.changes[0].recordKey]
+  assert.throws(()=>validateRequest(publicLeak,1000),/private-dependency/)
+})
 test('future timestamps and invalid keys are rejected', () => {
   assert.throws(() => validateRequest({...request(), editedAtMillis:'301001'}, 1000), /clock-skew/)
   const r = request(); r.changes[0].recordKey='products-not-a-uuid'

@@ -184,3 +184,43 @@ test('create-product applies with a new category and retains its canonical claim
   const duplicate = f.req(`categories-${randomUUID()}`, {name:'CAFÉ STRASSE', position:'0'})
   assert.equal((await submit(f, duplicate)).code, 'duplicate-normalized-name')
 })
+
+test('initial private cost and immutable opening history never leak publicly or reseed stock',async()=> {
+  const f=await fixture(),r=opening(f,'3'),key=r.changes[0].recordKey,id=key.slice(9)
+  const created=await submit(f,r);assert.equal(created.status,'applied')
+  const cost=f.req(`productCosts-${id}`,{buyingPrice:'100'},{kind:'edit'})
+  cost.changes[0].dependencies=[key]
+  cost.changes.push({audience:'private',recordKey:`openingCosts-${id}`,fields:{openingOperationId:r.operationId,buyingPrice:'100'},dependencies:[key]})
+  const first=await submit(f,cost);assert.equal(first.status,'applied')
+  assert.deepEqual(await processRequest(db,f.shopId,cost),first)
+  const openingHead=f.base.collection('privateHeads').doc(`openingCosts-${id}`)
+  const currentHead=f.base.collection('privateHeads').doc(`productCosts-${id}`)
+  const history=(await openingHead.get()).data()
+  assert.equal(history.fields.buyingPrice,'100')
+  assert.equal((await currentHead.get()).data().fields.buyingPrice,'100')
+  const later=f.req(`productCosts-${id}`,{buyingPrice:'180'},{kind:'edit',editedAtMillis:String(Number(cost.editedAtMillis)+1)})
+  later.changes[0].dependencies=[key]
+  assert.equal((await submit(f,later)).status,'applied')
+  assert.equal((await currentHead.get()).data().fields.buyingPrice,'180')
+  assert.deepEqual((await openingHead.get()).data(),history)
+  const forged={...structuredClone(cost),operationId:randomUUID(),editedAtMillis:String(Number(later.editedAtMillis)+1)}
+  forged.changes=[forged.changes[1]];forged.changes[0].fields.buyingPrice='101'
+  assert.equal((await processRequest(db,f.shopId,forged)).code,'immutable-opening-cost')
+  assert.deepEqual((await openingHead.get()).data(),history)
+  const noEvidence=structuredClone(forged);noEvidence.operationId=randomUUID()
+  noEvidence.changes[0].recordKey=`openingCosts-${randomUUID()}`
+  noEvidence.changes[0].dependencies=[noEvidence.changes[0].recordKey.replace('openingCosts-','products-')]
+  assert.equal((await processRequest(db,f.shopId,noEvidence)).code,'invalid-opening-cost-evidence')
+  await db.doc(`shops/${f.shopId}/members/staff`).set({active:true,role:'staff',permissions:['editProducts']})
+  const staff={...structuredClone(cost),operationId:randomUUID(),actorUid:'staff'}
+  assert.equal((await processRequest(db,f.shopId,staff)).code,'permission-denied')
+  for (const collection of ['publicHeads','publicCommits','publicRecords']) {
+    const rows=await f.base.collection(collection).get()
+    for (const row of rows.docs) {
+      assert.equal(JSON.stringify(row.data()).includes('buyingPrice'),false)
+      assert.equal(JSON.stringify(row.data()).includes('openingCosts-'),false)
+    }
+  }
+  assert.equal((await raw(stock(f,r))).onHand.integerValue,'3')
+  assert.equal((await db.collection(`shops/${f.shopId}/stockOperations`).get()).size,1)
+})

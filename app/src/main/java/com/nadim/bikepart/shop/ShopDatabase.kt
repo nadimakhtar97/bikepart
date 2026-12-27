@@ -185,6 +185,8 @@ internal interface ShopDao {
     @Upsert suspend fun putLiveSyncCheckpoint(row: LiveSyncCheckpointRow)
     @Query("SELECT * FROM live_sync_errors ORDER BY observedAtMillis, id")
     fun observeLiveSyncErrors(): Flow<List<LiveSyncErrorRow>>
+    @Query("SELECT * FROM live_sync_errors WHERE id = :id")
+    suspend fun liveSyncError(id: String): LiveSyncErrorRow?
     @Upsert suspend fun putLiveSyncError(row: LiveSyncErrorRow)
     @Query("UPDATE live_sync_errors SET retryState = 'resolved' WHERE id = :id AND retryState = 'waiting'")
     suspend fun resolveLiveSyncError(id: String)
@@ -469,6 +471,8 @@ internal interface ShopDao {
     @Update suspend fun updateProduct(row: ProductRow)
     @Insert suspend fun insertBalance(row: BalanceRow)
     @Insert suspend fun insertOpening(row: OpeningRow)
+    @Query("UPDATE opening_stock SET buyingPriceRupees = :buyingPrice WHERE productId = :id")
+    suspend fun applyVerifiedOpeningCost(id: String, buyingPrice: Long): Int
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putState(row: StateRow)
     @Query("SELECT * FROM member_profiles WHERE uid = :uid") suspend fun memberProfile(uid: String): MemberProfileRow?
     @Query("SELECT * FROM member_profiles WHERE uid = :uid") fun observeMemberProfile(uid: String): Flow<MemberProfileRow?>

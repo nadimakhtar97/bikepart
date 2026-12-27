@@ -9,6 +9,7 @@ import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.DrivePhoto
 import com.nadim.bikepart.sync.LiveClockState
 import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.issueLiveEditStamp
 import java.io.IOException
@@ -209,12 +210,19 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.liveSyncClock()?.deviceId.orEmpty())
     }
 
-    /** Public catalog writes are v2-only: one live intent per operation, no legacy mutation row. */
-    internal suspend fun <T> writeCatalog(actorUid: String, action: suspend Shop.() -> T): T = activeTransaction {
+    /** Catalog and any associated private cost evidence commit with the local data. */
+    internal suspend fun <T> writeCatalog(member: ShopMembership, action: suspend Shop.() -> T): T =
+        writeCatalog(member.uid, member.role == ShopRole.Admin, action)
+
+    // A bare actor identity is not proof of Admin authority.
+    internal suspend fun <T> writeCatalog(actorUid: String, action: suspend Shop.() -> T): T =
+        writeCatalog(actorUid, false, action)
+
+    private suspend fun <T> writeCatalog(actorUid: String, includePrivateCost: Boolean, action: suspend Shop.() -> T): T = activeTransaction {
         val before = snapshot()
         val result = action()
         val after = snapshot()
-        dao.queueLiveProductEdit(before, after, actorUid, UUID.randomUUID().toString())
+        dao.queueLiveProductEdit(before, after, actorUid, UUID.randomUUID().toString(), includePrivateCost)
         result
     }
 
@@ -335,7 +343,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     internal suspend fun liveProductOutbox(session: com.nadim.bikepart.sync.LiveSyncSession): List<LiveSyncOutboxRow> = activeTransaction {
         if (dao.datasetId() != session.datasetId) emptyList() else dao.liveSyncOutbox().filter {
-            it.datasetId == session.datasetId && it.actorUid == session.member.uid && it.epoch == session.epoch
+            it.datasetId == session.datasetId && it.actorUid == session.member.uid && it.epoch == session.epoch &&
+                (session.member.role == ShopRole.Admin || runCatching {
+                    readLiveProductCapture(it).body.getJSONArray("changes").let { changes ->
+                        (0 until changes.length()).all { index -> changes.getJSONObject(index).getString("audience") == "public" }
+                    }
+                }.getOrDefault(false))
         }
     }
 
@@ -361,7 +374,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     private suspend fun refreshLiveProductProjection(row: LiveSyncOutboxRow, session: com.nadim.bikepart.sync.LiveSyncSession,
         acceptedOnly: Boolean = false) {
         val keys = readLiveProductCapture(row).recordKeys.filterTo(linkedSetOf()) { key ->
-            !key.startsWith("productCosts-") && !key.startsWith("productPhotos-") &&
+            !key.startsWith("productCosts-") && !key.startsWith("openingCosts-") && !key.startsWith("productPhotos-") &&
                 (!acceptedOnly || dao.liveRecordVersion("public", key) != null)
         }
         // Rejected new identities remain local recovery work; no accepted value exists to restore.
@@ -476,6 +489,28 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         if (!sessionCurrent()) throw CancellationException("Live sync session changed")
         visibleChanged
+    }
+
+    /** Retry only the next cost commit that was already deferred for a public dependency. */
+    internal suspend fun retryDeferredPrivateCost(session: com.nadim.bikepart.sync.LiveSyncSession,
+        sessionCurrent: () -> Boolean): Boolean {
+        if (!sessionCurrent() || session.member.role != ShopRole.Admin) return false
+        val payload = activeTransaction {
+            if (!sessionCurrent() || dao.datasetId() != session.datasetId) return@activeTransaction null
+            val next = (dao.liveSyncCheckpoint(session.epoch, "private")?.appliedRevision ?: 0L) + 1
+            val error = dao.liveSyncError("${session.epoch}:private:$next") ?: return@activeTransaction null
+            if (error.retryState != "waiting" || error.messageCode !in setOf(
+                "waiting-dependency", "waiting-opening-evidence", "waiting-opening-history"
+            )) return@activeTransaction null
+            val inbox = dao.liveSyncInbox().singleOrNull { it.epoch == session.epoch &&
+                it.audience == "private" && it.revision == next } ?: return@activeTransaction null
+            val commit = com.nadim.bikepart.sync.LiveRecordWire.read(inbox.payloadJson)
+            if (commit.records.isEmpty() || commit.records.any {
+                !it.recordKey.startsWith("productCosts-") && !it.recordKey.startsWith("openingCosts-")
+            }) return@activeTransaction null
+            inbox.payloadJson
+        } ?: return false
+        return stageLiveCommit(payload, session, sessionCurrent)
     }
 
     internal fun observePublicCatalogProgress() = dao.observePublicCatalogProgress()

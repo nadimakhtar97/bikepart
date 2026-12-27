@@ -76,7 +76,13 @@ internal class LiveShopSync(
                     }
                     if (!page.current()) throw LiveSessionEnded()
                     val applied = shop.liveSyncAppliedRevision(session, audience) ?: throw LiveSessionEnded()
-                    if (applied > cursor) throw LiveCursorAdvanced()
+                    if (applied > cursor) {
+                        if (audience == "public" && session.member.role == ShopRole.Admin &&
+                            protocol.verify(session, page.current)) {
+                            shop.retryDeferredPrivateCost(session, page.current)
+                        }
+                        throw LiveCursorAdvanced()
+                    }
                 }
                 return
             } catch (_: LiveCursorAdvanced) {

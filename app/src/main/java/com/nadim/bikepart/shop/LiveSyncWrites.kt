@@ -84,7 +84,7 @@ internal suspend fun ShopDao.queueLiveProductEdit(
     after: ShopSnapshot,
     actorUid: String,
     operation: String,
-    includePrivateCost: Boolean = true,
+    includePrivateCost: Boolean,
 ) {
     require(actorUid.isNotBlank())
     require(before.datasetId == after.datasetId)
@@ -218,34 +218,57 @@ internal suspend fun ShopDao.queueLiveProductEdit(
             .put("dependencies", JSONArray(liveFieldDependencies(key, fields).sorted())))
     }
     if (changes.length() == 0) return
+    val kind = lifecycleKind ?: if (created != null) "create-product"
+        else if (newAlias || after.categories.any { it.id !in oldCategories } || after.attributes.any { it.id !in oldAttributes } ||
+            after.options.any { it.id !in oldOptions } || lookups.keys.any { it !in oldLookups } || after.templates.any { it.id !in oldTemplates }) "create" else "edit"
+    enqueueCatalogCapture(after.datasetId, actorUid, operation, kind, changes, created?.let { after.openings[it.id] })
+    if (includePrivateCost && created != null && kind == "create-product") {
+        // The bounded public create command must never contain private amounts. Capture the
+        // initial current price and immutable historical opening cost in a separate private
+        // edit, within the same Room transaction. It binds only after the public create settles.
+        val dependency = JSONArray(listOf("products-${created.id}"))
+        val privateChanges = JSONArray().put(JSONObject().put("audience", "private")
+            .put("recordKey", "productCosts-${created.id}")
+            .put("fields", JSONObject().put("buyingPrice", created.buyingPriceRupees.toString()))
+            .put("dependencies", dependency))
+        after.openings[created.id]?.let { opening ->
+            check(opening.quantity > 0)
+            privateChanges.put(JSONObject().put("audience", "private").put("recordKey", "openingCosts-${created.id}")
+                .put("fields", JSONObject().put("openingOperationId", operation)
+                    .put("buyingPrice", opening.buyingPriceRupees.toString()))
+                .put("dependencies", dependency))
+        }
+        enqueueCatalogCapture(after.datasetId, actorUid, UUID.randomUUID().toString(), "edit", privateChanges)
+    }
+}
+
+/** Assign a unique immutable stamp and leave dependent requests held until enrollment proves their parent. */
+private suspend fun ShopDao.enqueueCatalogCapture(
+    datasetId: String, actorUid: String, operation: String, kind: String, changes: JSONArray,
+    opening: OpeningStock? = null,
+) {
     initializeLiveSyncClock(LiveSyncClockRow(deviceId = UUID.randomUUID().toString()))
     val clock = requireNotNull(liveSyncClock())
-
     val (stamp, nextClock) = issueLiveEditStamp(
         LiveClockState(clock.lastIssuedMillis, clock.counter, clock.serverTimeOffsetMillis),
         System.currentTimeMillis(), actorUid, operation,
     )
-    val kind = lifecycleKind ?: if (created != null) "create-product"
-        else if (newAlias || after.categories.any { it.id !in oldCategories } || after.attributes.any { it.id !in oldAttributes } ||
-            after.options.any { it.id !in oldOptions } || lookups.keys.any { it !in oldLookups } || after.templates.any { it.id !in oldTemplates }) "create" else "edit"
-    if (created != null) {
-        // Capture the original opening event, never a later on-hand balance.
-        val opening = after.openings[created.id]
+    if (kind == "create-product") {
+        // Capture original opening event, never the mutable balance or its private price.
         changes.getJSONObject(0).getJSONObject("fields").put("openingStock", JSONObject()
             .put("quantity", (opening?.quantity ?: 0L).toString())
             .put("recordedAtMillis", (opening?.recordedAt ?: stamp.editedAtMillis).toString()))
-
     }
     val payload = canonicalLiveJson(JSONObject()
-        .put("schemaVersion", 2).put("datasetId", after.datasetId).put("epoch", JSONObject.NULL)
+        .put("schemaVersion", 2).put("datasetId", datasetId).put("epoch", JSONObject.NULL)
         .put("operationId", operation).put("actorUid", actorUid).put("deviceId", clock.deviceId)
         .put("kind", kind).put("editedAtMillis", stamp.editedAtMillis.toString())
         .put("counter", stamp.counter.toString()).put("changes", changes))
     putLiveSyncClock(clock.copy(lastIssuedMillis = nextClock.lastIssuedMillis, counter = nextClock.counter))
-    val captured = LiveSyncOutboxRow(operation, after.datasetId, null, actorUid, clock.deviceId, kind,
+    val captured = LiveSyncOutboxRow(operation, datasetId, null, actorUid, clock.deviceId, kind,
         stamp.editedAtMillis, stamp.counter, payload, LocalBackup.hash(payload.toByteArray(Charsets.UTF_8)),
         state = "awaiting-enrollment")
-    val enrollment = liveSyncEnrollment(after.datasetId, actorUid)
+    val enrollment = liveSyncEnrollment(datasetId, actorUid)
     val eligible = enrollment != null && runCatching { readLiveProductCapture(captured) }.getOrNull()?.let {
         hasLiveProductBaseline(captured, it, enrollment)
     } == true
