@@ -25,7 +25,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify Room lifecycle before building signed artifacts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          base=HEAD
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main
+            base=refs/remotes/origin/main
+          fi
+          python3 -m unittest discover -s tools/ci -p test_room_schema.py -v
+          python3 tools/ci/check_room_schema.py --base "$base" --check-published
 
       - name: Restore signing key
         env:
@@ -71,6 +84,16 @@ jobs:
         run: |
           install -D -m 600 tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
           bash ./gradlew --no-daemon --no-configuration-cache :app:test :app:lintRelease :app:assembleRelease :app:bundleRelease
+
+      - name: Require checked-in Room exports to match KSP output
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          base=HEAD
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            base=refs/remotes/origin/main
+          fi
+          python3 tools/ci/check_room_schema.py --base "$base" --check-published --verify-generated
 
       - name: Prepare release files
         run: |

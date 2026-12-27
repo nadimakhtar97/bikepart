@@ -93,9 +93,11 @@ class LiveTableCoverageTest {
 
     @Test
     fun everySchemaTableIsClassified() {
-        val schemaText = readRequired("app/schemas/com.nadim.bikepart.shop.ShopDatabase/1.json")
+        val database = readRequired("app/src/main/java/com/nadim/bikepart/shop/ShopDatabase.kt")
+        val current = requireNotNull(Regex("""SHOP_SCHEMA_VERSION\s*=\s*(\d+)""").find(database)).groupValues[1].toInt()
+        val schemaText = readRequired("app/schemas/com.nadim.bikepart.shop.ShopDatabase/$current.json")
         val version = Regex("\"version\"\\s*:\\s*(\\d+)").find(schemaText)?.groupValues?.get(1)?.toIntOrNull()
-        assertTrue("schema version must be 1 but was $version", version == 1)
+        assertTrue("schema version must be $current but was $version", version == current)
         val schemaTables = Regex("\"tableName\"\\s*:\\s*\"([^\"]+)\"").findAll(schemaText)
             .map { it.groupValues[1] }.toSet()
         assertEquals("schema table count", 39, schemaTables.size)

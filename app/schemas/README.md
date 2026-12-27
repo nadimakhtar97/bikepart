@@ -21,7 +21,26 @@ cart delivery nor changes any Firestore paths, authorization or stock/receipt
 operations. Resetting Firebase and Drive test data is a separate, explicitly
 authorized operator action, never an application migration.
 
-For future schema changes after the baseline, increment Room's version and
-export the new schema. Add explicit tested migrations, retain supported schemas
-and document portable backup compatibility. Test stock, carts, receipts,
-history, photos, backup/restore and authorization using isolated synthetic data.
+## Lifecycle policy
+
+Until the first actual published Production release from main, keep Room at
+version 1. Edit the current entities and regenerate only 1.json, keeping no
+migrations or earlier exports. Explicitly reset data/reinstall **test** clients
+after a changed schema. Never let Room silently delete data. Backup format and
+Firestore wire protocol are independently versioned.
+
+The committed [policy file](room-policy.json) and CI validator enforce this
+lifecycle. After first public Production release, follow the dedicated reviewed
+[freeze procedure](../../docs/releases.md#freeze-room-v1-after-the-first-production-release).
+Once released, preserve every exported historical schema exactly. Increment
+Room's version and export its new JSON when the schema changes; introduce
+explicit tested, named migrations in the form
+`val MIGRATION_1_2 = object : Migration(1, 2) { ... }` and register each in the
+Room builder with `.addMigrations(MIGRATION_1_2)`. Future upgrades must support
+the full adjacent chain; add fixture tests and document portable backup
+compatibility. Test stock, carts, receipts, history, photos, backup/restore and
+authorization with isolated synthetic data.
+
+Run `python3 -m unittest discover -s tools/ci -p test_room_schema.py -v` and
+`python3 tools/ci/check_room_schema.py --base origin/develop` while preparing a
+PR. CI repeats the guard after Room KSP to detect uncommitted generated exports.
