@@ -101,7 +101,8 @@ internal fun ManagedPhotoAccountSettings(model: ShopViewModel, generation: Strin
     }
     message?.let { Text(stringResource(it)) }
     loaded?.let { available ->
-        ManagedPhotoMoveSettings(model, available, generation)
-        ManagedPhotoReconcileSettings(model, available, generation)
+        val shop by model.state.collectAsStateWithLifecycle()
+        ManagedPhotoMoveSettings(available, generation, model::managedPhotoAccountSession)
+        ManagedPhotoReconcileSettings(shop, available, generation, model::managedPhotoAccountSession)
     }
 }

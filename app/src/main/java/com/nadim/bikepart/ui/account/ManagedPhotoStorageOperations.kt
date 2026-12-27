@@ -16,9 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nadim.bikepart.R
-import com.nadim.bikepart.ShopViewModel
+import com.nadim.bikepart.ManagedPhotoAccountSession
+import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.MAX_MANAGED_PHOTO_BYTES
 import com.nadim.bikepart.sync.*
@@ -54,7 +54,7 @@ private fun AccountPicker(label: String, accounts: List<ManagedPhotoAccount>, se
  * explicitly freezes and confirms up to 50 refs, then one asset per call.
  * Leaving the UI stops new calls; a running server item may finish safely. */
 @Composable
-internal fun ManagedPhotoMoveSettings(model: ShopViewModel, accounts: List<ManagedPhotoAccount>, generation: String) {
+internal fun ManagedPhotoMoveSettings(accounts: List<ManagedPhotoAccount>, generation: String, sessionProvider: suspend () -> ManagedPhotoAccountSession?) {
     val enabledAccounts = accounts.filter { it.enabled }
     if (enabledAccounts.size < 2) return
     val context = LocalContext.current
@@ -71,7 +71,7 @@ internal fun ManagedPhotoMoveSettings(model: ShopViewModel, accounts: List<Manag
     var confirm by remember(generation) { mutableStateOf(false) }
     var message by remember(generation) { mutableStateOf<Int?>(null) }
     suspend fun reload(after: String? = null) {
-        val session = model.managedPhotoAccountSession() ?: return
+        val session = sessionProvider() ?: return
         val result = session.client.listMoveJobs(after)
         if (session.current()) jobs = result
     }
@@ -92,7 +92,7 @@ internal fun ManagedPhotoMoveSettings(model: ShopViewModel, accounts: List<Manag
     fun preview(cursor: String? = null) = launchAction {
         if (source == destination) return@launchAction
         if (pendingCursor != cursor || displayed != null) { pendingCursor = cursor; previewId = UUID.randomUUID().toString() }
-        val session = model.managedPhotoAccountSession() ?: return@launchAction
+        val session = sessionProvider() ?: return@launchAction
         val value = session.client.previewMove(source, destination, previewId, cursor)
         if (session.current()) displayed = value
     }
@@ -101,7 +101,7 @@ internal fun ManagedPhotoMoveSettings(model: ShopViewModel, accounts: List<Manag
         running = true; pauseRequested = false; message = null
         scope.launch {
             try {
-                val session = model.managedPhotoAccountSession() ?: return@launch
+                val session = sessionProvider() ?: return@launch
                 var value = if (selected != null) session.client.confirmMove(job.jobId, selected)
                     else if (job.state in setOf("paused", "blocked")) session.client.resumeMove(job.jobId) else job
                 if (!session.current()) return@launch
@@ -152,7 +152,7 @@ internal fun ManagedPhotoMoveSettings(model: ShopViewModel, accounts: List<Manag
                 ShopSecondaryButton(onClick = {
                     pauseRequested = true
                     if (!running) launchAction {
-                        val session = model.managedPhotoAccountSession() ?: return@launchAction
+                        val session = sessionProvider() ?: return@launchAction
                         val value = session.client.pauseMove(job.jobId); if (session.current()) displayed = value
                     }
                 }, enabled = !busy && job.state != "paused" && !pauseRequested,
@@ -163,13 +163,13 @@ internal fun ManagedPhotoMoveSettings(model: ShopViewModel, accounts: List<Manag
     if (confirm) displayed?.let { job ->
         AlertDialog(onDismissRequest = { confirm = false }, title = { Text(stringResource(R.string.managed_move_confirm)) },
             text = { Text(stringResource(R.string.managed_move_confirm_message, job.assetCount, Formatter.formatShortFileSize(context, job.totalBytes))) },
-            confirmButton = { TextButton(onClick = { confirm = false; job.assets?.let { start(job, it.map { asset -> asset.reference.sha256 }) } }) { Text(stringResource(R.string.managed_move_confirm)) } },
+            confirmButton = { TextButton(modifier = Modifier.testTag("managed-move-confirm-action"), onClick = { confirm = false; job.assets?.let { start(job, it.map { asset -> asset.reference.sha256 }) } }) { Text(stringResource(R.string.managed_move_confirm)) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.cancel)) } })
     }
     ShopSecondaryButton(onClick = { launchAction { reload() } }, enabled = !busy && !running, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_move_refresh_jobs)) }
     jobs?.jobs.orEmpty().forEachIndexed { index, job ->
         ShopSecondaryButton(onClick = { launchAction {
-            val session = model.managedPhotoAccountSession() ?: return@launchAction
+            val session = sessionProvider() ?: return@launchAction
             val value = session.client.readMove(job.jobId); if (session.current()) displayed = value
         } }, enabled = !busy && !running, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.managed_move_saved_batch, index + 1, job.verifiedCount, job.assetCount))
@@ -185,12 +185,11 @@ private data class RecoverySelection(val asset: ManagedStoredAsset, val destinat
  * or opens unbounded media. Recompression would change content identity and is
  * therefore not used for reconciliation. */
 @Composable
-internal fun ManagedPhotoReconcileSettings(model: ShopViewModel, accounts: List<ManagedPhotoAccount>, generation: String) {
+internal fun ManagedPhotoReconcileSettings(shop: ShopSnapshot?, accounts: List<ManagedPhotoAccount>, generation: String, sessionProvider: suspend () -> ManagedPhotoAccountSession?) {
     val enabled = accounts.filter { it.enabled }
     if (enabled.isEmpty()) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val shop by model.state.collectAsStateWithLifecycle()
     var source by remember(generation, accounts) { mutableStateOf(enabled.first().accountKey) }
     var destination by remember(generation, accounts) { mutableStateOf(enabled.first().accountKey) }
     var listing by remember(generation) { mutableStateOf<ManagedStoredAssets?>(null) }
@@ -204,7 +203,7 @@ internal fun ManagedPhotoReconcileSettings(model: ShopViewModel, accounts: List<
         val destinationKey = destination
         scope.launch {
             try {
-                val session = model.managedPhotoAccountSession() ?: return@launch
+                val session = sessionProvider() ?: return@launch
                 val bytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readNBytes(MAX_MANAGED_PHOTO_BYTES.toInt() + 1) } }
                 if (!session.current()) return@launch
                 if (bytes == null || bytes.size.toLong() != asset.reference.sizeBytes || LocalBackup.hash(bytes) != asset.reference.sha256) {
@@ -221,7 +220,7 @@ internal fun ManagedPhotoReconcileSettings(model: ShopViewModel, accounts: List<
         busy = true; message = null; selected = null; recovery = null
         scope.launch {
             try {
-                val session = model.managedPhotoAccountSession() ?: return@launch
+                val session = sessionProvider() ?: return@launch
                 val value = session.client.listAssets(source, after)
                 if (session.current()) listing = value
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -252,7 +251,7 @@ internal fun ManagedPhotoReconcileSettings(model: ShopViewModel, accounts: List<
                 busy = true; message = null
                 scope.launch {
                     try {
-                        val session = model.managedPhotoAccountSession() ?: return@launch
+                        val session = sessionProvider() ?: return@launch
                         session.client.reconcileBytes(selection.asset.reference, selection.operationId, selection.destination, selection.asset.locationRevision, selection.bytes)
                         if (session.current()) { recovery = null; listing = null; message = R.string.managed_reconcile_success }
                     } catch (cancelled: CancellationException) { throw cancelled }
