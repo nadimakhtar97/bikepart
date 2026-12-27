@@ -68,3 +68,12 @@ test('bounded same-Admin job list survives separate request; callable refuses un
  await assert.rejects(handler({...envelope,data:{...f.req,objectKey:'private'}}),/invalid-photo/)
  assert.equal((await handler({...envelope,data:f.req})).jobId,p.jobId)
 })
+test('Admin bounded asset discovery supports only approved source, no move or second account needed',async()=>{
+ const f=fixture(),r={scope:f.req.scope,accountKey:f.preview.sourceAccountKey,afterSha256:null,limit:1}
+ f.db.rows.get(f.path+'/managedPhotoSettings/current').accountKeys=[r.accountKey]
+ f.db.rows.get(f.path+'/managedPhotoAccounts/'+r.accountKey).enabled=false
+ await assert.rejects(f.jobs.listAssets({idToken:'staff'},r),/denied/)
+ const page=await f.jobs.listAssets(f.ctx,r);assert.deepEqual(page.assets,[{reference:f.refs[0],locationRevision:1}]);assert.equal(page.nextAfterSha256,f.refs[0].sha256)
+ assert.deepEqual((await f.jobs.listAssets(f.ctx,{...r,afterSha256:page.nextAfterSha256})).assets,[{reference:f.refs[1],locationRevision:1}]);assert.equal(f.calls.length,0)
+ await assert.rejects(f.jobs.listAssets(f.ctx,{...r,accountKey:randomUUID()}),/denied/)
+})

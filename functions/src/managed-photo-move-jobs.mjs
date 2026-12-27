@@ -115,5 +115,24 @@ export function makeManagedPhotoMoveJobs({db,auth,config,capacity,now=Date.now,s
   const uid=await actor(ctx);if(!pageLimit(r.limit)||(r.afterJobId!==null&&!uuid(r.afterJobId)))fail('invalid-photo')
   return db.runTransaction(async tx=>{const b=await gate(tx,r.scope,uid),docs=await scanJobs(tx,b,uid,r.afterJobId,r.limit+1),jobs=docs.slice(0,r.limit).map(d=>report(readJob(d.data(),r.scope,uid,d.id)));return {jobs,nextAfterJobId:docs.length>r.limit?jobs.at(-1).jobId:null}})
  }
- return {preview,confirm,read,run,pause,resume,list}
+ async function listAssets(ctx,r){
+  const uid=await actor(ctx),{scope,accountKey:key,afterSha256:cursor,limit}=r
+  if(!uuid(key)||!pageLimit(limit)||(cursor!==null&&!hash(cursor)))fail('invalid-photo')
+  return db.runTransaction(async tx=>{
+   const base=await gate(tx,scope,uid),settings=(await tx.get(base.collection('managedPhotoSettings').doc('current'))).data()
+   if(!managedAccountKeys(settings,scope).includes(key))fail('denied')
+   const account=(await tx.get(base.collection('managedPhotoAccounts').doc(key))).data()
+   // Read-only registry discovery is also needed after an approved source
+   // grant is disabled; no provider access is attempted here.
+   if(typeof account?.enabled!=='boolean')fail('verification-failed')
+   accountDestination({...account,enabled:true},scope,key,account?.provider)
+   const docs=await scanAssets(tx,base,key,cursor,limit+1),assets=docs.slice(0,limit).map(doc=>{
+    const a=doc.data(),reference=checkedReference(a.reference)
+    if(a.schemaVersion!==1||a.datasetId!==scope.datasetId||a.epoch!==scope.epoch||doc.id!==reference.sha256||a.location?.accountKey!==key||!Number.isSafeInteger(a.locationRevision)||a.locationRevision<1)fail('verification-failed')
+    return {reference,locationRevision:a.locationRevision}
+   })
+   return {assets,nextAfterSha256:docs.length>limit?assets.at(-1).reference.sha256:null}
+  })
+ }
+ return {preview,confirm,read,run,pause,resume,list,listAssets}
 }

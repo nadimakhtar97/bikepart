@@ -18,8 +18,10 @@ function parse(action,data) {
     upload:['scope','productId','operationId','reference','bytesBase64'],
     move:['scope','reference','operationId','destinationAccountKey','expectedLocationRevision'],
     reconcile:['scope','reference','operationId','destinationAccountKey','expectedLocationRevision','objectKey'],
+    reconcileBytes:['scope','reference','operationId','destinationAccountKey','expectedLocationRevision','bytesBase64'],
     previewMove:['scope','sourceAccountKey','destinationAccountKey','operationId','afterSha256','limit'],
     confirmMove:['scope','jobId','selectedSha256'],readMove:['scope','jobId'],runMove:['scope','jobId'],
+    listAssets:['scope','accountKey','afterSha256','limit'],
     pauseMove:['scope','jobId'],resumeMove:['scope','jobId'],listMoveJobs:['scope','afterJobId','limit'],
     publish:['scope','productId','operationId','editedAtMillis','counter','photos'],
     readHead:['scope','productId'],readChanges:['scope','afterRevision','limit'],
@@ -27,8 +29,8 @@ function parse(action,data) {
   }[action]
   shape(data,keys)
   const request={...data,scope:scope(data.scope)}
-  if(['upload','readBlob','move','reconcile'].includes(action)) request.reference=checkedReference(data.reference)
-  if(action==='upload') {
+  if(['upload','readBlob','move','reconcile','reconcileBytes'].includes(action)) request.reference=checkedReference(data.reference)
+  if(action==='upload'||action==='reconcileBytes') {
     const text=data.bytesBase64
     if(typeof text!=='string'||text.length>MAX_BASE64||text.length<4||text.length%4!==0||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(text))throw new Error('invalid-photo')
@@ -63,7 +65,7 @@ const errorMap={
   'capacity-exhausted':['resource-exhausted','capacity-exhausted'],
   retry:['unavailable','retry'],
 }
-const ACTIONS=['mode','listAccounts','beginEnrollment','finishEnrollment','upload','move','reconcile','previewMove','confirmMove','readMove','runMove','pauseMove','resumeMove','listMoveJobs','publish','readHead','readChanges','readBlob']
+const ACTIONS=['mode','listAccounts','beginEnrollment','finishEnrollment','upload','move','reconcile','reconcileBytes','previewMove','confirmMove','readMove','runMove','pauseMove','resumeMove','listMoveJobs','listAssets','publish','readHead','readChanges','readBlob']
 
 /** Handler for trusted service factory. No raw errors, IDs, bodies or tokens
  * in callable responses/logs. Reject unauthenticated and oversized/unknown
