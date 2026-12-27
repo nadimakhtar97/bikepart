@@ -138,11 +138,26 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
         status(ManagedPhotoProgress.Syncing)
         return try {
             val initial = pull(shop, member, current)
-            val outbound = drain(shop, member, current)
+            var attention: ManagedPhotoProgress? = null
+            val outbound = try { drain(shop, member, current) }
+                catch (failure: ManagedPhotoFailure) {
+                    attention = when (failure.reason) {
+                        "reconnect-required" -> ManagedPhotoProgress.Connect
+                        "capacity-exhausted" -> ManagedPhotoProgress.CapacityFull
+                        else -> throw failure
+                    }
+                    true
+                }
+            // Upload quota/reconnect must not prevent receiving already accepted photos.
             val inbound = pull(shop, member, current)
-            val missing = cache(shop, member, current)
+            val missing = try { cache(shop, member, current) }
+                catch (failure: ManagedPhotoFailure) {
+                    if (failure.reason != "reconnect-required") throw failure
+                    if (attention == null) attention = ManagedPhotoProgress.Connect
+                    true
+                }
             val retry = initial || outbound || inbound || missing
-            if (current()) status(if (retry) ManagedPhotoProgress.Retry else ManagedPhotoProgress.Ready)
+            if (current()) status(attention ?: if (retry) ManagedPhotoProgress.Retry else ManagedPhotoProgress.Ready)
             retry
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: ManagedPhotoFailure) {

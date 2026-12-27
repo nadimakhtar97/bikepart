@@ -48,7 +48,7 @@ internal fun SyncStatusRoute(
                     Text(stringResource(R.string.sync_confirmation_limit))
                     val photoReview = photoStatus != ProductPhotoSyncStatus.Ready &&
                         photoStatus != ProductPhotoSyncStatus.Syncing
-                    if (!photoReview) Text(photoStatusText(photoStatus, shop.managedPhotoMode))
+                    if (!photoReview) Text(photoStatusText(if (shop.managedPhotoPendingCount > 0 && photoStatus == ProductPhotoSyncStatus.Ready) ProductPhotoSyncStatus.Syncing else photoStatus, shop.managedPhotoMode))
 
                     val edits = liveSync.edits
                     // The offline-sale total also guards reconciliation and includes conflicted sales.
