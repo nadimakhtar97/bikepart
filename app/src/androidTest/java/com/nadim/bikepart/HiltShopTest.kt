@@ -58,6 +58,10 @@ internal abstract class TestShopModule {
 @Singleton
 internal class TestShopSession @Inject constructor() : ShopSession, ValidatedConnectivity {
     var photoReceiver: PrivateProductPhotoSync? = null
+    override var managedPhotosEnabled: Boolean = false
+    var managedPhotoFactory: (suspend (String, ShopMembership, () -> Boolean) -> com.nadim.bikepart.sync.ManagedPhotoSync?)? = null
+    override suspend fun managedPhotoSync(datasetId: String, member: ShopMembership, current: () -> Boolean) =
+        managedPhotoFactory?.invoke(datasetId, member, current)
     var checkout: OnlineCheckout? = null
     @Volatile override var databaseName = "shop.db"
     val validated = MutableStateFlow(false)

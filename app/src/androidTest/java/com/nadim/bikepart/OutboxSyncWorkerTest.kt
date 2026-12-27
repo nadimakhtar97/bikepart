@@ -286,6 +286,68 @@ class OutboxSyncWorkerTest : HiltShopTest() {
         assertTrue(shop.stockSyncOutbox().isEmpty())
     }
 
+    @Test fun workerSchedulesDurableManagedPhotoAndSettlesWithoutViewModel(): Unit = runBlocking {
+        val shop = fixture()
+        val actor = TestShopSession.admin
+        ready(shop)
+        val scope = com.nadim.bikepart.sync.ManagedPhotoScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString())
+        assertTrue(shop.enableManagedPhotoMode(scope, actor) { true })
+        val bitmap = android.graphics.Bitmap.createBitmap(32, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val source = try {
+            bitmap.eraseColor(android.graphics.Color.BLUE)
+            java.io.ByteArrayOutputStream().use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() }
+        } finally { bitmap.recycle() }
+        val product = shop.createProduct("Queued photo", shop.snapshot().categories.first().id, "", "0", "10",
+            photo = com.nadim.bikepart.shop.PhotoChange.Import { source.inputStream() }, photoActorUid = actor.uid)
+        val operation = shop.managedPendingPhotos(scope, actor).single()
+        val published = CompletableDeferred<Unit>()
+        var head: JSONObject? = null
+        val submissions = mutableListOf<String>()
+        val transport = com.nadim.bikepart.sync.ManagedPhotoTransport { method, data ->
+            when (method) {
+                "Mode" -> JSONObject().put("mode", "managed")
+                "ReadChanges" -> {
+                    val after = data.getLong("afterRevision")
+                    val revision = if (head == null) 0L else 1L
+                    JSONObject().put("targetRevision", revision).put("throughRevision", revision)
+                        .put("changes", org.json.JSONArray().apply {
+                            if (after < revision) put(JSONObject().put("revision", 1).put("productId", product).put("head", head))
+                        })
+                }
+                "Upload" -> { submissions += data.getString("operationId"); JSONObject().put("reference", data.getJSONObject("reference")) }
+                "Publish" -> {
+                    head = JSONObject().put("productId", product).put("operationId", data.getString("operationId"))
+                        .put("revision", 1).put("photos", data.getJSONArray("photos"))
+                    published.complete(Unit)
+                    JSONObject().put("status", "applied").put("revision", 1)
+                }
+                "ReadHead" -> head
+                else -> error("Unexpected managed photo request: $method")
+            }
+        }
+        shopSession.managedPhotosEnabled = true
+        shopSession.managedPhotoFactory = { dataset, member, current ->
+            if (dataset == scope.datasetId && member == actor && current()) com.nadim.bikepart.sync.ManagedPhotoSync(scope,
+                com.nadim.bikepart.sync.ManagedPhotoClient(scope, transport)) else null
+        }
+        val manager = WorkManager.getInstance(ApplicationProvider.getApplicationContext<Context>())
+        manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()
+        manager.cancelUniqueWork(OutboxSyncScheduler.RECONCILE).result.get()
+        val observing = launch { scheduler.observe() }
+        try {
+            // Membership is verified by the worker; no ViewModel or photo UI needed.
+            shopSession.outboxAccount.value = actor
+            withTimeout(30_000) { published.await(); while (shop.managedPendingPhotos(scope, actor).isNotEmpty()) delay(25) }
+            assertEquals(listOf(operation.uploadId(operation.references.single())), submissions)
+            assertEquals(operation.references, shop.managedAcceptedPhotos(scope).single().photos)
+            assertTrue(shop.photoSyncRows(scope.datasetId).isEmpty())
+        } finally {
+            observing.cancelAndJoin()
+            manager.cancelUniqueWork(OutboxSyncScheduler.IMMEDIATE).result.get()
+            manager.cancelUniqueWork(OutboxSyncScheduler.RECONCILE).result.get()
+        }
+    }
+
     private suspend fun fixture(): Shop {
         shopSession.databaseName = "outbox-worker-${UUID.randomUUID()}.db"
         return repository.currentShop()
