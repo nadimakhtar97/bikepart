@@ -123,9 +123,8 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 val pickerSearch = compose.onNodeWithContentDescription("Search products for draft")
                 pickerSearch.performTextReplacement("Synthetic pad")
                 pickerSearch.performImeAction()
-                click("Synthetic pad detail update")
                 await("On hand: 7 pieces")
-                applyProduct(shop, session, 5, "Synthetic pad picker update", "Picker changed while selected", 100)
+                applyProduct(shop, session, 5, "Synthetic pad picker update", "Picker changed while open", 100)
                 await("Synthetic pad picker update")
                 pickerSearch.assertTextContains("Synthetic pad")
                 compose.onNodeWithText("Synthetic pad detail update").assertDoesNotExist()
@@ -133,7 +132,7 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                     shop.applyConfirmedStock(session.datasetId, id, 6, 2, UUID.randomUUID().toString())
                 })
                 await("On hand: 6 pieces")
-                click("Add to draft")
+                click("Synthetic pad picker update")
                 await("Saved on this phone")
                 val cart = runBlocking { shop.snapshot().carts.single() }
                 val attempt = runBlocking { shop.prepareOnlineCheckout(cart.id, cart.editVersion, "100", session.member.uid) }
@@ -161,9 +160,18 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 assertEquals(5L, runBlocking { shop.snapshot().products.single().quantity })
                 android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(name).path,
                     null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
-                    db.rawQuery("SELECT COUNT(*) FROM live_sync_outbox", null).use { cursor ->
-                        assertTrue(cursor.moveToFirst())
-                        assertEquals("Remote apply must not echo editable intents", 0L, cursor.getLong(0))
+                    db.rawQuery("SELECT payloadJson FROM live_sync_outbox", null).use { cursor ->
+                        val localWrites = buildList {
+                            while (cursor.moveToNext()) add(JSONObject(cursor.getString(0)).getJSONArray("changes"))
+                        }
+                        // The explicit picker add and terminal checkout are legitimate
+                        // local cart edits; none of the remote catalog updates can echo.
+                        assertEquals("One local draft creation and one terminal edit", 2, localWrites.size)
+                        localWrites.forEach { changes ->
+                            assertEquals(1, changes.length())
+                            assertEquals("cart", changes.getJSONObject(0).getString("audience"))
+                            assertEquals("carts-" + cart.id, changes.getJSONObject(0).getString("recordKey"))
+                        }
                     }
                 }
             }
