@@ -12,13 +12,10 @@ import androidx.camera.core.CameraState
 import androidx.camera.core.TorchState
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.FilledTonalIconToggleButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalResources
@@ -30,7 +27,6 @@ import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
 import com.nadim.bikepart.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -68,20 +64,6 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
     val previewView = remember { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().clipToBounds())
-        Canvas(Modifier.align(Alignment.Center).fillMaxWidth(.7f).aspectRatio(1f)) {
-            val stroke = 4.dp.toPx()
-            val length = size.width * .12f
-            val right = size.width - stroke / 2
-            val bottom = size.height - stroke / 2
-            val left = stroke / 2
-            val top = stroke / 2
-            listOf(
-                Offset(left, top) to Offset(left + length, top), Offset(left, top) to Offset(left, top + length),
-                Offset(right, top) to Offset(right - length, top), Offset(right, top) to Offset(right, top + length),
-                Offset(left, bottom) to Offset(left + length, bottom), Offset(left, bottom) to Offset(left, bottom - length),
-                Offset(right, bottom) to Offset(right - length, bottom), Offset(right, bottom) to Offset(right, bottom - length),
-            ).forEach { (start, end) -> drawLine(Color.White, start, end, stroke) }
-        }
         boundCamera?.takeIf { it.cameraInfo.hasFlashUnit() }?.let { activeCamera ->
             ScannerTorchToggle(
                 checked = torchEnabled,
@@ -89,8 +71,6 @@ fun ScanCamera(onPayload: (String) -> Unit, onFailure: (String) -> Unit) {
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
             )
         }
-        Text(stringResource(R.string.camera_position_barcode), modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp),
-            color = Color.White, style = MaterialTheme.typography.bodyLarge)
     }
     DisposableEffect(owner, previewView) {
         val disposed = AtomicBoolean(false)

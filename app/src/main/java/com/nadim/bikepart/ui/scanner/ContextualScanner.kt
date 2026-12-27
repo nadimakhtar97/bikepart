@@ -2,7 +2,6 @@ package com.nadim.bikepart.ui.scanner
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,11 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nadim.bikepart.BarcodeHistoryReader
@@ -102,10 +103,7 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
     }
     Column(Modifier.fillMaxSize()) {
     if (running) {
-        Box(Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.scrim)) {
+        ScannerChrome(busy = busy, manual = { running = false; attempt++; manual() }) {
             key(attempt) {
                 val currentAttempt = attempt
                 camera({ value ->
@@ -114,12 +112,6 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
                     if (running && attempt == currentAttempt) { running = false; transportError = message; raw = null }
                 })
             }
-            ScannerGuide(Modifier.matchParentSize())
-        }
-        Box(Modifier
-            .fillMaxWidth()
-            .padding(16.dp)) {
-            ShopPrimaryButton(stringResource(R.string.scanner_manual_search), enabled = !busy) { running = false; attempt++; manual() }
         }
     } else {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -190,28 +182,50 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
     }
 }
 
+/** Decoration belongs to the screen, not the camera transport (including substituted cameras). */
+@Composable
+internal fun ScannerChrome(
+    busy: Boolean,
+    manual: () -> Unit,
+    preview: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                .background(MaterialTheme.colorScheme.scrim),
+        ) {
+            preview()
+            ScannerGuide(Modifier.matchParentSize())
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                stringResource(R.string.scanner_position_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ShopPrimaryButton(stringResource(R.string.scanner_manual_search), enabled = !busy, onClick = manual)
+        }
+    }
+}
+
 /** The frame guides alignment only. Recognition still uses the complete camera image. */
 @Composable
 private fun ScannerGuide(modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    Box(modifier) {
-        Canvas(Modifier.matchParentSize()) {
-            val radius = size.minDimension * 0.30f
-            val arm = radius * 0.30f
-            for (x in listOf(-1f, 1f)) for (y in listOf(-1f, 1f)) {
-                val corner = center + Offset(x * radius, y * radius)
-                for (end in listOf(corner - Offset(x * arm, 0f), corner - Offset(0f, y * arm))) {
-                    drawLine(colors.primaryContainer, corner, end, 5.dp.toPx())
-                    drawLine(colors.onPrimaryContainer, corner, end, 3.dp.toPx())
-                }
+    Canvas(modifier.testTag("scanner-alignment-guide")) {
+        val radius = size.minDimension * 0.30f
+        val arm = radius * 0.30f
+        for (x in listOf(-1f, 1f)) for (y in listOf(-1f, 1f)) {
+            val corner = center + Offset(x * radius, y * radius)
+            for (end in listOf(corner - Offset(x * arm, 0f), corner - Offset(0f, y * arm))) {
+                drawLine(colors.primaryContainer, corner, end, 5.dp.toPx())
+                drawLine(colors.onPrimaryContainer, corner, end, 3.dp.toPx())
             }
         }
-        Text(
-            stringResource(R.string.scanner_position_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.inverseOnSurface,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
-                .background(colors.inverseSurface, MaterialTheme.shapes.small).padding(8.dp),
-        )
     }
 }
