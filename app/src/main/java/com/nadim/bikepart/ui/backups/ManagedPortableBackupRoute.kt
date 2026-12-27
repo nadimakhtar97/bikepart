@@ -16,6 +16,7 @@ import com.google.android.gms.auth.api.identity.Identity
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.shop.ManagedBackupDraft
+import com.nadim.bikepart.shop.ManagedBackupRetirement
 import com.nadim.bikepart.sync.*
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
@@ -103,14 +104,17 @@ internal fun ManagedPortableBackupRoute(model: ShopViewModel) {
             { ref -> session.shop.openManagedBackupPhoto(draft.snapshot, ref, session.member, session.current) }) { if (session.current()) progress = it }
         if (!session.current()) return@action
         require(digest.matches(Regex("[0-9a-f]{64}"))) // terminal verified complete marker, not a pending upload
-        session.shop.retireManagedBackupDraft(draft, session.member, session.current)
+        session.shop.retireManagedBackupDraft(draft, ManagedBackupRetirement.Complete(draft.snapshot.captureId, digest), session.member, session.current)
         refresh(); message = R.string.managed_backup_complete
     }
     fun cancel(draft: ManagedBackupDraft) = action {
         val session = model.managedPortableBackupSession() ?: return@action
-        if (draft.serverStarted) session.client.cancelCapture(draft.snapshot.captureId)
+        val proof = if (draft.serverStarted) {
+            session.client.cancelCapture(draft.snapshot.captureId)
+            ManagedBackupRetirement.Cancelled(draft.snapshot.captureId)
+        } else ManagedBackupRetirement.NeverSubmitted(draft.snapshot.captureId)
         if (!session.current()) return@action
-        session.shop.retireManagedBackupDraft(draft, session.member, session.current)
+        session.shop.retireManagedBackupDraft(draft, proof, session.member, session.current)
         refresh(); message = R.string.managed_backup_cancelled
     }
     fun loadHistory(after: String? = null) = action {
@@ -125,11 +129,16 @@ internal fun ManagedPortableBackupRoute(model: ShopViewModel) {
         val material = PortableBackupTransfer(session.client).restore(context, account, capture.capture.captureId,
             session.shop.managedRestoreStagingDirectory(), session.current) { if (session.current()) progress = it }
         if (!session.current()) return@action
-        session.shop.validateLocalRestore(material.archive).use { staged ->
-            check(session.current() && staged.snapshot.datasetId == capture.source.datasetId && staged.snapshot.revision == capture.capture.revision)
-            restorePreview = Triple(material, staged.snapshot.products.size, staged.snapshot.revision)
+        try {
+            session.shop.validateLocalRestore(material.archive).use { staged ->
+                check(session.current() && staged.snapshot.datasetId == capture.source.datasetId && staged.snapshot.revision == capture.capture.revision)
+                restorePreview = Triple(material, staged.snapshot.products.size, staged.snapshot.revision)
+            }
+            message = R.string.managed_restore_verified
+        } catch (error: Exception) {
+            if (session.current()) runCatching { session.shop.discardManagedRestoreStaging(material.archive, session.current) }
+            throw error
         }
-        message = R.string.managed_restore_verified
     }
 
     Scaffold(modifier = ShopRouteScaffoldModifier, topBar = { ShopRouteAppBar(stringResource(R.string.managed_backup_title), showBack = !busy, enabled = !busy) }) { padding ->
@@ -161,7 +170,14 @@ internal fun ManagedPortableBackupRoute(model: ShopViewModel) {
                 ShopSecondaryButton(onClick = { restore(capture) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_restore_validate)) }
             }
             history?.nextCaptureId?.let { cursor -> ShopSecondaryButton(onClick = { loadHistory(cursor) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_move_next)) } }
-            restorePreview?.let { (_, products, revision) -> Text(stringResource(R.string.managed_restore_preview, products, revision)) }
+            restorePreview?.let { (material, products, revision) ->
+                Text(stringResource(R.string.managed_restore_preview, products, revision))
+                ShopSecondaryButton(onClick = { action {
+                    val session = model.managedPortableBackupSession() ?: return@action
+                    session.shop.discardManagedRestoreStaging(material.archive, session.current)
+                    restorePreview = null
+                } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.managed_restore_discard_preview)) }
+            }
             message?.let { Text(stringResource(it)) }
         }
     }

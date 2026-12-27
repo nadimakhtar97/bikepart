@@ -14,6 +14,12 @@ import org.json.JSONObject
  * retries reuse the server capture identity. No OAuth secrets, provider paths,
  * or untrusted external file paths are persisted. */
 internal data class ManagedBackupDraft(val snapshot: ManagedBusinessSnapshot, val actorUid: String, val accountKey: String, val planDigest: String? = null, val serverStarted: Boolean = false)
+internal sealed interface ManagedBackupRetirement {
+    val captureId: String
+    data class Complete(override val captureId: String, val planDigest: String) : ManagedBackupRetirement
+    data class Cancelled(override val captureId: String) : ManagedBackupRetirement
+    data class NeverSubmitted(override val captureId: String) : ManagedBackupRetirement
+}
 internal class ManagedBackupDrafts(private val context: Context, private val directory: File) {
     private fun validId(id: String) = UUID.fromString(id).toString() == id
     private fun descriptor(id: String): File { require(validId(id)); return File(directory, "$id.backup-draft.json") }
@@ -34,15 +40,21 @@ internal class ManagedBackupDrafts(private val context: Context, private val dir
             check(current()); Os.rename(temporary.path, target.path); syncDirectory(directory)
         } finally { temporary.delete() }
     }
-    suspend fun retire(draft: ManagedBackupDraft, current: () -> Boolean) = withContext(Dispatchers.IO) {
+    suspend fun retire(draft: ManagedBackupDraft, proof: ManagedBackupRetirement, current: () -> Boolean) = withContext(Dispatchers.IO) {
         check(current()); val snapshot = draft.snapshot
+        require(proof.captureId == snapshot.captureId)
+        when (proof) {
+            is ManagedBackupRetirement.Complete -> require(proof.planDigest.matches(Regex("[0-9a-f]{64}")) && draft.serverStarted)
+            is ManagedBackupRetirement.Cancelled -> require(draft.serverStarted)
+            is ManagedBackupRetirement.NeverSubmitted -> require(!draft.serverStarted)
+        }
         val file = snapshot.file
         require(file.name == "${snapshot.captureId}.managed-subset.zip" && file.canonicalFile.parentFile == directory.canonicalFile)
         val journal = descriptor(snapshot.captureId)
         if (journal.exists()) {
             val json = JSONObject(journal.readText())
             require(json.getString("actorUid") == draft.actorUid && json.getString("captureId") == snapshot.captureId &&
-                json.getString("accountKey") == draft.accountKey && json.getString("sha256") == snapshot.sha256 && json.getLong("sizeBytes") == snapshot.sizeBytes)
+                json.getString("accountKey") == draft.accountKey && json.getString("sha256") == snapshot.sha256 && json.getLong("sizeBytes") == snapshot.sizeBytes && json.getBoolean("serverStarted") == draft.serverStarted)
             require(json.getJSONObject("scope").toString() == snapshot.scope.json().toString())
         }
         check(current())

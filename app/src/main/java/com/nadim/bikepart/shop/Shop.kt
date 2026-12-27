@@ -173,12 +173,19 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return next
     }
 
-    internal suspend fun retireManagedBackupDraft(draft: ManagedBackupDraft, member: ShopMembership, current: () -> Boolean) {
+    internal suspend fun retireManagedBackupDraft(draft: ManagedBackupDraft, proof: ManagedBackupRetirement, member: ShopMembership, current: () -> Boolean) {
         checkActive(); check(current() && member.role == com.nadim.bikepart.sync.ShopRole.Admin && member.uid == draft.actorUid)
-        ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).retire(draft, current)
+        ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).retire(draft, proof, current)
     }
 
     internal fun managedRestoreStagingDirectory(): java.io.File = java.io.File(driveDirectory, "managed-restore-staging")
+
+    internal suspend fun discardManagedRestoreStaging(archive: java.io.File, current: () -> Boolean) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        check(current()); val directory = requireNotNull(archive.canonicalFile.parentFile)
+        require(directory.parentFile == managedRestoreStagingDirectory().canonicalFile && UUID.fromString(directory.name).toString() == directory.name &&
+            archive.name.endsWith(".zip") && UUID.fromString(archive.nameWithoutExtension).toString() == archive.nameWithoutExtension)
+        check(current()); if (directory.exists()) check(directory.deleteRecursively())
+    }
 
     internal suspend fun openManagedBackupPhoto(capture: ManagedBusinessSnapshot, reference: PhotoReference,
         member: ShopMembership, current: () -> Boolean): java.io.InputStream? {

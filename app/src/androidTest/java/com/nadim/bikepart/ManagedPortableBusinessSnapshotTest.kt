@@ -60,11 +60,11 @@ class ManagedPortableBusinessSnapshotTest {
                 assertTrue(shop.managedBackupDrafts(scope, ShopMembership("other-admin", ShopRole.Admin, emptySet())) { true }.isEmpty())
                 val started = shop.markManagedBackupStarted(draft, member) { true }
                 assertTrue(shop.managedBackupDrafts(scope, member) { true }.single().serverStarted)
-                assertNotNull(runCatching { shop.retireManagedBackupDraft(started, member) { false } }.exceptionOrNull())
+                assertNotNull(runCatching { shop.retireManagedBackupDraft(started, ManagedBackupRetirement.Cancelled(started.snapshot.captureId), member) { false } }.exceptionOrNull())
                 assertTrue(started.snapshot.file.exists())
                 // Synthetic terminal acknowledgement, no actual backup/provider data deleted.
-                shop.retireManagedBackupDraft(started, member) { true }
-                shop.retireManagedBackupDraft(started, member) { true }
+                shop.retireManagedBackupDraft(started, ManagedBackupRetirement.Cancelled(started.snapshot.captureId), member) { true }
+                shop.retireManagedBackupDraft(started, ManagedBackupRetirement.Cancelled(started.snapshot.captureId), member) { true }
                 assertFalse(started.snapshot.file.exists())
                 assertTrue(shop.managedBackupDrafts(scope, member) { true }.isEmpty())
                 assertArrayEquals(fullBytes, shop.readPhoto(ref))
