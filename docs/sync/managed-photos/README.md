@@ -13,6 +13,7 @@
 | Internal callable/service and local-only harness | [Callable service](callable-service.md) |
 | Android encoder and wire compatibility | [Android encoder](android-encoder.md) |
 | Android durable queue, accepted refs and local cache | [Android state](android-state.md) |
+| Staging runtime packaging and activation guard | [Staging runtime](staging-runtime.md) |
 | Connect, consent, reconnect and prerequisites | [Onboarding](onboarding.md) |
 | Connect account, capacity, move, reconcile, prerequisites and cost | [Operations](operations.md) |
 | Implemented server capacity, retained moves and exact granted-file recovery | [Capacity and relocation](capacity-move-reconcile.md) |
