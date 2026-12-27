@@ -33,6 +33,9 @@ class ManagedPortableBusinessSnapshotTest {
                 val head = ManagedPhotoHead(id, pending.operationId, 1, listOf(ref))
                 assertTrue(shop.applyManagedPhotoPage(scope, member, ManagedPhotoPage(1, 1, listOf(ManagedPhotoPageEntry(1, id, head)))) { true })
                 val capture = shop.captureManagedBusinessSnapshot(scope, member) { true }
+                if (androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("exportSyntheticManagedSubset") == "true") {
+                    capture.file.copyTo(File(context.cacheDir, "managed-subset-synthetic.zip"), overwrite = true)
+                }
                 assertEquals(listOf(ManagedBackupPhotoSet("product", id, listOf(ref))), capture.photoSets)
                 assertTrue(capture.sizeBytes > 0)
                 ZipFile(capture.file).use { zip -> assertTrue(zip.entries().asSequence().none { it.name.startsWith("blobs/") }) }
