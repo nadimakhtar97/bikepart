@@ -268,6 +268,10 @@ private fun AuthorizedShopApp(
     val unlock = remember(membership.uid, membership.role) { com.nadim.bikepart.diagnostics.DiagnosticUnlock() }
     var diagnosticsUnlocked by remember(membership.uid, membership.role) { mutableStateOf(false) }
     var diagnosticExporting by remember { mutableStateOf(false) }
+    var capturedBugReportUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var systemBugReportOutcome by rememberSaveable {
+        mutableStateOf<com.nadim.bikepart.diagnostics.SystemBugReportOutcome?>(null)
+    }
     val diagnosticAvailable = com.nadim.bikepart.diagnostics.diagnosticAllowed(membership.role, BuildConfig.BUILD_TYPE, diagnosticsUnlocked)
     fun testToolsAllowed() = com.nadim.bikepart.diagnostics.diagnosticTestToolsAllowed(
         model.access.value.membership?.role, BuildConfig.BUILD_TYPE, BuildConfig.CONNECTED_STAGING,
@@ -917,6 +921,69 @@ private fun AuthorizedShopApp(
                                                                     android.widget.Toast.makeText(context, R.string.diagnostics_failed, android.widget.Toast.LENGTH_SHORT).show()
                                                                 } finally {
                                                                     diagnosticExporting = false
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    onCaptureSystemBugReport = {
+                                                        fun authorized() = model.access.value.membership == membership &&
+                                                            com.nadim.bikepart.diagnostics.diagnosticAllowed(
+                                                                membership.role, BuildConfig.BUILD_TYPE, diagnosticsUnlocked,
+                                                            )
+                                                        if (authorized() && !diagnosticExporting) {
+                                                            diagnosticExporting = true
+                                                            capturedBugReportUri = null
+                                                            systemBugReportOutcome = null
+                                                            updateScope.launch {
+                                                                try {
+                                                                    systemBugReportOutcome = com.nadim.bikepart.diagnostics.prepareSystemBugReport(
+                                                                        authorized = ::authorized,
+                                                                        capture = {
+                                                                            val accessStatus = model.access.value.status
+                                                                            val stock = model.stockSync.value
+                                                                            val live = model.liveSync.value
+                                                                            val photos = model.photoSyncStatus.value
+                                                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                                val diagnostic = com.nadim.bikepart.diagnostics.captureDiagnosticState(
+                                                                                    context, accessStatus, stock, live, photos,
+                                                                                )
+                                                                                com.nadim.bikepart.diagnostics.diagnosticShareUri(context, diagnostic)
+                                                                            }
+                                                                        },
+                                                                        onCaptured = { capturedBugReportUri = it.toString() },
+                                                                        openSettings = {
+                                                                            com.nadim.bikepart.diagnostics.openSystemBugReportSettings(
+                                                                                model.access.value.membership?.takeIf { it == membership }?.role,
+                                                                                BuildConfig.BUILD_TYPE, diagnosticsUnlocked,
+                                                                                context.findActivity()?.let { activity -> { intent -> activity.startActivity(intent) } },
+                                                                            )
+                                                                        },
+                                                                    )
+                                                                } finally {
+                                                                    diagnosticExporting = false
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    systemBugReportOutcome = systemBugReportOutcome,
+                                                    onShareCaptured = capturedBugReportUri?.let { savedUri ->
+                                                        {
+                                                            if (model.access.value.membership == membership &&
+                                                                com.nadim.bikepart.diagnostics.diagnosticAllowed(
+                                                                    membership.role, BuildConfig.BUILD_TYPE, diagnosticsUnlocked,
+                                                                ) && !diagnosticExporting
+                                                            ) {
+                                                                val uri = android.net.Uri.parse(savedUri)
+                                                                if (!com.nadim.bikepart.diagnostics.diagnosticSnapshotAvailable(context, uri)) {
+                                                                    capturedBugReportUri = null
+                                                                    systemBugReportOutcome = com.nadim.bikepart.diagnostics.SystemBugReportOutcome.SnapshotUnavailable
+                                                                } else try {
+                                                                    context.startActivity(android.content.Intent.createChooser(
+                                                                        com.nadim.bikepart.diagnostics.diagnosticShareIntent(uri),
+                                                                        diagnosticShareTitle,
+                                                                    ))
+                                                                } catch (_: Exception) {
+                                                                    android.widget.Toast.makeText(context, R.string.diagnostics_failed, android.widget.Toast.LENGTH_SHORT).show()
                                                                 }
                                                             }
                                                         }

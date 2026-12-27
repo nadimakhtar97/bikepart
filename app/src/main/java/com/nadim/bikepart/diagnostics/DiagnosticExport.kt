@@ -15,10 +15,12 @@ import com.nadim.bikepart.sync.ProductPhotoSyncStatus
 import com.nadim.bikepart.sync.ShopAccess
 import java.io.File
 
+private const val DiagnosticCacheLifetimeMillis = 24L * 60 * 60 * 1000
+
 /** Create a private cache attachment only from the allowlisted diagnostic DTO. */
 internal fun diagnosticShareUri(context: Context, state: DiagnosticState): Uri {
     val directory = File(context.cacheDir, "diagnostic_exports").apply { mkdirs() }
-    val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+    val cutoff = System.currentTimeMillis() - DiagnosticCacheLifetimeMillis
     directory.listFiles()?.filter { it.isFile && it.name.startsWith("diagnostics_") && it.lastModified() < cutoff }?.forEach { it.delete() }
     val file = File.createTempFile("diagnostics_", ".json", directory)
     try {
@@ -28,6 +30,17 @@ internal fun diagnosticShareUri(context: Context, state: DiagnosticState): Uri {
         file.delete()
         throw failure
     }
+}
+
+/** A previously captured report may have been evicted from the cache or expired. */
+internal fun diagnosticSnapshotAvailable(context: Context, uri: Uri): Boolean {
+    if (uri.scheme != "content" || uri.authority != "${context.packageName}.fileprovider") return false
+    val segments = uri.pathSegments
+    if (segments.size != 2 || segments[0] != "diagnostic_exports") return false
+    val name = segments[1]
+    if (!name.matches(Regex("diagnostics_[a-zA-Z0-9_-]+\\.json"))) return false
+    val file = File(File(context.cacheDir, "diagnostic_exports"), name)
+    return file.isFile && file.lastModified() >= System.currentTimeMillis() - DiagnosticCacheLifetimeMillis
 }
 
 internal fun diagnosticShareIntent(uri: Uri): Intent =
