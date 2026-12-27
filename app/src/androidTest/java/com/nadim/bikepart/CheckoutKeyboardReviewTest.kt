@@ -32,7 +32,7 @@ class CheckoutKeyboardReviewTest {
             CompositionLocalProvider(LocalShopMembership provides TestShopSession.admin) {
                 BikepartTheme(theme) {
                     Box(Modifier.width(360.dp).imePadding()) {
-                        CheckoutRoute(shop, cart, null, false, null, {}, { _, _ -> }, {})
+                        CheckoutRoute(shop, cart, null, false, null, {}, { _, _, _ -> }, {})
                     }
                 }
             }

@@ -190,7 +190,7 @@ private fun DemoRoutes(demo: DemoShop) {
                 discard = { demo.delete(mapOf(draft.cart.id to draft.cart.editVersion)) })
         }
         Screen.CartProducts -> CartProductsRoute(data, demo.draft, busy, demo.error, { null }, manual, clear, demo::add)
-        Screen.Checkout -> CheckoutRoute(data, demo.draft?.cart, null, busy, demo.error, clear, demo::complete, history)
+        Screen.Checkout -> CheckoutRoute(data, demo.draft?.cart, null, busy, demo.error, clear, { cart, cash, _ -> demo.complete(cart, cash) }, history, allowReceiptShare = false)
         Screen.Sales -> SalesRoute(demo.sales, onOpenReceipt = demo::showReceipt)
         Screen.Receipt -> ReceiptRoute(demo.receipt, onOpenSales = { demo.tab(Screen.Carts); history() })
         Screen.ArchivedProducts -> ArchivedProductsRoute(data, { null }, detail)

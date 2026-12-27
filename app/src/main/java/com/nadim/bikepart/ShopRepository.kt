@@ -152,10 +152,20 @@ internal class ShopRepository @Inject constructor(
         cash: String,
         actorUid: String,
         actorCurrent: () -> Boolean,
-    ): Sale {
+    ): Sale = checkoutCompletion(shop, cartId, expectedVersion, cash, actorUid, actorCurrent).sale
+
+    internal suspend fun checkoutCompletion(
+        shop: Shop, cartId: String, expectedVersion: Long, cash: String, actorUid: String,
+        actorCurrent: () -> Boolean,
+    ): CheckoutCompletion {
         shop.checkActive()
         check(isCurrent(shop) && actorCurrent()) { "Checkout session changed" }
         shop.assertCartCheckoutOrigin(cartId)
+        // An existing receipt or previously submitted durable online attempt is recovery,
+        // not a new event eligible for opening another app.
+        val recovered = shop.receipt(cartId) != null || shop.stockSyncOutbox().any {
+            it.operationId == cartId && it.kind == com.nadim.bikepart.shop.ONLINE_CHECKOUT_ATTEMPT
+        }
         val online = connectivity.isValidated()
         val checkout = session.onlineCheckout()
         val route = when {
@@ -165,15 +175,16 @@ internal class ShopRepository @Inject constructor(
         }
         Timber.d("step=route outcome=$route")
         return when {
-            checkout == null -> shop.checkoutNew(cartId, expectedVersion, cash)
+            checkout == null -> CheckoutCompletion(shop.checkoutNew(cartId, expectedVersion, cash), true)
             online -> withRemoteSubmissions(shop, actorCurrent) {
                 checkout.submit(shop, cartId, expectedVersion, cash, actorUid) {
                     isCurrent(shop) && actorCurrent()
                 }
             }
-            else -> shop.checkoutOffline(cartId, expectedVersion, cash, offlineDevice.get(), actorUid)
-        }.also {
+            else -> CheckoutCompletion(shop.checkoutOffline(cartId, expectedVersion, cash, offlineDevice.get(), actorUid), true)
+        }.let { completion ->
             Timber.d("step=receipt outcome=committed")
+            completion.copy(freshlyCommitted = completion.freshlyCommitted && !recovered)
         }
     }
 

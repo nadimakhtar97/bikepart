@@ -9,6 +9,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.ConfirmedStockUpdate
+import com.nadim.bikepart.CheckoutCompletion
 import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.SaleStockNotReady
 import com.nadim.bikepart.shop.Shop
@@ -513,7 +514,11 @@ internal class StockSync(
      * Only a missing document permits a new attempt, since another deduction would sell the cart twice.
      */
     suspend fun checkoutOnline(shop: Shop, cartId: String, expectedVersion: Long, cash: String,
-        actorUid: String, sessionCurrent: () -> Boolean): Sale {
+        actorUid: String, sessionCurrent: () -> Boolean): Sale =
+        checkoutOnlineCompletion(shop, cartId, expectedVersion, cash, actorUid, sessionCurrent).sale
+
+    internal suspend fun checkoutOnlineCompletion(shop: Shop, cartId: String, expectedVersion: Long, cash: String,
+        actorUid: String, sessionCurrent: () -> Boolean): CheckoutCompletion {
         check(authorized(actorUid, sessionCurrent))
         val existingDocument = sales.document(cartId).get(Source.SERVER).awaitResult()
         val existing = readSale(existingDocument)
@@ -546,7 +551,7 @@ internal class StockSync(
         check(authorized(actorUid, sessionCurrent))
         check(shop.applyConfirmedSale(datasetId, remote.payload, remote.stockLines, sessionCurrent, settleStock = true,
             acknowledgeQueuedSale = true, confirmedActorUid = remote.actorUid))
-        return checkNotNull(shop.onlineCheckoutReceipt(cartId, actorUid))
+        return CheckoutCompletion(checkNotNull(shop.onlineCheckoutReceipt(cartId, actorUid)), freshlyCommitted = existing == null)
     }
 
     private suspend fun <T> retryAfterPermissionRace(upload: suspend () -> T): T {

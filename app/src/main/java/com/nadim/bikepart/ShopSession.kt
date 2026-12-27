@@ -44,14 +44,17 @@ internal class ShopOpener @Inject constructor(@ApplicationContext private val co
     suspend fun open(name: String): Shop = Shop.open(context, name)
 }
 
+/** Eligibility is transient UX metadata; the committed receipt itself is unchanged. */
+internal data class CheckoutCompletion(val sale: Sale, val freshlyCommitted: Boolean)
+
 internal fun interface OnlineCheckout {
     suspend fun submit(shop: Shop, cartId: String, version: Long, cash: String,
-        actorUid: String, actorCurrent: () -> Boolean): Sale
+        actorUid: String, actorCurrent: () -> Boolean): CheckoutCompletion
 }
 
 internal interface ShopSession {
     val databaseName: String get() = "shop.db"
-    fun onlineCheckout(): OnlineCheckout? = stockSync()?.let { OnlineCheckout(it::checkoutOnline) }
+    fun onlineCheckout(): OnlineCheckout? = stockSync()?.let { OnlineCheckout(it::checkoutOnlineCompletion) }
     fun stockSync(): StockSync?
     fun stockOutboxRemote(): StockOutboxRemote? = stockSync()
     suspend fun stockCatalogReady(shop: Shop, member: ShopMembership, current: () -> Boolean): Boolean =

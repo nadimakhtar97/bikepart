@@ -286,6 +286,8 @@ class ShopViewModel @Inject internal constructor(
 
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
+    private val receiptShares = com.nadim.bikepart.receipt.CheckoutReceiptShareEvents()
+    internal val checkoutReceiptShares = receiptShares.events
     private var checkoutReceiptWatch: Job? = null
     private var watchedCheckoutCart: String? = null
     internal val salesReadSession = combine(
@@ -898,24 +900,27 @@ class ShopViewModel @Inject internal constructor(
      * Watch for confirmation even if the reply is lost. Recheck cashier access on submission
      * and show the result only if the same shop is still open.
      */
-    internal fun completeCheckout(cart: Cart, version: Long, cash: String, done: () -> Unit) {
+    internal fun completeCheckout(cart: Cart, version: Long, cash: String, whatsappRecipient: String? = null, done: () -> Unit) {
         if (phoneSetup.value != PhoneSetup.Ready) return
         if (state.value?.carts?.none { it.id == cart.id } != false) return
         val checkoutShop = readyShop.value ?: return
-        var sale: Sale? = null
+        var completion: CheckoutCompletion? = null
         val actorUid = access.value.membership?.uid ?: return
         val revision = accessRevision
         watchCheckoutReceipt(cart.id)
         val commit: suspend Shop.() -> Unit = {
-            sale = shopRepository.checkout(this, cart.id, version, cash, actorUid) {
+            completion = shopRepository.checkoutCompletion(this, cart.id, version, cash, actorUid) {
                 revision == accessRevision &&
                     access.value.membership?.let { it.uid == actorUid && it.allows(ShopPermission.Checkout) } == true
             }
         }
         write(ShopPermission.Checkout, commit, {
             if (readyShop.value === checkoutShop) {
-                _checkoutReceipt.value = sale
+                _checkoutReceipt.value = completion?.sale
                 done()
+                completion?.let { committed ->
+                    receiptShares.committed(committed.sale, whatsappRecipient, committed.freshlyCommitted, actorUid)
+                }
             }
         })
     }

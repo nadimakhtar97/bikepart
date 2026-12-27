@@ -42,6 +42,25 @@ printing and backup integration are separate tickets.
 3. Tap **Complete cash sale** once. Look for the receipt or **Sale saved on this
    phone**. Entering a number or seeing the change does not complete the sale.
 
+### Optional WhatsApp receipt
+
+- If the customer agreed, select **Open WhatsApp receipt after sale** at checkout.
+  The saved phone must be a valid-format Indian mobile number or explicitly
+  international number (starting with +). The checkbox is off by default. After
+  a freshly completed sale, BikePart opens the WhatsApp or WhatsApp Business
+  text composer addressed to that number. Check the recipient and tap **Send**
+  yourself. BikePart does not send messages automatically or claim delivery.
+- On the saved receipt, you can manually open the text again or select
+  **Share receipt image in WhatsApp**. The receiving app lets you choose the
+  customer; confirm the recipient yourself and tap Send. If WhatsApp is missing,
+  an explicit alternative image-share chooser is available. The image is made
+  from the full recorded receipt, not a screenshot. An oversized receipt cannot
+  be shared as a partial image.
+- A failed, unavailable, recovered or offline share attempt never cancels or
+  repeats the cash sale. Keep the saved receipt and use its manual actions if
+  needed. Clicking [WhatsApp's official click-to-chat link](https://faq.whatsapp.com/5913398998672934)
+  prefills text, not an image attachment.
+
 ### If checkout stops
 
 - **Not enough stock:** follow the stock message, return to the cart and fix

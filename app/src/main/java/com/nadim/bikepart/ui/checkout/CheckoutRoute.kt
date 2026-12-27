@@ -25,8 +25,9 @@ internal fun CheckoutRoute(
     busy: Boolean,
     error: ShopError?,
     onChange: () -> Unit,
-    onComplete: (Cart, String) -> Unit,
+    onComplete: (Cart, String, String?) -> Unit,
     onOpenSales: () -> Unit,
+    allowReceiptShare: Boolean = true,
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -37,7 +38,8 @@ internal fun CheckoutRoute(
                 sale != null -> SaleReceipt(sale, LocalShopMembership.current.allows(Screen.Sales), onOpenSales)
                 cart != null -> CashCheckout(
                     shop, cart, busy, error, onChange,
-                    complete = { cash -> onComplete(cart, cash) },
+                    allowReceiptShare = allowReceiptShare,
+                    complete = { cash, consent -> onComplete(cart, cash, consent) },
                 )
 
                 else -> ErrorSnackbar(stringResource(R.string.cart_unavailable), blocking = true)

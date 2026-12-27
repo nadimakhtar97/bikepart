@@ -38,7 +38,7 @@ class CheckoutRepositoryTest : HiltShopTest() {
                 throw IOException("Connection lost during checkout")
             }
             active.acknowledgeStockSync(id)
-            active.checkoutNew(id, version, cash)
+            CheckoutCompletion(active.checkoutNew(id, version, cash), freshlyCommitted = true)
         }
 
         val failed = runCatching { repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true } }
@@ -53,9 +53,10 @@ class CheckoutRepositoryTest : HiltShopTest() {
         assertNull(shop.receipt(cart.id))
 
         shopSession.validated.value = true
-        val receipt = repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true }
+        val completion = repository.checkoutCompletion(shop, cart.id, cart.editVersion, "10", actor) { true }
         assertEquals(2, submissions)
-        assertEquals(receipt, shop.receipt(cart.id))
+        assertEquals(completion.sale, shop.receipt(cart.id))
+        assertFalse("An existing submitted attempt is not eligible for automatic WhatsApp", completion.freshlyCommitted)
         assertTrue(shop.stockSyncOutbox().isEmpty())
     }
 
@@ -99,7 +100,9 @@ class CheckoutRepositoryTest : HiltShopTest() {
         shopSession.checkout = OnlineCheckout { _, _, _, _, _, _ -> error("Unvalidated checkout contacted the server") }
         shopSession.validated.value = false
 
-        val receipt = repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true }
+        val completed = repository.checkoutCompletion(shop, cart.id, cart.editVersion, "10", actor) { true }
+        val receipt = completed.sale
+        assertTrue("Fresh offline checkout can offer a consented receipt", completed.freshlyCommitted)
         assertEquals(cart.id, receipt.cartId)
         assertEquals(1L, shop.snapshot().products.single { it.id == productId }.quantity)
         assertEquals(0L, shop.snapshot().offlineStockAllocations.getValue(productId).remaining)

@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -364,6 +365,28 @@ private fun AuthorizedShopApp(
         if (openMemberReview) onMemberReviewHandled()
     }
     val currentRoute by rememberUpdatedState(route)
+    val currentReceiptShareId by rememberUpdatedState(selectedId)
+    val currentReceiptShareMember by rememberUpdatedState(membership)
+    val receiptShareLauncher = remember(context) { com.nadim.bikepart.receipt.AndroidReceiptShareLauncher(context) }
+    LaunchedEffect(model, lifecycle, receiptShareLauncher) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            model.checkoutReceiptShares.collect { event ->
+                if (event.cartId == currentReceiptShareId &&
+                    currentRoute in listOf(Screen.Checkout, Screen.Receipt) &&
+                    currentReceiptShareMember.uid == event.actorUid &&
+                    currentReceiptShareMember.allows(ShopPermission.Checkout) &&
+                    model.access.value.membership?.uid == event.actorUid &&
+                    model.access.value.membership?.allows(ShopPermission.Checkout) == true) {
+                    val message = when {
+                        event.request == null -> R.string.receipt_share_text_too_large
+                        !receiptShareLauncher.openText(event.request) -> R.string.receipt_whatsapp_unavailable
+                        else -> null
+                    }
+                    message?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+    }
     val currentDestination by rememberUpdatedState(destination)
     val currentBusy by rememberUpdatedState(busy)
     val currentBackupBusy by rememberUpdatedState(backupBusy)
@@ -1092,9 +1115,9 @@ private fun AuthorizedShopApp(
                                                 busy = busy,
                                                 error = error,
                                                 onChange = { model.error.value = null },
-                                                onComplete = { cart, cash ->
+                                                onComplete = { cart, cash, consent ->
                                                     attemptedCheckoutCart = cart.id
-                                                    model.completeCheckout(cart, checkoutVersion, cash) {
+                                                    model.completeCheckout(cart, checkoutVersion, cash, consent) {
                                                         navigateTo(Screen.Receipt)
                                                     }
                                                 },
@@ -1131,6 +1154,15 @@ private fun AuthorizedShopApp(
                                             ReceiptRoute(
                                                 selectedSale,
                                                 showSales = membership.allows(Screen.Sales),
+                                                allowShare = mayOpen(Screen.Receipt),
+                                                canShareNow = {
+                                                    val active = model.access.value.membership
+                                                    active != null && active.uid == membership.uid &&
+                                                        model.state.value?.datasetId == shop.datasetId &&
+                                                        (active.allows(ShopPermission.ReadSales) ||
+                                                            active.allows(ShopPermission.Checkout) &&
+                                                            model.checkoutReceipt.value?.id == selectedSale?.id)
+                                                },
                                             ) {
                                                 model.error.value = null
                                                 if (membership.allows(Screen.Sales)) navigateTo(Screen.Sales) else selectTab(Screen.Carts)
