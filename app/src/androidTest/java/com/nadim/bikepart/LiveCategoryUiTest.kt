@@ -10,6 +10,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasAnyAncestor
@@ -97,7 +100,9 @@ class LiveCategoryUiTest(
         ).assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
         compose.onNodeWithText("Delete category?").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Rename ${category.name}").assertExists()
+        compose.onNodeWithContentDescription("Rename ${category.name}").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Actions for ${category.name}").performClick()
+        compose.onNodeWithText("Rename ${category.name}").assertIsEnabled()
     }
 
     @Test fun categoryCreationKeepsRequiredNameLabelAndCallback() {
@@ -115,17 +120,22 @@ class LiveCategoryUiTest(
 
     @Test fun deletedCategoryRemainsReachableButCannotBeRenamed() {
         var opened: String? = null
+        var restored: String? = null
         show {
             CategorySettings(shop.copy(categories = listOf(category.copy(deleted = true))),
-                false, { opened = it }, { _, _ -> })
+                false, { opened = it }, { _, _ -> }, onRestore = { restored = it })
         }
         compose.onNodeWithText(category.name).assertExists().performScrollTo().performClick()
         compose.runOnIdle { assertEquals(category.id, opened) }
         compose.onNodeWithContentDescription("Rename ${category.name}").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Actions for ${category.name}").assertDoesNotExist()
         compose.onNodeWithText("Deleted category", substring = true).assertExists()
-        compose.onNodeWithContentDescription("Restore ${category.name}")
-            .performScrollTo().assertIsEnabled()
+        compose.onNodeWithContentDescription("Restore ${category.name}").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Actions for ${category.name}")
+            .performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Rename ${category.name}").assertDoesNotExist()
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        compose.onNodeWithText("Restore ${category.name}").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(category.id, restored) }
     }
 
     @Test fun deletedCategoryFieldsRemainVisibleWithoutMutationControls() {
@@ -152,6 +162,7 @@ class LiveCategoryUiTest(
         }
         compose.onNodeWithText(category.name).assertExists()
         compose.onNodeWithContentDescription("Restore ${category.name}").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Actions for ${category.name}").assertDoesNotExist()
     }
 
     @Test fun staffCannotRestoreDeletedCategory() {
@@ -160,6 +171,7 @@ class LiveCategoryUiTest(
         }
         compose.onNodeWithText(category.name).assertExists()
         compose.onNodeWithContentDescription("Restore ${category.name}").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Actions for ${category.name}").assertDoesNotExist()
     }
 
     @Test fun newProductCategoryDropdownExcludesDeletedCategories() {
@@ -216,12 +228,37 @@ class LiveCategoryUiTest(
         compose.onNodeWithText("Receive stock").performScrollTo().assertIsEnabled()
     }
 
+    @Test fun categoryRowOpensForReadOnlyStaffWithoutMutationControls() {
+        var opened: String? = null
+        show(ShopMembership("read-only", ShopRole.Staff, emptySet())) {
+            CategorySettings(shop, false, { opened = it }, { _, _ -> error("Unexpected rename") })
+        }
+        compose.onNodeWithContentDescription("Actions for ${category.name}").assertDoesNotExist()
+        compose.onNodeWithText(category.name).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(category.id, opened) }
+    }
+
+    @Test fun editableStaffUsesOneMenuWithoutOpeningRow() {
+        var opened: String? = null
+        show(ShopMembership("editor", ShopRole.Staff, setOf(com.nadim.bikepart.sync.ShopPermission.EditProducts))) {
+            CategorySettings(shop, false, { opened = it }, { _, _ -> })
+        }
+        val menu = compose.onNodeWithContentDescription("Actions for ${category.name}")
+        menu.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        menu.performClick()
+        compose.onNodeWithText("Rename ${category.name}").assertIsEnabled()
+        compose.onNodeWithText("Delete").assertIsEnabled()
+        compose.runOnIdle { assertEquals(null, opened) }
+    }
+
     @Test fun categoryRenameKeepsRequiredNameLabelAndStableIdentity() {
         var renamed: Pair<String, String>? = null
         show { CategorySettings(shop, false, {}, { id, name -> renamed = id to name }) }
         compose.onNodeWithText(category.name).assertExists()
-        compose.onNodeWithContentDescription("Rename ${category.name}")
+        compose.onNodeWithContentDescription("Rename ${category.name}").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Actions for ${category.name}")
             .performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Rename ${category.name}").performClick()
         compose.onNodeWithText("Category name").assertIsDisplayed()
             .performTextReplacement("Motorcycle braking parts")
         compose.onNodeWithText("Save ${category.name}").assertIsEnabled().performClick()
