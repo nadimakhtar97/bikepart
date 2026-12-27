@@ -17,4 +17,4 @@ Run from repository root after pinned Node/dependencies, with no other emulator 
 firebase emulators:exec --config firebase.managed-photo-callable.test.json --only auth,firestore,functions --project demo-bikepart-permissions 'MANAGED_CALLABLE_EMULATOR=127.0.0.1:8381 npm --prefix functions run test:managed-photo-callable'
 ```
 
-Real callable/Auth/Firestore and Android contract runtime not yet executed, awaiting isolated host slot. Android client/encoder will use only Debug loopback with actual synthetic Auth. No hosted deployment or real consent.
+Actual local Gen2 callable/Auth/Firestore harness 1/1 passed (7.49s): Admin canonical upload/publish, Staff current byte/page read and revocation, rejected unauthenticated/Staff upload/foreign selector, one immutable synthetic provider object. Android client/encoder will use this Debug-only loopback with actual synthetic Auth; Android runtime pending. No hosted deployment or real consent.
