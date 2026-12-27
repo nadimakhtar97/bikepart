@@ -98,7 +98,7 @@ internal class ManagedPhotoEncoder(private val context: Context) {
                         } catch (_: IOException) {
                             false
                         }
-                        if (ok && !output.overflow && output.size > 0) return@withContext output.bytes()
+                        if (ok && !output.overflow && output.size > 0) return@withContext stripEncoderMetadata(output.bytes())
                         if (!output.overflow) invalid()
                     }
                     val edge = maxOf(bitmap.width, bitmap.height)
@@ -125,6 +125,42 @@ internal class ManagedPhotoEncoder(private val context: Context) {
         } finally {
             temporary.delete()
         }
+    }
+
+    /** Android's JPEG encoder may write an ICC APP2 segment even for sRGB
+     * pixels. The decoder above converts to sRGB; remove application/comment
+     * segments before hashing, preserving quantization, Huffman and scan bytes.
+     * This is metadata trimming, not another re-encode.
+     */
+    private fun stripEncoderMetadata(bytes: ByteArray): ByteArray {
+        fun value(index: Int) = bytes[index].toInt() and 0xff
+        if (bytes.size < 4 || value(0) != 0xff || value(1) != 0xd8 ||
+            value(bytes.size - 2) != 0xff || value(bytes.size - 1) != 0xd9) invalid()
+        val canonical = ByteArrayOutputStream(bytes.size)
+        canonical.write(bytes, 0, 2)
+        var index = 2
+        while (index < bytes.size) {
+            val start = index
+            if (value(index++) != 0xff) invalid()
+            while (index < bytes.size && value(index) == 0xff) index++
+            if (index + 2 >= bytes.size) invalid()
+            val marker = value(index++)
+            val length = (value(index) shl 8) or value(index + 1)
+            val end = index + length
+            if (length < 2 || end > bytes.size) invalid()
+            if (marker == 0xda) {
+                canonical.write(bytes, start, bytes.size - start)
+                return canonical.toByteArray()
+            }
+            val jfif = marker == 0xe0 && length == 16 &&
+                bytes.copyOfRange(index + 2, index + 7).contentEquals(byteArrayOf(74, 70, 73, 70, 0)) &&
+                value(index + 14) == 0 && value(index + 15) == 0
+            if (jfif || (marker !in 0xe0..0xef && marker != 0xfe)) {
+                canonical.write(bytes, start, end - start)
+            }
+            index = end
+        }
+        invalid()
     }
 
     private fun invalid(): Nothing =
