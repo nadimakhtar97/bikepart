@@ -18,6 +18,9 @@ function parse(action,data) {
     upload:['scope','productId','operationId','reference','bytesBase64'],
     move:['scope','reference','operationId','destinationAccountKey','expectedLocationRevision'],
     reconcile:['scope','reference','operationId','destinationAccountKey','expectedLocationRevision','objectKey'],
+    previewMove:['scope','sourceAccountKey','destinationAccountKey','operationId','afterSha256','limit'],
+    confirmMove:['scope','jobId','selectedSha256'],readMove:['scope','jobId'],runMove:['scope','jobId'],
+    pauseMove:['scope','jobId'],resumeMove:['scope','jobId'],listMoveJobs:['scope','afterJobId','limit'],
     publish:['scope','productId','operationId','editedAtMillis','counter','photos'],
     readHead:['scope','productId'],readChanges:['scope','afterRevision','limit'],
     readBlob:['scope','productId','reference'],
@@ -60,7 +63,7 @@ const errorMap={
   'capacity-exhausted':['resource-exhausted','capacity-exhausted'],
   retry:['unavailable','retry'],
 }
-const ACTIONS=['mode','listAccounts','beginEnrollment','finishEnrollment','upload','move','reconcile','publish','readHead','readChanges','readBlob']
+const ACTIONS=['mode','listAccounts','beginEnrollment','finishEnrollment','upload','move','reconcile','previewMove','confirmMove','readMove','runMove','pauseMove','resumeMove','listMoveJobs','publish','readHead','readChanges','readBlob']
 
 /** Handler for trusted service factory. No raw errors, IDs, bodies or tokens
  * in callable responses/logs. Reject unauthenticated and oversized/unknown
