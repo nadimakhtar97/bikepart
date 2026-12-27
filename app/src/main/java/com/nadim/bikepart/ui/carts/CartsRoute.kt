@@ -54,7 +54,8 @@ internal fun CartsRoute(
     }
     val pageScope = rememberCoroutineScope()
     val showCompleted = canReadHistory && pager.currentPage == 1
-    val showFab = !busy && selection == null && !showCompleted && !pager.isScrollInProgress
+    val reserveDraftFabSpace = !busy && selection == null
+    val showFab = reserveDraftFabSpace && !showCompleted && !pager.isScrollInProgress
     LaunchedEffect(selection != null, pager) {
         if (selection != null && pager.currentPage != 0) pager.scrollToPage(0)
     }
@@ -113,7 +114,7 @@ internal fun CartsRoute(
                                 onDelete = onDeleteCarts,
                             )
                         }
-                        ShopRouteColumn(bottomSpacing = if (showFab) 72.dp else 0.dp) {
+                        ShopRouteColumn(bottomSpacing = if (reserveDraftFabSpace) 72.dp else 0.dp) {
                             CartList(shop, busy, onOpenCart, selection, onSelect = { selection = it }, onDelete = onDeleteCarts)
                         }
                     }
