@@ -31,6 +31,8 @@ internal data class ProductFormRouteContext(
     val onChange: () -> Unit,
     val onSave: (ProductFormMode, ProductFormInput) -> Unit,
     val header: (@Composable () -> Unit)? = null,
+    val recoveredCameraDraft: CameraRecoveryDraft? = null,
+    val persistCameraDraft: ((CameraFormState, String?, Int?) -> Boolean)? = null,
 )
 
 /**
@@ -62,6 +64,8 @@ internal fun ProductFormRoute(
                     onManageCategory = context.onManageCategory,
                     initialCatalog = if (mode == ProductFormMode.Edit) null else initialCatalog,
                     templateMode = mode == ProductFormMode.Template,
+                    recoveredCameraDraft = context.recoveredCameraDraft,
+                    persistCameraDraft = context.persistCameraDraft,
                     save = { context.onSave(mode, it) },
                 )
             }

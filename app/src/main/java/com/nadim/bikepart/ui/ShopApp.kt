@@ -114,6 +114,8 @@ import com.nadim.bikepart.ui.products.CreateProductRoute
 import com.nadim.bikepart.ui.products.EditProductRoute
 import com.nadim.bikepart.ui.products.ProductDetailRoute
 import com.nadim.bikepart.ui.products.ProductFormMode
+import com.nadim.bikepart.ui.products.CameraRecoveryDraft
+import com.nadim.bikepart.ui.products.CameraRecoveryStore
 import com.nadim.bikepart.ui.products.ProductFormRouteContext
 import com.nadim.bikepart.ui.receiving.ArrivalRoute
 import com.nadim.bikepart.ui.receiving.ReceiveProductsRoute
@@ -147,6 +149,7 @@ import com.nadim.bikepart.updates.UpdateReminders
 import com.nadim.bikepart.updates.UpdateState
 import com.nadim.bikepart.updates.UpdateViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 
@@ -201,6 +204,11 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
         else -> false
     }
     val workspaceState = rememberAuthorizedWorkspaceState(workspaceKey, discardWorkspace)
+    val cameraRecovery = remember(context) { CameraRecoveryStore(context) }
+    LaunchedEffect(workspaceKey, discardWorkspace, access.status, membership) {
+        cameraRecovery.discardIfForeign(workspaceKey, discardWorkspace ||
+            membership == null && access.status == com.nadim.bikepart.sync.ShopAccess.Status.Failed)
+    }
     key(access.uid, membership) {
         when (gate) {
             OnboardingGate.Authorized -> {
@@ -211,7 +219,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                     if (setupGate(phoneSetup ?: com.nadim.bikepart.sync.PhoneSetup.NeedsSetup, setupFailure) ==
                         com.nadim.bikepart.ui.account.SetupGate.Ready) {
                         val shopContent: @Composable () -> Unit = {
-                            AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled)
+                            AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled, workspaceKey, cameraRecovery)
                         }
                         // Use the normal loading/error content before the dataset is known.
                         if (workspaceKey == null) shopContent()
@@ -264,6 +272,8 @@ private fun AuthorizedShopApp(
     installer: @Composable () -> AppInstaller,
     openMemberReview: Boolean,
     onMemberReviewHandled: () -> Unit,
+    cameraWorkspaceKey: String?,
+    cameraRecovery: CameraRecoveryStore,
 ) {
     val unlock = remember(membership.uid, membership.role) { com.nadim.bikepart.diagnostics.DiagnosticUnlock() }
     var diagnosticsUnlocked by remember(membership.uid, membership.role) { mutableStateOf(false) }
@@ -336,6 +346,11 @@ private fun AuthorizedShopApp(
     var destination by rememberSaveable(stateSaver = screenSaver) { mutableStateOf<Screen>(Screen.Home) }
     var route by rememberSaveable(stateSaver = screenSaver) { mutableStateOf<Screen>(Screen.Home) }
     var selectedId by rememberSaveable { mutableStateOf("") }
+    var recoveredCameraDraft by remember { mutableStateOf<CameraRecoveryDraft?>(null) }
+    fun discardCameraDraft() {
+        cameraRecovery.discard()
+        recoveredCameraDraft = null
+    }
     val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
     val salesSession = readSession?.takeIf { it.member == membership }
@@ -345,6 +360,7 @@ private fun AuthorizedShopApp(
 
     fun selectTab(screen: Screen) {
         if (!mayOpen(screen)) return
+        if (backStack.any { it in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm) }) discardCameraDraft()
         model.error.value = null
         destination = screen
         route = screen
@@ -446,10 +462,63 @@ private fun AuthorizedShopApp(
     var selectedCategoryId by rememberSaveable { mutableStateOf("") }
     val catalog = catalogPayload?.let { decodeCatalog(it) }
     val template = state?.templates?.find { it.id == templateId }
-    fun beginCatalog(draft: CatalogDraft, target: Screen, id: String? = null) { formSession++; catalogPayload = draft.encode(); templateId = id; navigateTo(target) }
+    fun beginCatalog(draft: CatalogDraft, target: Screen, id: String? = null) {
+        discardCameraDraft()
+        formSession++; catalogPayload = draft.encode(); templateId = id; navigateTo(target)
+    }
     val product = state?.products?.find { it.id == selectedId }
 
+    // A new process might be started by FileProvider before the old Activity
+    // result returns. Only an authorized Ready workspace can reopen its form.
+    LaunchedEffect(cameraWorkspaceKey, state?.datasetId) {
+        val shop = state ?: return@LaunchedEffect
+        val workspace = cameraWorkspaceKey ?: return@LaunchedEffect
+        // FileProvider can start a process while the camera is still writing.
+        // Wait until our Activity is foreground before examining that output.
+        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        if (model.access.value.membership != membership ||
+            model.phoneSetup.value != com.nadim.bikepart.sync.PhoneSetup.Ready ||
+            model.state.value?.datasetId != shop.datasetId) return@LaunchedEffect
+        val recovered = cameraRecovery.forRestart(workspace, System.currentTimeMillis()) ?: return@LaunchedEffect
+        if (membership.role != ShopRole.Admin || !membership.allows(ShopPermission.EditProducts)) {
+            discardCameraDraft(); return@LaunchedEffect
+        }
+        val screen = when (recovered.mode) {
+            ProductFormMode.Create -> Screen.Create
+            ProductFormMode.Edit -> Screen.Edit
+            ProductFormMode.Template -> Screen.TemplateForm
+        }
+        if (!mayOpen(screen) ||
+            recovered.mode == ProductFormMode.Edit && shop.products.none { it.id == recovered.productId && it.availableForSelection } ||
+            recovered.mode == ProductFormMode.Template && recovered.templateId != null &&
+                shop.templates.none { it.id == recovered.templateId && !it.retired }) {
+            discardCameraDraft(); return@LaunchedEffect
+        }
+        if (recovered.initialCatalog != null && runCatching { decodeCatalog(recovered.initialCatalog) }.isFailure) {
+            discardCameraDraft(); return@LaunchedEffect
+        }
+        // Claim for this process at the route transition. A subsequent process
+        // still sees the pending file; transient gates in this process do not
+        // reapply an older snapshot. Do not change the original expiry.
+        cameraRecovery.claim(recovered)
+        recoveredCameraDraft = recovered
+        selectedId = recovered.productId
+        templateId = recovered.templateId
+        catalogPayload = recovered.initialCatalog
+        formSession++
+        destination = if (screen == Screen.TemplateForm) Screen.More else Screen.Stock
+        backStack.clear()
+        backStack.add(destination)
+        if (screen == Screen.Edit) backStack.add(Screen.Detail)
+        if (screen == Screen.TemplateForm) backStack.add(Screen.Templates)
+        route = screen
+        backStack.add(screen)
+        model.error.value = null
+        timber.log.Timber.d("step=product_camera outcome=recovered")
+    }
+
     fun back() {
+        if (route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) discardCameraDraft()
         if (route is Screen.Scan) {
             if (backStack.getOrNull(backStack.lastIndex - 1) == scanReturn) {
                 backStack.removeLastOrNull()
@@ -504,10 +573,11 @@ private fun AuthorizedShopApp(
     fun formStateKey(screen: Screen) = "form:$formSession:$screen:$selectedId:$catalogPayload"
     // A fresh Edit must not restore a discarded or previously saved draft.
     fun editProductDetails() {
+        discardCameraDraft()
         stockState.removeState(formStateKey(Screen.Edit))
         navigateTo(Screen.Edit)
     }
-    fun addProduct() { catalogPayload = null; formSession++; navigateTo(Screen.Create) }
+    fun addProduct() { discardCameraDraft(); catalogPayload = null; formSession++; navigateTo(Screen.Create) }
     fun openStock(health: StockHealth?, query: String = "") {
         stockState.removeState("stock:$stockSession")
         stockSession++
@@ -633,7 +703,31 @@ private fun AuthorizedShopApp(
                                     navigateTo(Screen.CategoryDetail(id))
                                 },
                                 onChange = { model.error.value = null },
+                                recoveredCameraDraft = recoveredCameraDraft,
+                                persistCameraDraft = if (cameraWorkspaceKey != null && membership.role == ShopRole.Admin &&
+                                    route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) { form, pendingName, replacement ->
+                                    val mode = when (route) {
+                                        Screen.Edit -> ProductFormMode.Edit
+                                        Screen.TemplateForm -> ProductFormMode.Template
+                                        else -> ProductFormMode.Create
+                                    }
+                                    if (model.access.value.membership != membership ||
+                                        model.phoneSetup.value != com.nadim.bikepart.sync.PhoneSetup.Ready ||
+                                        model.state.value?.datasetId != shop.datasetId) false
+                                    else {
+                                        val ok = cameraRecovery.write(CameraRecoveryDraft(cameraWorkspaceKey, mode,
+                                            selectedId.takeIf { mode == ProductFormMode.Edit }.orEmpty(),
+                                            templateId.takeIf { mode == ProductFormMode.Template }, catalogPayload,
+                                            form, pendingName, replacement, System.currentTimeMillis(), cameraRecovery.process))
+                                        // After a cancelled/received result, don't leave a stale pending capture if disk is full.
+                                        if (!ok && pendingName == null) cameraRecovery.clear(keepPhotos = true)
+                                        ok
+                                    }
+                                } else null,
                                 onSave = { mode, input ->
+                                    // Never revive a Create that might already have committed if the process dies after Save.
+                                    cameraRecovery.clear(keepPhotos = true)
+                                    recoveredCameraDraft = null
                                     val editing =
                                         if (mode == ProductFormMode.Edit) product else null
                                     val importPhoto = { uri: String ->

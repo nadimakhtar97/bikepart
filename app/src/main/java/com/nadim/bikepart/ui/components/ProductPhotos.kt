@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.MediaStore
@@ -48,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,6 +74,8 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import com.nadim.bikepart.ui.products.isOwnedProductDraftName
 import java.io.File
 import java.nio.ByteBuffer
 import com.nadim.bikepart.ui.theme.shopIconPainter as painterResource
@@ -80,12 +84,12 @@ private const val DraftCameraFolder = "product-camera-drafts"
 private const val DraftCameraLifetimeMillis = 24L * 60L * 60L * 1000L
 
 /** Identify only files created by this flow, never gallery or imported product images. */
-private fun cameraDraftFile(context: Context, uri: Uri): File? {
+internal fun cameraDraftFile(context: Context, uri: Uri): File? {
     if (uri.scheme != "content" || uri.authority != "${context.packageName}.fileprovider") return null
     val segments = uri.pathSegments
     if (segments.size != 2 || segments[0] != DraftCameraFolder) return null
     val name = segments[1]
-    if (!name.matches(Regex("capture_[a-zA-Z0-9_-]+\\.jpg"))) return null
+    if (!isOwnedProductDraftName(name)) return null
     return File(File(context.filesDir, DraftCameraFolder), name)
 }
 
@@ -96,7 +100,7 @@ internal fun deleteSavedCameraDraft(context: Context, uri: Uri) {
 /** Expire abandoned captures without deleting any path held by the current draft. */
 internal fun expiredCameraDraftFiles(directory: File, protectedPaths: Set<String>, now: Long): List<File> =
     directory.listFiles()?.filter {
-        it.isFile && it.name.matches(Regex("capture_[a-zA-Z0-9_-]+\\.jpg")) &&
+        it.isFile && isOwnedProductDraftName(it.name) &&
             it.absolutePath !in protectedPaths && it.lastModified() < now - DraftCameraLifetimeMillis
     }.orEmpty()
 
@@ -154,12 +158,24 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
     load: PhotoLoader, select: (List<String>) -> Unit, remove: () -> Unit,
     multipleUris: List<String>?, removeSelected: (String) -> Unit,
     editDraft: ProductPhotoDraft? = null, updateDraft: (ProductPhotoDraft) -> Unit = {},
+    recoveredCaptureName: String? = null,
+    recoveredReplacement: Int? = null,
+    persistCameraDraft: ((String?, Int?, Map<String, String>) -> Boolean)? = null,
+    onPreparingCamera: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    var replacing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var replacing by rememberSaveable { mutableStateOf(recoveredReplacement) }
     var viewing by rememberSaveable { mutableStateOf<Int?>(null) }
     var selectionError by remember { mutableStateOf<String?>(null) }
+    var preparingCamera by remember { mutableStateOf(false) }
+    val photoBusy = busy || preparingCamera
+    val captureScope = rememberCoroutineScope()
+    val currentSelected by rememberUpdatedState((listOfNotNull(uri) + multipleUris.orEmpty() +
+        editDraft?.items.orEmpty().mapNotNull { it.uri }).distinct())
+    val currentBusy by rememberUpdatedState(busy)
+    val currentPersist by rememberUpdatedState(persistCameraDraft)
+    val preparingChanged by rememberUpdatedState(onPreparingCamera)
     fun accept(selected: List<String>) {
         val index = replacing
         replacing = null
@@ -180,26 +196,31 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
     var showSourceDialog by remember { mutableStateOf(false) }
 
     val cameraLauncher = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
-        val path = pendingCameraPath
+        val path = pendingCameraPath ?: return@rememberLauncherForActivityResult
         pendingCameraPath = null
-        val file = path?.let { File(it) }
+        val file = File(path).takeIf {
+            it.parentFile == File(context.filesDir, DraftCameraFolder) &&
+                it.name.matches(Regex("capture_[a-zA-Z0-9_-]+\\.jpg"))
+        } ?: return@rememberLauncherForActivityResult
         val data = result.data
         if (result.resultCode != Activity.RESULT_OK) {
             diagnosticEvents.record(DiagnosticEvent.CAMERA_CANCELLED)
-            file?.delete()
+            file.delete()
+            replacing = null
+            currentPersist?.invoke(null, null, emptyMap())
             return@rememberLauncherForActivityResult
         }
 
         val selectedUri = try {
             when {
-                file != null && file.isFile && file.length() > 200 ->
+                file.isFile && file.length() > 200 ->
                     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
                 data?.data != null -> data.data
                 else -> {
                     @Suppress("DEPRECATION")
                     val bitmap = data?.extras?.get("data") as? Bitmap
-                    if (bitmap != null && file != null) {
+                    if (bitmap != null) {
                         val saved = file.outputStream().use { out ->
                             bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
                         }
@@ -224,43 +245,74 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             accept(listOf(selectedUri.toString()))
         } else {
             diagnosticEvents.record(DiagnosticEvent.CAMERA_EMPTY_RESULT)
-            file?.delete()
+            file.delete()
+            replacing = null
             timber.log.Timber.w("step=product_camera outcome=failed reason=empty_result")
-            selectionError = "The camera didn't return a photo. Try again or choose from gallery."
+            selectionError = resources.getString(R.string.camera_recovery_empty)
         }
+        currentPersist?.invoke(null, null, emptyMap())
     }
 
     fun launchCamera() {
-        try {
-            selectionError = null
-            val directory = File(context.filesDir, DraftCameraFolder).apply { mkdirs() }
-            val selected = listOfNotNull(uri) + multipleUris.orEmpty() + editDraft?.items.orEmpty().mapNotNull { it.uri }
-            val protectedPaths = selected.mapNotNull { cameraDraftFile(context, it.toUri())?.absolutePath }.toMutableSet()
-            pendingCameraPath?.let(protectedPaths::add)
-            expiredCameraDraftFiles(directory, protectedPaths, System.currentTimeMillis()).forEach { it.delete() }
-            val file = File.createTempFile("capture_", ".jpg", directory)
-            pendingCameraPath = file.absolutePath
+        if (currentBusy || preparingCamera || pendingCameraPath != null) return
+        val selected = currentSelected
+        val replacement = replacing
+        val requiresJournal = currentPersist != null
+        preparingCamera = true
+        preparingChanged(true)
+        captureScope.launch {
+            var copies: CameraGalleryCopies? = null
+            var adopted = false
+            try {
+                selectionError = null
+                if (requiresJournal) {
+                    copies = stageCameraGalleryCopies(context, selected)
+                    if (copies == null) {
+                        selectionError = resources.getString(R.string.camera_recovery_gallery_failed)
+                        return@launch
+                    }
+                    if (currentSelected != selected || replacing != replacement || currentBusy) return@launch
+                }
+                val directory = File(context.filesDir, DraftCameraFolder).apply { mkdirs() }
+                val protectedPaths = selected.mapNotNull { cameraDraftFile(context, it.toUri())?.absolutePath }.toMutableSet()
+                copies?.files?.mapTo(protectedPaths) { it.absolutePath }
+                expiredCameraDraftFiles(directory, protectedPaths, System.currentTimeMillis()).forEach { it.delete() }
+                val file = File.createTempFile("capture_", ".jpg", directory)
+                pendingCameraPath = file.absolutePath
 
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
-
-            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
-                putExtra(MediaStore.EXTRA_OUTPUT, contentUri)
-                clipData = ClipData.newRawUri("photo", contentUri)
-                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // Commit the raw form with owned, readable prior images before
+                // exposing the pending output to the external camera.
+                if (requiresJournal && currentPersist?.invoke(file.name, replacement, copies?.uriMap.orEmpty()) != true) {
+                    file.delete()
+                    pendingCameraPath = null
+                    selectionError = resources.getString(R.string.camera_recovery_write_failed)
+                    return@launch
+                }
+                adopted = true
+                val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                    putExtra(MediaStore.EXTRA_OUTPUT, contentUri)
+                    clipData = ClipData.newRawUri("photo", contentUri)
+                    addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                cameraLauncher.launch(intent)
+                diagnosticEvents.record(DiagnosticEvent.CAMERA_LAUNCHED)
+                timber.log.Timber.d("step=product_camera outcome=launched")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                pendingCameraPath?.let { File(it).delete() }
+                pendingCameraPath = null
+                replacing = null
+                if (adopted) currentPersist?.invoke(null, null, emptyMap())
+                diagnosticEvents.record(DiagnosticEvent.CAMERA_LAUNCH_FAILED)
+                timber.log.Timber.w("step=product_camera outcome=failed reason=launch_error")
+                selectionError = resources.getString(R.string.could_not_open_camera, e.localizedMessage ?: resources.getString(R.string.unknown_error))
+            } finally {
+                if (!adopted) copies?.files?.forEach { it.delete() }
+                preparingCamera = false
+                preparingChanged(false)
             }
-            cameraLauncher.launch(intent)
-            diagnosticEvents.record(DiagnosticEvent.CAMERA_LAUNCHED)
-            timber.log.Timber.d("step=product_camera outcome=launched")
-        } catch (e: Exception) {
-            pendingCameraPath?.let { File(it).delete() }
-            pendingCameraPath = null
-            diagnosticEvents.record(DiagnosticEvent.CAMERA_LAUNCH_FAILED)
-            timber.log.Timber.w("step=product_camera outcome=failed reason=launch_error")
-            selectionError = resources.getString(R.string.could_not_open_camera, e.localizedMessage ?: resources.getString(R.string.unknown_error))
         }
     }
 
@@ -273,9 +325,61 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         }
     }
 
+    // A cold process cannot infer RESULT_OK from an output file. Offer the
+    // candidate explicitly, instead of automatically adding a canceled photo.
+    var recoveryName by rememberSaveable { mutableStateOf(recoveredCaptureName) }
+    val recoveredFile = recoveryName?.let { name ->
+        if (name.matches(Regex("capture_[a-zA-Z0-9_-]+\\.jpg")))
+            File(File(context.filesDir, DraftCameraFolder), name) else null
+    }
+    val recoveredUri by produceState<Uri?>(null, recoveredFile) {
+        value = withContext(Dispatchers.IO) {
+            recoveredFile?.takeIf { file ->
+                file.isFile && file.length() in 201..MAX_PHOTO_BYTES &&
+                    BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                        BitmapFactory.decodeFile(file.absolutePath, this)
+                    }.let { it.outWidth > 0 && it.outHeight > 0 }
+            }?.let { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
+        }
+    }
+    if (recoveryName != null) {
+        fun finishRecovery(use: Boolean) {
+            val candidate = recoveredUri
+            if (use && candidate != null) accept(listOf(candidate.toString()))
+            else { recoveredFile?.delete(); replacing = null }
+            recoveryName = null
+            currentPersist?.invoke(null, null, emptyMap())
+        }
+        AlertDialog(
+            onDismissRequest = { finishRecovery(false) },
+            title = { Text(stringResource(R.string.camera_recovery_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    Text(stringResource(R.string.camera_recovery_message))
+                    recoveredUri?.let { candidate ->
+                        ProductPhoto(null, load, Modifier.size(160.dp), selectedUri = candidate.toString())
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { finishRecovery(true) }, enabled = recoveredUri != null) {
+                    Text(stringResource(R.string.camera_recovery_use))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { finishRecovery(false) }) {
+                    Text(stringResource(R.string.camera_recovery_discard))
+                }
+            },
+        )
+    }
+
     val multiple = multipleUris != null
     val addLabel = stringResource(R.string.photos_add)
     ShopSection(stringResource(if (multiple) R.string.photos_section else R.string.photo_section)) {
+        if (preparingCamera) Text(stringResource(R.string.camera_recovery_preparing),
+            style = MaterialTheme.typography.bodySmall)
         val hasPhoto = uri != null || (!removed && reference != null)
         val description = stringResource(R.string.photo_description)
         if (multipleUris != null) {
@@ -285,7 +389,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                 else LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     itemsIndexed(items) { index, item ->
                         DraftPhotoPreview(
-                            item.reference, item.uri, index + 1, load, busy,
+                            item.reference, item.uri, index + 1, load, photoBusy,
                             view = { viewing = index },
                             replace = { replacing = index; showSourceDialog = true },
                             remove = { updateDraft(editDraft.remove(index)) },
@@ -294,7 +398,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                 }
                 viewing?.let { start ->
                     ProductPhotoViewer(items, start, load, close = { viewing = null }, delete = { index ->
-                        if (!busy) {
+                        if (!photoBusy) {
                             val next = editDraft.remove(index)
                             viewing = if (next.items.isEmpty()) null else minOf(index, next.items.lastIndex)
                             updateDraft(next)
@@ -306,18 +410,18 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                 if (inheritedPhoto != null || multipleUris.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                         if (inheritedPhoto != null) {
-                            item { DraftPhotoPreview(inheritedPhoto, null, 1, load, busy, remove = remove) }
+                            item { DraftPhotoPreview(inheritedPhoto, null, 1, load, photoBusy, remove = remove) }
                         }
                         itemsIndexed(multipleUris, key = { _, selected -> selected }) { index, selected ->
                             val number = index + if (inheritedPhoto == null) 1 else 2
-                            DraftPhotoPreview(null, selected, number, load, busy) { removeSelected(selected) }
+                            DraftPhotoPreview(null, selected, number, load, photoBusy) { removeSelected(selected) }
                         }
                     }
                 }
             }
             Text(stringResource(R.string.photos_description), style = MaterialTheme.typography.bodyMedium)
             ShopSecondaryButton(
-                enabled = !busy && (editDraft == null || editDraft.items.size < MAX_PRODUCT_PHOTOS),
+                enabled = !photoBusy && (editDraft == null || editDraft.items.size < MAX_PRODUCT_PHOTOS),
                 onClick = { replacing = null; showSourceDialog = true },
                 modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
             ) {
@@ -342,7 +446,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                             .fillMaxSize()
                             .clip(photoShape)
                             .clickable(
-                                enabled = !busy,
+                                enabled = !photoBusy,
                                 onClickLabel = replaceLabel
                             ) { showSourceDialog = true },
                         uri, onImageSize = { width, height ->
@@ -351,7 +455,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                     // Filled icon button with scheme roles replaces the hand-colored
                     // black/white scrim; round shape is the spec default for filled.
                     FilledIconButton(
-                        onClick = remove, enabled = !busy,
+                        onClick = remove, enabled = !photoBusy,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.inverseSurface,
                             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
@@ -383,7 +487,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                 )
             }
             ShopSecondaryButton(
-                enabled = !busy, onClick = { showSourceDialog = true },
+                enabled = !photoBusy, onClick = { showSourceDialog = true },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = ShopSpacing.touchTarget)
@@ -410,7 +514,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy,
+                    enabled = !photoBusy,
                     onClick = {
                         showSourceDialog = false
                         val request = PickVisualMediaRequest(PickVisualMedia.ImageOnly)
@@ -423,7 +527,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     TextButton(
-                        enabled = !busy,
+                        enabled = !photoBusy,
                         onClick = {
                             showSourceDialog = false
                             val hasPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
