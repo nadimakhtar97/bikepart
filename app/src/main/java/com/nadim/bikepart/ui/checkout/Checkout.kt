@@ -1,6 +1,15 @@
 package com.nadim.bikepart.ui.checkout
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -40,13 +49,17 @@ internal fun CashCheckout(
     cart: Cart, busy: Boolean,
     error: ShopError?,
     onChange: () -> Unit,
-    complete: (String) -> Unit
+    allowReceiptShare: Boolean,
+    complete: (String, String?) -> Unit
 ) {
 
     val unavailableLines = cart.lines.any { line ->
         shop.products.find { it.id == line.productId }?.availableForSelection != true
     }
     var cash by rememberSaveable(cart.id) { mutableStateOf("") }
+    val recipient = if (allowReceiptShare) com.nadim.bikepart.receipt.whatsappRecipient(cart.customerPhone) else null
+    // Consent is for this exact recipient and this explicit checkout, not a saved preference.
+    var whatsappConsent by remember(cart.id, recipient) { mutableStateOf(false) }
     val tender = cash.trim().takeIf { it.matches(Regex("[0-9]+")) }?.toLongOrNull()
     val tenderError = error?.takeIf { it.field == ProductField.CashReceived }?.message
         ?: if (tender != null && tender < cart.totalRupees) {
@@ -108,5 +121,28 @@ internal fun CashCheckout(
         }
     }
 
-    ShopPrimaryButton(if (busy) stringResource(R.string.saving_sale) else stringResource(R.string.complete_cash_sale), enabled = !busy && !unavailableLines, onClick = { complete(cash) })
+    if (recipient != null) {
+        ShopGroup {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget)
+                    .toggleable(value = whatsappConsent, enabled = !busy, role = Role.Checkbox,
+                        onValueChange = { whatsappConsent = it }),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
+            ) {
+                Checkbox(checked = whatsappConsent, enabled = !busy, onCheckedChange = null)
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.receipt_whatsapp_consent), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.receipt_whatsapp_consent_details, "+$recipient"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    } else if (allowReceiptShare && cart.customerPhone.isNotBlank()) {
+        Text(stringResource(R.string.receipt_whatsapp_invalid_phone),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    ShopPrimaryButton(if (busy) stringResource(R.string.saving_sale) else stringResource(R.string.complete_cash_sale), enabled = !busy && !unavailableLines,
+        onClick = { complete(cash, recipient.takeIf { whatsappConsent }) })
 }

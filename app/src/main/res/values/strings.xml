@@ -1519,4 +1519,18 @@
         <item quantity="other">%1$s pieces</item>
     </plurals>
     <string name="staging_sign_in_unavailable">Google sign-in is not configured for this Staging build.</string>
+    <string name="receipt_whatsapp_consent">Open WhatsApp receipt after sale</string>
+    <string name="receipt_whatsapp_consent_details">Customer agreed to receive a receipt at %1$s. You will tap Send in WhatsApp.</string>
+    <string name="receipt_whatsapp_invalid_phone">Enter a valid customer mobile number to use WhatsApp. You can still complete this sale.</string>
+    <string name="receipt_whatsapp_unavailable">WhatsApp could not open. Your receipt is saved.</string>
+    <string name="receipt_share_text">Open text receipt in WhatsApp</string>
+    <string name="receipt_share_image">Share receipt image in WhatsApp</string>
+    <string name="receipt_share_other_image">Share image with another app</string>
+    <string name="receipt_share_recipient_confirmation">Choose the intended customer and confirm the recipient before tapping Send.</string>
+    <string name="receipt_share_image_missing">WhatsApp is unavailable. You can choose another app below.</string>
+    <string name="receipt_share_image_too_large">Could not create the complete receipt image. Your saved receipt is unchanged.</string>
+    <string name="receipt_share_text_too_large">Could not prepare the complete text receipt. You can share the image instead.</string>
+    <string name="receipt_choose_whatsapp">Choose WhatsApp</string>
+    <string name="receipt_choose_app">Choose an app for the receipt image</string>
+    <string name="receipt_share_image_preparing">Preparing receipt image…</string>
 </resources>

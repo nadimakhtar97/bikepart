@@ -15,6 +15,27 @@ The display ordinal never identifies a checkout or a stock operation.
 - When checkout is interrupted, look up the original cart/sale identity first. If Firestore already confirmed the sale but the UI did not show it, recover and apply the original receipt. Do not create a new sale or deduct stock twice.
 - Preserve one Room transaction for the receipt, stock and cart completion. Keep recorded receipt line values immutable even if a product changes later.
 
+## Optional receipt sharing (post-commit only)
+
+Checkout can optionally open the customer's WhatsApp text composer when the
+cashier confirms the customer's consent and the saved phone has an unambiguous
+international number. Only a freshly committed explicit checkout is eligible.
+`CheckoutCompletion.freshlyCommitted` excludes existing receipts and submitted
+online attempts; `CheckoutReceiptShareEvents` is an in-memory non-replaying
+signal, not a durable queue. Receipt observers, recovery, re-entry, and sync never
+launch another app. Failure to render/open WhatsApp never changes the sale.
+
+From the authorized receipt, manually open text or share a bounded PNG. The PNG
+is constructed from immutable receipt-facing fields, not a UI screenshot. It
+omits internal IDs, customer PII, buying costs and secrets; the exact phone is
+used only in the targeted text-link recipient. Images are stored in a dedicated
+private cache path (24-hour lazy pruning), transferred via FileProvider with a
+temporary read-only grant. The image recipient is always selected and confirmed
+by the cashier in the chosen app; no undocumented recipient extras or automatic
+sending. Recheck current receipt authorization before launching, including after
+image rendering. An unavailable WhatsApp never invokes a browser; another app
+chooser is a separate explicit manual action.
+
 ## First checks
 
 [CheckoutTest](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutTest.kt) covers local rollback, retry and a durable receipt; [CheckoutRepositoryTest](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutRepositoryTest.kt) covers online recovery via the repository; [StockSyncOutboxTest](../../../app/src/androidTest/java/com/nadim/bikepart/StockSyncOutboxTest.kt) covers an unconfirmed online attempt surviving reopen. [SharedCartCheckoutTest](../../../app/src/androidTest/java/com/nadim/bikepart/SharedCartCheckoutTest.kt) covers shared checkout. Before adding a duplicate test, check which failure boundary these already exercise. For a process-interruption test, restart after remote confirmation but before local receipt application, then verify one receipt, one deduction and no unfinished copy of the cart.

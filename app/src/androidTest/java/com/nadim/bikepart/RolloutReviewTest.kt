@@ -167,7 +167,7 @@ class RolloutReviewTest {
                                 12 -> CartsRoute(shop, false, {}, {}, {}) { SalesHistoryContent(session) {} }
                                 13 -> CartRoute(shop, CartDraft(cart), false, null, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {})
                                 14 -> CartProductsRoute(shop, CartDraft(cart), false, null, { null }, {}, {}, { _, _ -> })
-                                15 -> CheckoutRoute(shop, cart, null, false, null, {}, { _, _ -> }, {})
+                                15 -> CheckoutRoute(shop, cart, null, false, null, {}, { _, _, _ -> }, {})
                                 16 -> ReceiveProductsRoute(shop, false, { null }, {}, {}, {}, {})
                                 17 -> MoreRoute(shop, false, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
                                 18 -> AppearanceRoute(theme, false, {})
@@ -181,7 +181,7 @@ class RolloutReviewTest {
                                 26 -> ArchivedProductsRoute(shop, { null }, {})
                                 27 -> SalesRoute(session, onOpenReceipt = {})
                                 29 -> ReportsRoute(session, { _, _ -> }, {}, {})
-                                28 -> ReceiptRoute(sale, true, {})
+                                28 -> ReceiptRoute(sale, true, onOpenSales = {})
                                 30 -> TemplateListRoute(shop, false, {}, {}, {})
                                 31 -> TemplateDetailRoute(shop, template, false, { null }, {}, {}, {})
                                 32 -> TemplateFormRoute(form, null, false)
