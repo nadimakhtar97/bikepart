@@ -108,6 +108,26 @@ internal fun expiredCameraDraftFiles(directory: File, protectedPaths: Set<String
 
 internal typealias PhotoLoader = suspend (PhotoReference) -> ByteArray?
 
+/**
+ * Completed app-owned capture and recovery-copy files are already private and readable.
+ * Check the same encoded-byte limit and decode directly from disk rather than allocating
+ * a complete compressed ByteArray for every visible thumbnail. Unowned picker URIs
+ * retain the bounded stream path (providers may not expose reliable file lengths).
+ */
+private fun selectedPhotoSource(context: Context, uri: Uri): ImageDecoder.Source? {
+    val draft = cameraDraftFile(context, uri)
+    if (draft != null) {
+        val file = draft.canonicalFile
+        if (file.parentFile != draft.parentFile?.canonicalFile || file.name != draft.name ||
+            !file.isFile || file.length() !in 1..MAX_PHOTO_BYTES
+        ) return null
+        return ImageDecoder.createSource(file)
+    }
+    return context.contentResolver.openInputStream(uri)?.use { input ->
+        input.readNBytes(MAX_PHOTO_BYTES.toInt() + 1).takeIf { it.size <= MAX_PHOTO_BYTES }
+    }?.let { ImageDecoder.createSource(ByteBuffer.wrap(it)) }
+}
+
 /** Empty-photo placeholder glyph size (icon-button spec glyph scale). */
 private val PhotoPlaceholderIconSize = 32.dp
 
@@ -122,16 +142,15 @@ internal fun ProductPhoto(
     reference: PhotoReference?, load: PhotoLoader, modifier: Modifier = Modifier,
     selectedUri: String? = null, decodeSize: Int = 512, onImageSize: ((Int, Int) -> Unit)? = null
 ) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(null, reference, selectedUri, decodeSize) {
         value = null
         try {
             value = withContext(Dispatchers.IO) {
-                val bytes = if (selectedUri != null) resolver.openInputStream(selectedUri.toUri())?.use { input ->
-                    input.readNBytes(MAX_PHOTO_BYTES.toInt() + 1).takeIf { it.size <= MAX_PHOTO_BYTES }
-                } else reference?.let { load(it) }
-                bytes?.let {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(it))) { decoder, info, _ ->
+                val source = if (selectedUri != null) selectedPhotoSource(context, selectedUri.toUri())
+                    else reference?.let { load(it) }?.let { ImageDecoder.createSource(ByteBuffer.wrap(it)) }
+                source?.let {
+                    ImageDecoder.decodeBitmap(it) { decoder, info, _ ->
                         val largest = maxOf(info.size.width, info.size.height)
                         decoder.setTargetSampleSize(((largest.toLong() + decodeSize - 1) / decodeSize).toInt().coerceAtLeast(1))
                     }.asImageBitmap()
