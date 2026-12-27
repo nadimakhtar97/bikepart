@@ -11,13 +11,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.sync.ManagedPhotoAccount
+import com.nadim.bikepart.sync.ManagedConsentOutcome
+import com.nadim.bikepart.sync.connectManagedStorage
+import com.nadim.bikepart.sync.managedPhotoAuthorizationRequest
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import kotlinx.coroutines.CancellationException
@@ -56,27 +57,19 @@ internal fun ManagedPhotoAccountSettings(model: ShopViewModel, generation: Strin
         scope.launch {
             try {
                 val session = model.managedPhotoAccountSession() ?: return@launch
-                val attempt = session.client.beginEnrollment(account?.accountKey)
-                if (!session.current()) return@launch
-                val request = AuthorizationRequest.builder()
-                    .setRequestedScopes(listOf(Scope("openid"), Scope("https://www.googleapis.com/auth/drive.file")))
-                    .setOptOutIncludingGrantedScopes(true)
-                    .requestOfflineAccess(attempt.serverClientId, account != null)
-                    .build()
-                val started = client.authorize(request).awaitResult()
-                if (!session.current()) return@launch
-                val result = if (started.hasResolution()) CompletableDeferred<AuthorizationResult?>().also {
-                    pending = it
-                    resolution.launch(IntentSenderRequest.Builder(requireNotNull(started.pendingIntent)).build())
-                }.await() else started
-                if (!session.current()) return@launch
-                val code = result?.serverAuthCode
-                if (code.isNullOrBlank()) { message = R.string.managed_storage_cancelled; return@launch }
-                val connected = session.client.finishEnrollment(attempt.attemptId, code)
-                if (!session.current()) return@launch
-                if (account != null && connected != account.accountKey) throw IllegalStateException("invalid-photo-result")
-                message = R.string.managed_storage_connected
-                refresh++
+                when (connectManagedStorage(session.client, account, session.current) { attempt, reconnect ->
+                    val started = client.authorize(managedPhotoAuthorizationRequest(attempt, reconnect)).awaitResult()
+                    if (!session.current()) return@connectManagedStorage null
+                    val result = if (started.hasResolution()) CompletableDeferred<AuthorizationResult?>().also {
+                        pending = it
+                        resolution.launch(IntentSenderRequest.Builder(requireNotNull(started.pendingIntent)).build())
+                    }.await() else started
+                    result?.serverAuthCode
+                }) {
+                    ManagedConsentOutcome.Connected -> { message = R.string.managed_storage_connected; refresh++ }
+                    ManagedConsentOutcome.Cancelled -> message = R.string.managed_storage_cancelled
+                    ManagedConsentOutcome.SessionChanged -> Unit
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { message = R.string.managed_storage_retry }
             finally { pending = null; busy = false }
