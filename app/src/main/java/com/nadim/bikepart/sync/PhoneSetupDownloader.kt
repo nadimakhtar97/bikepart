@@ -9,6 +9,10 @@ import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.CartSequenceRow
 import com.nadim.bikepart.shop.ConfirmedStockUpdate
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.LocalBackup
+import com.nadim.bikepart.shop.readDraftNumber
+import com.nadim.bikepart.shop.receiptLabel
+import timber.log.Timber
 import com.nadim.bikepart.shop.StateRow
 import com.nadim.bikepart.shop.canonicalLiveJson
 import kotlinx.coroutines.CancellationException
@@ -645,9 +649,25 @@ internal class PhoneSetupDownloader(
         val out = mutableListOf<SetupRemoteSale>()
         for (doc in snap.documents) {
             if (!current(uid, sessionCurrent)) return null
-            val sale = readSaleDoc(doc) ?: continue
-            if (sale.datasetId != datasetId) continue
-            out += sale
+            if (doc.getString("datasetId") != datasetId || doc.getString("outcome") != "confirmed") continue
+            val sale = readSaleDoc(doc) ?: return null
+            if (!current(uid, sessionCurrent)) return null
+            val verifiedSale = if (doc.contains("receipt")) {
+                val attempt = try {
+                    remoteShop.collection("stockCheckoutAttempts").document(doc.id).get(Source.SERVER).awaitResult()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED || e.isRetryableOutboxError()) return null
+                    throw e
+                }
+                if (!current(uid, sessionCurrent)) return null
+                val payload = verifiedSetupSalePayload(doc, attempt, sale.payload)
+                if (payload == null) {
+                    Timber.w("step=sales outcome=failed reason=unverified_sale_origin")
+                    return null
+                }
+                sale.copy(payload = payload)
+            } else sale
+            out += verifiedSale
         }
         out.sortBy { runCatching { JSONObject(it.payload).getLong("recordedAt") }.getOrDefault(0L) }
         return out
@@ -787,6 +807,7 @@ internal class PhoneSetupDownloader(
 
     private fun readSaleDoc(document: DocumentSnapshot): SetupRemoteSale? {
         if (!document.exists() || document.getString("outcome") != "confirmed") return null
+        if (document.contains("receipt") && document.get("receipt") !is Map<*, *>) return null
         val payload = document.checkoutReceiptPayload() ?: return null
         val datasetId = document.getString("datasetId") ?: return null
         if (JSONObject(payload).optString("saleId") != document.id ||
@@ -795,6 +816,37 @@ internal class PhoneSetupDownloader(
         if (lines.isEmpty()) return null
         val actorUid = document.getString("actorUid") ?: return null
         return SetupRemoteSale(datasetId, actorUid, payload, lines)
+    }
+
+    /**
+     * The structured receipt is the only source of money, line details and stock.
+     * Numbering metadata lives in payloadJson, whose hash is sealed by the
+     * committed checkout attempt. Recheck that proof before importing only the
+     * origin and optional recognized display label into the staged shop.
+     */
+    private fun verifiedSetupSalePayload(
+        sale: DocumentSnapshot, attempt: DocumentSnapshot, structuredPayload: String,
+    ): String? {
+        if (!attempt.exists() || attempt.metadata.isFromCache || attempt.metadata.hasPendingWrites() ||
+            sale.metadata.isFromCache || sale.metadata.hasPendingWrites()) return null
+        val source = sale.getString("payloadJson") ?: return null
+        if (attempt.getString("state") != "committed" ||
+            attempt.getString("saleId") != sale.id ||
+            attempt.getString("actorUid") != sale.getString("actorUid") ||
+            attempt.getString("datasetId") != sale.getString("datasetId") ||
+            attempt.getString("fingerprint") != LocalBackup.hash(source.toByteArray(Charsets.UTF_8)) ||
+            attempt.get("lines") != sale.get("stockLines")) return null
+        val original = runCatching { JSONObject(source) }.getOrNull() ?: return null
+        val decoded = JSONObject(structuredPayload)
+        val origin = original.opt("originDeviceId") as? String ?: return null
+        if (!origin.matches(Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")) ||
+            origin != attempt.getString("originDeviceId") ||
+            original.opt("saleId") != sale.id ||
+            original.opt("cartId") != decoded.opt("cartId") ||
+            original.optLong("cartNumber", 0) != decoded.optLong("cartNumber", -1)) return null
+        decoded.put("originDeviceId", origin)
+        readDraftNumber(original, decoded.getString("cartId"))?.let { decoded.put("draftDisplay", it.receiptLabel()) }
+        return decoded.toString()
     }
 
     private fun readOperationDoc(document: DocumentSnapshot): SetupRemoteOperation? {
