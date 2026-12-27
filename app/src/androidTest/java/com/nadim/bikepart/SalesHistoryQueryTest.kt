@@ -2,6 +2,11 @@ package com.nadim.bikepart
 
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -10,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.nadim.bikepart.shop.DraftNumberRow
 import com.nadim.bikepart.shop.SaleRow
 import com.nadim.bikepart.shop.SalesFilter
 import com.nadim.bikepart.shop.Shop
@@ -17,6 +23,7 @@ import com.nadim.bikepart.shop.ShopDatabase
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.ui.sales.SaleReceipt
 import com.nadim.bikepart.ui.sales.SalesHistory
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import java.time.Instant
@@ -76,6 +83,49 @@ class SalesHistoryQueryTest {
         }
     }
 
+    @Test fun completedRowsAndDetailsShowDisplayOrdinalWithoutReceiptIds() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
+        Shop.staged(context, database, context.cacheDir).use { shop ->
+            val id = "38b49144-70de-47f9-8405-31a2c73d4940"
+            val cartId = "synthetic-cart"
+            val time = Instant.parse("2026-11-14T10:00:00Z").toEpochMilli()
+            val receipt = runBlocking {
+                database.dao().insertSale(SaleRow(id, cartId, 99, "", time, 1, 80, 80, 0))
+                database.dao().insertDraftNumber(DraftNumberRow(cartId, "origin", "2026-11-14", 2))
+                requireNotNull(shop.receipt(cartId))
+            }
+            assertEquals(99L, receipt.cartNumber)
+            assertEquals(2L, receipt.displayNumber)
+            val selected = mutableStateOf<String?>(null)
+            val session = SalesReadSession(shop, reader)
+            compose.setContent {
+                BikepartTheme {
+                    if (selected.value == cartId) SaleReceipt(receipt) {}
+                    else SalesHistory(session) { selected.value = it }
+                }
+            }
+            val row = compose.onNodeWithContentDescription("Open receipt · Sale 2")
+            fun awaitRow() = compose.waitUntil(10_000) {
+                compose.onAllNodesWithContentDescription("Open receipt · Sale 2").fetchSemanticsNodes().isNotEmpty()
+            }
+            awaitRow()
+            compose.onNodeWithText("Sale 2").assertExists()
+            compose.onNodeWithText(id, substring = true, useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithText("Draft 2").assertDoesNotExist()
+            val search = compose.onNodeWithContentDescription("Search receipts or customer")
+            for (query in listOf("Sale 2", "Draft 2", id, "")) {
+                search.performTextReplacement(query)
+                awaitRow()
+                row.assertExists()
+            }
+            row.performClick()
+            compose.onNodeWithText("Cash sale · Sale 2").assertIsDisplayed()
+            compose.onNodeWithText(id, substring = true, useUnmergedTree = true).assertDoesNotExist()
+            assertEquals(cartId, selected.value)
+        }
+    }
+
     @Test fun syncingANewerReceiptKeepsTheVisibleRowAtTheSameScrollPosition() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
@@ -96,7 +146,7 @@ class SalesHistoryQueryTest {
                     .fetchSemanticsNodes().isNotEmpty()
             }
             list.performScrollToKey("sale:receipt-25")
-            val anchor = compose.onNodeWithText("Draft 26")
+            val anchor = compose.onNodeWithText("Sale 26")
             val before = anchor.getUnclippedBoundsInRoot().top
             fun position() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
             val initialPosition = position()

@@ -86,7 +86,14 @@ internal fun SalesHistory(
     }
     val until = if (period == "custom") endDay?.let(LocalDate::parse) else if (period == "all") null else today
     val marker = "\u0001"
-    val cartLabel = stringResource(R.string.cart_3, marker)
+    val draftLabel = stringResource(R.string.cart_3, marker)
+    val saleLabel = stringResource(R.string.sale_number, marker)
+    // Previously shown Draft numbers remain searchable; new Sale labels use the same ordinal.
+    val draftPrefix = draftLabel.substringBefore(marker).trim()
+    val entered = query.trim()
+    val cartLabel = if (entered.isNotBlank() && draftPrefix.isNotBlank() &&
+        (entered.startsWith(draftPrefix, ignoreCase = true) || draftPrefix.startsWith(entered, ignoreCase = true))
+    ) draftLabel else saleLabel
     val filter = SalesFilter(zone, from, until, query, cartLabel.substringBefore(marker), cartLabel.substringAfter(marker, ""))
     var after by remember(filter) { mutableStateOf<SaleCursor?>(null) }
     val results = remember(session, filter, after) {
@@ -171,11 +178,11 @@ internal fun SalesHistory(
             itemsIndexed(day.receipts, key = { _, sale -> "sale:${sale.id}" }) { index, sale ->
                 val time = Instant.ofEpochMilli(sale.recordedAt).atZone(zone)
                     .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
-                ShopListRow(stringResource(R.string.cart_3, sale.cartNumber),
+                ShopListRow(stringResource(R.string.sale_number, sale.cartNumber),
                     modifier = Modifier.padding(bottom = androidx.compose.material3.ListItemDefaults.SegmentedGap),
                     position = ShopListPosition(index, day.receipts.size),
                     supporting = listOfNotNull(sale.customer.ifBlank { null }, time,
-                        pluralStringResource(R.plurals.product_lines, sale.lineCount, sale.lineCount), sale.id).joinToString(" · "),
+                        pluralStringResource(R.plurals.product_lines, sale.lineCount, sale.lineCount)).joinToString(" · "),
                     meta = stringResource(R.string.rupee_amount, indianNumber(sale.totalRupees)),
                     actionLabel = stringResource(R.string.open_receipt_cart, sale.cartNumber), onClick = { open(sale.cartId) })
             }

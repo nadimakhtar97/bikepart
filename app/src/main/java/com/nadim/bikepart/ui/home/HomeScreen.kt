@@ -75,7 +75,7 @@ internal fun HomeScreen(shop: ShopSnapshot, recentSales: List<SaleListEntry>, on
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     else ShopListGroup {
         recentSales.forEachIndexed { index, sale ->
-            ShopListRow(stringResource(R.string.cart_3, sale.cartNumber),
+            ShopListRow(stringResource(R.string.sale_number, sale.cartNumber),
                 position = ShopListPosition(index, recentSales.size),
                 supporting = listOfNotNull(sale.customer.ifBlank { null }, androidx.compose.ui.res.pluralStringResource(R.plurals.product_lines, sale.lineCount, sale.lineCount)).joinToString(" · "),
                 meta = stringResource(R.string.rupee_amount, indianNumber(sale.totalRupees)), status = { ShopStatusChip(stringResource(R.string.shared_paid), ShopStatusTone.Success) },

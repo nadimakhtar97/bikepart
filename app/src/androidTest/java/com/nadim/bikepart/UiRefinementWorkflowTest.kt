@@ -93,7 +93,7 @@ class UiRefinementWorkflowTest : HiltShopTest() {
                     scenario.recreate(); awaitSearch("Search receipts or customer")
                     compose.onNodeWithContentDescription("Search receipts or customer").assertTextContains(sale.id)
                     await("1 completed receipt")
-                    val receipt = hasText("Draft ${sale.cartNumber}") and hasClickAction()
+                    val receipt = hasText("Sale ${sale.displayNumber}") and hasClickAction()
                     compose.onNode(hasScrollToIndexAction()).performScrollToNode(receipt)
                     compose.onNode(receipt).performClick()
                     await("Receipt saved on this phone")

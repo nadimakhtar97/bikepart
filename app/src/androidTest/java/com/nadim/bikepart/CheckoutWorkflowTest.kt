@@ -68,7 +68,7 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
                 assertEquals(1, reopened.salesForTest().count { it.cartId == cart.id })
             } }
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("More"); click("More"); click("Sales history"); click("Open receipt · Draft ${cart.number}")
+            await("More"); click("More"); click("Sales history"); click("Open receipt · Sale ${cart.number}")
             await("Receipt saved on this phone")
             assertEquals(sale, requireNotNull(receipt(cart.id)))
         } finally {
@@ -113,7 +113,7 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             scenario!!.close(); scenario = null
             runBlocking { Shop.open(context).use { it.editProduct(product, "Renamed $title", it.snapshot().categories.first().id, "Changed detail") } }
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("More"); click("More"); click("Sales history"); click("Open receipt · Draft ${cart.number}")
+            await("More"); click("More"); click("Sales history"); click("Open receipt · Sale ${cart.number}")
             await("Receipt saved on this phone")
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Historical detail").performScrollTo().assertIsDisplayed()
@@ -165,7 +165,7 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
                 scenario?.close(); shell("settings put system font_scale $scale")
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
                 scenario = ActivityScenario.launch(MainActivity::class.java)
-                await("More"); click("More"); click("Sales history"); click("Open receipt · Draft ${cart.number}"); await("Receipt saved on this phone")
+                await("More"); click("More"); click("Sales history"); click("Open receipt · Sale ${cart.number}"); await("Receipt saved on this phone")
                 capture("receipt-top-${mode.name}-$scale")
                 compose.onNodeWithText("Total: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
                 capture("receipt-total-${mode.name}-$scale")
