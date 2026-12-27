@@ -144,6 +144,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
+    internal suspend fun captureManagedBusinessSnapshot(scope: com.nadim.bikepart.sync.ManagedPhotoScope,
+        member: ShopMembership, current: () -> Boolean): ManagedBusinessSnapshot {
+        checkActive()
+        return captureManagedBusinessSnapshot(context, database, java.io.File(backupDirectory, "managed-subsets"), scope, member) { current() && runCatching { checkActive() }.isSuccess }
+    }
+
     /** Incomplete attempts are never candidates. They are retried under a new identity. */
     suspend fun latestLocalBackup(): LocalCapture? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         backupDirectory.listFiles().orEmpty().filter { it.extension == "zip" }.mapNotNull { file ->

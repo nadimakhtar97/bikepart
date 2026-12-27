@@ -50,18 +50,27 @@ object LocalBackup {
     internal fun readForRestore(context: android.content.Context, file: File, verifiedBlobDirectory: File): BackupContents =
         readContents(context, file, includeBlobs = false, verifiedBlobDirectory = verifiedBlobDirectory)
 
-    private fun readContents(context: android.content.Context, file: File, includeBlobs: Boolean, verifiedBlobDirectory: File? = null): BackupContents = ZipFile(file).use { zip ->
+    internal fun readManagedSubset(context: android.content.Context, file: File): BackupContents =
+        readContents(context, file, includeBlobs = false, managedSubset = true)
+
+    private fun readContents(context: android.content.Context, file: File, includeBlobs: Boolean,
+        verifiedBlobDirectory: File? = null, managedSubset: Boolean = false): BackupContents = ZipFile(file).use { zip ->
         val names = zip.entries().asSequence().map { it.name }.toList()
         require(names.size == names.toSet().size) { context.getString(R.string.duplicate_backup_file) }
-        val manifest = JSONObject(utf8(zip.getInputStream(requireNotNull(zip.getEntry("manifest.json")) { context.getString(R.string.missing_backup_manifest) }).use { it.readBytes() }))
+        val manifest = JSONObject(utf8(zip.getInputStream(requireNotNull(zip.getEntry("manifest.json")) { context.getString(R.string.missing_backup_manifest) }).use {
+            if (managedSubset) it.readNBytes(MAX_MANAGED_BACKUP_MANIFEST_BYTES + 1).also { bytes -> require(bytes.size <= MAX_MANAGED_BACKUP_MANIFEST_BYTES) }
+            else it.readBytes()
+        }))
         require(manifest.get("exportVersion") == FORMAT_VERSION) { context.getString(R.string.unsupported_export_version) }
-        require(manifest.get("complete") == true && manifest.getString("encoding") == "UTF-8") { context.getString(R.string.incomplete_backup_or_unsupported_encoding) }
+        require((if (managedSubset) manifest.get("complete") == false && manifest.getInt("managedSubsetVersion") == 1
+            else manifest.get("complete") == true && !manifest.has("managedSubsetVersion")) && manifest.getString("encoding") == "UTF-8") { context.getString(R.string.incomplete_backup_or_unsupported_encoding) }
         require(manifest.getString("revision").matches(Regex("0|[1-9][0-9]*")) && manifest.getString("revision").toLongOrNull() != null) { context.getString(R.string.invalid_capture_revision) }
         require(manifest.getString("capturedAt").toLongOrNull() != null) { context.getString(R.string.invalid_capture_time) }
         for (key in listOf("captureId", "datasetId")) require(runCatching { UUID.fromString(manifest.getString(key)).toString() == manifest.getString(key) }.getOrDefault(false)) { context.getString(R.string.invalid, key) }
         val files = manifest.getJSONArray("files")
         val verified = mutableMapOf<String, ByteArray>()
         val sizes = mutableMapOf<String, Long>()
+        var subsetBytes = 0L
         for (i in 0 until files.length()) {
             val item = files.getJSONObject(i)
             val path = item.getString("path")
@@ -71,6 +80,11 @@ object LocalBackup {
             val digest = MessageDigest.getInstance("SHA-256")
             var size = 0L
             val isBlob = path.startsWith("blobs/")
+            if (managedSubset) {
+                require(!isBlob)
+                subsetBytes = Math.addExact(subsetBytes, item.getLong("size"))
+                require(subsetBytes <= MAX_MANAGED_BUSINESS_SNAPSHOT_BYTES)
+            }
             val collected = if (!isBlob || includeBlobs) java.io.ByteArrayOutputStream() else null
             val declared = item.getLong("size")
             if (isBlob) require(declared in 1..MAX_PHOTO_BYTES)
@@ -128,17 +142,21 @@ object LocalBackup {
         val dependencies = manifest.getJSONArray("dependencies")
         val blobs = verified.filterKeys { it.startsWith("blobs/") }.mapKeys { it.key.removePrefix("blobs/") }
         val expected = mutableSetOf<String>()
+        val dependencySizes = mutableMapOf<String, Long>()
         for (i in 0 until dependencies.length()) {
             val dependency = dependencies.getJSONObject(i)
             val digest = dependency.getString("sha256")
-            require(sizes["blobs/$digest"] == integer(context, dependency, "size"))
+            val size = integer(context, dependency, "size")
+            require(digest.matches(Regex("[0-9a-f]{64}")) && size in 1..MAX_PHOTO_BYTES)
+            if (!managedSubset) require(sizes["blobs/$digest"] == size)
+            dependencySizes[digest] = size
             require(expected.add(digest)) { context.getString(R.string.duplicate_blob_dependency) }
         }
-        require(blobs.keys == expected)
+        require(blobs.keys == if (managedSubset) emptySet<String>() else expected)
         val references = tables["product_photos"]?.records.orEmpty().map { PhotoReference(requireNotNull(it["sha256"]), requireNotNull(it["sizeBytes"]).toLong()) } +
             tables["product_templates"]?.records.orEmpty().mapNotNull { decodeCatalog(requireNotNull(it["catalog"])).photo }
         require(references.map { it.sha256 }.toSet() == expected)
-        references.forEach { require(sizes["blobs/${it.sha256}"] == it.sizeBytes) }
+        references.forEach { require(dependencySizes[it.sha256] == it.sizeBytes) }
         BackupContents(manifest.getString("datasetId"), manifest.getString("revision").toLong(), tables, blobs)
     }
 
