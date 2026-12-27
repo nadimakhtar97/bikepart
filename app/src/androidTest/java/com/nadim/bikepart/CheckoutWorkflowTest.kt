@@ -57,7 +57,7 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
                 assertEquals(1L - index, snapshot().products.single { it.id == product }.quantity)
             }
             click("More"); click("Sales history")
-            val label = "Open receipt · Draft ${carts.first().number}"
+            val label = "Open receipt · Sale ${requireNotNull(receipt(carts.first().id)).displayNumber}"
             click(label); await("Receipt saved on this phone")
             click("Back")
             compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
