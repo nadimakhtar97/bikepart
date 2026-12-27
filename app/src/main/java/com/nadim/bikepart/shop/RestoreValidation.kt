@@ -182,6 +182,22 @@ internal object RestoreValidation {
             require(evidence.audience in setOf("public", "private", "cart") && evidence.recordKey.isNotBlank() && evidence.acceptedRevision >= 0)
             JSONObject(evidence.payloadJson)
             JSONObject(evidence.groupStampsJson)
+            if (evidence.recordKey.startsWith("openingCosts-")) {
+                require(evidence.audience == "private" && !evidence.tombstone)
+                val fields = JSONObject(evidence.payloadJson)
+                com.nadim.bikepart.sync.validateLiveFields(evidence.recordKey, fields, complete = true)
+                val productId = evidence.recordKey.removePrefix("openingCosts-")
+                val opening = requireNotNull(dao.openings(productId).singleOrNull())
+                val accepted = requireNotNull(dao.liveRecordVersion("public", "openingStock-$productId"))
+                val original = JSONObject(accepted.payloadJson)
+                require(!accepted.tombstone && opening.quantity > 0 &&
+                    original.getString("operationId") == fields.getString("openingOperationId") &&
+                    original.getString("quantity").toLong() == opening.quantity &&
+                    original.getString("recordedAtMillis").toLong() == opening.recordedAt &&
+                    fields.getString("buyingPrice").toLong() == opening.buyingPriceRupees) {
+                    "opening-cost-restore-mismatch"
+                }
+            }
         }
         val products = dao.products().associateBy { it.id }
         require(tables.getValue("categories").all { requireNotNull(it["position"]).toLong() in 0..Int.MAX_VALUE.toLong() }) { context.getString(R.string.category_position_exceeds_the_supported_whole) }

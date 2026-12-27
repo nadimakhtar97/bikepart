@@ -833,7 +833,7 @@ class ShopViewModel @Inject internal constructor(
     internal fun write(permission: ShopPermission, action: suspend Shop.() -> Unit, done: () -> Unit = {}, failed: () -> Unit = {}) {
         val actor = _access.value.membership
         val commit: suspend Shop.() -> Unit = if (permission == ShopPermission.EditProducts && actor != null) {
-            { writeCatalog(actor.uid, action) }
+            { writeCatalog(actor, action) }
         } else if (permission == ShopPermission.Checkout && actor != null) {
             { withCartActor(actor.uid) { action() } }
         } else action
@@ -846,7 +846,7 @@ class ShopViewModel @Inject internal constructor(
      */
     internal fun writeProduct(action: suspend Shop.(ShopMembership) -> Unit, done: () -> Unit) {
         val actor = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
-        writeAuthorized(true, { writeCatalog(actor.uid) { action(actor) } }, done, {})
+        writeAuthorized(true, { writeCatalog(actor) { action(actor) } }, done, {})
     }
 
     // Lifecycle methods own their catalog transaction and durable intent.

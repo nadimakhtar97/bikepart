@@ -27,6 +27,7 @@ internal fun validateLiveFields(key: String, fields: JSONObject, complete: Boole
         "templates" -> setOf("catalog")
         "aliases" -> setOf("namespace", "code", "targetKind", "targetId")
         "productCosts" -> setOf("buyingPrice")
+        "openingCosts" -> setOf("openingOperationId", "buyingPrice")
         else -> error("unsupported-record")
     }
     val optional = when (key.substringBefore('-')) {
@@ -45,7 +46,7 @@ internal fun validateLiveFields(key: String, fields: JSONObject, complete: Boole
             "position" -> require(fields.liveDecimal(field) <= Int.MAX_VALUE) { "invalid-position" }
             "threshold" -> if (!fields.isNull(field)) fields.liveDecimal(field)
             "required", "retired", "archived" -> require(fields.get(field) is Boolean) { "invalid-boolean" }
-            "definitionId", "makeId" -> fields.liveId(field)
+            "definitionId", "makeId", "openingOperationId" -> fields.liveId(field)
             "fitments", "locations" -> fields.getJSONArray(field).liveFindingIds()
             "type" -> require(fields.get(field) in setOf("Text", "Decimal", "SingleChoice", "MultipleChoice")) { "invalid-attribute-type" }
             "owner" -> fields.getJSONObject(field).let { owner ->

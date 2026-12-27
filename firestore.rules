@@ -685,7 +685,8 @@ service cloud.firestore {
             'owner', 'type', 'required', 'unit', 'retired', 'definitionId',
             'makeId', 'fitments', 'locations', 'catalog', 'namespace', 'code',
             'targetKind', 'targetId'];
-          return validPublicLiveChange(changes[0], fields)
+          return changes is list && changes.size() > 0 && changes.size() <= 16
+            && validPublicLiveChange(changes[0], fields)
             && (changes.size() < 2 || validPublicLiveChange(changes[1], fields))
             && (changes.size() < 3 || validPublicLiveChange(changes[2], fields))
             && (changes.size() < 4 || validPublicLiveChange(changes[3], fields))
@@ -730,7 +731,8 @@ service cloud.firestore {
           allow get: if activeMember(shopId) && (resource == null
             ? activeLive() && hasPermission(shopId, 'editProducts')
               && operationId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-            : admin(shopId) || resource.data.actorUid == request.auth.uid);
+            : admin(shopId) || (resource.data.actorUid == request.auth.uid
+              && publicLiveChanges(resource.data.changes)));
           allow list: if admin(shopId);
         }
         match /results/{operationId} {

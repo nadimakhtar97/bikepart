@@ -424,7 +424,7 @@ internal class PhoneSetupDownloader(
                 return null
             } ?: return null
             val kind = record.recordKey.substringBefore('-')
-            val privateRecord = kind == "productCosts" || kind == "productPhotos"
+            val privateRecord = kind == "productCosts" || kind == "openingCosts" || kind == "productPhotos"
             if (kind == "carts" || privateRecord != (audience == "private")) {
                 return reject(SetupReadReason.WrongAudience)
             }

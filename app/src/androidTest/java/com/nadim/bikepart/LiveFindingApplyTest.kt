@@ -64,7 +64,7 @@ class LiveFindingApplyTest {
             val dao = db.dao()
             if (key.startsWith("makes-")) dao.updateMake(dao.makes().single { it.id == lookupId }.copy(name = text, normalizedName = LookupNames.key(text)))
             else dao.updateLocation(dao.locations().single { it.id == lookupId }.copy(name = text, normalizedName = LookupNames.key(text)))
-            dao.queueLiveProductEdit(before, after, session.member.uid, id())
+            dao.queueLiveProductEdit(before, after, session.member.uid, id(), includePrivateCost = false)
         } } finally { db.close() }
     }
     @Test fun fullSetsClearIndependentlyOmittedFieldsPreserveAndOlderSetsLose() = runBlocking { fixture { shop, name, session, p ->

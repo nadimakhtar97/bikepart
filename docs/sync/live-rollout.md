@@ -209,3 +209,35 @@ Restore is a validated staged recovery with storage-generation guards and versio
 reconciliation, not a financial rollback primitive. Raw IAM corruption of
 internal financial documents requires explicit business reconciliation; the
 console bridge cannot promise arbitrary privileged edits are reversible.
+
+## Coordinated release of initial buying price and historical opening cost
+
+An Admin product creation captures the existing public create-product command and
+a separate private edit in one Room transaction. The private edit includes
+`productCosts-<id>` (current buying price, including zero) and, only for positive
+opening quantity, `openingCosts-<id>` (original buying price and original opening
+operation ID). The opening cost is immutable and only accepted against the
+original confirmed stock operation by the creating Admin. A later pricing edit
+updates current price, not the historical opening price. Neither private amount
+belongs in public product or opening-stock records. There is no additional
+stock initialization, new Room table, Room version bump, or backup-format bump.
+
+This is an additive **private** wire vocabulary change for protocol 2, not a
+compatible mixed-version rollout. Old Admin apps reject an unknown openingCosts
+record and cannot advance the private cursor past it (fail closed; no skipping or
+rewriting history). Staff/public readers never receive this record. Never
+automatically reconstruct historical cost from a mutable current price or an
+older device's unverified local copy. Existing incomplete pre-change records
+remain incomplete until separately authorized and verified recovery.
+
+Before deploying to connected Staging, pause writes and confirm every Admin device
+is available for the matching app update. Under separate deployment approval,
+update Firebase Functions and rules first while writes remain paused, install
+the matching Staging app on all Admin devices, verify their protocol/setup and
+resume writes only after both match. Verify create with quantities zero and
+positive, two Admin devices receiving the same current and original opening
+cost, later price changes leaving history unchanged, Staff denial, offline
+retry, fresh Admin setup and backup/restore consistency. Keep production
+unchanged until separate promotion and release approval. Do not roll back to an
+old Admin reader after a new private record exists; use a compatible fixed build
+or keep that client blocked.

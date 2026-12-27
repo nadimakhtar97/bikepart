@@ -907,6 +907,100 @@ class LiveProductOutboundTest : HiltShopTest() {
         }
     }
 
+    @Test fun adminCreationSyncsCurrentAndHistoricalBuyingCostsSeparately() = runBlocking {
+        withFixture(role = ShopRole.Admin) {
+            val remote = LiveProductOutboxDrain(remoteShop, auth)
+            assertTrue(remote.enrollExistingProductEdits(shop, session) { true })
+            val receiverName = "live-private-cost-receiver-${UUID.randomUUID()}.db"
+            try { Shop.open(context, receiverName).use { receiver ->
+                val initial = shop.snapshot()
+                seedCatalog(context, receiverName, initial)
+                val listening = launch { LiveShopSync(remoteShop, auth).listen(receiver, session) { true } }
+                try {
+                    withTimeout(20_000) { while ((receiver.liveSyncAppliedRevision(session) ?: 0L) < requireNotNull(shop.liveSyncAppliedRevision(session))) delay(25) }
+                    remoteShop.firestore.disableNetwork().awaitResult()
+                    val category = shop.snapshot().categories.first().id
+                    val id = shop.writeCatalog(session.member) {
+                        createProduct("Synthetic Admin cost", category, "", "3", "150", buyingPriceRupees = "100")
+                    }
+                    val original = intents()
+                    assertEquals(2, original.size)
+                    val creationId = original.single { it["kind"] == "create-product" }["operationId"]
+                    Shop.open(context, name).use { reopened ->
+                        assertEquals(original, intents())
+                        remoteShop.firestore.enableNetwork().awaitResult()
+                        withTimeout(30_000) { while (intents().isNotEmpty()) { remote.run(reopened, session) { true }; delay(25) } }
+                    }
+                    withTimeout(30_000) {
+                        while (receiver.snapshot().products.none { it.id == id && it.buyingPriceRupees == 100L } ||
+                            receiver.openingHistory(id).singleOrNull()?.buyingPriceRupees != 100L) delay(25)
+                    }
+                    assertEquals(3L, receiver.snapshot().products.single { it.id == id }.quantity)
+                    // Deterministically reverse delivery in a separate synthetic Room.
+                    val reverseName = "live-private-before-public-${UUID.randomUUID()}.db"
+                    try { Shop.open(context, reverseName).use { reverse ->
+                        seedCatalog(context, reverseName, initial)
+                        val base = remoteShop.collection("liveGenerations").document(session.epoch)
+                        val privateDocs = base.collection("privateCommits").get(Source.SERVER).awaitResult().documents
+                            .sortedBy { it.id.toLong() }
+                        assertEquals(1, privateDocs.size)
+                        val privatePayload = JSONObject(requireNotNull(privateDocs.single().data)).toString()
+                        assertFalse(reverse.stageLiveCommit(privatePayload, session) { true })
+                        assertEquals(0L, reverse.liveSyncAppliedRevision(session, "private"))
+                        assertFalse(reverse.retryDeferredPrivateCost(session) { true })
+                        assertEquals(0L, reverse.liveSyncAppliedRevision(session, "private"))
+                        val staff = session.copy(member = ShopMembership("synthetic-staff", ShopRole.Staff, emptySet()))
+                        assertFalse(reverse.retryDeferredPrivateCost(staff) { true })
+                        val publicDocs = base.collection("publicCommits").get(Source.SERVER).awaitResult().documents
+                            .sortedBy { it.id.toLong() }
+                        for (document in publicDocs) reverse.stageLiveCommit(JSONObject(requireNotNull(document.data)).toString(), session) { true }
+                        assertTrue(reverse.retryDeferredPrivateCost(session) { true })
+                        assertEquals(1L, reverse.liveSyncAppliedRevision(session, "private"))
+                        assertEquals(100L, reverse.snapshot().products.single { it.id == id }.buyingPriceRupees)
+                        assertEquals(100L, reverse.openingHistory(id).single().buyingPriceRupees)
+                        assertEquals(3L, reverse.snapshot().products.single { it.id == id }.quantity)
+                        assertFalse(reverse.retryDeferredPrivateCost(session) { true })
+                    } } finally { context.deleteDatabase(reverseName) }
+                    shop.writeCatalog(session.member) {
+                        editProduct(id, "Synthetic Admin cost", category, "", buyingPriceRupees = "180")
+                    }
+                    withTimeout(30_000) { while (intents().isNotEmpty()) { remote.run(shop, session) { true }; delay(25) } }
+                    withTimeout(30_000) { while (receiver.snapshot().products.single { it.id == id }.buyingPriceRupees != 180L) delay(25) }
+                    assertEquals(100L, receiver.openingHistory(id).single().buyingPriceRupees)
+                    assertEquals(3L, receiver.openingHistory(id).single().quantity)
+                    assertEquals(3L, receiver.snapshot().products.single { it.id == id }.quantity)
+                    assertEquals(creationId, remoteShop.collection("stockBalances").document(id).get(Source.SERVER).awaitResult().getString("operationId"))
+                    assertEquals(3L, remoteShop.collection("stockBalances").document(id).get(Source.SERVER).awaitResult().getLong("onHand"))
+                    // A pre-existing zero-stock console fixture needs an explicit baseline head.
+                    seed("$root/stockBalances/$productId", JSONObject().put("datasetId", session.datasetId)
+                        .put("onHand", 0).put("revision", 0).put("operationId", "")
+                        .put("allocationDesignationId", "").put("allocatedQuantity", 0))
+                    val freshName = "live-private-fresh-${UUID.randomUUID()}.db"
+                    try { Shop.open(context, freshName).use { fresh ->
+                        val downloader = com.nadim.bikepart.sync.PhoneSetupDownloader(context, remoteShop, auth)
+                        val result = downloader.setup(
+                            target = fresh, member = session.member, sessionCurrent = { true },
+                            expected = com.nadim.bikepart.sync.VerifiedShop(session.datasetId, session.epoch),
+                            stagedShopFactory = { downloader.productionStagedShop(it) },
+                            validateAndActivate = { staged, verified ->
+                                assertEquals(180L, staged.snapshot().products.single { it.id == id }.buyingPriceRupees)
+                                assertEquals(100L, staged.openingHistory(id).single().buyingPriceRupees)
+                                val capture = staged.captureLocalBackup()
+                                try { staged.validateLocalRestore(capture.file).use { restored ->
+                                    assertEquals(180L, restored.snapshot.products.single { it.id == id }.buyingPriceRupees)
+                                    assertEquals(100L, restored.snapshot.openings.getValue(id).buyingPriceRupees)
+                                    assertEquals(3L, restored.snapshot.products.single { it.id == id }.quantity)
+                                    fresh.activateStagedRestore(restored, confirmed = true, expectedDatasetId = verified.datasetId)
+                                } } finally { capture.file.delete() }
+                            },
+                        )
+                        assertTrue("fresh Admin setup: $result", result == com.nadim.bikepart.sync.SetupResult.Ready)
+                    } } finally { context.deleteDatabase(freshName) }
+                } finally { remoteShop.firestore.enableNetwork().awaitResult(); listening.cancelAndJoin() }
+            } } finally { context.deleteDatabase(receiverName) }
+        }
+    }
+
     @Test fun acceptedCreationLostAcknowledgmentReopensWithoutAddingOpeningTwice() = runBlocking {
         withFixture {
             val remote = LiveProductOutboxDrain(remoteShop, auth)
