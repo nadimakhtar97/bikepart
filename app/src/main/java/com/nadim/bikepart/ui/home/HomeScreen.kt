@@ -17,7 +17,6 @@ import com.nadim.bikepart.ui.components.ShopListRow
 import com.nadim.bikepart.ui.components.ShopPageHeader
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopStatCard
-import com.nadim.bikepart.ui.components.ShopStatusChip
 import com.nadim.bikepart.ui.components.ShopStatusIconTile
 import com.nadim.bikepart.ui.components.ShopStatusTone
 import com.nadim.bikepart.ui.components.ShopTileGrid
@@ -78,7 +77,7 @@ internal fun HomeScreen(shop: ShopSnapshot, recentSales: List<SaleListEntry>, on
             ShopListRow(stringResource(R.string.sale_number, sale.cartNumber),
                 position = ShopListPosition(index, recentSales.size),
                 supporting = listOfNotNull(sale.customer.ifBlank { null }, androidx.compose.ui.res.pluralStringResource(R.plurals.product_lines, sale.lineCount, sale.lineCount)).joinToString(" · "),
-                meta = stringResource(R.string.rupee_amount, indianNumber(sale.totalRupees)), status = { ShopStatusChip(stringResource(R.string.shared_paid), ShopStatusTone.Success) },
+                meta = stringResource(R.string.rupee_amount, indianNumber(sale.totalRupees)),
                 actionLabel = stringResource(R.string.open_receipt_cart, sale.cartNumber), onClick = { onSale(sale.cartId) })
         }
     }

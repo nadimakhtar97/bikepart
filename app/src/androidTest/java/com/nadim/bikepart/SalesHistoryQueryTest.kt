@@ -2,6 +2,11 @@ package com.nadim.bikepart
 
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -12,9 +17,13 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.nadim.bikepart.shop.Appearance
+import com.nadim.bikepart.shop.SaleListEntry
+import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.DraftNumberRow
 import com.nadim.bikepart.shop.SaleRow
 import com.nadim.bikepart.shop.SalesFilter
@@ -23,6 +32,8 @@ import com.nadim.bikepart.shop.ShopDatabase
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.ui.LocalShopMembership
+import com.nadim.bikepart.ui.home.HomeScreen
 import com.nadim.bikepart.ui.sales.SaleReceipt
 import com.nadim.bikepart.ui.sales.SalesHistory
 import com.nadim.bikepart.ui.theme.BikepartTheme
@@ -124,6 +135,38 @@ class SalesHistoryQueryTest {
             compose.onNodeWithText(id, substring = true, useUnmergedTree = true).assertDoesNotExist()
             assertEquals(cartId, selected.value)
         }
+    }
+
+    @Test fun homeRecentSalesShowOrdinalItemsAmountAndReceiptActionWithoutPaidBadge() {
+        val selected = mutableStateOf<String?>(null)
+        val sales = listOf(
+            SaleListEntry("internal-receipt-2", "cart-2", 2, "", 2L, 150L, 2),
+            SaleListEntry("internal-receipt-1", "cart-1", 1, "", 1L, 80L, 1),
+        )
+        compose.setContent {
+            BikepartTheme {
+                CompositionLocalProvider(LocalShopMembership provides reader) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        HomeScreen(
+                            shop = ShopSnapshot(emptyList(), emptyList(), 0, Appearance.System),
+                            recentSales = sales, onAdd = {}, onStock = {}, onNewSale = {},
+                            onCarts = {}, onReceive = {}, onSales = {},
+                            onSale = { selected.value = it }, busy = false,
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Recent sales").assertExists()
+        compose.onNodeWithText("Sale 2", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Sale 1", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("2 items", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("1 item", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("₹150", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("₹80", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Paid", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Open receipt · Sale 2").performScrollTo().performClick()
+        assertEquals("cart-2", selected.value)
     }
 
     @Test fun syncingANewerReceiptKeepsTheVisibleRowAtTheSameScrollPosition() {
