@@ -1009,6 +1009,186 @@ class LiveProductOutboundTest : HiltShopTest() {
         }
     }
 
+    @Test fun freshAdminSetupKeepsNewerPrivateBuyingPriceAfterHistoricalArrival() = runBlocking {
+        withFixture(role = ShopRole.Admin) {
+            val remote = LiveProductOutboxDrain(remoteShop, auth)
+            assertTrue(remote.enrollExistingProductEdits(shop, session) { true })
+            val category = shop.snapshot().categories.first().id
+            val id = shop.writeCatalog(session.member) {
+                createProduct("Synthetic cost after receipt", category, "", "3", "250", buyingPriceRupees = "100")
+            }
+            suspend fun drain() = withTimeout(30_000) {
+                while (intents().isNotEmpty()) { remote.run(shop, session) { true }; delay(25) }
+            }
+            suspend fun currentRemoteCost() = base.collection("privateHeads").document("productCosts-$id")
+                .get(Source.SERVER).awaitResult().getString("fields.buyingPrice")
+            suspend fun openingRemoteCost() = base.collection("privateHeads").document("openingCosts-$id")
+                .get(Source.SERVER).awaitResult().getString("fields.buyingPrice")
+            drain()
+            assertEquals("100", currentRemoteCost())
+            assertEquals("100", openingRemoteCost())
+            val balanceRef = remoteShop.collection("stockBalances").document(id)
+            assertEquals(3L, balanceRef.get(Source.SERVER).awaitResult().getLong("onHand"))
+
+            val arrival = UUID.randomUUID().toString()
+            shop.receiveStock(arrival, id, "2", "120", actorUid = session.member.uid, sharePrivateCost = true)
+            assertEquals(120L, shop.snapshot().products.single { it.id == id }.buyingPriceRupees)
+            val movement = shop.stockSyncOutbox().single { it.operationId == arrival }
+            assertEquals(120L, JSONObject(movement.payload).getLong("unitCostRupees"))
+            val stock = com.nadim.bikepart.sync.StockSync(remoteShop, auth)
+            assertTrue(stock.uploadStockMovement(movement) is com.nadim.bikepart.sync.MovementUploadResult.Confirmed)
+            // Real repeated upload must be acknowledged without applying another deduction/delivery.
+            assertTrue(stock.uploadStockMovement(movement) is com.nadim.bikepart.sync.MovementUploadResult.Confirmed)
+            shop.acknowledgeStockSync(arrival)
+            drain()
+            val receipt = remoteShop.collection("stockOperations").document(arrival).get(Source.SERVER).awaitResult()
+            assertEquals("confirmed", receipt.getString("outcome"))
+            assertEquals(120L, JSONObject(requireNotNull(receipt.getString("payloadJson"))).getLong("unitCostRupees"))
+            assertEquals(3L, receipt.getLong("beforeBalance"))
+            assertEquals(5L, receipt.getLong("resultBalance"))
+            assertEquals(5L, balanceRef.get(Source.SERVER).awaitResult().getLong("onHand"))
+            assertEquals("120", currentRemoteCost())
+            assertEquals("100", openingRemoteCost())
+
+            shop.writeCatalog(session.member) {
+                editProduct(id, "Synthetic cost after receipt", category, "", buyingPriceRupees = "180")
+            }
+            drain()
+            assertEquals("180", currentRemoteCost())
+            assertEquals("100", openingRemoteCost())
+            assertEquals(180L, shop.snapshot().products.single { it.id == id }.buyingPriceRupees)
+            assertEquals(120L, shop.observeArrivalHistory(id).first().rows.single().unitCostRupees)
+            assertEquals(100L, shop.openingHistory(id).single().buyingPriceRupees)
+            assertTrue(shop.stockSyncOutbox().isEmpty())
+            val confirmedHistory = remoteShop.collection("stockOperations").whereEqualTo("productId", id)
+                .get(Source.SERVER).awaitResult().documents
+            assertEquals(listOf("arrival", "opening"), confirmedHistory.map { it.getString("kind") }.sortedBy { it })
+            assertEquals(arrival, confirmedHistory.single { it.getString("kind") == "arrival" }.id)
+            val publicRevision = base.collection("head").document("public").get(Source.SERVER).awaitResult().getLong("revision")
+            val privateRevision = base.collection("head").document("private").get(Source.SERVER).awaitResult().getLong("revision")
+            assertNotNull(publicRevision)
+            assertNotNull(privateRevision)
+
+            // Same seeded baseline evidence as the existing #264 test: only the
+            // new product has an opening created via a real committed command.
+            for (key in listOf("categories-$category", "products-$productId")) {
+                val prior = base.collection("publicHeads").document(key).get(Source.SERVER).awaitResult()
+                seed("$root/liveGenerations/${session.epoch}/publicHeads/$key",
+                    JSONObject(requireNotNull(prior.data)).put("recordedAtMillis", 1_000L))
+            }
+            seed("$root/stockBalances/$productId", JSONObject().put("datasetId", session.datasetId)
+                .put("onHand", 0).put("revision", 0).put("operationId", "")
+                .put("allocationDesignationId", "").put("allocatedQuantity", 0))
+
+            val freshName = "fresh-cost-arrival-${UUID.randomUUID()}.db"
+            try { Shop.open(context, freshName).use { fresh ->
+                assertTrue(fresh.isUnsetLocalSeed())
+                val downloader = com.nadim.bikepart.sync.PhoneSetupDownloader(context, remoteShop, auth)
+                lateinit var staging: Shop
+                var beforeHistory: Long? = null
+                var afterHistory: Long? = null
+                val result = downloader.setup(
+                    target = fresh, member = session.member, sessionCurrent = { true },
+                    expected = com.nadim.bikepart.sync.VerifiedShop(session.datasetId, session.epoch),
+                    stagedShopFactory = { dataset -> downloader.productionStagedShop(dataset).also { staging = it } },
+                    onStage = { stage ->
+                        if (stage == com.nadim.bikepart.sync.SetupStage.History) runBlocking {
+                            beforeHistory = staging.snapshot().products.single { it.id == id }.buyingPriceRupees
+                            assertEquals("verified private current cost before stock replay", 180L, beforeHistory)
+                            assertEquals(privateRevision, staging.liveSyncAppliedRevision(session, "private"))
+                            assertEquals(publicRevision, staging.liveSyncAppliedRevision(session))
+                        }
+                    },
+                    validateAndActivate = { staged, verified ->
+                        afterHistory = staged.snapshot().products.single { it.id == id }.buyingPriceRupees
+                        assertEquals(120L, staged.observeArrivalHistory(id).first().rows.single().unitCostRupees)
+                        assertEquals(100L, staged.openingHistory(id).single().buyingPriceRupees)
+                        val capture = staged.captureLocalBackup()
+                        try { staged.validateLocalRestore(capture.file).use { restored ->
+                            fresh.activateStagedRestore(restored, confirmed = true, expectedDatasetId = verified.datasetId)
+                        } } finally { capture.file.delete() }
+                    },
+                )
+                assertEquals("fresh setup result; verified before history=$beforeHistory, after history=$afterHistory", com.nadim.bikepart.sync.SetupResult.Ready, result)
+                assertEquals(180L, beforeHistory)
+                Shop.open(context, freshName).use { reopened ->
+                    assertEquals(5L, reopened.snapshot().products.single { it.id == id }.quantity)
+                    assertEquals(120L, reopened.observeArrivalHistory(id).first().rows.single().unitCostRupees)
+                    assertEquals(100L, reopened.openingHistory(id).single().buyingPriceRupees)
+                    assertEquals(3L, reopened.openingHistory(id).single().quantity)
+                    assertTrue(reopened.stockSyncOutbox().isEmpty())
+                    assertEquals("fresh activation: private cost before history=$beforeHistory, after history=$afterHistory; arrival=120, opening=100, stock=5, one receipt",
+                        180L, reopened.snapshot().products.single { it.id == id }.buyingPriceRupees)
+                }
+            } } finally { context.deleteDatabase(freshName) }
+        }
+    }
+
+    @Test fun delayedStockHistoryCannotReplaceAnAcceptedZeroBuyingPrice() = runBlocking {
+        withFixture(role = ShopRole.Admin) {
+            val remote = LiveProductOutboxDrain(remoteShop, auth)
+            assertTrue(remote.enrollExistingProductEdits(shop, session) { true })
+            val initial = shop.snapshot()
+            val category = initial.categories.first().id
+            val id = shop.writeCatalog(session.member) {
+                createProduct("Synthetic late arrival", category, "", "3", "250", buyingPriceRupees = "100")
+            }
+            suspend fun drain() = withTimeout(30_000) {
+                while (intents().isNotEmpty()) { remote.run(shop, session) { true }; delay(25) }
+            }
+            drain()
+            val arrival = UUID.randomUUID().toString()
+            shop.receiveStock(arrival, id, "2", "120", actorUid = session.member.uid, sharePrivateCost = true)
+            assertEquals(120L, shop.snapshot().products.single { it.id == id }.buyingPriceRupees)
+            val movement = shop.stockSyncOutbox().single { it.operationId == arrival }
+            val stock = com.nadim.bikepart.sync.StockSync(remoteShop, auth)
+            assertTrue(stock.uploadStockMovement(movement) is com.nadim.bikepart.sync.MovementUploadResult.Confirmed)
+            shop.acknowledgeStockSync(arrival)
+            drain()
+            shop.writeCatalog(session.member) {
+                editProduct(id, "Synthetic late arrival", category, "", buyingPriceRupees = "0")
+            }
+            drain()
+            val currentHead = base.collection("privateHeads").document("productCosts-$id").get(Source.SERVER).awaitResult()
+            assertEquals("0", currentHead.getString("fields.buyingPrice"))
+            val privateRevision = requireNotNull(base.collection("head").document("private")
+                .get(Source.SERVER).awaitResult().getLong("revision"))
+            assertTrue(privateRevision > 0)
+
+            // Real receiver first sees the accepted private cost; only after
+            // that do we start its stock-history listener to force late delivery.
+            val receiverName = "live-delayed-cost-${UUID.randomUUID()}.db"
+            try { Shop.open(context, receiverName).use { receiver ->
+                seedCatalog(context, receiverName, initial)
+                val catalogListener = launch { LiveShopSync(remoteShop, auth).listen(receiver, session) { true } }
+                try {
+                    withTimeout(30_000) {
+                        while (receiver.snapshot().products.none { it.id == id } ||
+                            receiver.liveSyncAppliedRevision(session, "private") != privateRevision) delay(25)
+                    }
+                    assertEquals(0L, receiver.snapshot().products.single { it.id == id }.buyingPriceRupees)
+                    assertEquals(100L, receiver.openingHistory(id).single().buyingPriceRupees)
+                    assertTrue(receiver.observeArrivalHistory(id).first().rows.isEmpty())
+                    suspend fun verifyLateHistory() {
+                        val stockListener = launch { stock.listen(receiver, session.member) { true } }
+                        try {
+                            withTimeout(15_000) {
+                                receiver.observeArrivalHistory(id).first { it.rows.size == 1 }
+                                while (receiver.snapshot().products.single { it.id == id }.quantity != 5L) delay(25)
+                            }
+                            assertEquals(120L, receiver.observeArrivalHistory(id).first().rows.single().unitCostRupees)
+                            assertEquals(100L, receiver.openingHistory(id).single().buyingPriceRupees)
+                            assertEquals("accepted zero must survive late historical arrival", 0L,
+                                receiver.snapshot().products.single { it.id == id }.buyingPriceRupees)
+                        } finally { stockListener.cancelAndJoin() }
+                    }
+                    verifyLateHistory()
+                    verifyLateHistory()
+                } finally { catalogListener.cancelAndJoin() }
+            } } finally { context.deleteDatabase(receiverName) }
+        }
+    }
+
     @Test fun acceptedCreationLostAcknowledgmentReopensWithoutAddingOpeningTwice() = runBlocking {
         withFixture {
             val remote = LiveProductOutboxDrain(remoteShop, auth)

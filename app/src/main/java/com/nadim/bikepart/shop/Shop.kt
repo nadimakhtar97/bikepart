@@ -1933,7 +1933,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 require(quantity > 0 && after == Math.addExact(before, quantity))
                 val cost = payload.optLong("unitCostRupees", 0).also { require(it >= 0) }
                 val recordedAt = payload.getLong("recordedAt")
-                if (payload.has("unitCostRupees")) {
+                // The receipt's unit cost is historical. An accepted private
+                // product-cost record is the authority for today's buying price,
+                // including zero. Preserve the old fallback only when that
+                // separate private version has never been accepted on this phone.
+                if (payload.has("unitCostRupees") &&
+                    dao.liveRecordVersion("private", "productCosts-$productId") == null) {
                     dao.updateProduct(requireNotNull(dao.product(productId)).copy(buyingPriceRupees = cost))
                 }
                 val baselineRevision = Math.addExact(state.revision, 1)

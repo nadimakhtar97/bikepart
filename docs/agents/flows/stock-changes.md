@@ -17,3 +17,5 @@
 ## First checks
 
 Use a sample part with 10 pieces. Record a physical count of 8, reopen, and check the history and balance. Retry the same operation and verify there is still just one correction. Start with [StockCorrectionsTest](../../../app/src/androidTest/java/com/nadim/bikepart/StockCorrectionsTest.kt) (including interruption and duplicate retries) and [StockSyncOutboxTest](../../../app/src/androidTest/java/com/nadim/bikepart/StockSyncOutboxTest.kt) (queued work across Room reopen). To make a claim about Firestore round trips, run the [isolated emulator checks](../../../tools/firestore/README.md), not just the local test.
+
+Confirmed arrival history imports do not replace an already accepted private current buying price, even when delivered out of order. The historical unit cost and stock operation identity remain intact. See [private cost/history replay](../../sync/private-cost-history-replay.md).
