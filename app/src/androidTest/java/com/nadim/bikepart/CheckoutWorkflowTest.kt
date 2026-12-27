@@ -63,7 +63,7 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             assertEquals(0L, snapshot().products.single { it.id == cart.lines.single().productId }.quantity)
             scenario!!.recreate(); await("Receipt saved on this phone")
             androidx.test.espresso.Espresso.pressBack()
-            await("New sale")
+            await("New draft")
             compose.onNodeWithText("Receipt saved on this phone").assertDoesNotExist()
             scenario!!.close(); scenario = null
             runBlocking { Shop.open(context).use { reopened ->
@@ -115,7 +115,7 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             assertEquals(0L, snapshot().products.single { it.id == product }.quantity)
             compose.onNodeWithText("Cash received: ₹100").performScrollTo().assertIsDisplayed()
             scenario!!.recreate(); await("Receipt saved on this phone")
-            click("Back"); await("New sale")
+            click("Back"); await("New draft")
             compose.onNodeWithText("Receipt saved on this phone").assertDoesNotExist()
             assertEquals(sale, receipt(cart.id))
             assertEquals(0L, snapshot().products.single { it.id == product }.quantity)
