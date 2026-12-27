@@ -16,8 +16,8 @@ export function checkedManagedPhotoStagingRuntime(env,secret) {
       env.GOOGLE_APPLICATION_CREDENTIALS||env.BIKEPART_MANAGED_PHOTO_ENABLED!=='true')blocked()
   if(!secret||Object.getPrototypeOf(secret)!==Object.prototype||
       Object.keys(secret).sort().join(',')!=='clientId,clientSecret,projectNumber,redirectUri'||
-      !/^\d{1,20}$/.test(secret.projectNumber)||typeof secret.projectNumber!=='string'||
-      !/^[A-Za-z0-9_-]{10,200}\.apps\.googleusercontent\.com$/.test(secret.clientId)||
+      typeof secret.projectNumber!=='string'||!/^\d{1,20}$/.test(secret.projectNumber)||
+      typeof secret.clientId!=='string'||!/^[A-Za-z0-9_-]{10,200}\.apps\.googleusercontent\.com$/.test(secret.clientId)||
       !credential(secret.clientSecret)||typeof secret.redirectUri!=='string'||secret.redirectUri.length>2048)blocked()
   return {config:{projectId:PROJECT,shopId:SHOP},projectNumber:secret.projectNumber,
     oauthConfig:{clientId:secret.clientId,clientSecret:secret.clientSecret,redirectUri:secret.redirectUri}}
