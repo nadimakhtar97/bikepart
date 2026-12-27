@@ -12,4 +12,4 @@ Managed-marker legacy fence: processRequest rejects new legacy productPhotos cha
 
 ## Verification
 
-Pure memory transaction/Firebase Auth stub cases: 5/5 pass (managed head, replay, current authorized read, page continuity and legacy fencing). Actual local Auth/Firestore/Functions emulator verification pending host availability; no hosted or Android tests. Do not treat memory-store pass as Firestore transaction/rules proof.
+Pure memory transaction/Firebase Auth stub cases: 5/5 pass (managed head, replay, current authorized read, page continuity and legacy fencing). Actual local Auth/Firestore/Functions emulator focused target: 12/12 pass (5.96s), including seven existing authority tests and five new head/fence/page scenarios. No hosted or Android tests. Full existing regression also runs on the next stacked Drive contract.
