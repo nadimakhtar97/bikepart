@@ -59,7 +59,7 @@ class ScannerChromeTest {
                     },
                     manual = { visible.value = false }, onChange = {},
                     add = { _, _ -> adds++ }, receive = {}, open = {}, copy = {},
-                    barcodeHistory = history, link = { _, _, _ -> }, visible = { visible.value },
+                    barcodeHistory = history, link = { _, _, _, _ -> }, visible = { visible.value },
                 )
             }
         }
