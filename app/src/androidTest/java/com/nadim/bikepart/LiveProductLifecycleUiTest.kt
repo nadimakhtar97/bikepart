@@ -94,10 +94,9 @@ class LiveProductLifecycleUiTest(
             ProductEditAction(item, false) {}
             ProductDetails(
                 shop = shop.copy(products = listOf(item)), product = item,
-                onManage = {}, loadPhoto = { null }, busy = false,
-                onCopy = {}, onTemplate = {}, onCorrection = {}, onArchive = {},
+                loadPhoto = { null }, busy = false,
+                onCorrection = {}, onArchive = {},
                 onReceive = {}, onLabels = {},
-                correctionHistory = {},
             )
         }
     }

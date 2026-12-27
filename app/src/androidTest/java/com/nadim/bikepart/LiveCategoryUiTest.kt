@@ -217,9 +217,9 @@ class LiveCategoryUiTest(
             ProductEditAction(item, false) {}
             ProductDetails(
                 shop = shop.copy(categories = listOf(category.copy(deleted = true)), products = listOf(item)),
-                product = item, onManage = {}, loadPhoto = { null }, busy = false,
-                onCopy = {}, onTemplate = {}, onCorrection = {}, onArchive = {}, onReceive = {},
-                onLabels = {}, correctionHistory = {},
+                product = item, loadPhoto = { null }, busy = false,
+                onCorrection = {}, onArchive = {}, onReceive = {},
+                onLabels = {},
             )
         }
         compose.onNodeWithText(item.title).assertExists()
