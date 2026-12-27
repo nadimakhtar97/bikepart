@@ -100,4 +100,8 @@ internal fun ManagedPhotoAccountSettings(model: ShopViewModel, generation: Strin
         Text(stringResource(R.string.managed_storage_refresh))
     }
     message?.let { Text(stringResource(it)) }
+    loaded?.let { available ->
+        ManagedPhotoMoveSettings(model, available, generation)
+        ManagedPhotoReconcileSettings(model, available, generation)
+    }
 }
