@@ -56,7 +56,7 @@ export async function uploadManagedAsset({db,auth,config,adapter,accountKey,idTo
     if (state.op && !same(state.op.destination,state.destination)) throw new Error('session-changed')
     if (!state.op) tx.create(state.opRef,{schemaVersion:1,datasetId:immutableScope.datasetId,
       actorUid:uid,requestDigest:bodyDigest,destination:state.destination,state:'reserved'})
-    return {destination:state.destination,asset:state.asset??null}
+    return {destination:state.destination,asset:state.asset??null,providerObjectKey:state.op?.providerObjectKey??null}
   })
   let candidate
   if (reserved.asset) {
@@ -67,14 +67,35 @@ export async function uploadManagedAsset({db,auth,config,adapter,accountKey,idTo
     await readVerifiedAsset(adapter,immutableScope,location,immutableReference)
     candidate={reference:immutableReference,location}
   } else {
+    let objectKey=reserved.providerObjectKey??undefined
+    if (typeof adapter.allocateObjectKey==='function' && objectKey===undefined) {
+      // Provider generates a key without creating a file. Persist the winner
+      // before upload; a concurrent unused generated key is never uploaded.
+      const proposed=await adapter.allocateObjectKey(immutableScope,reserved.destination)
+      if (!token(proposed)) throw new Error('verification-failed')
+      if (await verifyManagedPhotoToken(auth,config,idToken)!==uid) throw new Error('denied')
+      objectKey=await db.runTransaction(async tx=>{
+        const state=await readState(tx)
+        if (!state.op || state.asset || !same(state.destination,reserved.destination) ||
+            !same(state.op.destination,reserved.destination)) throw new Error('session-changed')
+        if (state.op.providerObjectKey!==undefined) {
+          if (!token(state.op.providerObjectKey)) throw new Error('verification-failed')
+          return state.op.providerObjectKey
+        }
+        tx.update(state.opRef,{providerObjectKey:proposed})
+        return proposed
+      })
+    }
     candidate=await stageVerifiedAsset(adapter,{scope:immutableScope,destination:reserved.destination,
-      reference:immutableReference,operationId,bytes:immutableBytes})
+      reference:immutableReference,operationId,bytes:immutableBytes,objectKey})
   }
   if (await verifyManagedPhotoToken(auth,config,idToken)!==uid) throw new Error('denied')
   await db.runTransaction(async tx=>{
     const state=await readState(tx)
     if (!state.op || !same(state.op.destination,reserved.destination) ||
         !same(state.destination,reserved.destination)) throw new Error('session-changed')
+    if (!reserved.asset && state.op.providerObjectKey!==undefined &&
+        state.op.providerObjectKey!==candidate.location.objectKey) throw new Error('verification-failed')
     if (reserved.asset) {
       // An in-flight read must not bless a new revision it has not verified.
       if (!state.asset || !same(state.asset,reserved.asset)) throw new Error('session-changed')
