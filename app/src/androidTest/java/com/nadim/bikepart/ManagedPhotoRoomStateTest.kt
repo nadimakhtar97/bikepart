@@ -85,7 +85,12 @@ class ManagedPhotoRoomStateTest {
             val pendingProduct = shop.createProduct("Local pending photo", category, "", "0", "10", photo = photo(), photoActorUid = admin.uid)
             val receivingProduct = shop.createProduct("Other accepted photo", category, "", "0", "10")
             val pending = shop.managedPendingPhotos(s, admin).single()
-            val incomingBytes = "synthetic accepted content".toByteArray()
+            val incomingBitmap = Bitmap.createBitmap(60, 30, Bitmap.Config.ARGB_8888)
+            val raw = try {
+                incomingBitmap.eraseColor(Color.BLUE)
+                ByteArrayOutputStream().use { out -> incomingBitmap.compress(Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() }
+            } finally { incomingBitmap.recycle() }
+            val incomingBytes = com.nadim.bikepart.shop.ManagedPhotoEncoder(context).encode(PhotoChange.Import { raw.inputStream() })
             val reference = PhotoReference(com.nadim.bikepart.shop.LocalBackup.hash(incomingBytes), incomingBytes.size.toLong())
             val referenceJson = org.json.JSONObject().put("sha256", reference.sha256).put("sizeBytes", reference.sizeBytes)
             val head = org.json.JSONObject().put("productId", receivingProduct).put("operationId", UUID.randomUUID().toString())
