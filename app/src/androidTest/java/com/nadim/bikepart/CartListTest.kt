@@ -1,8 +1,15 @@
 package com.nadim.bikepart
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -31,6 +38,7 @@ class CartListTest {
     private val opened = mutableListOf<String>()
     private val deleted = mutableListOf<Map<String, Long>>()
     private var startedSales = 0
+    private var historyCompositions = 0
 
     private val canReadSales = mutableStateOf(false)
 
@@ -43,7 +51,14 @@ class CartListTest {
                             ShopSnapshot(emptyList(), emptyList(), 1, appearance, carts = carts.value),
                             busy = false,
                             completedContent = if (canReadSales.value) {
-                                { androidx.compose.material3.Text("Receipt history") }
+                                {
+                                    SideEffect { historyCompositions++ }
+                                    var search by rememberSaveable { mutableStateOf("") }
+                                    Column {
+                                        Text("Receipt history")
+                                        OutlinedTextField(search, { search = it }, label = { Text("Receipt search") })
+                                    }
+                                }
                             } else null,
                             onNewCart = { startedSales++ },
                             onOpenCart = { opened.add(it) },
@@ -73,6 +88,56 @@ class CartListTest {
         }
         node("Drafts").assertIsSelected()
         node("Draft 2").assertIsDisplayed()
+    }
+
+    @Test fun swipeAndTapShareSelectionAndPreserveHistorySearch() {
+        canReadSales.value = true
+        show()
+        val pages = compose.onNodeWithTag("sales-pages")
+        node("Drafts").assertIsSelected()
+        pages.performTouchInput { swipeLeft() }
+        node("Completed").assertIsSelected()
+        node("Receipt history").assertIsDisplayed()
+        node("New sale").assertDoesNotExist()
+        node("Receipt search").performTextReplacement("Ravi")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        pages.performTouchInput { swipeRight() }
+        node("Drafts").assertIsSelected()
+        node("New sale").assertIsDisplayed()
+        node("Completed").performClick()
+        node("Completed").assertIsSelected()
+        node("Receipt search").assertTextContains("Ravi")
+        node("Drafts").performClick()
+        node("Drafts").assertIsSelected()
+        node("Draft 2").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, startedSales); assertEquals(emptyList<String>(), opened) }
+    }
+
+    @Test fun swipeCannotRevealHistoryWithoutAccessOrWhileSelectingDrafts() {
+        show()
+        val pages = compose.onNodeWithTag("sales-pages")
+        pages.performTouchInput { swipeLeft() }
+        node("Receipt history").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, historyCompositions) }
+        node("New sale").assertIsDisplayed()
+        compose.runOnIdle { canReadSales.value = true }
+        node("Completed").performClick()
+        node("Receipt history").assertIsDisplayed()
+        compose.runOnIdle { canReadSales.value = false }
+        node("Completed").assertDoesNotExist()
+        node("Receipt history").assertDoesNotExist()
+        val previous = compose.runOnIdle { historyCompositions }
+        pages.performTouchInput { swipeLeft() }
+        node("Receipt history").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(previous, historyCompositions); canReadSales.value = true }
+        node("Drafts").assertIsSelected()
+        node("Ravi").performTouchInput { longClick() }
+        pages.performTouchInput { swipeLeft() }
+        node("Receipt history").assertDoesNotExist()
+        node("1 selected").assertIsDisplayed()
+        pressBack()
+        node("Drafts").assertIsSelected()
+        node("New sale").assertIsDisplayed()
     }
 
     @Test fun losingHistoryAccessReturnsToDraftsAndSelectionOwnsBack() {
