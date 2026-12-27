@@ -1,6 +1,6 @@
 # Staging-only runtime and activation (not deployed)
 
-[Start here](README.md). The normal `functions/src/index.mjs` remains unchanged and never exports managed photo functions. The separate `managed-photo-staging-entry.mjs` binds the OAuth JSON secret and a dedicated Staging workload identity, and checks fixed project/shop + explicit runtime opt-in before initializing any credential. No emulator or production fallback. This is code preparation only, not hosted configuration.
+[Start here](README.md). The normal `functions/src/index.mjs` remains unchanged and never exports managed photo functions. The separate `managed-photo-staging-entry.mjs` binds separate live-photo and portable-backup OAuth JSON secrets and purpose-specific dedicated Staging workload identities, and checks fixed project/shop + explicit runtime opt-in before initializing any credential. No emulator or production fallback. This is code preparation only, not hosted configuration.
 
 ## Local preparation
 
@@ -10,13 +10,18 @@ After all stacked PRs are merged/reviewed and the exact commit is chosen, the fo
 node tools/ci/prepare-managed-photo-staging.mjs --project bikepart-staging-97
 ```
 
-The returned local directory has its own `firebase.json`, distinct `managed-photo-staging` codebase, separate package entry, and `BUILD_PROVENANCE.json` with commit/project/deployed=false. It does not run Firebase CLI, enable billing, provision secrets/accounts, deploy functions, or activate a managed generation. The ordinary deployment config/source remains intact. Do not deploy this package before the owner explicitly approves hosted rollout and the final capacity/backup/security verification.
+The returned local directory has its own `firebase.json`, distinct `managed-photo-staging` codebase, separate package entry, and `BUILD_PROVENANCE.json` with commit/project/deployed=false. It does not run Firebase CLI, enable billing, provision secrets/accounts, deploy functions, or activate a managed generation. The ordinary deployment config/source remains intact. Do not deploy this package before the owner explicitly approves hosted rollout and the final security review and local integration verification.
 
 ## Trusted configuration required (pending)
 
 - `BIKEPART_MANAGED_PHOTO_OAUTH`: bound Secret Manager JSON with exact Staging clientId, clientSecret, projectNumber and actual supported redirectUri. Keep values out of source/chat. Never reuse a Production OAuth client.
 - `BIKEPART_MANAGED_PHOTO_SERVICE_ACCOUNT`: dedicated service account in bikepart-staging-97. Review minimally necessary IAM for Firebase Auth token verification, exact Firestore shop data, Secret Manager version create/access and required Drive OAuth token exchange. If permissions cannot be restricted adequately, stop rather than give broad default service-account access.
 - `BIKEPART_MANAGED_PHOTO_ENABLED`: defaults false; set true only after separate approval and security review. The Android `-PmanagedPhotos=true` opt-in requires explicit Connected Staging; offline/default builds disabled.
+- `BIKEPART_MANAGED_PHOTO_HEADROOM_BYTES` and `BIKEPART_MANAGED_PHOTO_BUDGET_BYTES`: explicitly approved positive decimal per-account byte thresholds, headroom less than budget. No assumed spend or quota guarantee; Drive errors and conservative reservation ledger still gate all writes.
+- `BIKEPART_PORTABLE_BACKUP_OAUTH`: separate backup-purpose JSON, same exact four keys; separate authorized backup account/consent and distinct Staging backup folder. Never share refresh grants with live photo storage.
+- `BIKEPART_PORTABLE_BACKUP_SERVICE_ACCOUNT`: separate dedicated Staging workload with only the backup service's required access. Review secret namespace permissions and Firestore IAM before granting.
+- `BIKEPART_PORTABLE_BACKUP_ENABLED`: defaults false independently of the managed-photo flag. No credentials or client initialization during endpoint discovery; authenticate/shape-check before runtime factory. Both flags need separate owner-approved rollout.
+- The isolated source exports 20 managed photo and 17 portable backup callables. The usual production index remains unchanged. Real Google OAuth, Drive quota, IAM, provider folder behavior, and Staging two-phone acceptance are not established by synthetic tests.
 - Secret Manager stores scoped refresh grants by immutable version reference; workload ADC does not use downloaded service-account key files. See [Firebase environment parameters](https://firebase.google.com/docs/functions/config-env) and [Firebase ADC guidance](https://firebase.google.com/docs/admin/setup).
 
 ## Managed generation cutover
