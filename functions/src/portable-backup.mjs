@@ -366,6 +366,57 @@ function verifySnapshotDependencies(plan,descriptor,limits) {
   }catch{error('backup-dependency-mismatch')}
 }
 
+async function verifiedRestoreManifest(marker,context,services,limits) {
+  const chunks=[]
+    await verifyStream(services,context,'manifest',marker.manifest.reference,marker.manifest.location,bytes=>chunks.push(bytes))
+    const encoded=Buffer.concat(chunks)
+    let manifest
+    try{
+      manifest=checkedManifest(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(encoded)),limits)
+    }catch{invalid()}
+    if(!encodePortableBackupManifest(manifest,limits).equals(encoded)||
+      manifest.plan.planDigest!==marker.planDigest||manifest.plan.capture.captureId!==marker.captureId||
+      !same(manifest.plan.source,marker.source)||!same(manifest.plan.destination,marker.destination)||
+      manifest.pins.some(pin=>pin.location.objectKey===marker.manifest.location.objectKey))invalid()
+  return manifest
+}
+/** Transport preflight verifies provider-held canonical manifest and exact
+ * business snapshot/derived dependencies; no activation and no claim that
+ * every photo has been delivered yet. Android verifies full object digest
+ * from bounded range responses before existing RestoreValidation. */
+export async function inspectPortableRestoreSnapshot(value,selection,services,limits){
+  policy(limits);const marker=checkedMarker(value,limits),selected=normalizePortableRestoreSelection(selection)
+  if(!same(selected.source,marker.source)||!same(selected.destination,marker.destination)||selected.captureId!==marker.captureId)error('backup-selection-mismatch')
+  const context=authContext('restore',marker.source,marker.captureId,marker.destination),stage=services.staging
+  if(!stage||['openObject','inspectBusinessSnapshot','discard'].some(k=>typeof stage[k]!=='function'))invalid()
+  try{
+    const manifest=await verifiedRestoreManifest(marker,context,services,limits),pin=manifest.pins.find(p=>p.kind==='snapshot')
+    if(!pin)invalid();const writer=await stage.openObject({kind:pin.kind,reference:pin.reference})
+    if(!writer||typeof writer.write!=='function'||typeof writer.finish!=='function')invalid()
+    await verifyStream(services,context,pin.kind,pin.reference,pin.location,chunk=>writer.write(chunk));await writer.finish()
+    let descriptor;try{descriptor=await stage.inspectBusinessSnapshot()}catch{error('backup-dependency-mismatch')}
+    verifySnapshotDependencies(manifest.plan,descriptor,limits);await authorized(services,context);return manifest
+  }catch(cause){await stage.discard();throw cause}
+}
+/** Locate a verified immutable pin by exact marker-bound content identity,
+ * independent of old live generation. Registry callers still verify record
+ * equality and current account/role before serving anything. */
+export function restorePinIdentity(value,kind,ref,limits){
+  const marker=checkedMarker(value,limits);if(!['snapshot','photo'].includes(kind))invalid()
+  const checked=reference(ref,kind==='snapshot'?limits.maxSnapshotBytes:PORTABLE_PHOTO_MAX_BYTES),scope=backupScope(marker.source,marker.destination),id=objectId(scope,kind,checked)
+  return {kind,reference:checked,objectId:id,pinId:jsonHash(['portable-backup-pin-v1',marker.planDigest,id])}
+}
+export function validateRestorePin(value,descriptor,pin,limits){
+  const marker=checkedMarker(value,limits),object=restorePinIdentity(marker,descriptor.kind,descriptor.reference,limits)
+  shape(pin,['schemaVersion','planDigest','captureId','backupScope','kind','reference','objectId','location','locationRevision','pinId'])
+  const expected=makePin({source:marker.source,destination:marker.destination,capture:{captureId:marker.captureId},planDigest:marker.planDigest},object,pin.location,pin.locationRevision)
+  if(!same(checkedBackupScope(pin.backupScope),expected.backupScope)||
+    !same(reference(pin.reference,descriptor.kind==='snapshot'?limits.maxSnapshotBytes:PORTABLE_PHOTO_MAX_BYTES),expected.reference)||
+    !same(exactLocation(pin.location,marker.destination),expected.location)||
+    ['schemaVersion','planDigest','captureId','kind','objectId','locationRevision','pinId'].some(k=>pin[k]!==expected[k]))invalid()
+  return expected
+}
+
 /** Internal restore preflight from a trusted durable completion marker and
  * explicit independently authorized backup selection. Verify the manifest
  * itself, then stage each distinct object, comparing ordered photo dependencies
@@ -387,17 +438,7 @@ export async function preparePortableRestore(value,selection,services,limits) {
   if(!staging||['openObject','inspectBusinessSnapshot','finish','discard'].some(key=>typeof staging[key]!=='function'))invalid()
   const context=authContext('restore',marker.source,marker.captureId,marker.destination)
   try{
-    const chunks=[]
-    await verifyStream(services,context,'manifest',marker.manifest.reference,marker.manifest.location,bytes=>chunks.push(bytes))
-    const encoded=Buffer.concat(chunks)
-    let manifest
-    try{
-      manifest=checkedManifest(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(encoded)),limits)
-    }catch{invalid()}
-    if(!encodePortableBackupManifest(manifest,limits).equals(encoded)||
-      manifest.plan.planDigest!==marker.planDigest||manifest.plan.capture.captureId!==marker.captureId||
-      !same(manifest.plan.source,marker.source)||!same(manifest.plan.destination,marker.destination)||
-      manifest.pins.some(pin=>pin.location.objectKey===marker.manifest.location.objectKey))invalid()
+    const manifest=await verifiedRestoreManifest(marker,context,services,limits)
     for(const pin of manifest.pins){
       await authorized(services,context)
       let writer

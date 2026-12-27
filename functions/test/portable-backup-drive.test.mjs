@@ -16,7 +16,10 @@ function fixture(){
       if(path.endsWith('/permissions'))return json({permissions:[{type:'user',role:owner?'owner':'reader'}]})
       if(path.endsWith('/generateIds'))return json({ids:['object']})
       if(path==='/drive/v3/files/folder')return json({id:'folder',mimeType:'application/vnd.google-apps.folder',trashed:false,ownedByMe:true,appProperties:{bikepartScope:portableDriveBinding(scope),bikepartPurpose:purpose}})
-      if(path==='/drive/v3/files/object'&&new URL(address).searchParams.get('alt')==='media')return new Response(written,{headers:{'content-length':String(written.length)}})
+      if(path==='/drive/v3/files/object'&&new URL(address).searchParams.get('alt')==='media'){
+        if(options.headers.Range){const match=/^bytes=(\d+)-(\d+)$/.exec(options.headers.Range);assert.ok(match);const start=Number(match[1]),end=Number(match[2]),part=written.subarray(start,end+1);return new Response(part,{status:206,headers:{'content-range':`bytes ${start}-${end}/${written.length}`,'content-length':String(part.length)}})}
+        return new Response(written,{headers:{'content-length':String(written.length)}})
+      }
       if(path==='/drive/v3/files/object')return metadata?json({...metadata,trashed:false,ownedByMe:true,size:String(written.length)}):json({},404)
       if(path==='/upload/drive/v3/files'&&options.method==='POST'){
         if(metadata)return json({},409)
@@ -65,4 +68,12 @@ test('separate folder binder creates only reserved private backup folder, reconn
   assert.equal(item.appProperties.bikepartPurpose,'backup');assert.equal(item.appProperties.bikepartScope,portableDriveBinding(scope))
   assert.equal(await binder.bindFolder(folderKey,true),folderKey);assert.equal(creates,1)
   item.appProperties.bikepartPurpose='live';await assert.rejects(binder.bindFolder(folderKey,true),/verification-failed/)
+})
+
+test('bounded independent backup range reads validate exact provider response and allow only aligned offsets',async()=>{
+  const f=fixture();await f.adapter.putIfAbsent(args)
+  const first=await f.adapter.readRange({...args,offset:0});assert.deepEqual(first,bytes.subarray(0,65536))
+  const last=await f.adapter.readRange({...args,offset:655360});assert.deepEqual(last,bytes.subarray(655360))
+  await assert.rejects(f.adapter.readRange({...args,offset:1}),/verification-failed/)
+  await assert.rejects(f.adapter.readRange({...args,offset:bytes.length}),/verification-failed/)
 })
