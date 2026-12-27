@@ -58,6 +58,7 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ManagedPhotoFailure) {
+                if (failure.reason == "reconnect-required") throw failure
                 retry = true
                 Timber.w("step=managed_photo_publication outcome=retry reason=%s", failure.reason)
             } catch (_: Exception) {
@@ -100,6 +101,7 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ManagedPhotoFailure) {
+                if (failure.reason == "reconnect-required") throw failure
                 retry = true
                 Timber.w("step=managed_photo_cache outcome=retry reason=%s", failure.reason)
             } catch (_: Exception) {
