@@ -59,7 +59,8 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             click("More"); click("Sales history")
             val label = "Open receipt · Draft ${carts.first().number}"
             click(label); await("Receipt saved on this phone")
-            click("Back"); await(label)
+            click("Back")
+            compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Receipt saved on this phone").assertDoesNotExist()
         }
         runBlocking { Shop.open(context).use { shop ->
