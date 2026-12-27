@@ -732,6 +732,12 @@
     <string name="update_install_invalid">The downloaded update file is missing, invalid or superseded. Please download again.</string>
     <string name="update_install_failed">Could not open the Android installer. Try Install now again.</string>
     <string name="update_install_permission_needed">Install permission needed. Please allow installing unknown apps for Bikepart in Settings, then tap Install now again.</string>
+    <string name="diagnostics_app_version">App version</string>
+    <string name="diagnostics_unlocked">Developer diagnostics unlocked for this session</string>
+    <string name="diagnostics_title">Diagnostic state</string>
+    <string name="diagnostics_scope">Export app status and recent diagnostic events without shop records, personal data, or credentials.</string>
+    <string name="diagnostics_export">Export diagnostic state</string>
+    <string name="diagnostics_failed">Could not export diagnostics. Try again.</string>
     <string name="developer_option">Developer options</string>
     <string name="developer_restricted">Restricted access</string>
     <string name="developer_scope">Internal tools for testing with sample data.</string>

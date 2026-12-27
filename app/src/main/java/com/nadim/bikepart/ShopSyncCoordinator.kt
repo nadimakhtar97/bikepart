@@ -1,5 +1,7 @@
 package com.nadim.bikepart
 
+import com.nadim.bikepart.diagnostics.DiagnosticEvent
+import com.nadim.bikepart.diagnostics.diagnosticEvents
 import com.nadim.bikepart.shop.LiveEditCounts
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -139,7 +141,15 @@ internal class ShopSyncCoordinator @Inject constructor(
             }
             val enrolled = session.hasLiveProductEnrollment(shop, actorUid)
             shop.observeLiveEditCounts(datasetId, actorUid).collect { edits ->
-                if (active()) _liveSync.value = LiveSyncOverview(marker != null, enrolled, edits)
+                if (active()) {
+                    val previous = _liveSync.value
+                    val next = LiveSyncOverview(marker != null, enrolled, edits)
+                    if (previous.active != next.active) diagnosticEvents.record(
+                        if (next.active) DiagnosticEvent.LIVE_SYNC_ACTIVE else DiagnosticEvent.LIVE_SYNC_INACTIVE,
+                    )
+                    if (next.edits.rejected > previous.edits.rejected) diagnosticEvents.record(DiagnosticEvent.LIVE_SYNC_REJECTED)
+                    _liveSync.value = next
+                }
             }
         }
     }
@@ -168,7 +178,12 @@ internal class ShopSyncCoordinator @Inject constructor(
                     activeOfflineDesignationId = remote.activeDesignationId,
                     offlineSaleReviews = remote.offlineSaleReviews,
                 )
-            }.collect { if (active()) _stockSync.value = it }
+            }.collect {
+                if (active()) {
+                    if (it.conflicts.size > _stockSync.value.conflicts.size) diagnosticEvents.record(DiagnosticEvent.STOCK_SYNC_REJECTED)
+                    _stockSync.value = it
+                }
+            }
         }
     }
 

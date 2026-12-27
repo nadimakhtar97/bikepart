@@ -28,6 +28,8 @@ internal fun MoreScreen(
     onTemplates: () -> Unit,
     onBackups: () -> Unit,
     updates: @Composable () -> Unit,
+    showDeveloper: Boolean = com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release",
+    onVersionTap: (() -> Unit)? = null,
 ) {
     val access = LocalShopMembership.current
     val showSync = access.allows(Screen.SyncStatus)
@@ -105,13 +107,22 @@ internal fun MoreScreen(
                 position = ShopListPosition(1, catalogRowCount))
         }
     }
-    if (access.allows(Screen.DeveloperOption)) ShopListGroup {
+    if (showDeveloper && access.allows(Screen.DeveloperOption)) ShopListGroup {
         ShopListRow(
             title = stringResource(R.string.developer_option),
             icon = R.drawable.ic_settings,
             enabled = !busy,
             onClick = onDeveloperOption,
             showChevron = true,
+        )
+    }
+    if (access?.role == com.nadim.bikepart.sync.ShopRole.Admin && onVersionTap != null) ShopListGroup {
+        ShopListRow(
+            title = stringResource(R.string.diagnostics_app_version),
+            supporting = com.nadim.bikepart.BuildConfig.VERSION_NAME,
+            icon = R.drawable.ic_settings,
+            enabled = !busy,
+            onClick = onVersionTap,
         )
     }
 }

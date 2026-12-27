@@ -22,7 +22,12 @@ import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
 
 @Composable
-internal fun DeveloperOptionRoute(busy: Boolean, onFill: (onAdded: () -> Unit) -> Unit) {
+internal fun DeveloperOptionRoute(
+    busy: Boolean,
+    onFill: (onAdded: () -> Unit) -> Unit,
+    allowTestTools: Boolean = com.nadim.bikepart.BuildConfig.BUILD_TYPE in listOf("debug", "staging") && !com.nadim.bikepart.BuildConfig.CONNECTED_STAGING,
+    onExport: (() -> Unit)? = null,
+) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     var added by rememberSaveable { mutableStateOf(false) }
     val title = stringResource(R.string.developer_option)
@@ -33,25 +38,38 @@ internal fun DeveloperOptionRoute(busy: Boolean, onFill: (onAdded: () -> Unit) -
         topBar = { ShopRouteAppBar(title, showBack = true, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
-            ShopSectionHeader(
-                stringResource(R.string.developer_restricted),
-                supporting = stringResource(R.string.developer_scope),
-            )
-            ShopPrimaryButton(
-                label = stringResource(R.string.developer_fill_dummy_data),
-                enabled = !busy,
-                onClick = { confirm = true },
-            )
-            if (added) {
-                Text(
-                    stringResource(R.string.developer_dummy_data_added),
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            if (onExport != null) {
+                ShopSectionHeader(
+                    stringResource(R.string.diagnostics_title),
+                    supporting = stringResource(R.string.diagnostics_scope),
+                )
+                ShopPrimaryButton(
+                    label = stringResource(R.string.diagnostics_export),
+                    enabled = !busy,
+                    onClick = onExport,
                 )
             }
-            PrTestBuilds(busy)
+            if (allowTestTools) {
+                ShopSectionHeader(
+                    stringResource(R.string.developer_restricted),
+                    supporting = stringResource(R.string.developer_scope),
+                )
+                ShopPrimaryButton(
+                    label = stringResource(R.string.developer_fill_dummy_data),
+                    enabled = !busy,
+                    onClick = { confirm = true },
+                )
+                if (added) {
+                    Text(
+                        stringResource(R.string.developer_dummy_data_added),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                PrTestBuilds(busy)
+            }
         }
     }
-    if (confirm) {
+    if (confirm && allowTestTools) {
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text(action) },

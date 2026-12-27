@@ -1,5 +1,7 @@
 package com.nadim.bikepart.ui.components
 
+import com.nadim.bikepart.diagnostics.DiagnosticEvent
+import com.nadim.bikepart.diagnostics.diagnosticEvents
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -155,6 +157,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         val file = path?.let { File(it) }
         val data = result.data
         if (result.resultCode != Activity.RESULT_OK) {
+            diagnosticEvents.record(DiagnosticEvent.CAMERA_CANCELLED)
             file?.delete()
             return@rememberLauncherForActivityResult
         }
@@ -187,9 +190,11 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         }
 
         if (selectedUri != null) {
+            diagnosticEvents.record(DiagnosticEvent.CAMERA_RECEIVED)
             selectionError = null
             accept(listOf(selectedUri.toString()))
         } else {
+            diagnosticEvents.record(DiagnosticEvent.CAMERA_EMPTY_RESULT)
             file?.delete()
             selectionError = "The camera didn't return a photo. Try again or choose from gallery."
         }
@@ -213,7 +218,9 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                 addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             cameraLauncher.launch(intent)
+            diagnosticEvents.record(DiagnosticEvent.CAMERA_LAUNCHED)
         } catch (e: Exception) {
+            diagnosticEvents.record(DiagnosticEvent.CAMERA_LAUNCH_FAILED)
             selectionError = resources.getString(R.string.could_not_open_camera, e.localizedMessage ?: resources.getString(R.string.unknown_error))
         }
     }
@@ -222,6 +229,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
         if (granted) {
             launchCamera()
         } else {
+            diagnosticEvents.record(DiagnosticEvent.CAMERA_PERMISSION_DENIED)
             selectionError = resources.getString(R.string.camera_permission_is_required_to_take)
         }
     }
