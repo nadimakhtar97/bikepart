@@ -159,6 +159,13 @@
     <string name="product_edit_details">Edit details</string>
     <string name="product_catalog_incomplete">Catalog incomplete · complete required fields when editing. Stock and selling price remain available.</string>
     <string name="product_correct_stock">Correct stock</string>
+    <string name="product_correct_stock_supporting">Physical count, damaged or lost pieces</string>
+    <string name="product_more_actions">More product actions</string>
+    <string name="product_history_section">Stock activity</string>
+    <string name="product_history_expanded">Expanded</string>
+    <string name="product_history_collapsed">Collapsed</string>
+    <string name="product_history_loading">Loading history…</string>
+    <string name="product_history_empty">No records yet.</string>
     <string name="product_physical_count_supporting">Enter the total pieces counted</string>
     <string name="product_damage_supporting">Remove damaged pieces from stock</string>
     <string name="product_loss_supporting">Remove lost pieces from stock</string>

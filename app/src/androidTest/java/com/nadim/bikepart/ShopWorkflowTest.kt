@@ -115,6 +115,7 @@ class ShopWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Stock").performClick()
                 await(title); click(title)
                 compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
+                click("Correct stock")
                 click("Record physical count")
                 click("Save correction")
                 await("Correction quantity must be a nonnegative whole number")
@@ -131,10 +132,18 @@ class ShopWorkflowTest : HiltShopTest() {
                 capture("correction-${mode.name.lowercase()}-$scale")
                 click("Save correction")
                 await("Stock correction history")
+                val collapsed = hasText("Stock correction history") and SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Collapsed",
+                )
+                if (compose.onAllNodes(collapsed).fetchSemanticsNodes().isNotEmpty()) {
+                    compose.onNode(collapsed).performScrollTo().performClick()
+                }
+                await("No stock change · counted 12 pieces")
                 compose.onAllNodesWithText("No stock change · counted 12 pieces").onFirst().performScrollTo().assertIsDisplayed()
                 capture("correction-history-${mode.name.lowercase()}-$scale")
             }
             for (kind in listOf("damage", "loss")) {
+                click("Correct stock")
                 click("Record $kind")
                 compose.onNodeWithText("Pieces to remove").performTextInput("0")
                 compose.onNodeWithText("Reason").performTextInput("Workshop $kind")
@@ -309,6 +318,7 @@ class ShopWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Historical attributes").performScrollTo().assertExists()
                 compose.onNodeWithText("Original diameter: 008.00 mm").performScrollTo().assertExists()
                 screenshot("evolution-history-${mode.name.lowercase()}-$scale")
+                compose.onNodeWithContentDescription("More product actions").performClick()
                 compose.onNodeWithText("Manage product fields").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 compose.onNodeWithText("Manage custom Workshop specification for unusual replacement parts").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
                 compose.onNodeWithText("Category field name").performScrollTo().performTextReplacement("Workshop specification for unusual replacement parts")
@@ -350,7 +360,8 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.onNodeWithText("Stock").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(title).performScrollTo().performClick()
-        compose.onNodeWithText("Manage product fields").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("More product actions").performClick()
+        compose.onNodeWithText("Manage product fields").performClick()
         compose.onNodeWithText("Add product custom field").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("Field name").performScrollTo().performTextInput("Finish")
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("Create field") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -365,7 +376,8 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.onNodeWithText("Finish (optional) · product only").performScrollTo().performTextInput("Special")
         activate("Save product")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Finish: Special").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Manage product fields").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("More product actions").performClick()
+        compose.onNodeWithText("Manage product fields").performClick()
         compose.onNodeWithText("Manage custom Finish").performScrollTo().performClick()
         compose.onNodeWithText("Replace field type").performScrollTo().performClick()
         compose.onNodeWithText("Promote to category").assertDoesNotExist()

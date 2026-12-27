@@ -306,7 +306,7 @@ class ProductMetadataVisibilityTest(
     fun productDetailsHideIdentifiersButKeepDescriptionAndStock() {
         show {
             ProductEditAction(product, false) {}
-            ProductDetails(shop, product, {}, { null }, false, {}, {}, {}, {}, {}, {}, {})
+            ProductDetails(shop, product, { null }, false, onCorrection = {}, onArchive = {}, onReceive = {}, onLabels = {})
         }
         compose.onNodeWithText(product.description).assertExists()
         compose.onNodeWithText("5 pieces").assertExists()
