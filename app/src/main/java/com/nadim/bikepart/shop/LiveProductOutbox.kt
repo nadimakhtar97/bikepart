@@ -35,9 +35,9 @@ internal fun readLiveProductCapture(row: LiveSyncOutboxRow): LiveProductCapture 
         val key = change.getString("recordKey")
         requireLiveRecordKey(key)
         val audience = change.getString("audience")
-        val supported = (audience == "public" && !key.startsWith("productCosts-") && !key.startsWith("productPhotos-")) ||
+        val supported = (audience == "public" && !key.startsWith("productCosts-") && !key.startsWith("openingCosts-") && !key.startsWith("productPhotos-")) ||
             (audience == "private" && row.kind == "edit" &&
-                (key.startsWith("productCosts-") || key.startsWith("productPhotos-")))
+                (key.startsWith("productCosts-") || key.startsWith("openingCosts-") || key.startsWith("productPhotos-")))
         require(supported) { "unsupported-product-edit" }
         require(keys.add(key)) { "duplicate-record" }
         val fields = change.getJSONObject("fields")
@@ -47,6 +47,10 @@ internal fun readLiveProductCapture(row: LiveSyncOutboxRow): LiveProductCapture 
             require(dependencies.length() == 1 && dependencies.getString(0) == "products-${key.removePrefix("productPhotos-")}") {
                 "invalid-private-photo-dependency"
             }
+        } else if (audience == "private" && key.startsWith("openingCosts-")) {
+            validateLiveFields(key, fields, complete = true)
+            val dependencies = change.getJSONArray("dependencies")
+            require(dependencies.length() == 1 && dependencies.getString(0) == "products-${key.removePrefix("openingCosts-")}") { "invalid-opening-cost-dependency" }
         } else if (audience == "private") {
             fields.liveShape(setOf("buyingPrice"))
             fields.liveDecimal("buyingPrice")
@@ -139,7 +143,7 @@ internal suspend fun ShopDao.enrollLiveProductEdits(shopPath: String, session: L
             continue
         }
         val privatePhotos = capture.recordKeys.any { it.startsWith("productPhotos-") }
-        val privateCosts = capture.recordKeys.any { it.startsWith("productCosts-") }
+        val privateCosts = capture.recordKeys.any { it.startsWith("productCosts-") || it.startsWith("openingCosts-") }
         if ((privatePhotos || privateCosts) && session.member.role != com.nadim.bikepart.sync.ShopRole.Admin) {
             markLiveSyncState(row.operationId, row.payloadDigest, "awaiting-enrollment",
                 if (privatePhotos) "private-photo-requires-admin" else "private-cost-requires-admin")
@@ -198,6 +202,19 @@ internal suspend fun ShopDao.hasLiveProductBaseline(row: LiveSyncOutboxRow, capt
             if (row.kind == "create") { if (version != null) return false }
             else if (row.kind == "edit") { if (version == null || version.tombstone) return false }
             else return false
+            continue
+        }
+        if (key.startsWith("openingCosts-")) {
+            val productId = key.removePrefix("openingCosts-")
+            val product = product(productId) ?: return false
+            val accepted = liveRecordVersion("public", "products-$productId") ?: return false
+            val opening = liveRecordVersion("public", "openingStock-$productId") ?: return false
+            val fields = capture.body.getJSONArray("changes").let { all ->
+                (0 until all.length()).map { all.getJSONObject(it) }.single { it.getString("recordKey") == key }.getJSONObject("fields")
+            }
+            if (product.deleted || accepted.tombstone || opening.tombstone ||
+                JSONObject(opening.payloadJson).optString("operationId") != fields.getString("openingOperationId") ||
+                openings(productId).singleOrNull()?.quantity?.let { it > 0 } != true) return false
             continue
         }
         if (key.startsWith("productCosts-")) {

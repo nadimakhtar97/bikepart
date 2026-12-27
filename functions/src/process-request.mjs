@@ -35,6 +35,26 @@ export async function processRequest(db, shopId, request, options = {}) {
     try {
       for (let i=0;i<changes.length;i++) {
         const c=changes[i], prior=headSnaps[i].data(), recordKind=recordType(c.recordKey)
+        if(recordKind==='openingCosts') {
+          // Historical opening cost is one-time evidence submitted by the Admin
+          // who created this exact opening. Console edits cannot manufacture it.
+          if(options.source)fail('opening-cost-console-denied')
+          if(prior) {
+            if(prior.deleted || canonical(prior.fields)!==canonical(c.fields))fail('immutable-opening-cost')
+            // A later exact repeat is a no-op; do not assign new stamps or revisions.
+            planned.push({c,prior,next:prior,changed:false,snapshot:recordSnaps[i],ref:headRefs[i]})
+            for(const field of Object.keys(c.fields))superseded.push(`${c.recordKey}:${field}`)
+            continue
+          }
+          const evidence=(await tx.get(db.doc(`shops/${shopId}/stockOperations/${c.fields.openingOperationId}`))).data()
+          const productId=c.recordKey.slice('openingCosts-'.length)
+          let original
+          try { original=JSON.parse(evidence?.payloadJson??'null') } catch { fail('invalid-opening-cost-evidence') }
+          if(!evidence || evidence.operationId!==c.fields.openingOperationId || evidence.actorUid!==request.actorUid ||
+             evidence.datasetId!==request.datasetId || evidence.productId!==productId || evidence.kind!=='opening' ||
+             evidence.outcome!=='confirmed' || original?.kind!=='opening' || typeof original.quantity!=='string' ||
+             !/^[1-9][0-9]*$/.test(original.quantity))fail('invalid-opening-cost-evidence')
+        }
         if(recordKind==='carts') {
           const groups=cartGroups(c)
           if(prior) {

@@ -97,10 +97,14 @@ private suspend fun ShopDao.applyLivePrivateRecords(commit: LiveCommit, session:
     verifyPhoto: suspend (PhotoReference) -> Boolean,
 ): Boolean {
     require(session.member.role == ShopRole.Admin) { "private-audience-denied" }
+    // Preflight the new immutable evidence before applying any record in its private commit.
+    // A delayed public opening must not leave a partially applied current-price change.
+    commit.records.filter { it.recordKey.startsWith("openingCosts-") }.forEach { verifyLiveOpeningCost(it) }
     var changed = false
     for (incoming in commit.records) {
         changed = when (incoming.recordKey.substringBefore('-')) {
             "productCosts" -> applyLivePrivateCost(incoming, commit.revision) || changed
+            "openingCosts" -> applyLiveOpeningCost(incoming, commit.revision) || changed
             "productPhotos" -> applyLivePrivatePhotos(incoming, commit.revision, verifyPhoto) || changed
             else -> throw IllegalArgumentException("private-audience-shape")
         }
@@ -123,6 +127,36 @@ private suspend fun ShopDao.applyLivePrivateCost(incoming: LiveRecord, revision:
     }
     putLiveRecordVersion(LiveRecordVersionRow("private", accepted.recordKey, canonicalLiveJson(accepted.fields),
         acceptedStampsJson(accepted), accepted.deleted, revision))
+    return changed
+}
+
+/** Bind historical cost to the accepted original opening, never a later stock movement. */
+private suspend fun ShopDao.verifyLiveOpeningCost(incoming: LiveRecord): OpeningRow {
+    require(incoming.recordKey.startsWith("openingCosts-") && !incoming.deleted) { "invalid-opening-cost" }
+    validateLiveFields(incoming.recordKey, incoming.fields, complete = true)
+    val productId = incoming.recordKey.removePrefix("openingCosts-")
+    val product = product(productId) ?: throw LiveApplyDeferred("waiting-dependency")
+    require(!product.deleted) { "product-deleted" }
+    val evidence = liveRecordVersion("public", "openingStock-$productId")
+        ?: throw LiveApplyDeferred("waiting-opening-evidence")
+    val opening = openings(productId).singleOrNull() ?: throw LiveApplyDeferred("waiting-opening-history")
+    val fields = JSONObject(evidence.payloadJson)
+    require(!evidence.tombstone && opening.quantity > 0 &&
+        fields.getString("operationId") == incoming.fields.getString("openingOperationId") &&
+        fields.liveDecimal("quantity") == opening.quantity &&
+        fields.liveDecimal("recordedAtMillis") == opening.recordedAt) { "opening-cost-identity-mismatch" }
+    val previous = liveRecordVersion("private", incoming.recordKey)
+    require(previous == null || !previous.tombstone && previous.payloadJson == canonicalLiveJson(incoming.fields)) { "immutable-opening-cost" }
+    return opening
+}
+
+private suspend fun ShopDao.applyLiveOpeningCost(incoming: LiveRecord, revision: Long): Boolean {
+    val opening = verifyLiveOpeningCost(incoming)
+    val value = incoming.fields.liveDecimal("buyingPrice")
+    val changed = opening.buyingPriceRupees != value
+    if (changed) check(applyVerifiedOpeningCost(opening.productId, value) == 1)
+    putLiveRecordVersion(LiveRecordVersionRow("private", incoming.recordKey, canonicalLiveJson(incoming.fields),
+        acceptedStampsJson(incoming), false, revision))
     return changed
 }
 

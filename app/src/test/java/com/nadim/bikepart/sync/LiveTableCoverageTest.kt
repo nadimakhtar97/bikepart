@@ -35,6 +35,7 @@ private data class DocRow(
 private val APPLY_CATALOG = AdapterRef("com.nadim.bikepart.shop.ApplyLiveRecordsKt", "projectLiveRecords")
 private val APPLY_CART = AdapterRef("com.nadim.bikepart.shop.ApplyLiveRecordsKt", "applyLiveCartRecords")
 private val APPLY_COST = AdapterRef("com.nadim.bikepart.shop.ApplyLiveRecordsKt", "applyLivePrivateCost")
+private val APPLY_OPENING_COST = AdapterRef("com.nadim.bikepart.shop.ApplyLiveRecordsKt", "applyLiveOpeningCost")
 private val APPLY_PHOTOS = AdapterRef("com.nadim.bikepart.shop.ApplyLiveRecordsKt", "applyLivePrivatePhotos")
 private val PUB_CATALOG = AdapterRef("com.nadim.bikepart.shop.LiveSyncWritesKt", "queueLiveProductEdit")
 private val PUB_CART = AdapterRef("com.nadim.bikepart.shop.LiveSyncWritesKt", "queueLiveCartEdit")
@@ -70,7 +71,7 @@ private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
     "offline_allocations" to TableCoverage(LOCAL),
     "offline_sale_queue" to TableCoverage(LOCAL),
     "online_checkout_receipts" to TableCoverage(LOCAL),
-    "opening_stock" to TableCoverage(LEGACY),
+    "opening_stock" to TableCoverage(V2, listOf("openingCosts-*"), "private", listOf(APPLY_OPENING_COST), listOf(PUB_CATALOG)),
     "product_fitments" to TableCoverage(V2, listOf("products-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "product_locations" to TableCoverage(V2, listOf("products-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "product_photo_sync" to TableCoverage(LOCAL),
@@ -109,7 +110,7 @@ class LiveTableCoverageTest {
     @Test
     fun everyV2FamilyHasVerifiedApplyAndPublishAdapters() {
         val v2Tables = coverageMatrix.filterValues { it.bucket == V2 }
-        assertEquals("v2-replicated table count", 15, v2Tables.size)
+        assertEquals("v2-replicated table count", 16, v2Tables.size)
         val loader = requireNotNull(LiveTableCoverageTest::class.java.classLoader)
         for ((table, coverage) in v2Tables) {
             assertTrue("$table must claim at least one v2 record type", coverage.recordTypes.isNotEmpty())
@@ -149,12 +150,12 @@ class LiveTableCoverageTest {
             assertEquals("$table publish adapters", expected.publishAdapters.map { it.methodName }.toSet(), actual.publishAdapters)
         }
         val codeCounts = coverageMatrix.values.groupingBy { it.bucket }.eachCount()
-        assertEquals("code v2-replicated count", 15, codeCounts[V2] ?: -1)
-        assertEquals("code legacy-immutable count", 7, codeCounts[LEGACY] ?: -1)
+        assertEquals("code v2-replicated count", 16, codeCounts[V2] ?: -1)
+        assertEquals("code legacy-immutable count", 6, codeCounts[LEGACY] ?: -1)
         assertEquals("code local-only count", 17, codeCounts[LOCAL] ?: -1)
         val docCounts = parseDocCounts(docText)
-        assertEquals("documented v2-replicated count", 15, docCounts[V2] ?: -1)
-        assertEquals("documented legacy-immutable count", 7, docCounts[LEGACY] ?: -1)
+        assertEquals("documented v2-replicated count", 16, docCounts[V2] ?: -1)
+        assertEquals("documented legacy-immutable count", 6, docCounts[LEGACY] ?: -1)
         assertEquals("documented local-only count", 17, docCounts[LOCAL] ?: -1)
         assertEquals("documented total count", 39, docCounts["Total"] ?: -1)
     }
@@ -167,7 +168,7 @@ class LiveTableCoverageTest {
             .map { it.removeSuffix("-*") }
             .toSet()
         val knownPrefixes = setOf("products", "categories", "attributes", "options", "makes",
-            "models", "locations", "templates", "aliases", "productCosts", "productPhotos", "carts")
+            "models", "locations", "templates", "aliases", "productCosts", "openingCosts", "productPhotos", "carts")
         assertEquals("v2 record prefixes outside the known vocabulary",
             emptySet<String>(), usedPrefixes - knownPrefixes)
         for (prefix in usedPrefixes) {

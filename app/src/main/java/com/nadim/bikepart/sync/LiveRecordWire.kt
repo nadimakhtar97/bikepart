@@ -66,9 +66,9 @@ internal object LiveRecordWire {
         val records = (0 until changes.length()).map { readRecord(changes.getJSONObject(it)) }
         require(records.map { it.recordKey }.distinct().size == records.size) { "duplicate-record" }
         require(when (audience) {
-            "private" -> records.all { it.recordKey.startsWith("productCosts-") || it.recordKey.startsWith("productPhotos-") }
+            "private" -> records.all { it.recordKey.startsWith("productCosts-") || it.recordKey.startsWith("openingCosts-") || it.recordKey.startsWith("productPhotos-") }
             "cart" -> records.all { it.recordKey.startsWith("carts-") }
-            else -> records.none { it.recordKey.startsWith("productCosts-") || it.recordKey.startsWith("productPhotos-") || it.recordKey.startsWith("carts-") }
+            else -> records.none { it.recordKey.startsWith("productCosts-") || it.recordKey.startsWith("openingCosts-") || it.recordKey.startsWith("productPhotos-") || it.recordKey.startsWith("carts-") }
         }) {
             "private-audience-shape"
         }
@@ -76,7 +76,7 @@ internal object LiveRecordWire {
             val type = record.recordKey.substringBefore('-')
             val expected = setOf("products-${record.recordKey.substringAfter('-')}")
             require(record.dependencies == expected) {
-                if (type == "productCosts") "invalid-private-cost-dependency" else "invalid-private-photo-dependency"
+                if (type == "productPhotos") "invalid-private-photo-dependency" else "invalid-private-cost-dependency"
             }
         }
         require(json.getJSONArray("dependencies").liveKeys() == records.flatMap { it.dependencies }.toSet()) { "dependency-manifest" }
@@ -118,7 +118,7 @@ internal object LiveRecordWire {
 }
 
 internal fun requireLiveRecordKey(key: String) {
-    require(key.substringBefore('-') in setOf("products", "categories", "attributes", "options", "makes", "models", "locations", "templates", "aliases", "productCosts", "productPhotos", "carts")) { "unsupported-record" }
+    require(key.substringBefore('-') in setOf("products", "categories", "attributes", "options", "makes", "models", "locations", "templates", "aliases", "productCosts", "openingCosts", "productPhotos", "carts")) { "unsupported-record" }
     requireStableId(key.substringAfter('-'))
 }
 
@@ -152,7 +152,7 @@ private fun JSONArray.liveKeys(): Set<String> {
     val keys = (0 until length()).map {
         (get(it) as? String ?: throw IllegalArgumentException("invalid-dependency")).also(::requireLiveRecordKey)
     }
-    require(keys.none { it.startsWith("productCosts-") }) { "private-dependency" }
+    require(keys.none { it.startsWith("productCosts-") || it.startsWith("openingCosts-") }) { "private-dependency" }
     require(keys.size <= 16 && keys.distinct().size == keys.size) { "dependency-budget" }
     return keys.toSet()
 }

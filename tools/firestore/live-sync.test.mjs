@@ -93,6 +93,33 @@ test('adminBuyingCostRequestPublishesOnlyThePrivateAudience',async()=>{
  assert.equal((await f.base.collection('publicCommits').get()).size,publicCountBefore)
  await http(idToken,`${f.base.path}/privateHeads/productCosts-${productId}`,undefined,200)
 })
+test('opening cost request and history cannot be read by a demoted Admin or Staff',async()=>{
+ const f=await fixture(),creator=await user('opening-cost-admin'),staff=await user('opening-cost-staff')
+ const members=f.base.parent.parent.collection('members')
+ await members.doc(creator.localId).set({active:true,role:'admin',permissions:[]})
+ await members.doc(staff.localId).set({active:true,role:'staff',permissions:['editProducts']})
+ const product=f.req(undefined,{}, {actorUid:creator.localId})
+ product.kind='create-product';product.changes[0].fields.openingStock={quantity:'3',recordedAtMillis:'0'}
+ await http(creator.idToken,`${f.base.path}/requests/${product.operationId}`,product,200)
+ assert.equal((await until(async()=>(await f.base.collection('results').doc(product.operationId).get()).data(),'private opening product')).status,'applied')
+ const key=product.changes[0].recordKey,id=key.slice(9)
+ const cost=f.req(`productCosts-${id}`,{buyingPrice:'100'},{kind:'edit',actorUid:creator.localId})
+ cost.changes[0].dependencies=[key]
+ cost.changes.push({audience:'private',recordKey:`openingCosts-${id}`,fields:{openingOperationId:product.operationId,buyingPrice:'100'},dependencies:[key]})
+ const path=`${f.base.path}/requests/${cost.operationId}`
+ await http(creator.idToken,path,cost,200)
+ assert.equal((await until(async()=>(await f.base.collection('results').doc(cost.operationId).get()).data(),'private opening cost')).status,'applied')
+ const head=`${f.base.path}/privateHeads/openingCosts-${id}`
+ await http(creator.idToken,head,undefined,200)
+ await http(staff.idToken,head,undefined,403)
+ await http(staff.idToken,path,undefined,403)
+ const bad={...cost,operationId:randomUUID(),actorUid:staff.localId}
+ await http(staff.idToken,`${f.base.path}/requests/${bad.operationId}`,bad,403)
+ await members.doc(creator.localId).update({role:'staff',permissions:['editProducts']})
+ await http(creator.idToken,head,undefined,403)
+ await http(creator.idToken,path,undefined,403)
+ await http(creator.idToken,`${f.base.path}/requests/${product.operationId}`,undefined,200)
+})
 test('alias create reassignment and stale request converge through the real request trigger',async()=>{
  const f=await fixture(),{localId:uid,idToken}=await user('alias-editor')
  await f.base.parent.parent.collection('members').doc(uid).set({active:true,role:'staff',permissions:['editProducts']})

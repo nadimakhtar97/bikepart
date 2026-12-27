@@ -25,24 +25,63 @@ class LivePrivateCostTest {
         }
     }
 
+    @Test fun initialAdminBuyingPriceMustHaveSeparatePrivateIntent() = runBlocking {
+        val name = "live-initial-private-cost-${UUID.randomUUID()}.db"
+        try {
+            val productId = Shop.open(context, name).use { shop ->
+                val categoryId = shop.snapshot().categories.first().id
+                shop.writeCatalog(ShopMembership("synthetic-admin", ShopRole.Admin, emptySet())) {
+                    createProduct("Synthetic initial cost", categoryId, "", "3", "150", buyingPriceRupees = "100")
+                }
+            }
+            // The public opening is one operation; cost must be a separate private edit.
+            val queued = intents(name)
+            assertEquals(2, queued.size)
+            val creation = queued.single { it.getString("kind") == "create-product" }
+            assertEquals(1, creation.getJSONArray("changes").length())
+            assertFalse(creation.toString().contains("buyingPrice"))
+            val cost = queued.single { it.getString("kind") == "edit" }
+            assertTrue(creation.getString("operationId") != cost.getString("operationId"))
+            val changes = cost.getJSONArray("changes")
+            assertEquals(2, changes.length())
+            val change = changes.getJSONObject(0)
+            assertEquals("private", change.getString("audience"))
+            assertEquals("productCosts-$productId", change.getString("recordKey"))
+            assertEquals("100", change.getJSONObject("fields").getString("buyingPrice"))
+            assertEquals("products-$productId", change.getJSONArray("dependencies").getString(0))
+            val opening = changes.getJSONObject(1)
+            assertEquals("private", opening.getString("audience"))
+            assertEquals("openingCosts-$productId", opening.getString("recordKey"))
+            assertEquals("100", opening.getJSONObject("fields").getString("buyingPrice"))
+            assertEquals(creation.getString("operationId"), opening.getJSONObject("fields").getString("openingOperationId"))
+            Shop.open(context, name).use { shop ->
+                assertEquals(100L, shop.snapshot().products.single { it.id == productId }.buyingPriceRupees)
+                assertEquals(3L, shop.snapshot().products.single { it.id == productId }.quantity)
+                assertEquals(1, shop.openingHistory(productId).size)
+                assertEquals(queued.map { it.toString() }, intents(name).map { it.toString() })
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun adminBuyingCostEditPersistsOnlyPrivateIntentWithTheProductChange() = runBlocking {
         val name = "live-private-cost-${UUID.randomUUID()}.db"
         try {
             Shop.open(context, name).use { shop ->
                 val categoryId = shop.snapshot().categories.first().id
-                val productId = shop.writeCatalog("synthetic-admin") {
+                val productId = shop.writeCatalog(ShopMembership("synthetic-admin", ShopRole.Admin, emptySet())) {
                     createProduct("Synthetic private cost", categoryId, "", "0", "80")
                 }
-                shop.writeCatalog("synthetic-admin") {
+                shop.writeCatalog(ShopMembership("synthetic-admin", ShopRole.Admin, emptySet())) {
                     editProduct(productId, "Synthetic private cost", categoryId, "", buyingPriceRupees = "73")
                 }
                 val intents = intents(name)
-                assertEquals("the product creation and cost edit should each have a durable intent", 2, intents.size)
+                assertEquals("the public creation, private initial price and later edit must persist", 3, intents.size)
                 val costChanges = intents.flatMap { intent -> intent.getJSONArray("changes").let { changes ->
                     (0 until changes.length()).map { index -> changes.getJSONObject(index) }
                 } }.filter { it.optString("recordKey") == "productCosts-$productId" }
-                assertEquals("buying-cost edit must be durably represented", 1, costChanges.size)
-                val costChange = costChanges.single()
+                assertEquals(listOf("0", "73"), costChanges.map { it.getJSONObject("fields").getString("buyingPrice") })
+                val costChange = costChanges.last()
+                assertFalse(intents.any { it.toString().contains("openingCosts-") })
                 assertEquals("private", costChange.getString("audience"))
                 assertEquals("73", costChange.getJSONObject("fields").getString("buyingPrice"))
                 assertEquals(listOf("products-$productId"), (0 until costChange.getJSONArray("dependencies").length())
@@ -53,6 +92,22 @@ class LivePrivateCostTest {
         } finally {
             context.deleteDatabase(name)
         }
+    }
+
+    @Test fun staffCreationQueuesOnlyPublicOpeningWithoutPrivateCost() = runBlocking {
+        val name = "live-staff-create-${UUID.randomUUID()}.db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val categoryId = shop.snapshot().categories.first().id
+                shop.writeCatalog(ShopMembership("synthetic-staff", ShopRole.Staff, emptySet())) {
+                    createProduct("Synthetic staff opening", categoryId, "", "3", "80")
+                }
+                val only = intents(name).single()
+                assertEquals("create-product", only.getString("kind"))
+                assertFalse(only.toString().contains("buyingPrice"))
+                assertFalse(only.toString().contains("openingCosts-"))
+            }
+        } finally { context.deleteDatabase(name) }
     }
 
     @Test fun adminAppliesPrivateCostCommitWithoutAnOutgoingEcho() = runBlocking {
