@@ -116,7 +116,7 @@ class ManagedPhotoCallableEmulatorTest {
         }
     }
 
-    @Test fun durableManagedRoomOutboxReopensAndFreshStaffCachesAcrossCallable() = runBlocking {
+    @Test fun durableManagedRoomOutboxReopensAndFreshStaffCachesAcrossCallable(): Unit = runBlocking {
         val authPort = port("liveAuthPort")
         val firestorePort = port("liveFirestorePort")
         val functionsPort = port("managedPhotoFunctionsPort")
