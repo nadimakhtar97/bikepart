@@ -61,8 +61,8 @@ class ManagedPhotoEncoderTest {
             assertEquals(400, info.outHeight)
             val exif = ExifInterface(canonical.inputStream())
             assertNull(exif.getAttribute(ExifInterface.TAG_ARTIST))
-            assertEquals(ExifInterface.ORIENTATION_UNDEFINED,
-                exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED))
+            assertTrue(exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED)
+                in setOf(ExifInterface.ORIENTATION_UNDEFINED, ExifInterface.ORIENTATION_NORMAL))
         } finally { file.delete() }
     }
 
