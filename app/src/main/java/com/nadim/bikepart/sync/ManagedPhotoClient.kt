@@ -28,6 +28,11 @@ internal data class ManagedPhotoPageEntry(val revision: Long, val productId: Str
 internal data class ManagedPhotoPage(val targetRevision: Long, val throughRevision: Long, val changes: List<ManagedPhotoPageEntry>)
 internal data class ManagedPhotoOutcome(val status: String, val revision: Long)
 internal data class ManagedPhotoAccount(val accountKey: String, val primary: Boolean, val enabled: Boolean)
+internal data class ManagedMoveAsset(val reference: PhotoReference, val locationRevision: Long, val state: String)
+internal data class ManagedMoveJob(val jobId: String, val sourceAccountKey: String, val destinationAccountKey: String,
+    val state: String, val assetCount: Int, val totalBytes: Long, val verifiedCount: Int, val conflictCount: Int,
+    val pendingCount: Int, val blockedReason: String?, val nextAfterSha256: String?, val assets: List<ManagedMoveAsset>? = null)
+internal data class ManagedMoveJobs(val jobs: List<ManagedMoveJob>, val nextAfterJobId: String?)
 internal data class ManagedPhotoEnrollment(val attemptId: String, val serverClientId: String)
 internal class ManagedPhotoFailure(val reason: String) : IOException(reason)
 
@@ -59,6 +64,36 @@ private fun JSONObject.managedHead(): ManagedPhotoHead {
     val productId = getString("productId").also(::stableUuid)
     val operationId = getString("operationId").also(::stableUuid)
     return ManagedPhotoHead(productId, operationId, integer("revision").also { require(it > 0) }, getJSONArray("photos").references())
+}
+
+private fun JSONObject.optionalText(key: String): String? = if (isNull(key)) null else (get(key) as? String ?: error("invalid-photo-result"))
+private val moveReasons = setOf("capacity-exhausted", "reconnect-required", "retry", "verification-failed", "session-changed", "identity-reuse")
+private fun JSONObject.moveJob(includeAssets: Boolean): ManagedMoveJob {
+    val fields = listOf("jobId", "sourceAccountKey", "destinationAccountKey", "state", "assetCount", "totalBytes", "verifiedCount",
+        "conflictCount", "pendingCount", "blockedReason", "nextAfterSha256") + if (includeAssets) listOf("assets") else emptyList()
+    exact(*fields.toTypedArray())
+    val count = integer("assetCount").also { require(it <= 50) }.toInt()
+    val verified = integer("verifiedCount").also { require(it <= count) }.toInt()
+    val conflict = integer("conflictCount").also { require(it <= count) }.toInt()
+    val pending = integer("pendingCount").also { require(it <= count) }.toInt()
+    require(verified + conflict + pending == count)
+    val total = integer("totalBytes").also { require(it <= count.toLong() * MAX_MANAGED_PHOTO_BYTES) }
+    val source = getString("sourceAccountKey").also(::stableUuid)
+    val destination = getString("destinationAccountKey").also(::stableUuid)
+    require(source != destination)
+    val state = getString("state").also { require(it in setOf("preview", "ready", "running", "paused", "blocked", "complete")) }
+    val reason = optionalText("blockedReason")?.also { require(it in moveReasons) }
+    val cursor = optionalText("nextAfterSha256")?.also { require(it.matches(Regex("[0-9a-f]{64}"))) }
+    val assets = if (!includeAssets) null else getJSONArray("assets").let { rows ->
+        require(rows.length() == count)
+        List(count) { index ->
+            val row = rows.getJSONObject(index); row.exact("reference", "locationRevision", "state")
+            ManagedMoveAsset(row.getJSONObject("reference").managedReference(), row.integer("locationRevision").also { require(it > 0) },
+                row.getString("state").also { require(it in setOf("pending", "verified", "conflict")) })
+        }.also { list -> require(list.map { it.reference.sha256 }.distinct().size == count && list.sumOf { it.reference.sizeBytes } == total &&
+            list.count { it.state == "verified" } == verified && list.count { it.state == "conflict" } == conflict) }
+    }
+    return ManagedMoveJob(getString("jobId").also(::stableUuid), source, destination, state, count, total, verified, conflict, pending, reason, cursor, assets)
 }
 
 /** Provider-independent Android wire boundary. Only hash/size and current
@@ -104,6 +139,48 @@ internal class ManagedPhotoClient(private val scope: ManagedPhotoScope, private 
         result.exact("status", "accountKey")
         require(result.getString("status") == "connected")
         return result.getString("accountKey").also(::stableUuid)
+    }
+
+    suspend fun previewMove(sourceAccountKey: String, destinationAccountKey: String, operationId: String, afterSha256: String? = null): ManagedMoveJob {
+        stableUuid(sourceAccountKey); stableUuid(destinationAccountKey); stableUuid(operationId); require(sourceAccountKey != destinationAccountKey)
+        afterSha256?.let { require(it.matches(Regex("[0-9a-f]{64}"))) }
+        val response = transport.call("PreviewMove", JSONObject().put("scope", scope.json()).put("sourceAccountKey", sourceAccountKey)
+            .put("destinationAccountKey", destinationAccountKey).put("operationId", operationId).put("afterSha256", afterSha256 ?: JSONObject.NULL).put("limit", 50)) as? JSONObject ?: error("invalid-photo-result")
+        return response.moveJob(true).also { require(it.jobId == operationId && it.sourceAccountKey == sourceAccountKey && it.destinationAccountKey == destinationAccountKey) }
+    }
+    suspend fun listMoveJobs(afterJobId: String? = null): ManagedMoveJobs {
+        afterJobId?.let(::stableUuid)
+        val response = transport.call("ListMoveJobs", JSONObject().put("scope", scope.json()).put("afterJobId", afterJobId ?: JSONObject.NULL).put("limit", 50)) as? JSONObject ?: error("invalid-photo-result")
+        response.exact("jobs", "nextAfterJobId")
+        val rows = response.getJSONArray("jobs"); require(rows.length() <= 50)
+        val jobs = List(rows.length()) { rows.getJSONObject(it).moveJob(false) }
+        require(jobs.map { it.jobId }.distinct().size == jobs.size)
+        return ManagedMoveJobs(jobs, response.optionalText("nextAfterJobId")?.also(::stableUuid))
+    }
+    suspend fun readMove(jobId: String): ManagedMoveJob = moveCommand("ReadMove", jobId, true)
+    suspend fun confirmMove(jobId: String, selectedSha256: List<String>): ManagedMoveJob {
+        require(selectedSha256.size in 1..50 && selectedSha256.distinct().size == selectedSha256.size && selectedSha256.all { it.matches(Regex("[0-9a-f]{64}")) })
+        return moveCommand("ConfirmMove", jobId, true, selectedSha256)
+    }
+    suspend fun runMove(jobId: String): ManagedMoveJob = moveCommand("RunMove", jobId, false)
+    suspend fun pauseMove(jobId: String): ManagedMoveJob = moveCommand("PauseMove", jobId, false)
+    suspend fun resumeMove(jobId: String): ManagedMoveJob = moveCommand("ResumeMove", jobId, false)
+    private suspend fun moveCommand(method: String, jobId: String, includeAssets: Boolean, selected: List<String>? = null): ManagedMoveJob {
+        stableUuid(jobId)
+        val data = JSONObject().put("scope", scope.json()).put("jobId", jobId)
+        if (selected != null) data.put("selectedSha256", JSONArray(selected))
+        val result = transport.call(method, data) as? JSONObject ?: error("invalid-photo-result")
+        return result.moveJob(includeAssets).also { require(it.jobId == jobId) }
+    }
+    suspend fun reconcileBytes(reference: PhotoReference, operationId: String, destinationAccountKey: String, expectedLocationRevision: Long, bytes: ByteArray): Long {
+        stableUuid(operationId); stableUuid(destinationAccountKey); require(expectedLocationRevision > 0)
+        require(reference.sizeBytes <= MAX_MANAGED_PHOTO_BYTES && reference.sizeBytes == bytes.size.toLong() && LocalBackup.hash(bytes) == reference.sha256)
+        val result = transport.call("ReconcileBytes", JSONObject().put("scope", scope.json()).put("reference", reference.managedJson())
+            .put("operationId", operationId).put("destinationAccountKey", destinationAccountKey).put("expectedLocationRevision", expectedLocationRevision)
+            .put("bytesBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))) as? JSONObject ?: error("invalid-photo-result")
+        result.exact("status", "reference", "locationRevision")
+        require(result.getString("status") == "reconciled" && result.getJSONObject("reference").managedReference() == reference)
+        return result.integer("locationRevision").also { require(it == expectedLocationRevision + 1) }
     }
 
     suspend fun upload(productId: String, operationId: String, reference: PhotoReference, bytes: ByteArray) {
@@ -195,7 +272,7 @@ private fun stagingManagedPhotoBase(projectId: String): String {
 private class ManagedPhotoHttpTransport(private val auth: FirebaseAuth, private val actorUid: String,
     private val base: String) : ManagedPhotoTransport {
     override suspend fun call(method: String, data: JSONObject): Any? = withContext(Dispatchers.IO) {
-        require(method in setOf("Mode", "ListAccounts", "BeginEnrollment", "FinishEnrollment", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
+        require(method in setOf("Mode", "ListAccounts", "BeginEnrollment", "FinishEnrollment", "PreviewMove", "ListMoveJobs", "ReadMove", "ConfirmMove", "RunMove", "PauseMove", "ResumeMove", "ReconcileBytes", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
         val actor = auth.currentUser?.takeIf { it.uid == actorUid } ?: throw ManagedPhotoFailure("denied")
         val token = actor.getIdToken(false).awaitResult().token ?: throw ManagedPhotoFailure("denied")
         if (auth.currentUser !== actor) throw ManagedPhotoFailure("session-changed")
