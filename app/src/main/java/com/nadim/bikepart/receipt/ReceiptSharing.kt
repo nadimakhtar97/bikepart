@@ -12,17 +12,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 /** Bare ten-digit Indian mobile numbers are unambiguous; others need an explicit + country code.
  * This validates format, not the existence of a WhatsApp account. Never guess an international country.
  */
-internal fun whatsappRecipient(raw: String): String? {
-    val input = raw.trim()
-    if (input.length !in 8..40 || !input.matches(Regex("\\+?[0-9 ()-]+"))) return null
-    val digits = input.filter { it in '0'..'9' }
-    if (input.startsWith('+')) {
-        if (!digits.matches(Regex("[1-9][0-9]{7,14}"))) return null
-        if (digits.startsWith("91") && !digits.matches(Regex("91[6-9][0-9]{9}"))) return null
-        return digits
-    }
-    return digits.takeIf { it.matches(Regex("[6-9][0-9]{9}")) }?.let { "91$it" }
-}
+internal fun whatsappRecipient(raw: String): String? =
+    com.nadim.bikepart.shop.normalizeCustomerPhone(raw)
 
 internal data class ReceiptShareDocument(val rows: List<String>)
 internal data class ReceiptTextRequest(val recipient: String, val message: String)

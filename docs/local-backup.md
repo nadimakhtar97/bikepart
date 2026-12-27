@@ -25,18 +25,20 @@ replacement from the app, use a fresh Drive backup from the current build and a
 spare phone with sample data. A successful local export alone does not prove
 that the current shop can be restored.
 
-## Format 2 (separate from the Room schema version)
+## Format 3 (separate from the Room schema version)
 
-The clean pre-release baseline accepts only new format 2 archives using Room 1.
-Earlier format 1 test archives are unsupported.
+The clean pre-release baseline accepts only new format 3 archives using Room 1.
+Earlier format 1 and 2 test archives are unsupported.
 
 Every archive has a random capture UUID and contains:
 
 - `tables/<name>.csv`: one file for each portable business table in the captured schema,
   including retired/archived records, lookup normalization keys, settings, durable
   counters, attribute history, stock history/balances, cart quotes, receipt
-  snapshots/movements and barcode assignments. Credentials and operational jobs
-  are not included. The explicit table allowlist requires new tables to be classified before
+  snapshots/movements, barcode assignments, and private customer contacts with independent
+  completed-sale name/address evidence. Customer addresses are never part of receipt exports. Credentials and operational jobs
+  are not included; the customer contact publication journal is also device-only. Keep the
+  backup private because it contains customer contact details. The explicit table allowlist requires new tables to be classified before
   the current schema can be captured.
 - `schema.json`: Room version and identity hash, SQLite table/index DDL for
   provenance, ordered columns, declared SQLite types, nullability, defaults,

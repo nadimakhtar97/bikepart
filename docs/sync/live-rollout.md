@@ -102,7 +102,7 @@ Required evidence:
 | LWW and normalization | Same-field/disjoint-field edits converge; older offline uploads lose correctly; source-event timestamps survive delayed/reordered functions; mirror loop guard and conditional mirroring tested |
 | Durable deletion | Console hard delete with all phones offline survives restart; old edits/backups do not resurrect; malformed console data cannot invalidate Room screens |
 | Dependencies/atomicity | Missing parents wait/resume; complete manifests precede heads; incomplete chunks cannot advance cursors; FK-safe Room transaction emits a coherent snapshot without echo intent |
-| Table coverage | All 39 schema-24 tables explicitly classified; future unclassified table fails; both app and console directions tested for each editable family |
+| Table coverage | All 41 current schema-1 tables explicitly classified; future unclassified table fails; both app and console directions tested for each editable family |
 | Financial regression | Existing staged holds, allocation proofs, last-unit races, lost acknowledgment, stable receipt recovery, revocation/review and immutable history exercised through real entry points |
 | Carts | Origin/number disambiguation, stale buffered drafts, complete line groups, terminal discard/completion, origin-only online/offline checkout and version/digest preflight verified |
 | Privacy/photos | Public queries cannot fetch private costs/customer/photos/proofs/history; Admin Drive consent grant/deny/revoke/account-switch, resume and missing/corrupt blobs tested |

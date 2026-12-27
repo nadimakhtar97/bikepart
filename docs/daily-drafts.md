@@ -30,7 +30,7 @@ details. The app still routes by ID.
 - Format 2 backups include the table. Older format 1 archives are unsupported, including former Room 1 archives. Restore validates the date, origin, preview ownership
   and positive ordinals. Existing installation-origin rules still apply.
   A fresh installation has its own series. Missing changes after a stale
-  backup cannot be recovered. Older builds cannot read export format 2.
+  backup cannot be recovered. Older builds cannot read export format 3.
 - In a new checkout's existing payloadJson, draftDisplay is optional.
   Version 1 looks like `{"version":1,"day":"2028-02-29","ordinal":"2"}`.
   The enclosing originDeviceId and cartId identify the draft. The indexed
@@ -62,7 +62,7 @@ details. The app still routes by ID.
    [Functions tests](../functions/README.md). Verify legacy and extended receipt
    payloads, denied extra indexed fields, denied cart reads, two offline phones
    with the same daily number and fresh setup importing authorized receipts only.
-4. Rehearse current format 2 backup and recovery on a different origin. Verify
+4. Rehearse current format 3 backup and recovery on a different origin. Verify
    pre-release archives are rejected without replacing any current data.
 
 No actual data reset, hosted deployment or release is performed by this code change.

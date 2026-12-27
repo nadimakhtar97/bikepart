@@ -626,3 +626,53 @@ test('revoked designated actor can submit a deleted-product offline receipt for 
   assert.equal((await f.shop.collection('offlineSaleReviews').doc(saleId).get()).data().state,'confirmed')
   assert.equal((await f.shop.collection('sales').get()).size,1)
 })
+
+test('customer contact requests and projection stay in the current checkout audience',async()=>{
+  const {customerContactId}=await import('../../functions/src/customer-contacts.mjs')
+  const f=await fixture(), admin=await user('contacts-admin'), cashier=await user('contacts-checkout'), reader=await user('contacts-reader'), other=await user('contacts-other-checkout')
+  const shop=f.base.parent.parent
+  for(const [account,role,permissions] of [[admin,'admin',[]],[cashier,'staff',['checkout']],[reader,'staff',['readSales','editProducts']],[other,'staff',['checkout']]])
+    await shop.collection('members').doc(account.localId).set({active:true,role,permissions})
+  const saleId=randomUUID(), phone='919876543210', body={datasetId:f.datasetId,epoch:f.epoch,actorUid:cashier.localId,saleId,phone,address:'Synthetic address'}
+  const path=f.base.path+'/customerContactRequests/'+saleId
+  await http(cashier.idToken,path,undefined,404)
+  await http(cashier.idToken,path,body,403) // no committed sale
+  await shop.collection('sales').doc(saleId).set({datasetId:f.datasetId,actorUid:cashier.localId,outcome:'confirmed',receipt:{customer:'Synthetic customer',customerPhone:'9876543210',recordedAt:42}})
+  await http(reader.idToken,path,body,403)
+  await http(other.idToken,path,body,403)
+  await http(cashier.idToken,path,{...body,name:'Spoofed name'},403)
+  await http(cashier.idToken,path,{...body,address:'Line one\nLine two'},403)
+  await http(cashier.idToken,path,{...body,address:'x'.repeat(161)},403)
+  await http(cashier.idToken,path,{...body,phone:'bad'},403)
+  await http(cashier.idToken,path,body,200)
+  await http(cashier.idToken,path,{...body,address:'Changed'},403)
+  const result=f.base.path+'/customerContactResults/'+saleId, projection=f.base.path+'/customerContacts/'+customerContactId(phone)
+  const settled=await until(async()=>(await f.base.collection('customerContactResults').doc(saleId).get()).data(),'customer-contact trigger')
+  assert.equal(settled.status,'applied')
+  for(const account of [cashier,admin]) {
+    await http(account.idToken,path,undefined,200)
+    await http(account.idToken,result,undefined,200)
+    await http(account.idToken,projection,undefined,200)
+  }
+  await http(other.idToken,path,undefined,403)
+  await http(other.idToken,result,undefined,403)
+  await http(other.idToken,projection,undefined,200)
+  const contactList=f.base.path+'/customerContacts', rawList=f.base.path+'/customerContactRequests', resultList=f.base.path+'/customerContactResults'
+  for(const account of [admin,cashier,other])await http(account.idToken,contactList,undefined,200)
+  for(const privateList of [rawList,resultList]){
+    await http(admin.idToken,privateList,undefined,200)
+    for(const account of [cashier,other,reader])await http(account.idToken,privateList,undefined,403)
+  }
+  await http(reader.idToken,contactList,undefined,403)
+  for(const account of [reader]) {
+    await http(account.idToken,path,undefined,403)
+    await http(account.idToken,result,undefined,403)
+    await http(account.idToken,projection,undefined,403)
+  }
+  await http(admin.idToken,projection,{name:'Forged'},403)
+  await http(cashier.idToken,result,{status:'applied'},403)
+  await shop.collection('members').doc(cashier.localId).update({permissions:[]})
+  for(const privatePath of [projection,path,result,contactList])await http(cashier.idToken,privatePath,undefined,403)
+  await shop.collection('sync').doc('live').update({epoch:randomUUID()})
+  await http(admin.idToken,projection,undefined,403)
+})

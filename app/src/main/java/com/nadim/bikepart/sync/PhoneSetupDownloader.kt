@@ -265,6 +265,12 @@ internal class PhoneSetupDownloader(
             //   and cartSequence must cover numbers minted on this (staged) device.
             onStage(SetupStage.Sales)
             fixupStagedSaleOrigins(staged, sales)
+            if (member.allows(ShopPermission.Checkout)) {
+                val contacts = CustomerContactSync(remoteShop, auth).read(session) { ok() }
+                    ?: return SetupResult.Failed(SetupFailure.LoadFailed, "customer-contacts")
+                if (!staged.applyCustomerContacts(contacts, session) { ok() })
+                    return SetupResult.Failed(SetupFailure.SessionChanged, "customer-contacts")
+            }
 
             // (c) Recheck access + dataset + epoch after staging, then hand off to
             // validateAndActivate, which captures and validates the staged shop.

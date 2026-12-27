@@ -70,7 +70,7 @@ private suspend fun ShopDao.applyLiveCartRecords(commit: LiveCommit, session: Li
                 existing?.stockReductions ?: "{}",
                 existing?.originDeviceId ?: fields.liveId("originDeviceId"),
                 existing?.originLabel ?: fields.getString("originLabel"),
-                existing?.customerPhone.orEmpty())
+                existing?.customerPhone.orEmpty(), existing?.customerAddress.orEmpty())
             if (existing != row) {
                 if (existing == null) insertCart(row) else updateCart(row)
                 changed = true

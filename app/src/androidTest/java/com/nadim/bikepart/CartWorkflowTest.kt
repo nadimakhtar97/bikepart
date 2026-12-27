@@ -77,6 +77,69 @@ class CartWorkflowTest : VerifiedActivityTest() {
             .use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
     }
 
+    @Test fun completedCustomerSuggestsContactAndDiscardedDraftDoesNotChangeIt() {
+        grantNotificationPermission()
+        val token = System.nanoTime().toString()
+        val title = "Synthetic contact bolt $token"
+        val name = "Synthetic customer $token"
+        val address = "Synthetic shop lane $token"
+        // Reserved fictional NANP number range, not a real customer.
+        val number = "120255501" + token.takeLast(2)
+        runBlocking { Shop.open(context).use {
+            it.createProduct(title, it.snapshot().categories.first().id, "", "2", "80")
+        } }
+        var draftId: String? = null
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                await("New sale"); click("New sale")
+                label(name)
+                compose.onNodeWithContentDescription("Customer phone (optional)").performScrollTo()
+                    .performTextReplacement("+$number")
+                val addressField = compose.onNodeWithContentDescription("Customer address (optional)")
+                addressField.performScrollTo().performTextReplacement(address)
+                compose.waitUntil(15_000) { snapshot().carts.any { it.customer == name && it.customerAddress == address } }
+                await("Saved on this phone")
+                addProduct(title, "1")
+                androidx.test.espresso.Espresso.closeSoftKeyboard()
+                compose.onNodeWithText("Checkout").performClick(); await("Cash received (₹)")
+                click("Exact amount"); click("Complete cash sale"); await("Receipt saved on this phone")
+                click("Back"); await("New sale"); click("New sale")
+                compose.onNodeWithContentDescription("Customer phone (optional)").performScrollTo()
+                    .performTextReplacement(number.takeLast(7))
+                await(name)
+                compose.onNode(hasText(name) and hasClickAction()).performScrollTo().performClick()
+                compose.onNodeWithContentDescription("Customer label (optional)").assertTextContains(name)
+                compose.onNodeWithContentDescription("Customer phone (optional)").assertTextContains("+$number")
+                addressField.assertTextContains(address)
+                compose.waitUntil(15_000) { snapshot().carts.any { it.customer == name && it.customerAddress == address } }
+                draftId = snapshot().carts.single { it.customer == name && it.customerAddress == address }.id
+                addressField.performScrollTo().performTextReplacement("Unsold draft address")
+                compose.waitUntil(15_000) { snapshot().carts.single { it.id == draftId }.customerAddress == "Unsold draft address" }
+                await("Saved on this phone")
+                click("Delete draft")
+                compose.onNode(hasText("Delete") and hasClickAction()).performClick()
+                await("New sale")
+                compose.waitUntil(15_000) { snapshot().carts.none { it.id == draftId } }
+                draftId = null
+                click("New sale")
+                compose.onNodeWithContentDescription("Customer phone (optional)").performScrollTo()
+                    .performTextReplacement(number.takeLast(7))
+                await(name)
+                compose.onNode(hasText(name) and hasClickAction()).performScrollTo().performClick()
+                addressField.assertTextContains(address)
+                compose.waitUntil(15_000) { snapshot().carts.any { it.customer == name && it.customerAddress == address } }
+                draftId = snapshot().carts.single { it.customer == name && it.customerAddress == address }.id
+            }
+        } finally {
+            runBlocking {
+                Shop.open(context).use { shop ->
+                    val existing = shop.snapshot().carts.find { it.id == draftId }
+                    if (existing != null) shop.discardCart(existing.id, existing.editVersion)
+                }
+            }
+        }
+    }
+
     @Test fun rapidStepsRemoveOnlyTheSelectedProductAndKeepCheckoutReachable() {
         val token = System.nanoTime()
         val id = runBlocking {

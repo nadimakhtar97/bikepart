@@ -15,3 +15,12 @@ Approved scope: optional one-line address on New Sale; type a phone and select l
 - UI: address bounds, explicit phone suggestions, select fills all fields, access revocation clears/no queries. Test New Sale.
 - Sync: durable drain only after confirmed sale, separate listener and fresh setup, permission denial fail closed, offline restore/retry. Test two devices/roles with synthetic Firebase only.
 - Verify Room 1 export/table coverage, portable backup/restore, JVM, Android builds/lint, Functions/rules and emulator tests. Explicit blockers in PR; no deploy, real customer data or production writes.
+
+## Coordinated prerelease rollout (not performed by this change)
+
+- The existing v2 catalog/financial wire remains unchanged. Deploy the new Firestore rules and the `customerContactRequestCreated` Function together to the **approved Staging project only** before installing this APK; do not send immutable contact requests to a backend without its trigger. No existing receipt or stock wire is rewritten.
+- Room schema remains v1; the regenerated schema identity differs. Reinstall/clear app data on disposable pre-release test phones when this schema changes. Current portable ZIP format is 3; old format 1/2 test captures are deliberately rejected. No hosted resets or data deletion are included in the PR.
+- First test on two Staging phones (Admin and checkout staff, then Staff without checkout): successful checkout, phone suggestions offline, repeated phone/nonblank update, same receipt and stock deduction only once, fresh phone setup, access revocation. A checkout-only Staff member still obeys existing fresh setup stock-history proof rules.
+- Contacts created locally during offline checkout survive restart in the contact journal. The device drains the financial outbox first; an unconfirmed/conflicted sale cannot publish a contact. An accepted contact projection is read by current checkout members; the journal is deliberately not transplanted by backups, which preserve the contact table itself. Unpublished local contacts in copied backup files are not reissued as cloud mutations.
+- Rejected contact publication does not roll back a completed sale. Rejected or stale-epoch journal entries are retained locally for fail-closed evidence; only current confirmed requests can advance the remote projection.
+- No real customer data, real messages, Production Firebase, deployment or merge was used by implementation/test runs.

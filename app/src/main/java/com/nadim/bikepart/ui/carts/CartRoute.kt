@@ -20,6 +20,7 @@ import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.ShopSnapshot
+import com.nadim.bikepart.shop.CustomerContact
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.shop.isForeignOrigin
 import com.nadim.bikepart.ui.theme.ShopSpacing
@@ -46,6 +47,9 @@ internal fun CartRoute(
     reload: () -> Unit,
     checkout: () -> Unit,
     discard: () -> Unit,
+    editAddress: ((String) -> Unit)? = null,
+    customerSuggestions: List<CustomerContact> = emptyList(),
+    selectCustomerContact: (CustomerContact) -> Unit = {},
 ) {
     val cart = draft?.cart
     val density = LocalDensity.current
@@ -107,7 +111,10 @@ internal fun CartRoute(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-                CartEditor(shop, cart, draft, busy, error, edit, addProduct, retry, reload, editPhone, step)
+                CartEditor(shop, cart, draft, busy, error, edit, addProduct, retry, reload, editPhone, step,
+                    editAddress = editAddress.takeUnless { originLocked },
+                    customerSuggestions = if (originLocked) emptyList() else customerSuggestions,
+                    selectCustomerContact = selectCustomerContact)
                 if (needsEditingSpace) footer()
             }
         }

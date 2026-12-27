@@ -26,7 +26,7 @@ data class BackupContents(val datasetId: String, val revision: Long, val tables:
 
 /** Portable codec, versioned independently of Room. Reading verifies every required byte. */
 object LocalBackup {
-    const val FORMAT_VERSION = 2
+    const val FORMAT_VERSION = 3
 
     fun inspect(context: android.content.Context, file: File): LocalCapture {
         readContents(context, file, includeBlobs = false)
@@ -36,8 +36,8 @@ object LocalBackup {
         }
     }
     // Explicit coverage: a future entity must be classified before this codec can capture it.
-    internal val deviceTables = setOf("offline_allocations", "offline_sale_queue", "product_photo_sync", "stock_sync_outbox", "stock_sync_heads", "online_checkout_receipts", "live_sync_outbox", "live_sync_inbox", "live_sync_checkpoints", "live_sync_clock", "live_sync_errors", "live_sync_enrollments", "member_profiles")
-    internal val businessTables = setOf("categories", "products", "balances", "opening_stock", "shop_state",
+    internal val deviceTables = setOf("customer_contact_outbox", "offline_allocations", "offline_sale_queue", "product_photo_sync", "stock_sync_outbox", "stock_sync_heads", "online_checkout_receipts", "live_sync_outbox", "live_sync_inbox", "live_sync_checkpoints", "live_sync_clock", "live_sync_errors", "live_sync_enrollments", "member_profiles")
+    internal val businessTables = setOf("customer_contacts", "categories", "products", "balances", "opening_stock", "shop_state",
         "category_attributes", "attribute_options", "attribute_values", "motorcycle_makes", "motorcycle_models",
         "storage_locations", "product_fitments", "product_locations", "product_photos", "product_templates",
         "stock_corrections", "carts", "cart_lines", "cart_sequence", "draft_numbers", "sales", "sale_lines", "stock_arrivals",

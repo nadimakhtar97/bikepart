@@ -59,6 +59,7 @@ internal class OutboxSyncScheduler @Inject constructor(
             coroutineScope {
                 launch { shop.observeStockSyncOutbox().distinctUntilChanged().collect { enqueue() } }
                 launch { shop.observeLiveProductOutbox().filter { it.isNotEmpty() }.collect { enqueue() } }
+                launch { shop.observeCustomerContactOutbox().filter { it.isNotEmpty() }.collect { enqueue() } }
                 launch { shop.observePendingPhotoManifests().filter { it.isNotEmpty() }.collect { enqueue() } }
             }
         }

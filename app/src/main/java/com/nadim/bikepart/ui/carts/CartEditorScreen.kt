@@ -27,6 +27,7 @@ import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Cart
+import com.nadim.bikepart.shop.CustomerContact
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.ui.components.ShopGroup
@@ -43,7 +44,10 @@ import java.math.BigInteger
 @Composable
 internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: Boolean, error: ShopError?,
     edit: (String) -> Unit, add: () -> Unit, retry: () -> Unit, reload: () -> Unit,
-    editPhone: (String) -> Unit, step: (String, Int) -> Unit) {
+    editPhone: (String) -> Unit, step: (String, Int) -> Unit,
+    editAddress: ((String) -> Unit)? = null,
+    customerSuggestions: List<CustomerContact> = emptyList(),
+    selectCustomerContact: (CustomerContact) -> Unit = {}) {
     val errorView = remember { BringIntoViewRequester() }
     LaunchedEffect(error) { if (error != null) errorView.bringIntoView() }
     if (cart.lines.isEmpty()) Text(stringResource(R.string.cart_no_products), style = MaterialTheme.typography.bodyMedium)
@@ -85,6 +89,26 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
         ShopTextField(draft.customer, edit, stringResource(R.string.cart_customer_label))
         ShopTextField(draft.phone, editPhone, stringResource(R.string.cart_phone),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+        if (editAddress != null) {
+            if (customerSuggestions.isNotEmpty() && !draft.stale) {
+                ShopSectionHeader(stringResource(R.string.cart_contact_suggestions))
+                ShopListGroup {
+                    customerSuggestions.forEachIndexed { index, contact ->
+                        key(contact.phone) {
+                            val number = "+${contact.phone}"
+                            ShopListRow(
+                                title = contact.name.ifBlank { number },
+                                supporting = listOf(number.takeIf { contact.name.isNotBlank() }, contact.address.takeIf { it.isNotBlank() })
+                                    .filterNotNull().joinToString(" · ").ifBlank { null },
+                                position = ShopListPosition(index, customerSuggestions.size),
+                                onClick = { selectCustomerContact(contact) },
+                            )
+                        }
+                    }
+                }
+            }
+            ShopTextField(draft.address, editAddress, stringResource(R.string.cart_customer_address))
+        }
         val status = when {
             draft.stale -> R.string.cart_draft_stale_status
             error != null -> R.string.cart_changes_not_saved

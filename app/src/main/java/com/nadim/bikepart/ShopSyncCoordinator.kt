@@ -111,11 +111,17 @@ internal class ShopSyncCoordinator @Inject constructor(
                         }
                     }
                 }
+                if (verified && member != null) launch {
+                    val receiver = session.customerContactSync() ?: return@launch
+                    observeSync("customer_contacts") {
+                        repository.withRemoteSubmissions(shop, ::active) { receiver.listen(shop, shop.datasetId(), member, ::active) }
+                    }
+                }
                 if (account.uid != null) launch {
                     observeSync("outbox") {
                         combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
                             shop.observePublicCatalogProgress().distinctUntilChanged(),
-                            shop.observeLiveProductOutbox()) { _, _, _ -> Unit }
+                            shop.observeLiveProductOutbox(), shop.observeCustomerContactOutbox()) { _, _, _, _ -> Unit }
                             .conflate().collect {
                                 if (active()) outbox.drain(shop) { active() && session.outboxActor()?.uid == account.uid }
                             }
