@@ -31,3 +31,7 @@ sequenceDiagram
 - Exact active managed generation marker and absent legacy photo heads/pending manifests. Initial Staging test data is disposable by the owner's decision, but no reset, migration, or hosted activation was performed by these PRs.
 - Keep legacy backup unavailable in managed mode until complete portable recovery is implemented and verified. A cache-only export must not be called a complete restore point.
 - Actual Google system consent, server refresh, Drive folder ownership/permissions, second phone and disconnected retries remain real-world acceptance tests; synthetic tests are not evidence of hosted consent.
+
+## Verified implementation (synthetic)
+
+Debug, AndroidTest, default offline Staging, 148 JVM tests and lint passed on the current-develop integration checkout. Actual API 37 Android consent orchestration and Room/legacy backup guard **4/4 passed (1.964 s)**: explicit begin and finish once, code only, cancel/session change never sends finish, managed mode cannot export a misleading legacy cache. No actual Google authorization dialog invoked. Server pure enrollment/service **6/6**; real local Auth/Firestore authority suite **14/14** plus the next cutover guard test **1/1** (15 total), including Admin primary/secondary list, wrong-role denial and single-use enrollment/reconnect identity. The account and folder interaction is a mocked provider; no hosted credentials, real Drive, deployment, merge or reset.
