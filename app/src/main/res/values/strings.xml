@@ -1069,6 +1069,8 @@
     <string name="could_not_create_photo_storage">Could not create photo storage</string>
     <string name="choose_a_photo_no_larger_than">Choose a photo no larger than 20 MB</string>
     <string name="the_selected_photo_is_empty">The selected photo is empty</string>
+    <string name="managed_photo_invalid">Choose a valid still image</string>
+    <string name="managed_photo_cannot_fit">This photo cannot be compressed below 500 KB. Choose another photo.</string>
     <string name="stored_photo_failed_verification">Stored photo failed verification</string>
     <string name="a_similar_product_already_exists_open">A similar product already exists. Open it from Stock or save a distinct product.</string>
     <string name="cart_quantity_must_be_a_positive">Item quantity must be a positive whole number within the supported limit</string>
