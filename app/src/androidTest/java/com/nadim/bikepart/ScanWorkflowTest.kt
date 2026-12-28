@@ -111,6 +111,7 @@ class ScanWorkflowTest : HiltShopTest() {
     }
 
     @Test fun staffLinkExactExternalBarcodeThenCancelAndConfirmReassignment() {
+        org.junit.Assume.assumeTrue("Template reassignment regression build", BuildConfig.PRODUCT_TEMPLATES_ENABLED)
         val token = System.nanoTime()
         val title = "Alias bolt $token"
         val templateTitle = "Alias template $token"
@@ -248,6 +249,7 @@ class ScanWorkflowTest : HiltShopTest() {
     }
 
     @Test fun manualFallbackCanReachTemplatesBeyondTheFirstPage() {
+        org.junit.Assume.assumeTrue("Template pagination regression build", BuildConfig.PRODUCT_TEMPLATES_ENABLED)
         val prefix = "Paged scan template ${System.nanoTime()}"
         runBlocking { Shop.open(context).use { shop ->
             val category = shop.snapshot().categories.first().id
@@ -310,7 +312,7 @@ class ScanWorkflowTest : HiltShopTest() {
             emit(payload)
             compose.onAllNodesWithText("Pieces to add").assertCountEquals(0)
             click("Resume scanning"); await("Substituted camera transport"); emit(templatePayload)
-            await("Template codes only prefill new products. They cannot be sold or received.")
+            await(if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) "Template codes only prefill new products. They cannot be sold or received." else "Product templates are currently disabled. Use manual search or scan a product.")
             compose.onAllNodesWithText("Add to draft").assertCountEquals(0)
             click("Resume scanning"); await("Substituted camera transport"); emit(payload)
             await("Pieces to add")
@@ -431,11 +433,17 @@ class ScanWorkflowTest : HiltShopTest() {
             compose.onNodeWithText("Opening stock (pieces)").performScrollTo().assertTextEquals("Opening stock (pieces)", "")
             assertEquals(before, snapshot())
             click("Scan catalog details"); await("Substituted camera transport"); emit(templateQr)
-            click("Use template details"); compose.onNodeWithText("Title (required)").assertTextContains("Template nut $token")
+            if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) {
+                click("Use template details"); compose.onNodeWithText("Title (required)").assertTextContains("Template nut $token")
+            } else {
+                await("Product templates are currently disabled. Use manual search or scan a product.")
+                compose.onAllNodesWithText("Use template details").assertCountEquals(0)
+                click("Back")
+            }
             assertEquals(before, snapshot())
             click("Back"); await("Receive stock"); click("Receive stock"); click("Scan for receiving")
             await("Substituted camera transport"); emit(templateQr)
-            await("Template codes only prefill new products. They cannot be sold or received.")
+            await(if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) "Template codes only prefill new products. They cannot be sold or received." else "Product templates are currently disabled. Use manual search or scan a product.")
             compose.onAllNodesWithText("Enter quantity and cost").assertCountEquals(0)
             click("Resume scanning"); await("Substituted camera transport"); click("Cancel camera"); await("Recognition paused")
             click("Resume scanning"); await("Substituted camera transport")
@@ -481,7 +489,7 @@ class ScanWorkflowTest : HiltShopTest() {
                     compose.onNodeWithContentDescription("Find barcode target").performScrollTo().assertIsDisplayed()
                     capture("barcode-keyboard-${appearance.name}-$scale")
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
-                    compose.onNodeWithText("No active targets found. Use manual search to create a product or template first.").performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithText(if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) "No active targets found. Use manual search to create a product or template first." else "No active products found. Use manual search to find or create a product first.").performScrollTo().assertIsDisplayed()
                     capture("barcode-empty-${appearance.name}-$scale")
                     compose.onNodeWithContentDescription("Find barcode target").performScrollTo().performTextReplacement("Stainless motorcycle flanged bolt with an exceptionally long shared bin label $token")
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
@@ -492,10 +500,12 @@ class ScanWorkflowTest : HiltShopTest() {
                     capture("barcode-link-${appearance.name}-$scale")
                     compose.onNodeWithContentDescription("Find barcode target").performScrollTo().performTextReplacement(templateTitle)
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
-                    compose.onNodeWithText("Template: $templateTitle").performScrollTo().performClick()
-                    androidx.test.espresso.Espresso.closeSoftKeyboard()
-                    compose.onNodeWithText("Confirm reassignment").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-                    capture("barcode-conflict-${appearance.name}-$scale")
+                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) {
+                        compose.onNodeWithText("Template: $templateTitle").performScrollTo().performClick()
+                        androidx.test.espresso.Espresso.closeSoftKeyboard()
+                        compose.onNodeWithText("Confirm reassignment").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                        capture("barcode-conflict-${appearance.name}-$scale")
+                    } else compose.onNodeWithText("Template: $templateTitle").assertDoesNotExist()
                     click("Cancel barcode link")
                     click("Manual search"); awaitSearch("Search products manually")
                     compose.onNodeWithContentDescription("Search products manually").performTextInput("No matching scan $token")

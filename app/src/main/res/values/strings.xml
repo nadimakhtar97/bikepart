@@ -417,6 +417,9 @@
     <string name="scanner_scanned_template">Scanned template</string>
     <string name="scanner_use_template">Use template details</string>
     <string name="scanner_template_only_note">Template codes only prefill new products. They cannot be sold or received.</string>
+    <string name="product_templates_disabled_scan">Product templates are currently disabled. Use manual search or scan a product.</string>
+    <string name="product_template_disabled_target">Product template (disabled)</string>
+    <string name="barcode_no_product_targets">No active products found. Use manual search to find or create a product first.</string>
     <string name="scanner_resume">Resume scanning</string>
     <string name="scanner_start_camera">Start camera</string>
 

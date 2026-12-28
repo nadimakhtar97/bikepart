@@ -72,8 +72,13 @@ class CatalogLookupWorkflowTest : VerifiedActivityTest() {
             assertEquals(before, snapshot())
             click("Back"); await("Find catalog details")
             compose.onNodeWithContentDescription("Search products manually").performTextReplacement(templateTitle)
-            click("Use template: $templateTitle"); await("Title (required)")
-            compose.onNodeWithText("Title (required)").assertTextContains(templateTitle)
+            if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) {
+                click("Use template: $templateTitle"); await("Title (required)")
+                compose.onNodeWithText("Title (required)").assertTextContains(templateTitle)
+            } else {
+                compose.onNodeWithText("No matching products").assertExists()
+                compose.onAllNodesWithContentDescription("Use template: $templateTitle").assertCountEquals(0)
+            }
             assertEquals(before, snapshot())
         }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

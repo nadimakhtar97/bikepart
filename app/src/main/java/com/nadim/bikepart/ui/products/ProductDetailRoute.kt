@@ -1,6 +1,7 @@
 package com.nadim.bikepart.ui.products
 
 import com.nadim.bikepart.shop.availableForSelection
+import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
@@ -76,11 +77,11 @@ internal fun ProductDetailRoute(
                     if (product?.availableForSelection == true && membership.allows(Screen.Edit)) key(product.id, membership) {
                         ShopOverflowMenu(
                             label = stringResource(R.string.product_more_actions),
-                            actions = listOf(
-                                ShopMenuAction(stringResource(R.string.scanner_copy_catalog), R.drawable.ic_add, onClick = onCopy),
-                                ShopMenuAction(stringResource(R.string.product_create_template), R.drawable.ic_template, onClick = onMakeTemplate),
-                                ShopMenuAction(stringResource(R.string.product_manage_fields), R.drawable.ic_settings, onClick = onManageFields),
-                            ),
+                            actions = buildList {
+                                add(ShopMenuAction(stringResource(R.string.scanner_copy_catalog), R.drawable.ic_add, onClick = onCopy))
+                                if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) add(ShopMenuAction(stringResource(R.string.product_create_template), R.drawable.ic_template, onClick = onMakeTemplate))
+                                add(ShopMenuAction(stringResource(R.string.product_manage_fields), R.drawable.ic_settings, onClick = onManageFields))
+                            },
                             enabled = !busy, wrapText = true,
                         )
                     }
