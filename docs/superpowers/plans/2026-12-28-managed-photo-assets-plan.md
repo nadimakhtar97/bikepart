@@ -13,7 +13,7 @@ Separate PRs, target develop or explicit stacked dependency branch if preceding 
 
 ## Phase 2 — server authority and Drive (depends on 1)
 
-Planned new files functions/src/managed-photo-auth.mjs, managed-photo-registry.mjs, managed-photo-service.mjs, managed-photo-drive.mjs, managed-photo-oauth.mjs; functions/src/index.mjs guarded exports; firestore.rules explicit deny client registry access as needed, never widen existing audiences. Implement tests before each layer.
+Planned new files functions/src/managed-photo-auth.mjs, managed-photo-registry.mjs, managed-photo-service.mjs, managed-photo-drive.mjs, managed-photo-oauth.mjs; separate inactive Staging-only callable entry (normal functions/src/index.mjs remains unchanged); firestore.rules explicit deny client registry access as needed, never widen existing audiences. Implement tests before each layer.
 
 1. Trusted Firebase Auth/active membership/current marker + dataset/epoch/product access; exact role allowlists; test forged caller/role/dataset, pending/revoked, owner/staff catalog read vs Admin only writes. Recheck after provider I/O.
 2. Firestore registry reservation, immutable op digest/idempotency, transaction CAS and publication only of verified refs; fake adapter tests with real Functions/Auth/Firestore emulator, duplicated/out-of-order operations, wrong hash, missing/deleted product, conditional conflict, bounded list/head/cursor. Deny direct client metadata/writes. Separate version/cutover marker, legacy guard, no activation yet.
@@ -34,7 +34,7 @@ Account capacity/reservation service + pure deterministic selector + move/reconc
 
 ## Phase 5 — backup/restore (depends on 4)
 
-LocalBackup.kt, DriveBackup.kt, provider-backed backup manifest and pin service; optional separately authorized backup account. Explicit format version; coherent snapshot, dedup blob copy and independent verified manifest, incomplete cannot restore. Android staged restore existing validation and activation, new dataset registry with exact refs, no credential restore. Tests: backup while moving and editing, failure before completion, manifest/blob tampering, expired grant, provider swap, old backup recoverability, permissions, cross-dataset denial, unchanged stock/sales/contacts/cost. No deletion automation. Actual isolated Android + backend integration and portable archive tests required.
+LocalBackup.kt, DriveBackup.kt, provider-backed backup manifest and pin service; optional separately authorized backup account. Explicit format version; coherent snapshot, dedup blob copy and independent verified manifest, incomplete cannot restore. Android staged restore existing isolated validation and preview; no credential restore or automatic live replacement. Fresh test-phone activation follows the existing restore contract and requires separate verification; no new recovery-generation protocol in this stack. Tests: backup while moving and editing, failure before completion, manifest/blob tampering, expired grant, provider swap, old backup recoverability, permissions, cross-dataset denial, unchanged stock/sales/contacts/cost. No deletion automation. Actual isolated Android + backend integration and portable archive tests required.
 
 ## Status table
 
@@ -48,8 +48,9 @@ LocalBackup.kt, DriveBackup.kt, provider-backed backup manifest and pin service;
 | 2E | Inactive canonical JPEG validator, 4/4 actual synthetic decoder tests, full 94/94 pinned Functions units + ICU parity. Android compatibility pending. |
 | 2F | Inactive composed Gen2 callable factory, 2/2 pure service and 1/1 actual local callable/Auth/Firestore test (7.49s); production index exports nothing. Android wire/Room integration and real provider pending. |
 | 3A | Inactive Android sampled encoder and callable client; actual API37 red→green 4/4, corrected Debug/test APK/lint, 148/148 JVM + Offline Staging earlier check. [Evidence](../../sync/managed-photos/android-encoder.md). |
-| 3B+ | Durable Room/worker/setup and staff UI integration pending |
-| 4 | Planned, not implemented |
-| 5 | Planned, not implemented |
+| 3B | #291 durable Room/outbox/local cache: 7/7 API37 actual local callable; #292 coordinator/fresh Admin+Staff setup and worker: 43/43 API37, stock/private-cost invariants; #293 explicit Admin account consent UI, 4/4 API37, offline Staging build. |
+| 4 | #295–#297 private capacity/failover, exact managed relocation, bounded Admin batch preview/jobs and explicit selected-byte reconciliation: 126/126 backend units and 4/4 actual local Auth/Firestore. #299 Admin storage UI and Android callable regression: 9/9 actual API37 managed tests. Real provider remains pending. |
+| 5 | #294/#298/#301 independent backup pins, authorization, writer, strict subset inspector and 64KiB ingress/egress: actual Auth/Firestore 3/3 then 4/4, actual local HTTP callable backup/restore 1/1. #300 Android subset/reassembly 1/1 + LocalBackup 7/7 + RestoreValidation 5/5; final Android actual portable end-to-end after server marker denial/fixture fix 1/1 (32.579s), historical restore exact stock/price/photo, Staff denied. Final combined API37 30/30 (66.484s), 148 JVM, Debug build/test APK/lint; exact delayed-response/cancel same-capture retry and live photo regression green. Existing legacy RestoreActivation baseline 4 failures separate, no activation change. |
+| Guarded local rollout | Separate inactive 20 managed photo + 17 portable backup endpoints, disabled-by-default flags, explicit capacity policy, purpose-specific secrets/workloads, fixed textual project ID Secret Manager paths, canonical numeric version evidence and explicit cutover preflight. Combined backend 173/173 pinned unit tests; earlier actual cutover/authority 15/15. Local artifact created with commit provenance, deployed=false; wrong project rejected. |
 | Hosted Staging consent, two real phones, move/reconcile, backup restore | Not authorized or verified. Explicit approval required |
 | Production deployment/migration/reset/deletion | Not authorized |
