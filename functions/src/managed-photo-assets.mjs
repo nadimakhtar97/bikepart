@@ -61,18 +61,19 @@ export async function readVerifiedAsset(adapter, scope, location, reference) {
  * This deliberately does not authorize a caller, reserve a registry operation,
  * deduplicate across operations, publish a reference or commit a location CAS.
  */
-export async function stageVerifiedAsset(adapter, {scope,destination,reference,operationId,bytes}) {
+export async function stageVerifiedAsset(adapter, {scope,destination,reference,operationId,bytes,objectKey}) {
   const trustedScope=checkedScope(scope)
   const expected=checkedReference(reference)
   const target=checkedLocation(destination,false)
   const operation=token(operationId)
+  const reservedKey=objectKey===undefined?undefined:token(objectKey)
   if (adapter?.provider!==target.provider || typeof adapter.putIfAbsent!=='function' ||
       typeof adapter.read!=='function') invalid()
   verifyAssetBytes(expected,bytes)
   const location=checkedLocation(await adapter.putIfAbsent(
-    trustedScope,target,expected,operation,Buffer.from(bytes)),true)
+    trustedScope,target,expected,operation,Buffer.from(bytes),reservedKey),true)
   if (location.provider!==target.provider || location.accountKey!==target.accountKey ||
-      location.folderKey!==target.folderKey) throw new Error('verification-failed')
+      location.folderKey!==target.folderKey || (reservedKey!==undefined && location.objectKey!==reservedKey)) throw new Error('verification-failed')
   await readVerifiedAsset(adapter,trustedScope,location,expected)
   return Object.freeze({reference:expected,location})
 }

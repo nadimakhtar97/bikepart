@@ -258,3 +258,24 @@ test('bounded change pages are contiguous and expose only current head; missing 
   await assert.rejects(readManagedPhotoChanges(options,query),/verification-failed/)
   await assert.rejects(readManagedPhotoChanges(options,{...query,limit:51}),/invalid-photo/)
 })
+
+test('provider-generated ID is reserved before upload and reused after uncertain create',async()=>{
+  const f=await registryFixture()
+  let allocations=0,first=true
+  f.adapter.allocateObjectKey=async()=>{allocations++;return 'provider-generated-id'}
+  f.adapter.putIfAbsent=async(scope,destination,reference,operationId,bytes,objectKey)=>{
+    assert.equal(objectKey,'provider-generated-id')
+    const reservation=(await f.base.collection('managedPhotoOperations').doc(operationId).get()).data()
+    assert.equal(reservation.providerObjectKey,objectKey,'durable key must exist before any upload')
+    if(!f.objects.has(objectKey)) f.objects.set(objectKey,Buffer.from(bytes))
+    if(first) {first=false;throw new Error('retry')}
+    return {...destination,objectKey}
+  }
+  await assert.rejects(uploadManagedAsset(f.options,f.request),/retry/)
+  assert.equal((await f.base.collection('managedPhotoAssets').get()).size,0)
+  await uploadManagedAsset(f.options,f.request)
+  assert.equal(allocations,1)
+  assert.equal(f.objects.size,1)
+  const asset=(await f.base.collection('managedPhotoAssets').doc(f.reference.sha256).get()).data()
+  assert.equal(asset.location.objectKey,'provider-generated-id')
+})

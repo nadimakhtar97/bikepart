@@ -84,3 +84,9 @@ test('copy between adapters stages same bytes, identity unchanged, no source del
   assert.equal(source.objects.size,1)
   assert.equal(target.objects.size,1)
 })
+
+test('a provider cannot substitute a different pre-reserved object key',async()=>{
+  const adapter=fakeProvider()
+  await assert.rejects(stageVerifiedAsset(adapter,{...request,objectKey:'provider-assigned-id'}),/verification-failed/)
+  assert.equal(adapter.reads,0)
+})

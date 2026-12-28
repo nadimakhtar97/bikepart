@@ -1,6 +1,6 @@
 # Drive transport implementation notes (next phase)
 
-[Start here](README.md). No Drive implementation or connection claimed. These are exact prerequisites for adapter phase.
+[Start here](README.md). Inactive Drive transport and durable generated-ID reservation implemented. Real Drive connection, OAuth and hosted access remain unverified. These are the adapter contract and prerequisites.
 
 **Idempotency:** unlike the fake adapter, Drive object IDs cannot be chosen from BikePart operation IDs. Use [files.generateIds](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/generateIds) and persist the generated ID in a server-side immutable operation reservation transaction *before* upload. Concurrent ID generation chooses one committed reservation; unused generated IDs are not uploaded. Retry the same ID with multipart create (500 KB max canonical bytes) and read existing on 409 or uncertain response. Never overwrite/trash/delete. [Upload guide](https://developers.google.com/workspace/drive/api/guides/manage-uploads) describes pre-generated-ID retry guarantees.
 
@@ -9,3 +9,7 @@
 **OAuth:** use explicit Admin one-time verified workspace connection/reconnect. Google OAuth server authorization-code flow with state nonce + PKCE verifier, token exchange server-only. Separate OAuth clients/env and scope drive.file plus minimal identity scopes required to verify Google subject; do not authorize broader Drive scope. Request offline refresh explicitly, never assume refresh returned on subsequent consent. Verify subject via trusted identity token with issuer/audience/nonce, not email; never automatically attach wrong account. [OAuth server docs](https://developers.google.com/identity/protocols/oauth2/web-server). Persist refresh tokens only in server Secret Manager with account/epoch binding, not Firestore or Android. Need a real secret-store integration and scoped IAM configured separately; tests fake secret store. Explicit reconnect to same subject if refresh revoked/expired. No OAuth settings, secrets, IAM or actual Drive touched by development.
 
 **Acceptance:** mocked network tests for stable reserved ID after uncertain create/409, wrong folder/account/public permission/metadata, corrupt/truncated/oversized bytes, no redirects, no raw response leaks, revoke/refresh/reconnect, no network from denied caller. Actual real OAuth/Drive Staging consent only after approval and configuration; no production or quota bypass.
+
+## Verified phase 2C
+
+14/14 focused pure asset/Drive transport tests (7 asset, 7 mocked Drive) passed. Full isolated Auth/Firestore/Functions emulator suite 90/90, 0 failures (52.68s), including durable provider key present before upload, uncertain transfer retry with same key, no new file or committed registry location until verification. No actual Drive network calls. Account/folder creation, real OAuth, Secret Manager, image validation, callable and Android integration remain pending.
