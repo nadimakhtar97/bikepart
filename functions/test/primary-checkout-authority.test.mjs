@@ -5,6 +5,7 @@ import {
   readDeviceKey, authorityProofBytes, verifyAuthorityProof,
   requireAuthorityScope, requireCheckoutMember, authorizePrimaryPublication, beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority, enrollmentProofBytes,
 } from '../src/primary-checkout-authority.mjs'
+import * as authority from '../src/primary-checkout-authority.mjs'
 import { memoryStore } from './memory-store.mjs'
 
 function fixture() {
@@ -206,4 +207,63 @@ test('enrollment canonical vector matches the Android serializer',()=>{
   assert.equal(enrollmentProofBytes(challenge).toString('utf8'),
     '["bikepart-primary-enrollment-v1","00000000-0000-0000-0000-000000000004","demo-bikepart-permissions","test-shop","00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002",7,"owner","'+
     'a'.repeat(64)+'","'+'c'.repeat(64)+'",301000]')
+})
+
+
+async function activationFixture(){
+  const e=enrollmentFixture(),enrollment=await e.begin()
+  await e.finish(enrollment)
+  await e.select(enrollment.installationId)
+  const start=(overrides={})=>authority.beginPrimaryActivation({...e.options,...overrides},{scope:e.f.scope})
+  const finish=(challenge,key=e.f.keys.privateKey,overrides={})=>authority.finishPrimaryActivation({...e.options,...overrides},{
+    scope:e.f.scope,challengeId:challenge.challengeId,signature:sign('sha256',authority.activationProofBytes(challenge),key).toString('base64url')})
+  return {...e,start,finish,path:e.base+'/checkoutAuthority/current'}
+}
+
+test('clean activation requires selected key, current member, live fence and immutable first epoch',async()=>{
+  const e=await activationFixture(),challenge=await e.start()
+  assert.equal(challenge.installationId,e.f.device.installationId)
+  assert.equal(challenge.authorityEpoch,1)
+  await assert.rejects(e.finish(challenge,e.f.other.privateKey))
+  await assert.rejects(e.finish(challenge,e.f.keys.privateKey,{idToken:'admin'}))
+  assert.equal(e.db.rows.get(e.path).state,'preparing')
+  const active=await e.finish(challenge)
+  assert.equal(active.state,'active')
+  assert.equal(active.lastConfirmedSequence,0)
+  assert.deepEqual(await e.finish(challenge),active)
+  await assert.rejects(e.start())
+  assert.equal(e.db.rows.get(e.path).authorityEpoch,1)
+})
+
+test('nonempty baseline is rejected before preparation and again before activation',async()=>{
+  const e=enrollmentFixture(),challenge=await e.begin()
+  await e.finish(challenge)
+  const stock=e.base+'/stockBalances/'+randomUUID()
+  e.db.rows.set(stock,{onHand:1})
+  await assert.rejects(e.select(challenge.installationId),/authority-baseline-not-empty/)
+  assert.equal(e.db.rows.has(e.base+'/checkoutAuthority/current'),false)
+  e.db.rows.delete(stock)
+  await e.select(challenge.installationId)
+  const activation=await authority.beginPrimaryActivation(e.options,{scope:e.f.scope})
+  const baseline=e.base+'/liveGenerations/'+e.f.scope.liveEpoch+'/publicHeads/products-'+randomUUID()
+  e.db.rows.set(baseline,{deleted:true})
+  const finish=()=>authority.finishPrimaryActivation(e.options,{scope:e.f.scope,challengeId:activation.challengeId,
+    signature:sign('sha256',authority.activationProofBytes(activation),e.f.keys.privateKey).toString('base64url')})
+  await assert.rejects(finish(),/authority-baseline-not-empty/)
+  assert.equal(e.db.rows.get(e.base+'/checkoutAuthority/current').state,'preparing')
+  assert.equal(e.db.rows.has(baseline),true)
+})
+
+test('activation expiry, permission revocation, and changed checkout fence are fail closed',async()=>{
+  const e=await activationFixture(),challenge=await e.start()
+  e.setTime(challenge.expiresAt)
+  await assert.rejects(e.finish(challenge))
+  e.setTime(2000)
+  const next=await e.start(),member=e.base+'/members/owner',live=e.base+'/sync/live'
+  e.db.rows.set(member,{active:false,role:'owner',permissions:[]})
+  await assert.rejects(e.finish(next))
+  e.db.rows.set(member,{active:true,role:'owner',permissions:[]})
+  e.db.rows.set(live,{...e.db.rows.get(live),checkoutFence:8})
+  await assert.rejects(e.finish(next))
+  assert.equal(e.db.rows.get(e.path).state,'preparing')
 })

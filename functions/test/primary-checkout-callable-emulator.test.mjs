@@ -4,7 +4,7 @@ import { randomUUID, generateKeyPairSync, sign } from 'node:crypto'
 import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
-import { enrollmentProofBytes } from '../src/primary-checkout-authority.mjs'
+import { enrollmentProofBytes, activationProofBytes } from '../src/primary-checkout-authority.mjs'
 
 const projectId='demo-bikepart-permissions',shopId='primary-checkout-callable-shop'
 assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/)
@@ -28,7 +28,7 @@ async function call(action,actor,data){
   })
   return {status:r.status,payload:await r.json()}
 }
-test('real callable Auth: owner enrolls; admin selects preparation; same-account other key cannot prove possession; no active stock writes',async()=>{
+test('real callable Auth: owner enrolls; admin selects preparation and empty baseline activation require correct installation proof',async()=>{
   const [owner,admin,staff]=await Promise.all([actor('owner'),actor('admin'),actor('staff')])
   await shop.collection('sync').doc('live').set({schemaVersion:2,minimumClientProtocol:2,datasetId:scope.datasetId,epoch:scope.liveEpoch,state:'active'})
   const first=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),second=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
@@ -49,6 +49,11 @@ test('real callable Auth: owner enrolls; admin selects preparation; same-account
   const enrolled=await call('FinishEnrollment',owner,finish(first.privateKey))
   assert.equal(enrolled.status,200);assert.deepEqual(enrolled.payload.result,{installationId:challenge.installationId})
   assert.equal((await call('PrepareAuthority',owner,{scope,installationId:challenge.installationId})).status,403)
+  const legacy=shop.collection('stockBalances').doc(randomUUID())
+  await legacy.set({onHand:1})
+  assert.equal((await call('PrepareAuthority',admin,{scope,installationId:challenge.installationId})).status,400)
+  assert.equal((await shop.collection('checkoutAuthority').doc('current').get()).exists,false)
+  await legacy.delete()
   const prepared=await call('PrepareAuthority',admin,{scope,installationId:challenge.installationId})
   assert.equal(prepared.status,200);assert.equal(prepared.payload.result.state,'preparing')
   assert.equal(prepared.payload.result.primaryInstallationId,challenge.installationId)
@@ -57,6 +62,24 @@ test('real callable Auth: owner enrolls; admin selects preparation; same-account
   assert.deepEqual(read.payload.result,prepared.payload.result)
   assert.equal((await shop.collection('stockBalances').get()).size,0)
   assert.equal((await shop.collection('sales').get()).size,0)
+  const activation=await call('BeginActivation',owner,{scope})
+  assert.equal(activation.status,200)
+  const proof=key=>({scope,challengeId:activation.payload.result.challengeId,
+    signature:sign('sha256',activationProofBytes(activation.payload.result),key).toString('base64url')})
+  assert.equal((await call('FinishActivation',owner,proof(second.privateKey))).status,403)
+  assert.equal((await call('FinishActivation',admin,proof(first.privateKey))).status,403)
+  const product=shop.collection('liveGenerations').doc(scope.liveEpoch).collection('publicHeads').doc('products-'+randomUUID())
+  await product.set({deleted:true})
+  assert.equal((await call('FinishActivation',owner,proof(first.privateKey))).status,400)
+  assert.equal((await product.get()).exists,true)
+  assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.state,'preparing')
+  await product.delete()
+  const active=await call('FinishActivation',owner,proof(first.privateKey))
+  assert.equal(active.status,200)
+  assert.equal(active.payload.result.state,'active')
+  assert.equal(active.payload.result.lastConfirmedSequence,0)
+  assert.deepEqual((await call('FinishActivation',owner,proof(first.privateKey))).payload.result,active.payload.result)
+  assert.equal((await call('BeginActivation',owner,{scope})).status,400)
   await shop.collection('members').doc(owner.uid).update({active:false})
   assert.equal((await call('AuthorityStatus',owner,{scope})).status,403)
 })
