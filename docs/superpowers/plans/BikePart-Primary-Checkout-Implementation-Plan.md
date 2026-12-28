@@ -103,6 +103,8 @@ Phase 1 evidence: docs and baseline tests completed; 153 JVM, 177 Functions test
 
 Phase 2A implements the offline device key/proofs, trusted enrollment/preparation helpers and legacy-writer fences. It remains inactive: Phase 2B must verify real Auth transport, current authority/readiness state, Android enrollment integration and explicitly gated activation with the ledger. No authority state is created by the shipped entry point yet. See [security review](../../reviews/primary-checkout-authority-security.md).
 
+Phase 2B verified inactive authenticated callable transport, sanitized status and Android enrollment client with real local Auth/Functions and Android Keystore; initial activation and retirement deliberately remain the ledger/recovery phases. Since Nadim explicitly chose a clean pre-release baseline, the first activation must verify a genuinely empty shop and an enrolled primary ready with that exact baseline. Existing stock/receipts are refused, not silently deleted; reset of any hosted test dataset needs separate approval. Lost or replaced primary recovery remains Phase 6. [Transport review](../../reviews/primary-checkout-enrollment-transport.md).
+
 ### Phase 3 — Primary durable transaction ledger and outbox
 - [ ] Test `primaryAuthorityAllowsFullVerifiedStock`: 50k SKU baseline, product A stock 10, sale 10 accepted once; next sale rejected, no per-SKU allocation row needed.
 - [ ] Test simultaneous local operations, competing sale/correction, product archival boundary, Room transaction rollback and process restart.

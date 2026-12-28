@@ -1,0 +1,187 @@
+package com.nadim.bikepart.sync
+
+import com.google.firebase.auth.FirebaseAuth
+import com.nadim.bikepart.BuildConfig
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
+
+internal class PrimaryCheckoutFailure(val reason: String) : IOException(reason)
+
+internal fun interface PrimaryCheckoutTransport {
+    suspend fun call(action: String, data: JSONObject): JSONObject
+}
+
+internal data class PrimaryAuthorityStatus(
+    val state: String,
+    val primaryInstallationId: String?,
+    val authorityEpoch: Long?,
+    val lastConfirmedSequence: Long?,
+)
+
+private val fingerprint = Regex("[a-f0-9]{64}")
+private val identifier = Regex("[A-Za-z0-9_-]{1,128}")
+private val states = setOf("unconfigured", "preparing", "active", "draining", "retired", "recovery-required")
+private fun JSONObject.exact(vararg keys: String) {
+    require(this.keys().asSequence().toSet() == keys.toSet())
+}
+private fun JSONObject.strictString(key: String): String = get(key) as? String ?: error("invalid-authority-response")
+private fun JSONObject.strictLong(key: String): Long {
+    val v = get(key)
+    require(v is Int || v is Long)
+    return (v as Number).toLong().also { require(it in 0..9_007_199_254_740_991L) }
+}
+private fun PrimaryCheckoutScope.json(): JSONObject {
+    validate()
+    return JSONObject().put("projectId", projectId).put("shopId", shopId).put("datasetId", datasetId)
+        .put("liveEpoch", liveEpoch).put("checkoutFence", checkoutFence)
+}
+private fun JSONObject.scope(): PrimaryCheckoutScope {
+    exact("projectId", "shopId", "datasetId", "liveEpoch", "checkoutFence")
+    return PrimaryCheckoutScope(strictString("projectId"), strictString("shopId"), strictString("datasetId"),
+        strictString("liveEpoch"), strictLong("checkoutFence")).also { it.validate() }
+}
+private fun JSONObject.status(): PrimaryAuthorityStatus {
+    exact("state", "primaryInstallationId", "authorityEpoch", "lastConfirmedSequence")
+    val state = strictString("state")
+    require(state in states)
+    if (state == "unconfigured") {
+        require(isNull("primaryInstallationId") && isNull("authorityEpoch") && isNull("lastConfirmedSequence"))
+        return PrimaryAuthorityStatus(state, null, null, null)
+    }
+    val installation = strictString("primaryInstallationId").also { require(fingerprint.matches(it)) }
+    val epoch = strictLong("authorityEpoch").also { require(it > 0) }
+    return PrimaryAuthorityStatus(state, installation, epoch, strictLong("lastConfirmedSequence"))
+}
+
+/** Inactive enrollment client. No operation here activates stock authority.
+ * Device key creation happens only after explicit enrollment intent.
+ */
+internal class PrimaryCheckoutClient(
+    private val scope: PrimaryCheckoutScope,
+    private val actorUid: String,
+    private val transport: PrimaryCheckoutTransport,
+) {
+    init {
+        scope.validate()
+        require(identifier.matches(actorUid))
+    }
+
+    suspend fun status(): PrimaryAuthorityStatus =
+        transport.call("AuthorityStatus", JSONObject().put("scope", scope.json())).status()
+
+    suspend fun enroll(device: PrimaryCheckoutDeviceSigner): String {
+        val key = device.publicIdentity
+        val reply = transport.call("BeginEnrollment", JSONObject().put("scope", scope.json())
+            .put("publicKeySpki", key.spkiBase64Url))
+        reply.exact("challengeId", "scope", "actorUid", "installationId", "nonce", "expiresAt")
+        val challenge = PrimaryEnrollmentChallenge(reply.strictString("challengeId"), reply.getJSONObject("scope").scope(),
+            reply.strictString("actorUid"), reply.strictString("installationId"), reply.strictString("nonce"),
+            reply.strictLong("expiresAt"))
+        require(challenge.scope == scope && challenge.actorUid == actorUid && challenge.installationId == key.installationId)
+        val confirmed = transport.call("FinishEnrollment", JSONObject().put("scope", scope.json())
+            .put("challengeId", challenge.challengeId).put("signature", device.signEnrollment(challenge)))
+        confirmed.exact("installationId")
+        return confirmed.strictString("installationId").also { require(it == key.installationId) }
+    }
+
+    suspend fun prepare(installationId: String): PrimaryAuthorityStatus {
+        require(fingerprint.matches(installationId))
+        return transport.call("PrepareAuthority", JSONObject().put("scope", scope.json())
+            .put("installationId", installationId)).status().also {
+            require(it.state == "preparing" && it.primaryInstallationId == installationId)
+        }
+    }
+}
+
+private val checkoutCallableHttp = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(30, TimeUnit.SECONDS)
+    .callTimeout(45, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .build()
+
+private const val PRIMARY_CALLABLE_LIMIT_BYTES = 16_384
+private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus")
+private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "invalid-authority-request", "retry")
+
+/** The endpoint is derived from trusted project configuration, not from a
+ * request or response. Plain HTTP is only available to the exact debug demo project.
+ * No production app composition wires this client during Phase 2.
+ */
+internal class PrimaryCheckoutHttpTransport(
+    private val auth: FirebaseAuth,
+    private val actorUid: String,
+    projectId: String,
+    emulatorPort: Int? = null,
+) : PrimaryCheckoutTransport {
+    private val base: String
+
+    init {
+        require(projectId.matches(Regex("[a-z0-9-]{1,128}")) && identifier.matches(actorUid))
+        base = if (emulatorPort != null) {
+            require(BuildConfig.DEBUG && projectId == "demo-bikepart-permissions" && emulatorPort in 1..65535)
+            "http://127.0.0.1:$emulatorPort/$projectId/asia-south2/primaryCheckout"
+        } else {
+            "https://asia-south2-$projectId.cloudfunctions.net/primaryCheckout"
+        }
+    }
+
+    override suspend fun call(action: String, data: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        require(action in checkoutActions)
+        val actor = auth.currentUser?.takeIf { it.uid == actorUid } ?: throw PrimaryCheckoutFailure("authority-denied")
+        val token = actor.getIdToken(false).awaitResult().token ?: throw PrimaryCheckoutFailure("authority-denied")
+        if (auth.currentUser !== actor) throw PrimaryCheckoutFailure("authority-session-changed")
+        val payload = JSONObject().put("data", data).toString().encodeToByteArray()
+        require(payload.size <= PRIMARY_CALLABLE_LIMIT_BYTES)
+        val request = Request.Builder().url(base + action).header("Authorization", "Bearer $token")
+            .post(payload.toRequestBody("application/json".toMediaType())).build()
+        val call = checkoutCallableHttp.newCall(request)
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(PrimaryCheckoutFailure("retry"))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val result = response.use {
+                            val body = it.body ?: throw PrimaryCheckoutFailure("retry")
+                            if (body.contentLength() > PRIMARY_CALLABLE_LIMIT_BYTES) throw PrimaryCheckoutFailure("retry")
+                            val bytes = body.byteStream().readNBytes(PRIMARY_CALLABLE_LIMIT_BYTES + 1)
+                            if (bytes.size > PRIMARY_CALLABLE_LIMIT_BYTES) throw PrimaryCheckoutFailure("retry")
+                            if (auth.currentUser !== actor) throw PrimaryCheckoutFailure("authority-session-changed")
+                            val json = JSONObject(bytes.decodeToString())
+                            if (!it.isSuccessful) {
+                                val reason = json.optJSONObject("error")?.optString("message")
+                                throw PrimaryCheckoutFailure(reason?.takeIf { reason -> reason in checkoutReasons } ?: "retry")
+                            }
+                            json.exact("result")
+                            json.getJSONObject("result")
+                        }
+                        if (continuation.isActive) continuation.resume(result)
+                    } catch (e: Exception) {
+                        if (continuation.isActive) continuation.resumeWithException(
+                            if (e is PrimaryCheckoutFailure) e else PrimaryCheckoutFailure("retry"),
+                        )
+                    }
+                }
+            })
+        }
+    }
+}

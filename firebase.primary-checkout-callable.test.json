@@ -1,0 +1,5 @@
+{
+  "firestore": {"rules":"firestore.rules","indexes":"firestore.indexes.json"},
+  "functions": [{"source":"functions/test/primary-checkout-callable-harness","codebase":"primary-checkout-test-only","runtime":"nodejs22"}],
+  "emulators":{"functions":{"host":"127.0.0.1","port":8387},"auth":{"host":"127.0.0.1","port":9297},"firestore":{"host":"127.0.0.1","port":8287,"websocketPort":19157},"hub":{"port":14517},"logging":{"port":14527},"ui":{"enabled":false}}
+}

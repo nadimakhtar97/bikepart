@@ -1,0 +1,16 @@
+// Test-only entry point excluded from production Functions source.
+import { initializeApp } from 'firebase-admin/app'
+import { getAuth } from 'firebase-admin/auth'
+import { getFirestore } from 'firebase-admin/firestore'
+import { makePrimaryCheckoutCallables } from '../../src/primary-checkout-callable.mjs'
+
+const projectId='demo-bikepart-permissions',shopId='primary-checkout-callable-shop'
+if(process.env.FUNCTIONS_EMULATOR!=='true'||process.env.GCLOUD_PROJECT!==projectId||
+  !/^(127\.0\.0\.1|localhost):\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||
+  !/^(127\.0\.0\.1|localhost):\d+$/.test(process.env.FIREBASE_AUTH_EMULATOR_HOST??''))throw new Error('local emulator required')
+const app=initializeApp({projectId})
+const handlers=makePrimaryCheckoutCallables({config:{projectId,shopId},db:getFirestore(app),auth:getAuth(app)})
+export const primaryCheckoutBeginEnrollment=handlers.primaryCheckoutBeginEnrollment
+export const primaryCheckoutFinishEnrollment=handlers.primaryCheckoutFinishEnrollment
+export const primaryCheckoutPrepareAuthority=handlers.primaryCheckoutPrepareAuthority
+export const primaryCheckoutAuthorityStatus=handlers.primaryCheckoutAuthorityStatus

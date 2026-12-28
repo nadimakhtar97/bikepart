@@ -1,0 +1,67 @@
+import { HttpsError,onCall } from 'firebase-functions/v2/https'
+import { logger } from 'firebase-functions'
+import { beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority,
+  readPrimaryAuthorityStatus, primaryAuthorityStatus } from './primary-checkout-authority.mjs'
+
+const actions={
+  beginEnrollment:{keys:['scope','publicKeySpki'],run:beginPrimaryEnrollment},
+  finishEnrollment:{keys:['scope','challengeId','signature'],run:finishPrimaryEnrollment},
+  prepareAuthority:{keys:['scope','installationId'],run:async(options,data)=>
+    primaryAuthorityStatus(await preparePrimaryAuthority(options,data))},
+  // Name this endpoint primaryCheckoutAuthorityStatus to avoid exposing raw records.
+  authorityStatus:{keys:['scope'],run:readPrimaryAuthorityStatus},
+}
+function shape(value,keys){
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==keys.length||
+    keys.some(key=>!Object.hasOwn(value,key)))throw new Error('invalid-authority-request')
+}
+function parse(action,data){
+  shape(data,actions[action].keys)
+  shape(data.scope,['projectId','shopId','datasetId','liveEpoch','checkoutFence'])
+  if(Object.entries(data.scope).some(([key,value])=>key==='checkoutFence'?!Number.isSafeInteger(value):
+    typeof value!=='string'||value.length<1||value.length>128))throw new Error('invalid-authority-request')
+  for(const key of actions[action].keys.filter(key=>key!=='scope')){
+    const max=key==='publicKeySpki'?512:key==='signature'?144:128
+    if(typeof data[key]!=='string'||data[key].length<1||data[key].length>max)throw new Error('invalid-authority-request')
+  }
+  return {...data,scope:{...data.scope}}
+}
+function authToken(request){
+  const header=request.rawRequest?.headers?.authorization
+  if(typeof request.auth?.uid!=='string'||!request.auth.uid||
+    typeof header!=='string'||header.length>8200||!/^Bearer [^\s]+$/.test(header))throw new Error('authority-denied')
+  return header.slice(7)
+}
+const errorMap={
+  'authority-denied':['permission-denied','authority-denied'],
+  'authority-session-changed':['failed-precondition','authority-session-changed'],
+  'invalid-authority-request':['invalid-argument','invalid-authority-request'],
+}
+
+/** Actual callable transport, deliberately NOT exported from deployed index.mjs.
+ * This API can prepare an installation only; there is no activation or stock
+ * write callable in this phase. Only trusted config provides project/shop.
+ */
+export function primaryCheckoutCallableHandler(options,action){
+  if(!Object.hasOwn(actions,action))throw new Error('invalid-authority-request')
+  const step='primary_checkout_'+action.replace(/[A-Z]/g,letter=>'_'+letter.toLowerCase())
+  return async request=>{
+    try{
+      const idToken=authToken(request),data=parse(action,request.data)
+      const result=await actions[action].run({...options,idToken,expectedAuthenticatedUid:request.auth.uid},data)
+      logger.info('step='+step+' outcome=verified')
+      return result
+    }catch(error){
+      const [code,reason]=errorMap[error?.message]??['internal','retry']
+      logger.warn('step='+step+' outcome=failed reason='+reason)
+      throw new HttpsError(code,reason)
+    }
+  }
+}
+export function makePrimaryCheckoutCallables(options){
+  return Object.fromEntries(Object.keys(actions).map(action=>[
+    'primaryCheckout'+action[0].toUpperCase()+action.slice(1),
+    onCall({region:'asia-south2',memory:'256MiB',timeoutSeconds:30,maxInstances:4,concurrency:4},
+      primaryCheckoutCallableHandler(options,action))
+  ]))
+}
