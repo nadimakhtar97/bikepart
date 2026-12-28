@@ -39,7 +39,7 @@ class SharedCartCheckoutTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
 
     private val foreignCheckoutMessage =
-        "This cart was created on another phone. Only that phone can take payment for it. You can still edit and save it."
+        "This draft was created on another phone. Only that phone can take payment for it. You can still edit and save it."
 
     private fun assertForeignCartCheckout(error: Throwable) {
         assertTrue(

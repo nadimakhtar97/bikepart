@@ -11,7 +11,7 @@
 
 Google Drive backups are for recovery, **not live inventory sync between phones**.
 For Firebase sync, offline checkout, and how private photo access differs from backup, see
-[How BikePart sync works](docs/sync/live-sync-explainer.md). The [TSC TE244 USB printing workflow](docs/usb-label-printing.md) is implemented, but physical printer validation is still pending.
+[How BikePart sync works](docs/sync/live-sync-explainer.md). The approved [primary checkout authority redesign](docs/adr/0012-primary-checkout-authority.md) is being implemented; the [interactive explainer](docs/superpowers/plans/BikePart-Checkout-Architecture.html) shows the existing and planned models. The [TSC TE244 USB printing workflow](docs/usb-label-printing.md) is implemented, but physical printer validation is still pending.
 
 ## Run locally
 
