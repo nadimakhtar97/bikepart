@@ -314,5 +314,21 @@ export function makeManagedPhotoCapacityOperations({db,auth,config,adapterFor,ca
     }
     return finalizeRelocation(ctx,i,s,target,location)
   }
-  return {upload,move,reconcile}
+  // A native picker gives the Admin exact selected bytes, not Drive tokens.
+  // The existing registered hash and immutable size prove identity; never
+  // reinterpret, recompress or update the product reference.
+  async function reconcileBytes(ctx,request,uid){
+    const i=identity('reconcile-bytes',request,uid),s=await existingOperation(i)
+    verifyAssetBytes(i.reference,request.bytes)
+    if(s.done)return s.done
+    const target=await preflight(i,i.destinationAccountKey)
+    if(!same(target.asset,s.asset))fail('session-changed')
+    const writer=await adapter(ctx,i,i.destinationAccountKey,target),reserved=await reserve(ctx,i,i.destinationAccountKey,target,writer)
+    if(reserved.done)return reserved.done
+    const attempt=reserved.attempt,objectKey=await allocateMoveKey(ctx,i,i.destinationAccountKey,writer,attempt)
+    const candidate=await stageVerifiedAsset(writer,{scope:i.scope,destination:attempt.destination,reference:i.reference,
+      operationId:attempt.candidateOperationId,bytes:request.bytes,objectKey})
+    return finalizeRelocation(ctx,i,s,target,candidate.location,attempt)
+  }
+  return {upload,move,reconcile,reconcileBytes}
 }

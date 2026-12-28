@@ -79,3 +79,9 @@ Tests use only synthetic provider bytes and Auth/Firestore emulators. Real
 Drive quota, OAuth, provider copies, user consent, deployment and activation
 remain unverified and require separate approval. No real credentials were
 accessed or stored.
+
+## Explicit selected file recovery from Android
+
+Native system file picker grants access to exact chosen bytes, not a Drive object ID. The inactive `managedPhotoReconcileBytes` callable accepts scope, registered reference, operationId, destinationAccountKey, expectedLocationRevision and canonical `bytesBase64` (maximum 500,000 decoded bytes). It verifies the exact pre-existing registered hash/size and Admin authority, reserves destination capacity, writes a new private managed object, verifies readback, and atomically changes the locator revision while retaining the previous locator. It accepts an explicitly selected approved destination even if it is the same account. The original file is not modified/deleted and bytes are never resized or recompressed. A changed image or stale revision is rejected; this is not arbitrary photo replacement. It returns `{status:'reconciled',reference,locationRevision}`. No broad storage permission, Google access token, raw Drive object ID, or public file link is needed by this route. Actual Android picker UI and hosted Drive remain gated.
+
+`managedPhotoListAssets {scope,accountKey,afterSha256,limit}` gives Admin-only bounded registry discovery (1–50 references, exact revisions and nextAfterSha256 or null). It works with one approved account and even a disabled but still approved source handle because it reads no provider. The destination for recovery must still be enabled and verified. The app can match the chosen file's hash against these references without raw provider identifiers.

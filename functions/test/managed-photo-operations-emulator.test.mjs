@@ -105,3 +105,19 @@ test('actual Firestore bounded asset/job query, explicit selection and concurren
   const ref=f.base.collection('managedPhotoMoveJobs').doc(operationId),url='http://'+process.env.FIRESTORE_EMULATOR_HOST+'/v1/projects/'+project+'/databases/(default)/documents/'+ref.path
   for(const who of [f.admin,f.staff])assert.equal((await fetch(url,{headers:{Authorization:'Bearer '+who.idToken}})).status,403)
 })
+
+test('actual Firestore exact selected-byte reconcile retains old locator and restores verified bytes with new revision',async()=>{
+  const f=await setup(2,1000),u=f.req(Buffer.alloc(60,9));await f.operations.upload(f.admin,u,f.admin.uid)
+  const asset=f.base.collection('managedPhotoAssets').doc(u.reference.sha256),before=(await asset.get()).data()
+  const r={scope:f.scope,reference:u.reference,operationId:randomUUID(),destinationAccountKey:f.keys[1],expectedLocationRevision:1,bytes:u.bytes}
+  await assert.rejects(f.operations.reconcileBytes(f.staff,r,f.staff.uid),/denied/)
+  await assert.rejects(f.operations.reconcileBytes(f.admin,{...r,bytes:Buffer.alloc(60,8)},f.admin.uid),/verification-failed/)
+  const jobs=makeManagedPhotoMoveJobs({db,auth:f.auth,config:f.config,capacity:f.operations});
+  const page=await jobs.listAssets(f.admin,{scope:f.scope,accountKey:f.keys[0],afterSha256:null,limit:1});
+  assert.deepEqual(page,{assets:[{reference:u.reference,locationRevision:1}],nextAfterSha256:null});
+  const result=await f.operations.reconcileBytes(f.admin,r,f.admin.uid);assert.equal(result.locationRevision,2)
+  const data=(await asset.get()).data();assert.deepEqual(data.reference,before.reference)
+  assert.deepEqual(f.objects.get(f.keyFor(data.location)),u.bytes);assert.deepEqual(f.objects.get(f.keyFor(before.location)),u.bytes)
+  assert.deepEqual(await f.operations.reconcileBytes(f.admin,r,f.admin.uid),result)
+  assert.equal((await f.base.collection('managedPhotoRetainedLocations').doc(u.reference.sha256+'-1').get()).exists,true)
+})

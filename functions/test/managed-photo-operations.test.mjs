@@ -263,3 +263,28 @@ test('unbound reconcile competing revision fails CAS even after verified destina
   assert.deepEqual(f.objects.get(f.keyFor(selected)),f.bytes)
   assert.equal(f.ledger(f.secondary).reservedBytes,String(f.reference.sizeBytes))
 })
+
+test('selected exact bytes reconcile preserves old file, validates hash and same operation, rejects staff/stale revision',async()=>{
+ const f=await fixture();await f.service.upload('admin',f.request)
+ const old=f.asset(),r={scope:f.scope,reference:f.reference,operationId:randomUUID(),destinationAccountKey:f.secondary,expectedLocationRevision:1,bytes:f.bytes}
+ await assert.rejects(f.service.reconcileBytes('staff',r),/denied/)
+ await assert.rejects(f.service.reconcileBytes('admin',{...r,bytes:Buffer.alloc(f.bytes.length,1)}),/verification-failed/)
+ assert.deepEqual(f.asset(),old);assert.equal(f.writes.length,1)
+ // Original provider file unavailable; selected exact bytes recover independently.
+ f.hooks.unbound=old.location.objectKey
+ const result=await f.service.reconcileBytes('admin',r);assert.equal(result.status,'reconciled');assert.equal(result.locationRevision,2)
+ assert.equal(f.asset().location.accountKey,f.secondary);assert.deepEqual(f.objects.get(f.keyFor(old.location)),f.bytes)
+ assert.deepEqual(await f.service.reconcileBytes('admin',r),result);assert.equal(f.writes.length,2)
+ await assert.rejects(f.service.reconcileBytes('admin',{...r,operationId:randomUUID()}),/session-changed/)
+})
+test('selected-byte reconcile partial writes, capacity and callable strict base64 fail safely',async()=>{
+ const f=await fixture();await f.service.upload('admin',f.request)
+ const old=f.asset(),r={scope:f.scope,reference:f.reference,operationId:randomUUID(),destinationAccountKey:f.secondary,expectedLocationRevision:1,bytes:f.bytes}
+ f.quotas.set(f.secondary,{limitBytes:'1',usageBytes:'1'});await assert.rejects(f.service.reconcileBytes('admin',r),/capacity-exhausted/);assert.deepEqual(f.asset(),old)
+ f.quotas.set(f.secondary,{limitBytes:'1000000',usageBytes:'0'});f.errors.set(f.secondary,'retry');await assert.rejects(f.service.reconcileBytes('admin',r),/retry/);assert.deepEqual(f.asset(),old)
+ const candidate=f.writes.at(-1);f.errors.delete(f.secondary)
+ const {bytes,...wire}=r,handler=managedPhotoCallableHandler(f.service,'reconcileBytes'),envelope={auth:{uid:'admin'},rawRequest:{headers:{authorization:'Bearer admin'}}}
+ await assert.rejects(handler({...envelope,data:{...wire,bytesBase64:'invalid'}}),/invalid-photo/)
+ await handler({...envelope,data:{...wire,bytesBase64:bytes.toString('base64')}});assert.deepEqual(f.asset().location,candidate)
+ assert.equal(f.ledger(f.secondary).reservedBytes,'0')
+})
