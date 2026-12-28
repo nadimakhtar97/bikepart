@@ -131,3 +131,23 @@ internal data class PrimaryActivationChallenge(
         }.encodeToByteArray()
     }
 }
+
+/** Secondary intent actions are deliberately in a different signing domain
+ * from stock publication. The actual immutable payload is hashed before signing. */
+internal data class SecondaryCheckoutProof(
+    val action: String, val scope: PrimaryCheckoutScope, val authorityEpoch: Long,
+    val installationId: String, val actorUid: String, val requestId: String, val payloadSha256: String,
+) {
+    fun canonicalBytes(): ByteArray {
+        scope.validate()
+        require(action in setOf("submit", "status", "claim", "cancel", "reject", "list"))
+        require(authorityEpoch in 1..MAX_WIRE_INTEGER)
+        require(authorityHash.matches(installationId) && authorityHash.matches(payloadSha256))
+        require(authorityIdentifier.matches(actorUid) && authorityUuid.matches(requestId))
+        return listOf("bikepart-secondary-checkout-request-v1", action, scope.projectId, scope.shopId,
+            scope.datasetId, scope.liveEpoch, scope.checkoutFence, authorityEpoch, installationId,
+            actorUid, requestId, payloadSha256).joinToString(",", "[", "]") { value ->
+            if (value is String) "\"$value\"" else value.toString()
+        }.encodeToByteArray()
+    }
+}

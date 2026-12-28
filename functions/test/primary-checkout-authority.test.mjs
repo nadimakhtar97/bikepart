@@ -686,3 +686,16 @@ test('accepted shared cart snapshot must match checkout; pending and confirmed c
   assert.equal((await processRequest(p.db,p.config.shopId,edit())).code,'cart-terminal')
   assert.equal(p.db.rows.get(p.stock).onHand,'8')
 })
+
+test('mediated receipt retains the exact original daily draft display label',async()=>{
+  const p=mediatedSaleFixture()
+  const draftDisplay={version:1,day:'2026-12-29',ordinal:'7'}
+  const original=JSON.stringify({...p.cart,draftDisplay})
+  await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...p.cart,draftDisplay:{...draftDisplay,day:'2026-02-30'}}))))
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,original))
+  await p.call(p.make('claim','owner'))
+  const sale={...p.sale,draftDisplay,secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.payloadSha256}}
+  await assert.rejects(p.publish(p.signed({...sale,draftDisplay:{...draftDisplay,ordinal:'8'}})))
+  await p.publish(p.signed(sale))
+  assert.deepEqual(JSON.parse((await p.call(p.make('status'))).receipt.payload).draftDisplay,draftDisplay)
+})

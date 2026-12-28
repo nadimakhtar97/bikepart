@@ -40,6 +40,7 @@ class PrimaryCheckoutCallableEmulatorTest {
             .setApplicationId("1:123456789:android:123456789").build()
         val ownerApp = FirebaseApp.initializeApp(context, options, "primary-owner-" + UUID.randomUUID())
         val adminApp = FirebaseApp.initializeApp(context, options, "primary-admin-" + UUID.randomUUID())
+        val staffApp = FirebaseApp.initializeApp(context, options, "primary-staff-" + UUID.randomUUID())
         val alias = "bikepart-primary-enrollment-test-" + UUID.randomUUID()
         val dbName = "primary-activation-" + UUID.randomUUID() + ".db"
         val localShop = Shop.open(context, dbName)
@@ -49,6 +50,8 @@ class PrimaryCheckoutCallableEmulatorTest {
                 val admin = FirebaseAuth.getInstance(adminApp).apply { useEmulator("127.0.0.1", authPort) }
                 val ownerUid = requireNotNull(owner.signInAnonymously().awaitResult().user).uid
                 val adminUid = requireNotNull(admin.signInAnonymously().awaitResult().user).uid
+                val staff = FirebaseAuth.getInstance(staffApp).apply { useEmulator("127.0.0.1", authPort) }
+                val staffUid = requireNotNull(staff.signInAnonymously().awaitResult().user).uid
                 val scope = PrimaryCheckoutScope(project, shop, localShop.datasetId(), UUID.randomUUID().toString(), 0)
                 val root = "http://127.0.0.1:$firestorePort/v1/projects/$project/databases/(default)/documents/shops/$shop"
                 seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "owner", "permissions" to listOf("editProducts")))
@@ -186,16 +189,86 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals(0L, localShop.snapshot().products.single().quantity)
                 assertEquals("0", serverString("$root/stockBalances/$productId", "onHand"))
                 assertEquals(8L, ownerClient.status().lastConfirmedSequence)
+                verifySecondaryRequestTransport(localShop, scope, signer, elevated, category, ownerClient, root, staffUid,
+                    staff, functionPort, alias, ownerUid, ownerTransport)
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }
         } finally {
             localShop.close()
             context.deleteDatabase(dbName)
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
+            KeyStore.getInstance("AndroidKeyStore").apply {
+                load(null); deleteEntry(alias); deleteEntry(alias + "-staff"); deleteEntry(alias + "-other")
+            }
             ownerApp.delete()
             adminApp.delete()
+            staffApp.delete()
         }
+    }
+
+    private suspend fun verifySecondaryRequestTransport(localShop: Shop, scope: PrimaryCheckoutScope,
+        signer: PrimaryCheckoutDeviceSigner, elevated: ShopMembership, category: com.nadim.bikepart.shop.Category,
+        ownerClient: PrimaryCheckoutClient, root: String, staffUid: String, staff: FirebaseAuth, functionPort: Int,
+        alias: String, ownerUid: String, ownerTransport: PrimaryCheckoutHttpTransport) {
+        // Transport-only secondary acceptance. The next phase will
+        // execute claimed checkout in Room; here a synthetic signed
+        // receipt verifies actual large/status transport and identity.
+        val transportProduct = localShop.createProductAsPrimary(scope, signer, elevated, UUID.randomUUID().toString(),
+            "Synthetic transport part", category.id, "", "5", "25") { true }
+        assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+        seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff", "permissions" to listOf("checkout")))
+        val staffTransport = PrimaryCheckoutHttpTransport(staff, staffUid, project, functionPort)
+        val staffSigner = PrimaryCheckoutDeviceKeyStore(alias + "-staff").createForEnrollment()
+        val sameUidSigner = PrimaryCheckoutDeviceKeyStore(alias + "-other").createForEnrollment()
+        PrimaryCheckoutClient(scope, staffUid, staffTransport).enroll(staffSigner)
+        ownerClient.enroll(sameUidSigner)
+        val secondary = SecondaryCheckoutClient(scope, staffUid, staffTransport)
+        val primary = SecondaryCheckoutClient(scope, ownerUid, ownerTransport)
+        val cartSnapshot = SecondaryCheckoutCart(UUID.randomUUID().toString(), 12L, 3L,
+            UUID.randomUUID().toString(), "Secondary", "Synthetic customer", "", "", 100L,
+            listOf(SecondaryCheckoutLine(transportProduct, 2L, 25L)), SecondaryDraftDisplay("2026-12-29", 7L))
+        val requestId = UUID.randomUUID().toString()
+        val body = cartSnapshot.payload()
+        val lose = SecondaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
+            staffTransport.call(action, data).also { throw PrimaryCheckoutFailure("retry") }
+        })
+        assertTrue(runCatching { lose.submit(staffSigner, 1L, requestId, body) }.isFailure)
+        val submitted = secondary.submit(staffSigner, 1L, requestId, body)
+        assertEquals("pending", submitted.summary.state)
+        assertTrue(runCatching { primary.claim(sameUidSigner, submitted.summary) }.isFailure)
+        assertTrue(runCatching { primary.status(sameUidSigner, submitted.summary, asPrimary = true) }.isFailure)
+        assertEquals(listOf(submitted.summary), primary.list(signer, 1L))
+        val claimed = primary.claim(signer, submitted.summary)
+        assertEquals(staffUid, claimed.cashierUid)
+        assertEquals(staffSigner.publicIdentity.installationId, claimed.originInstallationId)
+        assertEquals(cartSnapshot, SecondaryCheckoutCart.read(requireNotNull(claimed.payload)))
+        assertTrue(runCatching { secondary.cancel(staffSigner, submitted.summary) }.isFailure)
+        val salePayload = JSONObject().put("schemaVersion", 1).put("kind", "sale")
+            .put("cashierUid", staffUid).put("saleId", cartSnapshot.cartId).put("cartId", cartSnapshot.cartId)
+            .put("cartNumber", "12").put("customer", cartSnapshot.customer).put("recordedAt", "12345")
+            .put("totalRupees", "50").put("cashRupees", "100").put("changeRupees", "50")
+            .put("originDeviceId", cartSnapshot.originDeviceId).put("originLabel", cartSnapshot.originLabel)
+            .put("deviceId", UUID.randomUUID().toString()).put("draftDisplay", requireNotNull(cartSnapshot.draftDisplay).json())
+            .put("secondaryRequest", JSONObject().put("requestId", requestId).put("payloadSha256", submitted.summary.payloadSha256))
+            .put("lines", JSONArray().put(JSONObject().put("productId", transportProduct)
+                .put("sku", "BP-" + transportProduct.uppercase(java.util.Locale.ROOT))
+                .put("title", "Synthetic transport part").put("category", category.name).put("description", "").put("fitment", "")
+                .put("quantity", "2").put("quotedPriceRupees", "25").put("previousBalance", "5")
+                .put("resultingBalance", "3").put("movement", "-2"))).toString()
+        val proof = PrimaryStockProof(scope, 1L, signer.publicIdentity.installationId, ownerUid,
+            cartSnapshot.cartId, 10L, secondaryPayloadHash(salePayload))
+        ownerClient.publishStockOperation("sale", proof, salePayload, signer.signStock(proof))
+        val recovered = secondary.status(staffSigner, submitted.summary)
+        assertEquals("confirmed", recovered.summary.state)
+        assertEquals(salePayload, recovered.receiptPayload)
+        assertEquals(secondaryPayloadHash(salePayload), recovered.summary.receiptSha256)
+        assertTrue(primary.list(signer, 1L).isEmpty())
+        assertEquals("3", serverString("$root/stockBalances/$transportProduct", "onHand"))
+        assertTrue(runCatching { secondary.submit(staffSigner, 1L, UUID.randomUUID().toString(), body) }.isFailure)
+        val corruptReply = SecondaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
+            staffTransport.call(action, data).apply { getJSONObject("receipt").put("payload", "{}") }
+        })
+        assertTrue(runCatching { corruptReply.status(staffSigner, submitted.summary) }.isFailure)
     }
 
     private fun port(name: String): Int =
