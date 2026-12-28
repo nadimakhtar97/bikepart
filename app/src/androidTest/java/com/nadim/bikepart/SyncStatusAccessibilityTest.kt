@@ -1,6 +1,9 @@
 package com.nadim.bikepart
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -8,6 +11,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
@@ -18,6 +22,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -120,7 +125,7 @@ class SyncStatusAccessibilityTest(
     private val context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    private fun render(scrollable: Boolean = true, content: @Composable () -> Unit) {
+    private fun render(scrollable: Boolean = true, narrow: Boolean = false, content: @Composable () -> Unit) {
         compose.setContent {
             BikepartTheme(appearance) {
                 CompositionLocalProvider(
@@ -130,9 +135,11 @@ class SyncStatusAccessibilityTest(
                     Surface(Modifier.fillMaxSize()) {
                         if (scrollable) {
                             Column(Modifier.verticalScroll(rememberScrollState())) { content() }
-                        } else {
-                            content()
-                        }
+                        } else if (narrow) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                Box(Modifier.width(320.dp).fillMaxHeight()) { content() }
+                            }
+                        } else content()
                     }
                 }
             }
@@ -143,12 +150,13 @@ class SyncStatusAccessibilityTest(
     private fun SyncStatus(
         stock: StockSyncOverview = stockSync,
         live: LiveSyncOverview = LiveSyncOverview(edits = LiveEditCounts(held = 3)),
+        photo: ProductPhotoSyncStatus = ProductPhotoSyncStatus.Ready,
     ) {
         SyncStatusRoute(
             shop = shop,
             liveSync = live,
             stockSync = stock,
-            photoStatus = ProductPhotoSyncStatus.Ready,
+            photoStatus = photo,
             busy = false,
             deviceDesignationId = "phone-code-sentinel",
             onAssignOfflineCheckout = { _, _, _, _, _ -> },
@@ -237,38 +245,39 @@ class SyncStatusAccessibilityTest(
             SyncStatus(StockSyncOverview(), LiveSyncOverview(active = true, enrolled = true, edits = edits.value))
         }
         compose.onNodeWithText("Photo sync is connected.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Live sync is active.").assertExists()
-        compose.onNodeWithText("Waiting to sync").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Live sync is active.").assertExists()
+        compose.onNodeWithContentDescription("0 edits saved on this phone, not sent").assertExists()
+        compose.onNodeWithContentDescription("0 edits queued to send").assertExists()
+        compose.onNodeWithContentDescription("0 edits awaiting a server result").assertExists()
+        compose.onNodeWithContentDescription("The server rejected 0 edits").assertExists()
         compose.onNodeWithText("Needs review").assertDoesNotExist()
         compose.runOnIdle { edits.value = LiveEditCounts(held = 1, queued = 2, awaitingResult = 3) }
-        compose.onNodeWithText("Waiting to sync").assertExists()
-        compose.onNodeWithText("1 edit saved on this phone, not sent").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("2 edits queued to send").assertExists()
-        compose.onNodeWithText("3 edits awaiting a server result").assertExists()
+        compose.onNodeWithContentDescription("1 edit saved on this phone, not sent").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("2 edits queued to send").assertExists()
+        compose.onNodeWithContentDescription("3 edits awaiting a server result").assertExists()
         compose.onNodeWithText("Needs review").assertDoesNotExist()
         compose.runOnIdle { edits.value = edits.value.copy(rejected = 1) }
         compose.onNodeWithText("Needs review").assertExists()
-        compose.onNodeWithText("The server rejected 1 edit").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("1 edit saved on this phone, not sent").assertExists()
+        compose.onNodeWithContentDescription("The server rejected 1 edit").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("1 edit saved on this phone, not sent").assertExists()
         assertNoManualSyncControls()
     }
 
     @Test
     fun statusRemainsAccessibleAcrossThemesAndLargeText() {
         render(scrollable = false) { SyncStatus() }
-        compose.onNodeWithText("Needs review").assertExists()
-        compose.onNodeWithText("1 stock change needs review").assertExists()
-        compose.onNodeWithText("1 stock change waiting to sync").assertExists()
-        compose.onNodeWithText("1 offline sale waiting to sync").assertExists()
+        compose.onNodeWithContentDescription("1 stock change needs review").assertExists()
+        compose.onNodeWithContentDescription("1 stock change waiting to sync").assertExists()
+        compose.onNodeWithContentDescription("1 offline sale waiting to sync").assertExists()
         val resources = context.resources
         compose.onNodeWithText(resources.getString(R.string.sync_status)).assertIsDisplayed()
-        compose.onNodeWithText("This phone has not confirmed live sync for the shop.")
+        compose.onNodeWithContentDescription("This phone has not confirmed live sync for the shop.")
             .performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("This phone is not set up to send product edits yet.")
+        compose.onNodeWithContentDescription("This phone is not set up to send product edits yet.")
             .performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("3 edits saved on this phone, not sent")
+        compose.onNodeWithContentDescription("3 edits saved on this phone, not sent")
             .performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("${product.title}:", substring = true)
+        compose.onNodeWithText(product.title)
             .performScrollTo()
             .assertIsDisplayed()
         compose.onNodeWithText(resources.getString(R.string.private_photo_ready))
@@ -298,6 +307,82 @@ class SyncStatusAccessibilityTest(
         compose.onAllNodesWithText(phoneLabel).assertCountEquals(0)
         compose.onAllNodesWithText(saveLabel).assertCountEquals(0)
         assertNoManualSyncControls()
+    }
+
+    @Test
+    fun exactQueueArithmeticAndPhotoStatesRemainIndependent() {
+        val photo = mutableStateOf(ProductPhotoSyncStatus.Retry)
+        val live = mutableStateOf(LiveSyncOverview(active = true, enrolled = false,
+            edits = LiveEditCounts(held = 51, queued = 2, awaitingResult = 3, rejected = 1, unsupportedRuntime = true)))
+        val stock = mutableStateOf(stockSync.copy(pending = 3, pendingOfflineSales = 2,
+            conflicts = listOf(conflict, conflict.copy(operationId = "internal-operation-sentinel-sale", kind = "sale"))))
+        render(scrollable = false, narrow = fontScale >= 2f) { SyncStatus(stock.value, live.value, photo.value) }
+        compose.onNodeWithContentDescription("51 edits saved on this phone, not sent").assertIsDisplayed()
+        compose.onNodeWithContentDescription("2 edits queued to send").assertExists()
+        compose.onNodeWithContentDescription("3 edits awaiting a server result").assertExists()
+        compose.onNodeWithContentDescription("The server rejected 1 edit").assertExists()
+        compose.onNodeWithText(context.getString(R.string.sync_unsupported_runtime)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.sync_rejection_help)).assertExists()
+        compose.onNodeWithContentDescription("2 stock changes waiting to sync").assertExists()
+        compose.onNodeWithContentDescription("1 offline sale waiting to sync").assertExists()
+        compose.onNodeWithContentDescription("2 stock changes need review").assertExists()
+        capture("pending-top")
+        compose.onNodeWithText(context.getString(R.string.private_photo_retry)).performScrollTo().assertIsDisplayed()
+        capture("pending-photo")
+        compose.onNodeWithContentDescription("2 stock changes need review").performScrollTo().assertIsDisplayed()
+        capture("pending-stock")
+        val photoMessages = mapOf(
+            ProductPhotoSyncStatus.Connect to R.string.private_photo_access_needed,
+            ProductPhotoSyncStatus.AccountMismatch to R.string.private_photo_account_mismatch,
+            ProductPhotoSyncStatus.Ready to R.string.private_photo_ready,
+            ProductPhotoSyncStatus.Syncing to R.string.private_photo_syncing,
+            ProductPhotoSyncStatus.Retry to R.string.private_photo_retry,
+            ProductPhotoSyncStatus.Conflict to R.string.private_photo_conflict,
+        )
+        photoMessages.forEach { (status, message) ->
+            compose.runOnIdle { photo.value = status }
+            compose.onNodeWithText(context.getString(message)).performScrollTo().assertIsDisplayed()
+        }
+        compose.runOnIdle {
+            live.value = LiveSyncOverview(active = fontScale < 2f, enrolled = fontScale < 2f)
+            photo.value = if (fontScale < 2f) ProductPhotoSyncStatus.Ready else ProductPhotoSyncStatus.Connect
+            stock.value = StockSyncOverview()
+        }
+        compose.onNodeWithContentDescription("0 edits saved on this phone, not sent").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("The server rejected 0 edits").assertExists()
+        compose.onNodeWithText(context.getString(R.string.sync_rejection_help)).assertDoesNotExist()
+        compose.onAllNodesWithText("All synced", substring = true).assertCountEquals(0)
+        compose.onNodeWithText(context.getString(R.string.sync_product_edits_heading)).performScrollTo().assertIsDisplayed()
+        capture(if (fontScale < 2f) "healthy-top" else "unconfirmed-top")
+        compose.onNodeWithContentDescription(if (fontScale < 2f) "Live sync is active." else "This phone has not confirmed live sync for the shop.").performScrollTo().assertIsDisplayed()
+        capture(if (fontScale < 2f) "healthy-connection" else "unconfirmed-connection")
+        assertNoInternalIdentifiers()
+        assertNoManualSyncControls()
+    }
+
+    private fun capture(label: String) {
+        compose.waitForIdle()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        // The first screenshot can otherwise catch the activity window transition.
+        android.os.SystemClock.sleep(400)
+        val name = "sync-dashboard-$label-${appearance.name}-${fontScale.toInt()}"
+        val output = java.io.File(context.getExternalFilesDir(null), "$name.png")
+        instrumentation.uiAutomation.takeScreenshot().let { bitmap ->
+            output.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+        }
+        instrumentation.uiAutomation.executeShellCommand("cp ${output.absolutePath} /data/local/tmp/$name.png")
+            .use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
+    }
+
+    @Test
+    fun syncStatusEntryRemainsAdminOnly() {
+        render {
+            CompositionLocalProvider(LocalShopMembership provides com.nadim.bikepart.sync.ShopMembership(
+                "synthetic-staff", com.nadim.bikepart.sync.ShopRole.Staff, com.nadim.bikepart.sync.ShopPermission.entries.toSet())) { More() }
+        }
+        compose.onNodeWithText(context.getString(R.string.sync_status)).assertDoesNotExist()
     }
 
     @Test
