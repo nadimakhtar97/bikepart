@@ -34,11 +34,11 @@ export function makePortableBackupIngress(options){
   if(!token(config?.projectId)||!token(config?.shopId))invalid()
   const shop=db.doc('shops/'+config.shopId),budgetRef=shop.collection('portableBackupIngressBudget').doc('current')
   const actor=()=>verifyManagedPhotoToken(auth,config,idToken)
-  async function gate(tx,source,accountKey,uid,expected){
+  async function gate(tx,source,accountKey,uid,expected,allowDisabled=false){
     if(!uuid(accountKey))invalid()
     await authorizeManagedPhoto(tx,db,config,{scope:source,uid,action:'manage',productId:null})
     const a=(await tx.get(shop.collection('portableBackupAccounts').doc(accountKey))).data()
-    if(a?.schemaVersion!==1||a.projectId!==config.projectId||a.shopId!==config.shopId||a.purpose!=='backup'||a.enabled!==true||!token(a.provider)||!token(a.folderKey)||!int(a.authorizationRevision)||a.authorizationRevision<1)fail('denied')
+    if(a?.schemaVersion!==1||a.projectId!==config.projectId||a.shopId!==config.shopId||a.purpose!=='backup'||typeof a.enabled!=='boolean'||!allowDisabled&&!a.enabled||!token(a.provider)||!token(a.folderKey)||!int(a.authorizationRevision)||a.authorizationRevision<1)fail('denied')
     const destination={provider:a.provider,accountKey,folderKey:a.folderKey}
     if(expected&&!same(destination,expected))fail('session-changed')
     return {destination,revision:a.authorizationRevision}
@@ -156,11 +156,30 @@ export function makePortableBackupIngress(options){
     return db.runTransaction(async tx=>{await currentAdmin(tx,uid);const budget=(await tx.get(budgetRef)).data(),ids=budget?.activeCaptureIds??[];if(!Array.isArray(ids)||ids.length>MAX_ACTIVE||ids.some(id=>!uuid(id)))fail('backup-verification-failed');const rows=ids.length?await tx.getAll(...ids.map(id=>refs(id).jobRef)):[];return {captures:rows.map((row,i)=>{const job=row.data();if(!job||job.capture?.captureId!==ids[i]||!['pending','snapshot-verified','cancelling'].includes(job.state))fail('backup-verification-failed');return {captureId:ids[i],source:job.source,accountKey:job.destination.accountKey,state:job.state,verifiedPins:job.verifiedPins,totalPins:job.totalPins}})}})
   }
   async function cancelCapture(request){
-    shape(request,['captureId']);const {captureId}=request,uid=await actor(),{jobRef}=refs(captureId)
-    // Explicit user cancellation of incomplete temporary ingress only. Never
-    // delete a durable verified provider pin or an already complete marker.
-    async function cancelState(tx){await currentAdmin(tx,uid);const job=(await tx.get(jobRef)).data();if(job?.capture?.captureId!==captureId||job.source?.projectId!==config.projectId||job.source?.shopId!==config.shopId)fail('denied');return job}
-    const started=await db.runTransaction(async tx=>{const job=await cancelState(tx);if(job.state==='cancelled'||job.state==='cancelling')return job;if(job.state==='complete'||job.state==='snapshot-verified'&&job.verifiedPins===job.totalPins)fail('backup-completion-conflict');tx.update(jobRef,{state:'cancelling'});return {...job,state:'cancelling'}})
+    const hasDescriptor=Object.hasOwn(request??{},'descriptor')
+    shape(request,hasDescriptor?['captureId','descriptor']:['captureId'])
+    const {captureId,descriptor}=request,uid=await actor(),{jobRef}=refs(captureId)
+    if(hasDescriptor){shape(descriptor,['source','capture','accountKey','snapshot']);if(descriptor.capture?.captureId!==captureId||!uuid(descriptor.accountKey))invalid()}
+    // An absent row is not terminal: begin may still commit after a lost
+    // request. Only an exact local draft may reserve a cancellation tombstone.
+    // Both begin and cancel read/create the same job document transactionally.
+    // Known cancelled/complete jobs are never replaced, and provider pins are
+    // never deleted by this operation.
+    async function cancelState(tx,allowAbsent=false){
+      await currentAdmin(tx,uid);const job=(await tx.get(jobRef)).data()
+      if(!job&&allowAbsent&&hasDescriptor){
+        const {destination}=await gate(tx,descriptor.source,descriptor.accountKey,uid,undefined,true)
+        const plan=makePortableBackupPlan({source:descriptor.source,capture:descriptor.capture,destination,snapshot:descriptor.snapshot,photoSets:[]},limits)
+        const tombstone={schemaVersion:1,source:plan.source,capture:plan.capture,destination,snapshot:plan.snapshot,actorUid:uid,state:'cancelled',snapshotUploadId:null,activeUploadId:null,planDigest:null,verifiedPins:0,totalPins:0,dependencyCount:0}
+        tx.create(jobRef,tombstone);return tombstone
+      }
+      if(job?.schemaVersion!==1||job.capture?.captureId!==captureId||job.source?.projectId!==config.projectId||job.source?.shopId!==config.shopId)fail('denied')
+      if(hasDescriptor){
+        if(job.actorUid!==uid||!same(job.source,descriptor.source)||!same(job.capture,descriptor.capture)||job.destination?.accountKey!==descriptor.accountKey||!same(job.snapshot,descriptor.snapshot))fail('backup-identity-reuse')
+      }
+      return job
+    }
+    const started=await db.runTransaction(async tx=>{const job=await cancelState(tx,true);if(job.state==='cancelled'||job.state==='cancelling')return job;if(job.state==='complete'||job.state==='snapshot-verified'&&job.verifiedPins===job.totalPins)fail('backup-completion-conflict');tx.update(jobRef,{state:'cancelling'});return {...job,state:'cancelling'}})
     if(started.state==='cancelled')return {status:'cancelled',captureId}
     for(;;){const done=await db.runTransaction(async tx=>{
       const job=await cancelState(tx);if(job.state==='cancelled')return true;if(job.state!=='cancelling')fail('session-changed')
