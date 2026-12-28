@@ -101,14 +101,14 @@ class ArchivalWorkflowTest : VerifiedActivityTest() {
             await("Stock"); click("Stock")
             compose.onNodeWithContentDescription("Search products").performTextReplacement(title)
             await(title); click(title)
-            click("Archive product")
+            compose.confirmProductLifecycleAction("Archive product")
             await("Cannot archive while stock remains. Stock must be zero.")
             runBlocking { Shop.open(context).use { shop ->
                 val id = shop.createCart()
                 shop.addCartProduct(id, 0, product, "1")
                 shop.correctStock("archive-ui-$product", product, CorrectionKind.PhysicalCount, "0", "No pieces remain")
             } }
-            click("Archive product"); await("Inactive product")
+            compose.confirmProductLifecycleAction("Archive product"); await("Inactive product")
             compose.onNodeWithText("Edit details").assertDoesNotExist()
             compose.onNodeWithText("Archive product").assertDoesNotExist()
             compose.onNodeWithText("Original archival detail").performScrollTo().assertIsDisplayed()
@@ -118,6 +118,7 @@ class ArchivalWorkflowTest : VerifiedActivityTest() {
             scenario!!.close(); scenario = ActivityScenario.launch(MainActivity::class.java)
             await("More"); click("More"); click("Inactive products"); await(title); click(title)
             await("Inactive product")
+            click("Stock correction history")
             compose.onNodeWithText("No pieces remain", substring = true).performScrollTo().assertIsDisplayed()
             runBlocking { Shop.open(context).use { assertTrue(it.snapshot().products.single { row -> row.id == product }.archived) } }
         } finally {

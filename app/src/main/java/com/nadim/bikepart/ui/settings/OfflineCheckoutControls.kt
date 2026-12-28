@@ -31,7 +31,8 @@ import com.nadim.bikepart.ui.components.ShopListPanel
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
-import com.nadim.bikepart.ui.components.ShopSectionHeader
+import com.nadim.bikepart.ui.components.ShopStatusTone
+import com.nadim.bikepart.ui.components.ShopTileGrid
 import com.nadim.bikepart.ui.components.ShopTextField
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import org.json.JSONObject
@@ -63,7 +64,15 @@ internal fun OfflineCheckoutControls(
     var confirmReplacement by rememberSaveable { mutableStateOf(false) }
     var confirmRetirement by rememberSaveable { mutableStateOf(false) }
 
-    ShopGroup(spacing = ShopSpacing.small) {
+    val waitingSales = stockSync.pendingOfflineSales - stockSync.conflicts.count { it.kind == "sale" }
+    val waitingStock = stockSync.pending - waitingSales
+    ShopGroup(title = stringResource(R.string.stock_sync_title), spacing = ShopSpacing.medium) {
+        ShopTileGrid { tile ->
+            SyncMetric(R.string.sync_metric_stock, R.plurals.stock_sync_pending, waitingStock, tile)
+            SyncMetric(R.string.sync_metric_offline_sales, R.plurals.stock_sync_offline_sales_pending, waitingSales, tile)
+        }
+        SyncMetric(R.string.sync_metric_stock_conflicts, R.plurals.stock_sync_conflicts,
+            stockSync.conflicts.size, Modifier.fillMaxWidth(), ShopStatusTone.Danger)
         Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
             if (stockSync.conflicts.isEmpty()) {
                 Text(stringResource(R.string.stock_sync_no_conflicts))
@@ -75,9 +84,11 @@ internal fun OfflineCheckoutControls(
                             val title = shop.products.firstOrNull { it.id == row.productId }?.title
                                 ?: if (row.kind == "sale") stringResource(R.string.stock_sync_sale)
                                 else stringResource(R.string.product_unavailable)
-                            Text(stringResource(R.string.stock_sync_conflict_item, title,
-                                stockSyncConflictReason(row.conflict), row.remoteBalance?.takeIf { it >= 0 }?.let(::indianNumber)
-                                    ?: stringResource(R.string.stock_sync_balance_unknown)))
+                            Text(title, style = MaterialTheme.typography.titleSmall)
+                            Text(stockSyncConflictReason(row.conflict), style = MaterialTheme.typography.bodyMedium)
+                            Text(stringResource(R.string.sync_remote_stock, row.remoteBalance?.takeIf { it >= 0 }?.let(::indianNumber)
+                                ?: stringResource(R.string.stock_sync_balance_unknown)), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (row.canResumeAfterStockGrant(member)) ShopSecondaryButton(
                                 onClick = { onRetryStockChange(row) }, enabled = !busy,
                             ) {
@@ -90,9 +101,8 @@ internal fun OfflineCheckoutControls(
             }
         }
     }
-    if (stockSync.offlineSaleReviews.isNotEmpty()) ShopGroup(spacing = ShopSpacing.small) {
+    if (stockSync.offlineSaleReviews.isNotEmpty()) ShopGroup(title = stringResource(R.string.stock_sync_offline_review_title), spacing = ShopSpacing.small) {
         Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-            ShopSectionHeader(stringResource(R.string.stock_sync_offline_review_title))
             ShopListGroup {
                 stockSync.offlineSaleReviews.forEachIndexed { index, review ->
                     ShopListPanel(ShopListPosition(index, stockSync.offlineSaleReviews.size)) {
@@ -123,10 +133,10 @@ internal fun OfflineCheckoutControls(
             }
         }
     }
-    ShopGroup(spacing = ShopSpacing.small) {
+    ShopGroup(title = stringResource(R.string.offline_stock_allocation_title), spacing = ShopSpacing.small) {
         Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-            ShopSectionHeader(stringResource(R.string.offline_stock_allocation_title))
-            Text(stringResource(R.string.offline_stock_allocation_help))
+            Text(stringResource(R.string.offline_stock_allocation_help), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (shop.products.size > 450) Text(stringResource(R.string.offline_stock_product_limit))
             when (val active = stockSync.activeOfflineDesignationId) {
                 null -> Text(stringResource(R.string.offline_stock_active_loading))
