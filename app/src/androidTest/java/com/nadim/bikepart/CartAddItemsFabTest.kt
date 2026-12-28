@@ -43,8 +43,8 @@ class CartAddItemsFabTest {
                 BikepartTheme(appearance) {
                     Box(Modifier.size(320.dp, 650.dp)) {
                         CartRoute(shop, draft.value, busy.value, null, {}, {}, { _, _ -> },
-                            pause = {}, addProduct = { adds++ }, retry = {}, reload = {},
-                            checkout = { checkouts++ }, discard = {}, removeProduct = {})
+                            addProduct = { adds++ }, retry = {}, reload = {},
+                            checkout = { checkouts++ }, removeProduct = {})
                     }
                 }
             }
@@ -91,8 +91,8 @@ class CartAddItemsFabTest {
                         Box(Modifier.size(320.dp, 650.dp)) {
                             CartRoute(shop, draft.value, false, null, {},
                                 editPhone = { draft.value = draft.value.copy(phone = it) },
-                                step = { _, _ -> }, pause = {}, addProduct = {}, retry = {},
-                                reload = {}, checkout = {}, discard = {}, removeProduct = {})
+                                step = { _, _ -> }, addProduct = {}, retry = {},
+                                reload = {}, checkout = {}, removeProduct = {})
                         }
                     }
                 }
