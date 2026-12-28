@@ -110,13 +110,13 @@ class ProductArchivalTest {
                 Shop.open(context, name).use { stale ->
                     shop.archiveProduct(product)
                     val before = shop.snapshot()
-                    rejects("archived") { stale.addCartProduct(cart, 0, product, "1") }
-                    rejects("archived") { stale.saveCart(cart, 0, "Stale", mapOf(product to "1")) }
-                    rejects("archived") { stale.correctStock("late-count", product, CorrectionKind.PhysicalCount, "2", "Late count") }
-                    rejects("archived") { stale.editProduct(product, "Changed", category, "") }
-                    rejects("archived") { stale.setSellingPrice(product, "6") }
-                    rejects("archived") { stale.setLowStockThreshold(product, "2") }
-                    rejects("archived") { stale.createCustomAttribute(product, "Late field", AttributeType.Text) }
+                    rejects("inactive") { stale.addCartProduct(cart, 0, product, "1") }
+                    rejects("inactive") { stale.saveCart(cart, 0, "Stale", mapOf(product to "1")) }
+                    rejects("inactive") { stale.correctStock("late-count", product, CorrectionKind.PhysicalCount, "2", "Late count") }
+                    rejects("inactive") { stale.editProduct(product, "Changed", category, "") }
+                    rejects("inactive") { stale.setSellingPrice(product, "6") }
+                    rejects("inactive") { stale.setLowStockThreshold(product, "2") }
+                    rejects("inactive") { stale.createCustomAttribute(product, "Late field", AttributeType.Text) }
                     assertEquals(before, shop.snapshot())
                 }
             }

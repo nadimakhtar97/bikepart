@@ -19,7 +19,6 @@ internal fun CatalogSearchRoute(
     onScan: () -> Unit,
     onSelect: (String) -> Unit,
     onUseTemplate: (String) -> Unit,
-    onCreate: () -> Unit,
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -37,7 +36,6 @@ internal fun CatalogSearchRoute(
                 onScan = onScan,
                 select = onSelect,
                 template = onUseTemplate,
-                create = onCreate,
             )
         }
     }

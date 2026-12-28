@@ -9,6 +9,25 @@ The display ordinal never identifies a checkout or a stock operation.
 2. **Online:** [StockSync.checkoutOnline](../../../app/src/main/java/com/nadim/bikepart/sync/StockSync.kt) first checks `sales/{cartId}` for a confirmed remote sale. If none exists, the app records an attempt, then [StagedStockCheckout](../../../app/src/main/java/com/nadim/bikepart/sync/StagedStockCheckout.kt) confirms it against shared stock. [Shop.applyConfirmedSale](../../../app/src/main/java/com/nadim/bikepart/shop/Shop.kt) applies that receipt to Room and settles stock and the cart.
 3. **Offline:** For a shared shop the phone may sell only from its assigned offline stock. `Shop.checkoutOffline` saves the sale, adjusts local stock, completes the cart and queues the publication together in Room. The queue uses the same sale identity to reconcile after reconnect. The app does not silently switch a pending online attempt into a second offline sale.
 
+## Draft item editing
+
+- The Plus control stops at the available on-hand pieces. Its ViewModel also
+  checks current stock and the buffered quantity on every tap, so fast repeated
+  taps cannot overshoot the displayed balance. A remote change can still race
+  this check: the existing Room save validates the true balance transactionally.
+- Each item has its own three-dot menu. **Remove product** removes all pieces of
+  that one item from the draft, including an archived or deleted item. Minus
+  still decreases one piece at a time; decreasing one to zero removes the line.
+- Neither action deducts stock, changes the price on any other line, saves a
+  receipt, or discards the draft. Removing the last item leaves the saved draft
+  empty. Both actions use existing Checkout authorization and draft autosave;
+  conflicts continue to use existing retry/reload handling.
+
+Regression checks: `CartEditorStockUiTest` (360/412dp, both themes, 100/200%
+text), `CartStockCapStaffWorkflowTest` (real MainActivity/Room, rapid taps,
+unavailable lines, other quote/customer/stock, explicit stale retry), and
+`CartWorkflowTest` (minus, cap and checkout path).
+
 ## Failure and retry
 
 - A rejection before commit (invalid cash, stale cart, or shortage) must leave the cart recoverable and save no completed sale.

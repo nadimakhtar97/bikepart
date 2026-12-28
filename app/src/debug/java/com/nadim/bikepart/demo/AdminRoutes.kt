@@ -102,7 +102,7 @@ internal fun AdminRoutes(demo: DemoShop, holder: SaveableStateHolder) {
                 replace = { id, field, done -> demo.change(done) {
                     replaceAttribute(id, field.name, field.type, field.required, field.unit)
                 } },
-            ))
+            ), editable = true) // Local-only Admin tools; no authenticated membership.
         Screen.FindingLookups -> FindingLookupsRoute(data, busy,
             onRetireMake = { id -> demo.change { retireMake(id) } },
             onRetireModel = { id -> demo.change { retireModel(id) } },

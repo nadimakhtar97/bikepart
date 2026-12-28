@@ -19,7 +19,6 @@ internal fun ReceiveProductsRoute(
     onScan: () -> Unit,
     onSelect: (String) -> Unit,
     onUseTemplate: (String) -> Unit,
-    onCreate: () -> Unit,
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -31,7 +30,6 @@ internal fun ReceiveProductsRoute(
                 onScan = onScan,
                 select = onSelect,
                 template = onUseTemplate,
-                create = onCreate,
             )
         }
     }
