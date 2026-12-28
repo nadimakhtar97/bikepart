@@ -125,7 +125,11 @@ export async function finishManagedPhotoEnrollment(options,request) {
   if(await actor(options)!==uid) denied()
   return options.db.runTransaction(async tx=>{
     const s=await ensureReservation(tx)
+    const settingsRef=s.base.collection('managedPhotoSettings').doc('current')
+    const settings=(await tx.get(settingsRef)).data()
+    if(settings&&(settings.schemaVersion!==1||settings.datasetId!==scope.datasetId||settings.epoch!==scope.epoch||!uuid(settings.primaryAccountKey)))changed()
     const result={status:'connected',accountKey:started.accountKey}
+    if(!settings)tx.create(settingsRef,{schemaVersion:1,datasetId:scope.datasetId,epoch:scope.epoch,primaryAccountKey:started.accountKey})
     tx.set(s.accountRef,{...s.account,schemaVersion:1,datasetId:scope.datasetId,epoch:scope.epoch,
       provider:'drive',purpose:'live',subject:grant.subject,folderKey,secretRef,enabled:true})
     tx.set(s.subjectRef,{state:'connected',accountKey:started.accountKey})

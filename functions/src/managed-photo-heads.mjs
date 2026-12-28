@@ -102,16 +102,17 @@ export async function readManagedPhotoBlob(options,request) {
     const {location}=registry
     if (typeof location.accountKey!=='string' || !/^[A-Za-z0-9_-]{1,128}$/.test(location.accountKey)) throw new Error('verification-failed')
     const account=(await tx.get(base.collection('managedPhotoAccounts').doc(location.accountKey))).data()
-    const destination=accountDestination(account,scope,location.accountKey,options.adapter?.provider)
+    const destination=accountDestination(account,scope,location.accountKey,location.provider)
     if (location.provider!==destination.provider || location.accountKey!==destination.accountKey ||
         location.folderKey!==destination.folderKey) throw new Error('verification-failed')
-    return registry
+    return {registry,account}
   }
   const current=await options.db.runTransaction(state)
-  const bytes=await readVerifiedAsset(options.adapter,scope,current.location,reference)
+  const adapter=options.adapter??await options.resolveAdapter?.(scope,current.registry.location.accountKey,current.account)
+  const bytes=await readVerifiedAsset(adapter,scope,current.registry.location,reference)
   if(await actor(options)!==uid) throw new Error('denied')
   const after=await options.db.runTransaction(state)
-  if(!same(current,after)) throw new Error('session-changed')
+  if(!same(current.registry,after.registry)||current.account.subject!==after.account.subject) throw new Error('session-changed')
   return bytes
 }
 
