@@ -484,3 +484,104 @@ test('ordered primary delete/restore retain stock and do not invalidate the live
   assert.equal(p.db.rows.get(p.marker).checkoutFence,7)
   assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,3)
 })
+
+
+function secondaryRequestFixture(){
+  const p=publicationFixture()
+  const secondary=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+  const secondaryKey=secondary.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  const installationId=readDeviceKey(secondaryKey).installationId
+  const base='shops/'+p.config.shopId
+  const staff='secondary-cashier'
+  p.db.rows.set(base+'/members/'+staff,{active:true,role:'staff',permissions:['checkout']})
+  p.db.rows.set(base+'/checkoutInstallations/'+installationId,{schemaVersion:1,installationId,publicKeySpki:secondaryKey,
+    enrolledUid:staff,datasetId:p.f.scope.datasetId,liveEpoch:p.f.scope.liveEpoch})
+  const requestId=randomUUID(),cartId=randomUUID(),productId=randomUUID()
+  const cart={schemaVersion:1,cartId,cartNumber:'7',editVersion:'3',originDeviceId:randomUUID(),originLabel:'Secondary',
+    customer:'Synthetic customer',customerPhone:'',customerAddress:'',cashRupees:'100',
+    lines:[{productId,quantity:'2',quotedPriceRupees:'25'}]}
+  const make=(action,uid=staff,id=requestId,payload=action==='submit'?JSON.stringify(cart):'',key=uid==='owner'?p.f.keys:secondary,
+    install=uid==='owner'?p.f.device.installationId:installationId)=>{
+      const envelope={action,scope:p.f.scope,authorityEpoch:p.record.authorityEpoch,installationId:install,actorUid:uid,
+        requestId:id,payloadSha256:createHash('sha256').update(payload).digest('hex')}
+      return {envelope,payload,signature:sign('sha256',authority.secondaryRequestProofBytes(envelope),key.privateKey).toString('base64url')}
+  }
+  const call=(request,uid=request.envelope.actorUid)=>authority.processSecondaryCheckoutRequest({config:p.config,db:p.db,
+    auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid,aud:p.config.projectId})},idToken:uid},request)
+  return {...p,base,secondary,secondaryKey,installationId,staff,requestId,cartId,cart,make,call}
+}
+
+test('secondary submit is immutable, does not reserve stock, and exact retry recovers original state',async()=>{
+  const p=secondaryRequestFixture(),submit=p.make('submit')
+  const result=await p.call(submit)
+  assert.equal(result.state,'pending')
+  assert.equal(result.requestId,p.requestId)
+  assert.equal(result.cartId,p.cartId)
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+  assert.equal([...p.db.rows.keys()].some(key=>key.includes('/stockBalances/')||key.includes('/sales/')),false)
+  const before=structuredClone(p.db.rows)
+  assert.deepEqual(await p.call(submit),result)
+  assert.deepEqual(p.db.rows,before)
+  await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...p.cart,cashRupees:'110'}))))
+  await assert.rejects(p.call(p.make('submit',p.staff,randomUUID())))
+  assert.deepEqual(p.db.rows,before)
+})
+
+test('cancellation races durable primary claim; same UID on another key cannot claim',async()=>{
+  const p=secondaryRequestFixture()
+  await p.call(p.make('submit'))
+  // A cashier can submit, but neither a secondary key nor a stolen UID is primary authority.
+  await assert.rejects(p.call(p.make('claim')))
+  await assert.rejects(p.call(p.make('claim','owner',p.requestId,'',p.secondary,p.installationId)))
+  assert.equal((await p.call(p.make('claim','owner'))).state,'claimed')
+  assert.equal((await p.call(p.make('claim','owner'))).state,'claimed')
+  await assert.rejects(p.call(p.make('cancel')))
+  assert.equal((await p.call(p.make('status'))).state,'claimed')
+  assert.equal((await p.call(p.make('reject','owner',p.requestId,'insufficient-stock'))).state,'rejected')
+  assert.equal((await p.call(p.make('submit',p.staff,randomUUID()))).state,'pending')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+})
+
+test('cancelled attempt permits retry, but stale attempt cannot take newer cart pointer',async()=>{
+  const p=secondaryRequestFixture()
+  await p.call(p.make('submit'))
+  assert.equal((await p.call(p.make('cancel'))).state,'cancelled')
+  assert.equal((await p.call(p.make('cancel'))).state,'cancelled')
+  const retry=randomUUID()
+  await p.call(p.make('submit',p.staff,retry))
+  await assert.rejects(p.call(p.make('claim','owner')))
+  assert.equal((await p.call(p.make('status'))).state,'cancelled')
+  assert.equal((await p.call(p.make('claim','owner',retry))).state,'claimed')
+})
+
+test('secondary proof binds original installation, actor, payload, action, epoch and current membership',async()=>{
+  const p=secondaryRequestFixture(),submit=p.make('submit')
+  await assert.rejects(p.call({...submit,payload:JSON.stringify({...p.cart,cashRupees:'101'})}))
+  await assert.rejects(p.call({...submit,envelope:{...submit.envelope,action:'claim'}}))
+  await assert.rejects(p.call({...submit,envelope:{...submit.envelope,authorityEpoch:99}}))
+  await assert.rejects(p.call(submit,'owner'))
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:false,role:'staff',permissions:['checkout']})
+  await assert.rejects(p.call(submit))
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['checkout']})
+  await p.call(submit)
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:false,role:'staff',permissions:['checkout']})
+  await assert.rejects(p.call(p.make('claim','owner')))
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+})
+
+test('only the primary key can list a bounded active queue; cancelled or rejected entries disappear',async()=>{
+  const p=secondaryRequestFixture()
+  await p.call(p.make('submit'))
+  await assert.rejects(p.call(p.make('list')))
+  const listed=await p.call(p.make('list','owner',randomUUID()))
+  assert.deepEqual(listed.requests.map(r=>r.requestId),[p.requestId])
+  assert.equal(listed.requests[0].payload,undefined)
+  await p.call(p.make('cancel'))
+  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
+  const next=randomUUID()
+  await p.call(p.make('submit',p.staff,next))
+  await p.call(p.make('claim','owner',next))
+  assert.equal((await p.call(p.make('list','owner',randomUUID()))).requests[0].state,'claimed')
+  await p.call(p.make('reject','owner',next,'insufficient-stock'))
+  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
+})

@@ -4,7 +4,7 @@ import { randomUUID, generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
-import { enrollmentProofBytes, activationProofBytes, authorityProofBytes } from '../src/primary-checkout-authority.mjs'
+import { enrollmentProofBytes, activationProofBytes, authorityProofBytes, secondaryRequestProofBytes } from '../src/primary-checkout-authority.mjs'
 
 const projectId='demo-bikepart-permissions',shopId='primary-checkout-callable-shop'
 assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/)
@@ -197,6 +197,51 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,9)
   assert.deepEqual((await call('PublishCatalog',owner,openingSigned)).payload.result,opened.payload.result)
   assert.equal((await newStock.get()).data().onHand,'0')
+  // Real distinct secondary keys, including another installation on the
+  // exact same Auth UID, must never claim or mutate stock independently.
+  await shop.collection('members').doc(staff.uid).update({permissions:['checkout']})
+  const staffKey=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+  async function enrollSecondary(actor,key){
+    const begin=await call('BeginEnrollment',actor,{scope,publicKeySpki:key.publicKey.export({type:'spki',format:'der'}).toString('base64url')})
+    assert.equal(begin.status,200)
+    const c=begin.payload.result
+    const end=await call('FinishEnrollment',actor,{scope,challengeId:c.challengeId,
+      signature:sign('sha256',enrollmentProofBytes(c),key.privateKey).toString('base64url')})
+    assert.equal(end.status,200)
+    return end.payload.result.installationId
+  }
+  const staffInstall=await enrollSecondary(staff,staffKey),sameUidInstall=await enrollSecondary(owner,second)
+  const cartId=randomUUID(),requestId=randomUUID(),cart={schemaVersion:1,cartId,cartNumber:'22',editVersion:'5',
+    originDeviceId:randomUUID(),originLabel:'Secondary phone',customer:'Synthetic',customerPhone:'',customerAddress:'',
+    cashRupees:'100',lines:[{productId,quantity:'2',quotedPriceRupees:'25'}]}
+  const command=(action,actor,key,install,id=requestId,body=action==='submit'?JSON.stringify(cart):'')=>{
+    const envelope={action,scope,authorityEpoch:1,installationId:install,actorUid:actor.uid,requestId:id,
+      payloadSha256:createHash('sha256').update(body).digest('hex')}
+    return {envelope,payload:body,signature:sign('sha256',secondaryRequestProofBytes(envelope),key.privateKey).toString('base64url')}
+  }
+  const secondaryCall=(action,id,body)=>call('SecondaryRequest',staff,command(action,staff,staffKey,staffInstall,id,body))
+  const primaryCall=(action,id,body)=>call('SecondaryRequest',owner,command(action,owner,first,challenge.installationId,id,body))
+  const submitted=await secondaryCall('submit')
+  assert.equal(submitted.status,200);assert.equal(submitted.payload.result.state,'pending')
+  assert.deepEqual((await secondaryCall('submit')).payload.result,submitted.payload.result)
+  assert.equal((await call('SecondaryRequest',owner,command('claim',owner,second,sameUidInstall))).status,403)
+  assert.equal((await call('SecondaryRequest',owner,command('status',owner,second,sameUidInstall))).status,403)
+  assert.equal((await primaryCall('list',randomUUID())).payload.result.requests.length,1)
+  const [claim,cancel]=await Promise.all([primaryCall('claim'),secondaryCall('cancel')])
+  assert.equal([claim.status,cancel.status].filter(status=>status===200).length,1)
+  const status=await secondaryCall('status')
+  if(status.payload.result.state==='claimed'){
+    assert.equal((await secondaryCall('cancel')).status,400)
+    assert.equal((await primaryCall('reject',requestId,'insufficient-stock')).status,200)
+  }else assert.equal(status.payload.result.state,'cancelled')
+  const retriedId=randomUUID()
+  assert.equal((await secondaryCall('submit',retriedId)).status,200)
+  assert.equal((await primaryCall('claim',retriedId)).payload.result.state,'claimed')
+  assert.equal((await primaryCall('claim',retriedId)).payload.result.payload,JSON.stringify(cart))
+  assert.equal((await primaryCall('reject',retriedId,'insufficient-stock')).payload.result.state,'rejected')
+  assert.deepEqual((await primaryCall('list',randomUUID())).payload.result.requests,[])
+  assert.equal((await shop.collection('stockBalances').doc(productId).get()).data().onHand,'8')
+  assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,9)
   await shop.collection('members').doc(owner.uid).update({active:false})
   assert.equal((await call('AuthorityStatus',owner,{scope})).status,403)
   assert.equal((await call('PublishSale',owner,request)).status,403)
