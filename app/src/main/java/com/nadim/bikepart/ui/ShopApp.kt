@@ -1,6 +1,7 @@
 package com.nadim.bikepart.ui
 
 import com.nadim.bikepart.BuildConfig
+import com.nadim.bikepart.shop.BarcodeTargetKind
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -461,8 +462,9 @@ private fun AuthorizedShopApp(
     var templateId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedCategoryId by rememberSaveable { mutableStateOf("") }
     val catalog = catalogPayload?.let { decodeCatalog(it) }
-    val template = state?.templates?.find { it.id == templateId }
+    val template = if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) state?.templates?.find { it.id == templateId } else null
     fun beginCatalog(draft: CatalogDraft, target: Screen, id: String? = null) {
+        if (!mayOpen(target)) return
         discardCameraDraft()
         formSession++; catalogPayload = draft.encode(); templateId = id; navigateTo(target)
     }
@@ -705,7 +707,7 @@ private fun AuthorizedShopApp(
                                 onChange = { model.error.value = null },
                                 recoveredCameraDraft = recoveredCameraDraft,
                                 persistCameraDraft = if (cameraWorkspaceKey != null && membership.role == ShopRole.Admin &&
-                                    route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) { form, pendingName, replacement ->
+                                    mayOpen(route) && route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) { form, pendingName, replacement ->
                                     val mode = when (route) {
                                         Screen.Edit -> ProductFormMode.Edit
                                         Screen.TemplateForm -> ProductFormMode.Template
@@ -724,7 +726,8 @@ private fun AuthorizedShopApp(
                                         ok
                                     }
                                 } else null,
-                                onSave = { mode, input ->
+                                onSave = save@ { mode, input ->
+                                    if (mode == ProductFormMode.Template && !BuildConfig.PRODUCT_TEMPLATES_ENABLED) return@save
                                     // Never revive a Create that might already have committed if the process dies after Save.
                                     cameraRecovery.clear(keepPhotos = true)
                                     recoveredCameraDraft = null
@@ -1143,7 +1146,8 @@ private fun AuthorizedShopApp(
                                                 },
                                                 copy = { beginCatalog(it, Screen.Create) },
                                                 cart = cartDraft?.cart,
-                                                link = { code, target, revision, done ->
+                                                link = link@ { code, target, revision, done ->
+                                                    if (!BuildConfig.PRODUCT_TEMPLATES_ENABLED && target.kind == BarcodeTargetKind.Template) return@link
                                                     model.write(ShopPermission.EditProducts, {
                                                         linkBarcode(
                                                             code,
@@ -1168,7 +1172,7 @@ private fun AuthorizedShopApp(
                                                 },
                                                 onSelect = ::receive,
                                                 onUseTemplate = {
-                                                    beginCatalog(
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) beginCatalog(
                                                         shop.prefillTemplate(
                                                             it
                                                         ), Screen.Create
@@ -1193,7 +1197,7 @@ private fun AuthorizedShopApp(
                                                     navigateTo(Screen.Detail)
                                                 },
                                                 onUseTemplate = {
-                                                    beginCatalog(
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) beginCatalog(
                                                         shop.prefillTemplate(
                                                             it
                                                         ), Screen.Create
@@ -1385,7 +1389,7 @@ private fun AuthorizedShopApp(
                                                         it; navigateTo(Screen.TemplateDetail)
                                                 },
                                                 onUse = {
-                                                    beginCatalog(
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) beginCatalog(
                                                         shop.prefillTemplate(it),
                                                         Screen.Create
                                                     )
@@ -1408,7 +1412,7 @@ private fun AuthorizedShopApp(
                                                     }
                                                 },
                                                 onUse = {
-                                                    template?.let {
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) template?.let {
                                                         beginCatalog(
                                                             shop.prefillTemplate(
                                                                 it.id
@@ -1417,7 +1421,7 @@ private fun AuthorizedShopApp(
                                                     }
                                                 },
                                                 onRetire = {
-                                                    template?.let { selected ->
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) template?.let { selected ->
                                                         model.write(ShopPermission.EditProducts, {
                                                             retireTemplate(
                                                                 selected.id
@@ -1487,7 +1491,7 @@ private fun AuthorizedShopApp(
                                                     }
                                                 },
                                                 onMakeTemplate = {
-                                                    product?.let {
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) product?.let {
                                                         beginCatalog(
                                                             shop.copyCatalog(
                                                                 it.id

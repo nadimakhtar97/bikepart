@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.CatalogSearch
@@ -36,7 +37,7 @@ internal fun ScanManualPicker(shop: ShopSnapshot, catalog: Boolean, busy: Boolea
     val search = remember(shop) { CatalogSearch(shop) }
     val results = remember(search, query) { search.find(ProductFilter(query = query)).filter { it.availableForSelection } }
     val canEdit = catalog && LocalShopMembership.current.allows(Screen.Create)
-    val templates = if (canEdit) shop.templates.filter { !it.retired && it.catalog.title.contains(query, ignoreCase = true) } else emptyList()
+    val templates = if (BuildConfig.PRODUCT_TEMPLATES_ENABLED && canEdit) shop.templates.filter { !it.retired && it.catalog.title.contains(query, ignoreCase = true) } else emptyList()
     ShopSearchField(query, { query = it }, stringResource(R.string.manual_search_products), enabled = !busy,
         scanLabel = if (catalog) stringResource(R.string.btn_scan_catalog_details) else stringResource(R.string.manual_scan_receiving), onScan = onScan)
     if (results.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.manual_no_matching_desc), com.nadim.bikepart.R.drawable.ic_stock)
@@ -54,7 +55,7 @@ internal fun ScanManualPicker(shop: ShopSnapshot, catalog: Boolean, busy: Boolea
                 icon = R.drawable.ic_template,
                 actionLabel = stringResource(R.string.use_template, item.catalog.title),
                 enabled = !busy,
-                onClick = { template(item.id) },
+                onClick = { if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) template(item.id) },
                 showChevron = true,
                 position = ShopListPosition(index, minOf(templates.size, limit)),
             )

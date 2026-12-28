@@ -14,6 +14,9 @@ import org.junit.Test
 
 @HiltAndroidTest
 class TemplateWorkflowTest : HiltShopTest() {
+    @org.junit.Before fun requireTemplateRegressionBuild() {
+        org.junit.Assume.assumeTrue("Run with -PbikepartTestProductTemplates=true in a disposable Debug test build", BuildConfig.PRODUCT_TEMPLATES_ENABLED)
+    }
     @get:Rule val compose = createEmptyComposeRule()
     private fun await(text: String) = compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun click(text: String) {

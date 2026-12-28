@@ -66,6 +66,7 @@ android {
         versionName = "1.0"
 
         buildConfigField("boolean", "CONNECTED_STAGING", "false")
+        buildConfigField("boolean", "PRODUCT_TEMPLATES_ENABLED", "false")
         buildConfigField("String", "STAGING_APP_ID", "\"\"")
         testInstrumentationRunner = "com.nadim.bikepart.ShopTestRunner"
     }
@@ -102,10 +103,14 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            // Explicit synthetic regression testing only; regular builds keep templates off.
+            buildConfigField("boolean", "PRODUCT_TEMPLATES_ENABLED",
+                (providers.gradleProperty("bikepartTestProductTemplates").orNull == "true").toString())
         }
 
         create("staging") {
             initWith(getByName("debug"))
+            buildConfigField("boolean", "PRODUCT_TEMPLATES_ENABLED", "false")
             applicationIdSuffix = ".staging"
             versionNameSuffix = "-staging"
             if (connectedStaging) {

@@ -121,8 +121,11 @@ class ProductDetailsPresentationTest {
             compose.onNodeWithText("Low-stock alert").performScrollTo().assertIsDisplayed()
             click("Save threshold")
             compose.onNodeWithText("Edit details").assertWidthIsAtLeast(48.dp).performClick()
-            for (label in listOf("Copy catalog details", "Create template from product", "Manage product fields")) {
+            val menuLabels = listOf("Copy catalog details") +
+                (if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) listOf("Create template from product") else emptyList()) + "Manage product fields"
+            for (label in menuLabels) {
                 compose.onNodeWithContentDescription("More product actions").assertWidthIsAtLeast(48.dp).performClick()
+                if (!BuildConfig.PRODUCT_TEMPLATES_ENABLED) compose.onNodeWithText("Create template from product").assertDoesNotExist()
                 compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
             }
             click("Archive product")
@@ -134,7 +137,8 @@ class ProductDetailsPresentationTest {
             compose.onNode(hasText("Delete product") and hasAnyAncestor(isDialog())).performClick()
             compose.runOnIdle {
                 assertEquals(listOf("receive", "PhysicalCount", "Damage", "Loss", "labels", "threshold:1", "edit",
-                    "copy", "template", "fields", "archive", "delete"), actions)
+                    "copy") + (if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) listOf("template") else emptyList()) +
+                    listOf("fields", "archive", "delete"), actions)
             }
         }
     }
