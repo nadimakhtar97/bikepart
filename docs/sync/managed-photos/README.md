@@ -7,6 +7,8 @@
 | Architecture, data model, permissions, phone flows | [Design](../../superpowers/specs/2026-12-28-managed-photo-assets-design.md) |
 | PR phases, exact checks and implementation status | [Plan](../../superpowers/plans/2026-12-28-managed-photo-assets-plan.md) |
 | Server registry/auth foundations | [Phase 2A authority](server-authority.md) |
+| Managed head/commit and read contract | [Phase 2B heads](heads.md) |
+| Drive-specific implementation prerequisites | [Drive adapter notes](drive-adapter.md) |
 | Connect account, capacity, move, reconcile, prerequisites and cost | [Operations](operations.md) |
 | Portable backup and restore | [Backup](backup.md) |
 

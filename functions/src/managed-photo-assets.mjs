@@ -12,7 +12,7 @@ function token(value) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) invalid()
   return value
 }
-function checkedReference(value) {
+export function checkedReference(value) {
   shape(value,['sha256','sizeBytes'])
   if (typeof value.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256) ||
       !Number.isSafeInteger(value.sizeBytes) || value.sizeBytes<1 ||

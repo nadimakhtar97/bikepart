@@ -157,3 +157,104 @@ test('protocol deactivated during upload prevents final registry publication',as
   await assert.rejects(uploadManagedAsset(f.options,f.request),/session-changed/)
   assert.equal((await f.base.collection('managedPhotoAssets').get()).size,0)
 })
+
+import { publishManagedPhotoHead, readManagedPhotoHead, readManagedPhotoBlob, readManagedPhotoChanges } from '../src/managed-photo-heads.mjs'
+
+function headRequest(f,photos=[f.reference],stamp='1000') {
+  return {scope:f.scope,productId:f.productId,operationId:randomUUID(),editedAtMillis:stamp,counter:'0',photos}
+}
+test('publish requires registered assets, immutable ordered complete head and same operation retry',async()=>{
+  const f=await registryFixture(), first=headRequest(f)
+  await assert.rejects(publishManagedPhotoHead(f.options,first),/verification-failed/)
+  await uploadManagedAsset(f.options,f.request)
+  const otherBytes=Buffer.from('other synthetic bytes'), otherRef=assetReference(otherBytes)
+  await uploadManagedAsset(f.options,{...f.request,operationId:randomUUID(),bytes:otherBytes,reference:otherRef})
+  const publish={...first,photos:[otherRef,f.reference]}
+  const result=await publishManagedPhotoHead(f.options,publish)
+  assert.equal(result.status,'applied')
+  assert.deepEqual(await publishManagedPhotoHead(f.options,publish),result)
+  await assert.rejects(publishManagedPhotoHead(f.options,{...publish,photos:[f.reference]}),/identity-reuse/)
+  assert.deepEqual((await readManagedPhotoHead(f.options,{scope:f.scope,productId:f.productId})).photos,[otherRef,f.reference])
+  await assert.rejects(publishManagedPhotoHead(f.options,headRequest(f,[f.reference,f.reference])),/invalid-photo/)
+  const late=await publishManagedPhotoHead(f.options,headRequest(f,[],'999'))
+  assert.equal(late.status,'superseded')
+  assert.deepEqual((await readManagedPhotoHead(f.options,{scope:f.scope,productId:f.productId})).photos,[otherRef,f.reference])
+  const clear=await publishManagedPhotoHead(f.options,headRequest(f,[],'1001'))
+  assert.equal(clear.status,'applied');assert.equal(clear.revision,2)
+  assert.deepEqual((await readManagedPhotoHead(f.options,{scope:f.scope,productId:f.productId})).photos,[])
+  assert.equal((await f.base.collection('managedPhotoCommits').get()).size,2)
+})
+
+test('Staff can read only referenced photo bytes, no locator and no writes; denied after removal/revocation',async()=>{
+  const f=await registryFixture(), staff=await f.actor('staff'), options={...f.options,idToken:staff.token}
+  const head={scope:f.scope,productId:f.productId}
+  assert.equal(await readManagedPhotoHead(options,head),null)
+  await uploadManagedAsset(f.options,f.request)
+  const blob={...head,reference:f.reference}
+  await assert.rejects(readManagedPhotoBlob(options,blob),/denied/)
+  await assert.rejects(publishManagedPhotoHead(options,headRequest(f)),/denied/)
+  await publishManagedPhotoHead(f.options,headRequest(f))
+  const visible=await readManagedPhotoHead(options,head)
+  assert.deepEqual(Object.keys(visible).sort(),['operationId','photos','productId','revision'])
+  assert.deepEqual(await readManagedPhotoBlob(options,blob),f.request.bytes)
+  const original=f.adapter.read.bind(f.adapter)
+  f.adapter.read=async(...args)=>{
+    const data=await original(...args)
+    await publishManagedPhotoHead(f.options,headRequest(f,[],'2000'))
+    return data
+  }
+  await assert.rejects(readManagedPhotoBlob(options,blob),/denied|session-changed/)
+  await db.doc('shops/'+f.shopId+'/members/'+staff.uid).update({active:false})
+  await assert.rejects(readManagedPhotoHead(options,head),/denied/)
+})
+
+test('managed marker fences legacy photo mutations but not private costs or catalog edits',async()=>{
+  const f=await registryFixture()
+  // Same legacy request shape the existing Android writer uses.
+  const photo=f.req('productPhotos-'+f.productId,{productId:f.productId,operationId:randomUUID(),version:'1',photos:[{fileId:'oldDriveId',sha256:f.reference.sha256,sizeBytes:String(f.reference.sizeBytes)}]},{kind:'edit'})
+  photo.changes[0].audience='private'
+  photo.changes[0].dependencies=['products-'+f.productId]
+  const blocked=await processRequest(db,f.shopId,photo)
+  assert.equal(blocked.code,'managed-photo-active')
+  assert.equal((await f.base.collection('privateHeads').doc('productPhotos-'+f.productId).get()).exists,false)
+  const cost=f.req('productCosts-'+f.productId,{buyingPrice:'180'},{kind:'edit'})
+  assert.equal((await processRequest(db,f.shopId,cost)).status,'applied')
+  const catalog=f.req('products-'+f.productId,{priceRupees:'200'},{kind:'edit',editedAtMillis:String(Date.now())})
+  assert.equal((await processRequest(db,f.shopId,catalog)).status,'applied')
+  await f.marker.delete()
+  const legacy={...photo,operationId:randomUUID()}
+  assert.equal((await processRequest(db,f.shopId,legacy)).status,'applied')
+})
+
+test('removing managed marker after accepted managed head does not silently reactivate legacy writer',async()=>{
+  const f=await registryFixture()
+  await uploadManagedAsset(f.options,f.request)
+  await publishManagedPhotoHead(f.options,headRequest(f))
+  await f.marker.delete()
+  const photo=f.req('productPhotos-'+f.productId,{productId:f.productId,operationId:randomUUID(),version:'1',photos:[]},{kind:'edit'})
+  photo.changes[0].audience='private'
+  photo.changes[0].dependencies=['products-'+f.productId]
+  assert.equal((await processRequest(db,f.shopId,photo)).code,'managed-photo-active')
+  assert.equal((await f.base.collection('privateHeads').doc('productPhotos-'+f.productId).get()).exists,false)
+})
+
+test('bounded change pages are contiguous and expose only current head; missing commit fails closed',async()=>{
+  const f=await registryFixture(), staff=await f.actor('staff')
+  const options={...f.options,idToken:staff.token}
+  const query={scope:f.scope,afterRevision:0,limit:1}
+  assert.deepEqual(await readManagedPhotoChanges(options,query),{targetRevision:0,throughRevision:0,changes:[]})
+  await uploadManagedAsset(f.options,f.request)
+  await publishManagedPhotoHead(f.options,headRequest(f))
+  await publishManagedPhotoHead(f.options,headRequest(f,[],'2000'))
+  const first=await readManagedPhotoChanges(options,query)
+  assert.equal(first.targetRevision,2);assert.equal(first.throughRevision,1)
+  assert.equal(first.changes[0].revision,1);assert.equal(first.changes[0].head.revision,2)
+  assert.deepEqual(first.changes[0].head.photos,[])
+  const second=await readManagedPhotoChanges(options,{...query,afterRevision:1})
+  assert.equal(second.throughRevision,2);assert.deepEqual(second.changes[0].head.photos,[])
+  await f.base.collection('publicHeads').doc('products-'+f.productId).update({deleted:true})
+  assert.equal((await readManagedPhotoChanges(options,query)).changes[0].head,null)
+  await f.base.collection('managedPhotoCommits').doc('0000000000000001').delete()
+  await assert.rejects(readManagedPhotoChanges(options,query),/verification-failed/)
+  await assert.rejects(readManagedPhotoChanges(options,{...query,limit:51}),/invalid-photo/)
+})
