@@ -416,7 +416,9 @@ class ScanWorkflowTest : HiltShopTest() {
             click("Scan catalog details"); await("Substituted camera transport")
             compose.runOnIdle { failure!!("Camera permission denied. Use manual search or resume to try again.") }
             await("Recognition paused"); click("Manual search"); awaitSearch("Search products manually")
-            click("Continue new product")
+            compose.onAllNodesWithText("Continue new product").assertCountEquals(0)
+            click("Back"); await("Scan Barcode")
+            click("Back")
             compose.onNodeWithText("Title (required)").assertTextContains("Unsaved draft $token")
             assertEquals(before, snapshot())
             click("Scan catalog details"); await("Substituted camera transport")

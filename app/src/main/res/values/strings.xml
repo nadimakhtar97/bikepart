@@ -397,7 +397,6 @@
     <string name="manual_search_products">Search products manually</string>
     <string name="manual_scan_catalog">Scan catalog details</string>
     <string name="manual_scan_receiving">Scan for receiving</string>
-    <string name="manual_continue_product">Continue new product</string>
     <string name="manual_no_matching_title">No matching products</string>
     <string name="manual_no_matching_desc">Try a title, SKU, fitment or location.</string>
     <string name="manual_show_more">Show more results</string>

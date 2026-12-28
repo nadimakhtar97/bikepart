@@ -1173,7 +1173,6 @@ private fun AuthorizedShopApp(
                                                         ), Screen.Create
                                                     )
                                                 },
-                                                onCreate = { navigateTo(Screen.Create) },
                                             )
                                         }
 
@@ -1199,7 +1198,6 @@ private fun AuthorizedShopApp(
                                                         ), Screen.Create
                                                     )
                                                 },
-                                                onCreate = { navigateTo(Screen.Create) },
                                             )
                                         }
                                         is Screen.Arrival -> {
