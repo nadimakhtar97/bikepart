@@ -280,7 +280,7 @@ test('provider-generated ID is reserved before upload and reused after uncertain
   assert.equal(asset.location.objectKey,'provider-generated-id')
 })
 
-import { beginManagedPhotoEnrollment,finishManagedPhotoEnrollment } from '../src/managed-photo-enrollment.mjs'
+import { beginManagedPhotoEnrollment,finishManagedPhotoEnrollment,listManagedPhotoAccounts } from '../src/managed-photo-enrollment.mjs'
 test('actual Auth/Firestore one-use enrollment reserves subject and folder before mock provider creation; secrets not persisted',async()=>{
   const f=await setup(), admin=await f.actor('admin'), staff=await f.actor('staff')
   let exchanges=0,folders=0,secrets=0
@@ -312,4 +312,11 @@ test('actual Auth/Firestore one-use enrollment reserves subject and folder befor
   const duplicate=await beginManagedPhotoEnrollment(options,{scope:f.scope,accountKey:null})
   await assert.rejects(finishManagedPhotoEnrollment(options,{...request,attemptId:duplicate.attemptId}),/identity-reuse/)
   assert.equal(folders,1);assert.equal(secrets,1)
+  assert.deepEqual(await listManagedPhotoAccounts(options,{scope:f.scope}),{accounts:[{accountKey:result.accountKey,primary:true,enabled:true}]})
+  await assert.rejects(listManagedPhotoAccounts({...options,idToken:staff.token},{scope:f.scope}),/denied/)
+  const secondOptions={...options,exchange:async()=>({subject:'synthetic-second-subject',accessToken:'fake-access',refreshToken:'fake-refresh'})}
+  const second=await beginManagedPhotoEnrollment(secondOptions,{scope:f.scope,accountKey:null})
+  const secondary=await finishManagedPhotoEnrollment(secondOptions,{scope:f.scope,attemptId:second.attemptId,code:'second-code'})
+  assert.deepEqual(await listManagedPhotoAccounts(options,{scope:f.scope}),{accounts:[
+    {accountKey:result.accountKey,primary:true,enabled:true},{accountKey:secondary.accountKey,primary:false,enabled:true}]})
 })

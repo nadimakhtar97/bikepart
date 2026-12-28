@@ -77,6 +77,16 @@ class ManagedPhotoRoomStateTest {
         }
     }
 
+    @Test fun managedStateCannotBeMisrepresentedAsCompleteLegacyBackup(): Unit = runBlocking {
+        Shop.open(context, "managed-backup-" + UUID.randomUUID() + ".db").use { shop ->
+            assertTrue(shop.enableManagedPhotoMode(scope(shop.datasetId()), admin) { true })
+            val failure = runCatching { shop.captureLocalBackup() }.exceptionOrNull()
+            assertNotNull(failure)
+            assertTrue(failure?.message.orEmpty().contains("Managed photo backup"))
+            assertTrue(shop.managedPhotoState() != null)
+        }
+    }
+
     @Test fun managedInboundAcceptsMetadataWithoutBlobAndRejectsIncompletePage() = runBlocking {
         Shop.open(context, "managed-inbound-" + UUID.randomUUID() + ".db").use { shop ->
             val s = scope(shop.datasetId())

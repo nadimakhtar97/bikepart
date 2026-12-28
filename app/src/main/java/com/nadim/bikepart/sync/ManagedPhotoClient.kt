@@ -27,6 +27,8 @@ internal data class ManagedPhotoHead(val productId: String, val operationId: Str
 internal data class ManagedPhotoPageEntry(val revision: Long, val productId: String, val head: ManagedPhotoHead?)
 internal data class ManagedPhotoPage(val targetRevision: Long, val throughRevision: Long, val changes: List<ManagedPhotoPageEntry>)
 internal data class ManagedPhotoOutcome(val status: String, val revision: Long)
+internal data class ManagedPhotoAccount(val accountKey: String, val primary: Boolean, val enabled: Boolean)
+internal data class ManagedPhotoEnrollment(val attemptId: String, val serverClientId: String)
 internal class ManagedPhotoFailure(val reason: String) : IOException(reason)
 
 internal fun interface ManagedPhotoTransport {
@@ -70,6 +72,38 @@ internal class ManagedPhotoClient(private val scope: ManagedPhotoScope, private 
         val result = transport.call("Mode", JSONObject().put("scope", scope.json())) as? JSONObject ?: error("invalid-photo-result")
         result.exact("mode")
         return result.getString("mode").also { require(it in setOf("legacy", "managed", "blocked")) }
+    }
+
+    suspend fun listAccounts(): List<ManagedPhotoAccount> {
+        val result = transport.call("ListAccounts", JSONObject().put("scope", scope.json())) as? JSONObject ?: error("invalid-photo-result")
+        result.exact("accounts")
+        val rows = result.getJSONArray("accounts")
+        require(rows.length() <= 5)
+        val accounts = List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            row.exact("accountKey", "primary", "enabled")
+            ManagedPhotoAccount(row.getString("accountKey").also(::stableUuid), row.getBoolean("primary"), row.getBoolean("enabled"))
+                .also { require(it.primary == (index == 0)) }
+        }
+        require(accounts.map { it.accountKey }.distinct().size == accounts.size)
+        return accounts
+    }
+
+    suspend fun beginEnrollment(accountKey: String?): ManagedPhotoEnrollment {
+        accountKey?.let(::stableUuid)
+        val result = transport.call("BeginEnrollment", JSONObject().put("scope", scope.json()).put("accountKey", accountKey ?: JSONObject.NULL)) as? JSONObject ?: error("invalid-photo-result")
+        result.exact("attemptId", "serverClientId")
+        return ManagedPhotoEnrollment(result.getString("attemptId").also(::stableUuid), result.getString("serverClientId")
+            .also { require(it.matches(Regex("[A-Za-z0-9_-]{10,200}\\.apps\\.googleusercontent\\.com"))) })
+    }
+
+    suspend fun finishEnrollment(attemptId: String, code: String): String {
+        stableUuid(attemptId)
+        require(code.length in 1..8192 && code.none(Char::isWhitespace))
+        val result = transport.call("FinishEnrollment", JSONObject().put("scope", scope.json()).put("attemptId", attemptId).put("code", code)) as? JSONObject ?: error("invalid-photo-result")
+        result.exact("status", "accountKey")
+        require(result.getString("status") == "connected")
+        return result.getString("accountKey").also(::stableUuid)
     }
 
     suspend fun upload(productId: String, operationId: String, reference: PhotoReference, bytes: ByteArray) {
@@ -161,7 +195,7 @@ private fun stagingManagedPhotoBase(projectId: String): String {
 private class ManagedPhotoHttpTransport(private val auth: FirebaseAuth, private val actorUid: String,
     private val base: String) : ManagedPhotoTransport {
     override suspend fun call(method: String, data: JSONObject): Any? = withContext(Dispatchers.IO) {
-        require(method in setOf("Mode", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
+        require(method in setOf("Mode", "ListAccounts", "BeginEnrollment", "FinishEnrollment", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
         val actor = auth.currentUser?.takeIf { it.uid == actorUid } ?: throw ManagedPhotoFailure("denied")
         val token = actor.getIdToken(false).awaitResult().token ?: throw ManagedPhotoFailure("denied")
         if (auth.currentUser !== actor) throw ManagedPhotoFailure("session-changed")

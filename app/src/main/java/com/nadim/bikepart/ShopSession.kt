@@ -77,6 +77,7 @@ internal interface ShopSession {
     suspend fun verifyOutboxMembership(uid: String): ShopMembership? = error("Outbox sync is unavailable")
     val managedPhotosEnabled: Boolean get() = false
     suspend fun managedPhotoSync(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoSync? = null
+    suspend fun managedPhotoAccountClient(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoClient? = null
     fun privateProductPhotoSync(): PrivateProductPhotoSync?
     fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription
 }
@@ -142,14 +143,22 @@ internal class DefaultShopSession @Inject constructor(
 
     override val managedPhotosEnabled: Boolean get() = BuildConfig.MANAGED_PHOTO_SYNC
 
-    override suspend fun managedPhotoSync(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoSync? {
+    private suspend fun managedPhotoClient(datasetId: String, member: ShopMembership, current: () -> Boolean): Pair<com.nadim.bikepart.sync.ManagedPhotoScope, com.nadim.bikepart.sync.ManagedPhotoClient>? {
         if (!managedPhotosEnabled || !com.nadim.bikepart.shop.connectedStagingDriveIdentity(context) ||
             auth.currentUser?.uid != member.uid || !current()) return null
         val marker = liveMarker(datasetId) ?: return null
         if (auth.currentUser?.uid != member.uid || !current()) return null
         val scope = com.nadim.bikepart.sync.ManagedPhotoScope("bikepart-staging-97", sharedShop.shop().id, datasetId, marker.epoch)
-        return com.nadim.bikepart.sync.ManagedPhotoSync(scope, com.nadim.bikepart.sync.ManagedPhotoClient(scope,
-            com.nadim.bikepart.sync.ManagedPhotoStagingTransport(auth, member.uid, scope.projectId)))
+        return scope to com.nadim.bikepart.sync.ManagedPhotoClient(scope,
+            com.nadim.bikepart.sync.ManagedPhotoStagingTransport(auth, member.uid, scope.projectId))
+    }
+
+    override suspend fun managedPhotoSync(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoSync? =
+        managedPhotoClient(datasetId, member, current)?.let { (scope, client) -> com.nadim.bikepart.sync.ManagedPhotoSync(scope, client) }
+
+    override suspend fun managedPhotoAccountClient(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoClient? {
+        if (member.role != com.nadim.bikepart.sync.ShopRole.Admin) return null
+        return managedPhotoClient(datasetId, member, current)?.second
     }
 
     override fun privateProductPhotoSync(): PrivateProductPhotoSync =

@@ -89,7 +89,13 @@ internal fun GoogleAccountRoute(
                 AccountIdentityCard(identity = account.email ?: account.displayName ?: account.uid, signedIn = true)
                 ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, model)
                 val email = account.email
-                if (com.nadim.bikepart.shop.productPhotoDriveAvailable(context) && email != null && access.uid == account.uid && access.status == ShopAccess.Status.Verified &&
+                val managedMode by model.managedPhotoMode.collectAsStateWithLifecycle()
+                val verifiedAdmin = access.uid == account.uid && access.status == ShopAccess.Status.Verified && access.membership?.role == ShopRole.Admin
+                if (model.managedPhotosEnabled && shop?.managedPhotoMode == true && verifiedAdmin) {
+                    androidx.compose.runtime.key(account.uid, shop.datasetId, model.photoAuthorizationGeneration()) {
+                        ManagedPhotoAccountSettings(model, model.photoAuthorizationGeneration())
+                    }
+                } else if ((!model.managedPhotosEnabled || managedMode == com.nadim.bikepart.sync.ManagedPhotoMode.Legacy) && com.nadim.bikepart.shop.productPhotoDriveAvailable(context) && email != null && access.uid == account.uid && access.status == ShopAccess.Status.Verified &&
                     access.membership?.role == ShopRole.Admin) {
                     val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
                     if (photoStatus == ProductPhotoSyncStatus.AccountMismatch) {

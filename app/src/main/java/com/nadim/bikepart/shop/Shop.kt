@@ -89,6 +89,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     suspend fun activateRestore(staged: ValidatedRestore, confirmed: Boolean,
         boundary: suspend (RestoreBoundary) -> Unit = {}): LocalCapture {
         require(confirmed) { context.getString(R.string.confirm_replacement_local_changes_absent_from) }
+        checkLegacyPortableBackupAllowed()
         val activeStorage = requireNotNull(storage) { context.getString(R.string.cannot_activate_an_isolated_preview) }
         return activeStorage.pauseRemoteSubmissions {
             driveBackup.exclusiveActivation { activeStorage.activate(this, staged, generation, boundary) }
@@ -131,7 +132,16 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     /** The callback reports a pinned committed revision; ordinary writes may continue during staging. */
     suspend fun captureLocalBackup(directory: java.io.File = backupDirectory, onCaptured: suspend (Long) -> Unit = {}): LocalCapture {
         checkActive()
+        if (storage != null) checkLegacyPortableBackupAllowed()
         return captureBackup(context, database, photos, directory, onCaptured)
+    }
+
+    /** Until the dedicated managed portable manifest is integrated, do not
+     * promise a complete legacy restore point containing only a local cache. */
+    private suspend fun checkLegacyPortableBackupAllowed() {
+        check(currentManagedMode() == null && (!com.nadim.bikepart.BuildConfig.MANAGED_PHOTO_SYNC || verifiedLegacyPhotoMode)) {
+            context.getString(R.string.managed_photo_backup_unavailable)
+        }
     }
 
     /** Incomplete attempts are never candidates. They are retried under a new identity. */
