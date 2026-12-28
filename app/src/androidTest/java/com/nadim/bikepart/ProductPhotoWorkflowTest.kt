@@ -65,7 +65,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             await("Stock")
             click("Stock")
             click(title)
-            await("Edit details")
+            await("Product details")
             compose.onNodeWithTag("productDetailsGallery").performScrollTo().performTouchInput { swipeLeft() }
             await("2 / 3")
             clickDescription("View photo 2")
@@ -76,24 +76,24 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             compose.onNodeWithTag("photoPager").performTouchInput { swipeRight() }
             await("2 / 3")
             compose.onNodeWithContentDescription("Close").performClick()
-            click("Edit details")
+            compose.clickProductDetailAction("Edit details")
             clickDescription("View photo 2")
             compose.onNodeWithContentDescription("Delete photo").performClick()
             await("2 / 2")
             assertEquals(before, saved())
             androidx.test.espresso.Espresso.pressBack()
             click("Save product")
-            await("Edit details")
+            await("Product details")
             assertEquals(before.photo, saved().photo)
             assertEquals(before.additionalPhotos.drop(1), saved().additionalPhotos)
-            click("Edit details")
+            compose.clickProductDetailAction("Edit details")
             clickDescription("View photo 1")
             repeat(2) { compose.onNodeWithContentDescription("Delete photo").performClick() }
             awaitDescription("No product photo")
             androidx.test.espresso.Espresso.pressBack()
-            await("Edit details")
+            await("Product details")
             assertEquals(before.additionalPhotos.drop(1), saved().additionalPhotos)
-            click("Edit details")
+            compose.clickProductDetailAction("Edit details")
             clickDescription("View photo 2")
             await("2 / 2")
         }
@@ -132,7 +132,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").assertExists()
                 screenshot("photo-fallback-${mode.name}-$scale")
                 runBlocking { Shop.open(context).use { assertEquals(before, it.snapshot()) } }
-                compose.onNodeWithText("Edit details").performClick()
+                compose.clickProductDetailAction("Edit details")
                 compose.onNodeWithContentDescription("Photo unavailable").performScrollTo()
                     .assertHeightIsAtLeast(48.dp)
                 compose.onNodeWithContentDescription("Remove photo 1").performScrollTo()
@@ -143,7 +143,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Add photos").performScrollTo().assertHeightIsAtLeast(48.dp)
                 screenshot("photo-empty-${mode.name}-$scale")
                 click("Save product")
-                await("Edit details")
+                await("Product details")
                 awaitDescription("No product photo")
             }
         } finally {
@@ -188,7 +188,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             awaitDescription("Product photo")
             scenario.recreate()
             click("Save product")
-            await("Edit details")
+            await("Product details")
             val saved = runBlocking { Shop.open(context).use { it.snapshot().products.single { it.title == title } } }
             val first = saved.photo!!
             val second = saved.additionalPhotos.single()
@@ -201,7 +201,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             click(title)
             await("Product photos")
             awaitDescription("Product photo")
-            compose.onNodeWithText("Edit details").performClick()
+            compose.clickProductDetailAction("Edit details")
             awaitDescription("Product photo")
             Intents.intending(hasAction(MediaStore.ACTION_PICK_IMAGES)).respondWith(ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(replacement))))
             clickDescription("Replace photo 2")
@@ -217,19 +217,19 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             await("2 / 2")
             compose.onNodeWithContentDescription("Close").performClick()
             androidx.test.espresso.Espresso.pressBack()
-            await("Edit details")
-            compose.onNodeWithText("Edit details").performClick()
+            await("Product details")
+            compose.clickProductDetailAction("Edit details")
             clickDescription("Replace photo 1")
             compose.onNodeWithText("Choose from gallery").performClick()
             awaitDescription("Product photo")
             click("Save product")
-            await("Edit details")
+            await("Product details")
             runBlocking { Shop.open(context).use { shop -> assertNotEquals(first, shop.snapshot().products.single { it.title == title }.photo) } }
             assertTrue(replacement.delete())
-            compose.onNodeWithText("Edit details").performClick()
+            compose.clickProductDetailAction("Edit details")
             clickDescription("Remove photo 1")
             click("Save product")
-            await("Edit details")
+            await("Product details")
             runBlocking { Shop.open(context).use { shop ->
                 val remaining = shop.snapshot().products.single { it.title == title }
                 assertEquals(second, remaining.photo)
@@ -265,7 +265,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             awaitDescription("Product photo")
             scenario.recreate()
             click("Save product")
-            await("Edit details")
+            await("Product details")
             runBlocking { Shop.open(context).use { shop ->
                 val product = shop.snapshot().products.single { it.title == title }
                 assertNotNull(product.photo)

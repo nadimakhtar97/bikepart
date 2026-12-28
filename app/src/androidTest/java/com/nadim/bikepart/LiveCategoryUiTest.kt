@@ -35,7 +35,7 @@ import com.nadim.bikepart.ui.catalog.ProductLookups
 import com.nadim.bikepart.ui.products.ProductForm
 import com.nadim.bikepart.ui.products.ProductFormInput
 import com.nadim.bikepart.ui.products.ProductDetails
-import com.nadim.bikepart.ui.products.ProductEditAction
+import com.nadim.bikepart.ui.products.ProductDetailActions
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
@@ -214,17 +214,19 @@ class LiveCategoryUiTest(
         val item = Product("sample-pad", "SAMPLE-PAD", "Sample brake pad", category.id,
             "Retained product description", 250, 5)
         show {
-            ProductEditAction(item, false) {}
+            ProductDetailActions(item, false, onEdit = {})
             ProductDetails(
                 shop = shop.copy(categories = listOf(category.copy(deleted = true)), products = listOf(item)),
                 product = item, loadPhoto = { null }, busy = false,
-                onCorrection = {}, onArchive = {}, onReceive = {},
+                onCorrection = {}, onReceive = {},
                 onLabels = {},
             )
         }
         compose.onNodeWithText(item.title).assertExists()
         compose.onNodeWithText(category.name, substring = true).assertExists()
+        compose.onNodeWithContentDescription("More product actions").performClick()
         compose.onNodeWithText("Edit details").assertIsEnabled()
+        androidx.test.espresso.Espresso.pressBack()
         compose.onNodeWithText("Receive stock").performScrollTo().assertIsEnabled()
     }
 

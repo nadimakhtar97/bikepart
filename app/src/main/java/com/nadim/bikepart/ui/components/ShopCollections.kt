@@ -20,6 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.SegmentedListItem
@@ -281,6 +283,8 @@ internal data class ShopMenuAction(
     val label: String,
     val icon: Int,
     val enabled: Boolean = true,
+    val dividerBefore: Boolean = false,
+    val destructive: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -309,9 +313,12 @@ internal fun ShopOverflowMenu(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             actions.forEach { action ->
+                if (action.dividerBefore) HorizontalDivider()
                 DropdownMenuItem(
                     text = { Text(action.label, maxLines = if (wrapText) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis) },
                     enabled = enabled && action.enabled,
+                    colors = if (action.destructive) MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error,
+                        leadingIconColor = MaterialTheme.colorScheme.error) else MenuDefaults.itemColors(),
                     leadingIcon = { Icon(painterResource(action.icon), contentDescription = null) },
                     onClick = {
                         expanded = false

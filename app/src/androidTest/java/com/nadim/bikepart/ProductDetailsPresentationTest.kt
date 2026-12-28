@@ -82,13 +82,13 @@ class ProductDetailsPresentationTest {
                 }
             }
         }
-        for (dp in listOf(360, 412)) for (theme in listOf(Appearance.Light, Appearance.Dark)) for (font in listOf(1f, 2f)) {
+        for (dp in listOf(320, 412)) for (theme in listOf(Appearance.Light, Appearance.Dark)) for (font in listOf(1f, 2f)) {
             compose.runOnIdle { width.value = dp; appearance.value = theme; scale.value = font; actions.clear() }
             compose.onNodeWithText(part.title).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Selling price: ₹650").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("20 pieces").assertExists()
             compose.onNodeWithTag("productDetailsGallery").performScrollTo().assertIsDisplayed()
-            if ((dp == 360 && theme == Appearance.Light && font == 1f) ||
+            if ((dp == 320 && theme == Appearance.Light && font == 1f) ||
                 (dp == 412 && theme == Appearance.Dark && font == 2f)
             ) {
                 compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Product photo", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -120,7 +120,14 @@ class ProductDetailsPresentationTest {
             compose.onNodeWithText(part.description).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Low-stock alert").performScrollTo().assertIsDisplayed()
             click("Save threshold")
-            compose.onNodeWithText("Edit details").assertWidthIsAtLeast(48.dp).performClick()
+            compose.onNodeWithText("Edit details").assertDoesNotExist()
+            val captureEvidence = (dp == 320 && theme == Appearance.Light && font == 1f) ||
+                (dp == 412 && theme == Appearance.Dark && font == 2f)
+            if (captureEvidence) {
+                compose.onNodeWithContentDescription("More product actions").performClick()
+                capture("menu-$dp-${theme.name}-$font")
+                compose.onNodeWithText("Edit details").performScrollTo().performClick()
+            } else compose.clickProductDetailAction("Edit details")
             val menuLabels = listOf("Copy catalog details") +
                 (if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) listOf("Create template from product") else emptyList()) + "Manage product fields"
             for (label in menuLabels) {
@@ -128,12 +135,18 @@ class ProductDetailsPresentationTest {
                 if (!BuildConfig.PRODUCT_TEMPLATES_ENABLED) compose.onNodeWithText("Create template from product").assertDoesNotExist()
                 compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
             }
-            click("Archive product")
-            click("Delete product")
+            compose.clickProductDetailAction("Archive product")
+            compose.onNodeWithText("Archive product?").assertIsDisplayed()
+            if (captureEvidence) capture("archive-$dp-${theme.name}-$font")
+            compose.onNodeWithText("Cancel").performClick()
+            compose.runOnIdle { assertTrue("archive" !in actions) }
+            compose.confirmProductLifecycleAction("Archive product")
+            compose.clickProductDetailAction("Delete product")
             compose.onNodeWithText("Delete product?").assertIsDisplayed()
+            if (captureEvidence) capture("delete-$dp-${theme.name}-$font")
             compose.onNodeWithText("Cancel").performClick()
             compose.runOnIdle { assertTrue("delete" !in actions) }
-            click("Delete product")
+            compose.clickProductDetailAction("Delete product")
             compose.onNode(hasText("Delete product") and hasAnyAncestor(isDialog())).performClick()
             compose.runOnIdle {
                 assertEquals(listOf("receive", "PhysicalCount", "Damage", "Loss", "labels", "threshold:1", "edit",
@@ -141,6 +154,20 @@ class ProductDetailsPresentationTest {
                     listOf("fields", "archive", "delete"), actions)
             }
         }
+    }
+
+    private fun capture(label: String) {
+        compose.waitForIdle()
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        android.os.SystemClock.sleep(350)
+        val file = File(instrumentation.targetContext.getExternalFilesDir(null), "product-overflow-$label.png")
+        instrumentation.uiAutomation.takeScreenshot().let { bitmap ->
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+        }
+        instrumentation.uiAutomation.executeShellCommand("cp ${file.absolutePath} /data/local/tmp/product-overflow-$label.png")
+            .use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
     }
 
     @Test fun permissionsKeepIndependentMutationsAndPrivatePhotosHidden() {
@@ -172,15 +199,16 @@ class ProductDetailsPresentationTest {
         compose.onNodeWithText("Correct stock").performScrollTo().assertIsEnabled()
         compose.runOnIdle { member.value = member.value.copy(permissions = setOf(ShopPermission.EditProducts)) }
         compose.onNodeWithText("Correct stock").assertDoesNotExist()
-        compose.onNodeWithText("Edit details").assertIsEnabled()
-        compose.onNodeWithContentDescription("More product actions").assertIsEnabled()
+        compose.onNodeWithText("Edit details").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More product actions").assertIsEnabled().performClick()
         compose.onNodeWithText("Preview product labels").assertDoesNotExist()
+        compose.onNodeWithText("Edit details").assertIsEnabled()
         compose.onNodeWithText("Archive product").performScrollTo().assertIsEnabled()
         compose.onNodeWithText("Delete product").performScrollTo().assertIsEnabled()
         compose.runOnIdle { busy.value = true }
-        compose.onNodeWithText("Edit details").assertIsNotEnabled()
         compose.onNodeWithContentDescription("More product actions").assertIsNotEnabled()
         compose.onNodeWithText("Delete product").assertIsNotEnabled()
+        androidx.test.espresso.Espresso.pressBack()
         compose.runOnIdle { assertEquals(0, privateLoads.get()) }
     }
 
