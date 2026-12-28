@@ -387,8 +387,22 @@ test('admin can publish exact arrival cost; physical count can set zero without 
   p.db.rows.set(p.membership,{active:true,role:'admin',permissions:[]})
   const a={...p.arrival,unitCostRupees:'9007199254740993'}
   await p.publish(p.request(a))
+  assert.equal(p.db.rows.get(p.base+'/stockOperations/'+a.operationId).privateCostIncluded,true)
   const count={...p.correction,correctionKind:'PhysicalCount',quantity:'0',after:'0',reason:'Physical count'}
   await p.publish(p.request(count,2))
   assert.equal(p.db.rows.get(p.stock).onHand,'0')
   assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,2)
+})
+
+
+test('a staff seller without checkout can publish only explicitly permitted primary stock movements',async()=>{
+  const p=movementFixture()
+  p.db.rows.set(p.membership,{active:true,role:'staff',permissions:['receiveStock']})
+  await p.publish(p.request())
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  await assert.rejects(p.publish(p.request(p.correction,2)))
+  const sale={...p.sale,lines:[{...p.sale.lines[0],previousBalance:'13',resultingBalance:'11'}]}
+  await assert.rejects(authority.publishPrimarySale({config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'},p.requestSale(sale,2)))
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
 })

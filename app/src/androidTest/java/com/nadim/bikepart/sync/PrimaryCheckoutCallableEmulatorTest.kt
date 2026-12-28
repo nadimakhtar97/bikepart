@@ -10,6 +10,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ProductRow
 import com.nadim.bikepart.shop.BalanceRow
+import com.nadim.bikepart.shop.CorrectionKind
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
@@ -106,13 +107,13 @@ class PrimaryCheckoutCallableEmulatorTest {
                     if (action == "PublishSale") throw PrimaryCheckoutFailure("retry")
                     result
                 })
-                assertTrue(runCatching { localShop.publishNextPrimarySale(scope, lostSale) { true } }.isFailure)
+                assertTrue(runCatching { localShop.publishNextPrimaryStock(scope, lostSale) { true } }.isFailure)
                 assertEquals(journal, localShop.pendingPrimaryLedger().single())
                 assertEquals(1L, ownerClient.status().lastConfirmedSequence)
                 val wrongResponse = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
                     ownerTransport.call(action, data).put("payloadSha256", "0".repeat(64))
                 })
-                assertTrue(runCatching { localShop.publishNextPrimarySale(scope, wrongResponse) { true } }.isFailure)
+                assertTrue(runCatching { localShop.publishNextPrimaryStock(scope, wrongResponse) { true } }.isFailure)
                 assertEquals(journal, localShop.pendingPrimaryLedger().single())
                 val changedSession = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
                     ownerTransport.call(action, data)
@@ -121,15 +122,35 @@ class PrimaryCheckoutCallableEmulatorTest {
                 val responseAfterSwitch = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
                     ownerTransport.call(action, data).also { current = false }
                 })
-                assertTrue(runCatching { localShop.publishNextPrimarySale(scope, responseAfterSwitch) { current } }.isFailure)
+                assertTrue(runCatching { localShop.publishNextPrimaryStock(scope, responseAfterSwitch) { current } }.isFailure)
                 assertEquals(journal, localShop.pendingPrimaryLedger().single())
-                assertTrue(localShop.publishNextPrimarySale(scope, changedSession) { true })
+                assertTrue(localShop.publishNextPrimaryStock(scope, changedSession) { true })
                 assertTrue(localShop.pendingPrimaryLedger().isEmpty())
-                assertTrue(!localShop.publishNextPrimarySale(scope, ownerClient) { true })
+                assertTrue(!localShop.publishNextPrimaryStock(scope, ownerClient) { true })
                 assertEquals(1L, ownerClient.status().lastConfirmedSequence)
                 assertEquals("8", serverString("$root/stockBalances/$productId", "onHand"))
                 assertEquals(journal.payload, serverString("$root/sales/$cart", "payloadJson"))
                 assertEquals(1, localShop.salesForTest().size)
+                val movementMember = ShopMembership(ownerUid, ShopRole.Owner, setOf(ShopPermission.ReceiveStock, ShopPermission.CorrectStock))
+                seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "owner",
+                    "permissions" to listOf("receiveStock", "correctStock")))
+                val arrivalId = UUID.randomUUID().toString()
+                val correctionId = UUID.randomUUID().toString()
+                localShop.receiveStockAsPrimary(scope, signer, movementMember, arrivalId, productId, "3", "20") { true }
+                localShop.correctStockAsPrimary(scope, signer, movementMember, correctionId, productId, CorrectionKind.Damage,
+                    "1", "Synthetic damage") { true }
+                assertEquals(10L, localShop.snapshot().products.single().quantity)
+                val movements = localShop.pendingPrimaryLedger()
+                assertEquals(listOf("arrival", "correction"), movements.map { it.kind })
+                assertEquals(listOf(2L, 3L), movements.map { it.sequence })
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                assertEquals("11", serverString("$root/stockBalances/$productId", "onHand"))
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                assertEquals("10", serverString("$root/stockBalances/$productId", "onHand"))
+                assertEquals(3L, ownerClient.status().lastConfirmedSequence)
+                assertEquals(movements[0].payload, serverString("$root/stockOperations/$arrivalId", "payloadJson"))
+                assertEquals(movements[1].payload, serverString("$root/stockOperations/$correctionId", "payloadJson"))
+                assertTrue(localShop.pendingPrimaryLedger().isEmpty())
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }

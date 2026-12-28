@@ -242,6 +242,25 @@ internal suspend fun ShopDao.queueLiveProductEdit(
     }
 }
 
+/** An arrival may update catalog prices, but those are metadata, not a
+ * stock writer. Capture only the changed price fields rather than scanning
+ * the full catalog. Buying price is only included for an Admin caller. */
+internal suspend fun ShopDao.queuePrimaryArrivalMetadata(
+    productId: String, actorUid: String, operation: String, sellingPrice: Long?, buyingPrice: Long?,
+) {
+    val changes = JSONArray()
+    sellingPrice?.let {
+        changes.put(JSONObject().put("audience", "public").put("recordKey", "products-$productId")
+            .put("fields", JSONObject().put("priceRupees", it.toString())).put("dependencies", JSONArray()))
+    }
+    buyingPrice?.let {
+        changes.put(JSONObject().put("audience", "private").put("recordKey", "productCosts-$productId")
+            .put("fields", JSONObject().put("buyingPrice", it.toString()))
+            .put("dependencies", JSONArray(listOf("products-$productId"))))
+    }
+    if (changes.length() > 0) enqueueCatalogCapture(requireNotNull(datasetId()), actorUid, operation, "edit", changes)
+}
+
 /** Assign a unique immutable stamp and leave dependent requests held until enrollment proves their parent. */
 private suspend fun ShopDao.enqueueCatalogCapture(
     datasetId: String, actorUid: String, operation: String, kind: String, changes: JSONArray,

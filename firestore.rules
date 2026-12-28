@@ -650,7 +650,8 @@ service cloud.firestore {
 
         allow get: if admin(shopId)
           || (resource == null && (permissionFor('arrival') || permissionFor('correction') || permissionFor('sale')))
-          || (resource != null && resource.data.actorUid == request.auth.uid && permissionFor(resource.data.kind));
+          || (resource != null && resource.data.actorUid == request.auth.uid && permissionFor(resource.data.kind)
+            && resource.data.get('privateCostIncluded', false) != true);
         allow list: if admin(shopId);
         allow create: if legacyStockWriterAllowed() && request.auth != null
           && request.resource.data.kind in ['arrival', 'correction'] && validReceipt();

@@ -80,9 +80,12 @@ export function requireAuthorityScope(config,live,scope){
 /** Same role semantics as current FirebaseShopAccess and Firestore rules.
  * This checks user permission only; device identity is separately checked.
  */
+function requireActiveMember(member){
+  if(member?.active!==true||!['admin','owner','staff'].includes(member.role)||!Array.isArray(member.permissions))deny()
+}
 export function requireCheckoutMember(member){
-  if(member?.active!==true||!['admin','owner','staff'].includes(member.role)||!Array.isArray(member.permissions)||
-    (member.role==='staff'&&!member.permissions.includes('checkout')))deny()
+  requireActiveMember(member)
+  if(member.role==='staff'&&!member.permissions.includes('checkout'))deny()
 }
 
 /**
@@ -110,7 +113,7 @@ async function readAuthorizedPrimaryPublication(tx,db,config,{authenticatedUid,e
     shop.collection('members').doc(authenticatedUid),authorityRef)
   const authority=record.data()
   requireAuthorityScope(config,live.data(),scope)
-  requireCheckoutMember(member.data())
+  requireActiveMember(member.data())
   if(authority?.state!=='active'||authority.schemaVersion!==1||
     authority.datasetId!==scope.datasetId||authority.liveEpoch!==scope.liveEpoch||
     authority.authorityEpoch!==envelope.authorityEpoch||
@@ -121,6 +124,7 @@ async function readAuthorizedPrimaryPublication(tx,db,config,{authenticatedUid,e
 }
 export async function authorizePrimaryPublication(tx,db,config,proof){
   const result=await readAuthorizedPrimaryPublication(tx,db,config,proof)
+  requireCheckoutMember(result.member)
   if(proof.envelope.sequence!==result.authority.lastConfirmedSequence+1)changed()
   return result
 }
@@ -418,8 +422,9 @@ export async function publishPrimarySale(options,request){
   let sale
   try{sale=validatePrimarySale(request.payload,envelope)}catch{deny()}
   return options.db.runTransaction(async tx=>{
-    const {authorityRef,authority,shop}=await readAuthorizedPrimaryPublication(tx,options.db,options.config,{
+    const {authorityRef,authority,shop,member}=await readAuthorizedPrimaryPublication(tx,options.db,options.config,{
       authenticatedUid:uid,envelope,payloadBytes,signature:request.signature})
+    requireCheckoutMember(member)
     const scope=envelope.scope,saleRef=shop.collection('sales').doc(sale.saleId)
     const commitRef=shop.collection('primaryStockCommits').doc(sale.saleId)
     const confirmation={outcome:'confirmed',operationId:sale.saleId,sequence:envelope.sequence,payloadSha256:envelope.payloadSha256}
@@ -526,6 +531,7 @@ export async function publishPrimaryMovement(options,request){
     tx.create(operationRef,{schemaVersion:1,actorUid:uid,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
       authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:id,productId:movement.productId,
       kind:movement.kind,outcome:'confirmed',payloadSha256:envelope.payloadSha256,payloadJson:request.payload,
+      privateCostIncluded:Object.hasOwn(movement,'unitCostRupees'),
       quantity:movement.quantity,beforeBalance:movement.before,resultBalance:movement.after,resultRevision:envelope.sequence})
     tx.create(commitRef,evidence)
     tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})

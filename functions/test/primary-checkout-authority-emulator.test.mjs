@@ -73,3 +73,21 @@ test('server trigger fences opening stock and product deletion while preserving 
   assert.equal((await processRequest(db,f.shopId,f.req(key,{title:'Safe metadata'},{kind:'edit'}))).status,'applied')
   assert.equal((await f.base.collection('publicHeads').doc(key).get()).data().deleted,false)
 })
+
+
+test('private primary arrival costs remain Admin-only after a member is demoted',async()=>{
+  const f=await fixture(),account=await user(),shop='shops/'+f.shopId
+  const member=db.doc(shop+'/members/'+account.localId)
+  await member.set({active:true,role:'admin',permissions:[]})
+  const privateId=randomUUID(),plainId=randomUUID()
+  const root=db.doc(shop)
+  await root.collection('stockOperations').doc(privateId).set({actorUid:account.localId,kind:'arrival',
+    privateCostIncluded:true,payloadJson:'{"unitCostRupees":"10"}'})
+  await root.collection('stockOperations').doc(plainId).set({actorUid:account.localId,kind:'arrival',
+    privateCostIncluded:false,payloadJson:'{"quantity":"1"}'})
+  const get=async id=>(await fetch(api+'/'+shop+'/stockOperations/'+id,{headers:{Authorization:'Bearer '+account.idToken}})).status
+  assert.equal(await get(privateId),200)
+  await member.set({active:true,role:'staff',permissions:['receiveStock']})
+  assert.equal(await get(privateId),403)
+  assert.equal(await get(plainId),200)
+})
