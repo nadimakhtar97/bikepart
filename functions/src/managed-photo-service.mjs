@@ -1,5 +1,6 @@
 import { authorizeManagedPhoto,verifyManagedPhotoToken } from './managed-photo-auth.mjs'
 import { accountDestination } from './managed-photo-registry.mjs'
+import { makeManagedPhotoMoveJobs } from './managed-photo-move-jobs.mjs'
 import { makeManagedPhotoCapacityOperations } from './managed-photo-capacity-registry.mjs'
 import { publishManagedPhotoHead,readManagedPhotoHead,readManagedPhotoBlob,readManagedPhotoChanges } from './managed-photo-heads.mjs'
 import { beginManagedPhotoEnrollment,finishManagedPhotoEnrollment,listManagedPhotoAccounts } from './managed-photo-enrollment.mjs'
@@ -90,6 +91,7 @@ export function makeManagedPhotoService({db,auth,config,oauthConfig,secretStore,
     return capacity.upload(ctx,request,uid)
   }
   const capacity=makeManagedPhotoCapacityOperations({db,auth,config,adapterFor,capacityPolicy})
+  const jobs=makeManagedPhotoMoveJobs({db,auth,config,capacity})
   async function relocate(ctx,request,kind) {
     const uid=await verifiedActor(ctx)
     return capacity[kind](ctx,request,uid)
@@ -111,6 +113,13 @@ export function makeManagedPhotoService({db,auth,config,oauthConfig,secretStore,
     upload:(idToken,request)=>upload(context(idToken),request),
     move:(idToken,request)=>relocate(context(idToken),request,'move'),
     reconcile:(idToken,request)=>relocate(context(idToken),request,'reconcile'),
+    previewMove:(idToken,request)=>jobs.preview(context(idToken),request),
+    confirmMove:(idToken,request)=>jobs.confirm(context(idToken),request),
+    readMove:(idToken,request)=>jobs.read(context(idToken),request),
+    runMove:(idToken,request)=>jobs.run(context(idToken),request),
+    pauseMove:(idToken,request)=>jobs.pause(context(idToken),request),
+    resumeMove:(idToken,request)=>jobs.resume(context(idToken),request),
+    listMoveJobs:(idToken,request)=>jobs.list(context(idToken),request),
     publish:(idToken,request)=>publishManagedPhotoHead(context(idToken),request),
     readHead:(idToken,request)=>readManagedPhotoHead(context(idToken),request),
     readChanges:(idToken,request)=>readManagedPhotoChanges(context(idToken),request),

@@ -6,6 +6,7 @@ import { initializeApp } from 'firebase-admin/app'
 import { db,fixture,project } from './helpers.mjs'
 import { processRequest } from '../src/process-request.mjs'
 import { assetReference } from '../src/managed-photo-assets.mjs'
+import { makeManagedPhotoMoveJobs } from '../src/managed-photo-move-jobs.mjs'
 import { makeManagedPhotoCapacityOperations } from '../src/managed-photo-capacity-registry.mjs'
 
 assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/)
@@ -40,7 +41,7 @@ async function setup(count,limit) {
   })
   const operations=makeManagedPhotoCapacityOperations({db,auth,config,adapterFor,capacityPolicy:{headroomBytes:'0',budgetBytes:String(limit)}})
   const req=bytes=>({scope,productId,operationId:randomUUID(),bytes,reference:assetReference(bytes)})
-  return {...f,scope,admin,staff,keys,objects,writes,hooks,operations,req,keyFor}
+  return {...f,scope,auth,config,admin,staff,keys,objects,writes,hooks,operations,req,keyFor}
 }
 function barrier(n){
   let count=0,release
@@ -83,4 +84,24 @@ test('actual Firestore relocation CAS: one concurrent target wins, both copies r
     assert.equal((await fetch(url,{headers:{Authorization:'Bearer '+who.idToken}})).status,403)
     assert.equal((await fetch(url,{method:'PATCH',headers:{Authorization:'Bearer '+who.idToken,'Content-Type':'application/json'},body:'{"fields":{"foo":{"booleanValue":true}}}'})).status,403)
   }
+})
+
+test('actual Firestore bounded asset/job query, explicit selection and concurrent lease; direct client job denied',async()=>{
+  const f=await setup(2,1000),a=f.req(Buffer.alloc(60,1)),b=f.req(Buffer.alloc(60,2))
+  await f.operations.upload(f.admin,a,f.admin.uid);await f.operations.upload(f.admin,b,f.admin.uid)
+  const jobs=makeManagedPhotoMoveJobs({db,auth:f.auth,config:f.config,capacity:f.operations}),operationId=randomUUID()
+  const r={scope:f.scope,sourceAccountKey:f.keys[0],destinationAccountKey:f.keys[1],operationId,afterSha256:null,limit:1}
+  const p=await jobs.preview(f.admin,r),req={scope:f.scope,jobId:operationId}
+  assert.equal(p.assetCount,1);assert.equal(p.totalBytes,60);assert.ok(p.nextAfterSha256)
+  const next=await jobs.preview(f.admin,{...r,operationId:randomUUID(),afterSha256:p.nextAfterSha256})
+  assert.equal(next.assetCount,1);assert.equal(next.nextAfterSha256,null)
+  await jobs.confirm(f.admin,{...req,selectedSha256:[p.assets[0].reference.sha256]})
+  let release,entered;const started=new Promise(r=>entered=r),blocked=new Promise(r=>release=r)
+  f.hooks.write=async loc=>{if(loc.accountKey===f.keys[1]){entered();await blocked}}
+  const run=jobs.run(f.admin,req);await started;assert.equal((await jobs.run(f.admin,req)).state,'running');release()
+  assert.equal((await run).verifiedCount,1)
+  assert.equal((await jobs.list(f.admin,{scope:f.scope,afterJobId:null,limit:50})).jobs.length,2)
+  await assert.rejects(jobs.list(f.staff,{scope:f.scope,afterJobId:null,limit:1}),/denied/)
+  const ref=f.base.collection('managedPhotoMoveJobs').doc(operationId),url='http://'+process.env.FIRESTORE_EMULATOR_HOST+'/v1/projects/'+project+'/databases/(default)/documents/'+ref.path
+  for(const who of [f.admin,f.staff])assert.equal((await fetch(url,{headers:{Authorization:'Bearer '+who.idToken}})).status,403)
 })
