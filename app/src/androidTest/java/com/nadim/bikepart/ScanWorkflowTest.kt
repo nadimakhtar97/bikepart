@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -58,7 +59,8 @@ class ScanWorkflowTest : HiltShopTest() {
     }
     private fun click(text: String) {
         val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
-        if (text !in listOf("Back", "Stock", "Home", "More", "Sales", "Scan stock")) node.performScrollTo()
+        if (text !in listOf("Back", "Stock", "Home", "More", "Sales", "Scan stock") &&
+            (text != "Add items" || !node.isDisplayed())) node.performScrollTo()
         node.performClick()
     }
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }

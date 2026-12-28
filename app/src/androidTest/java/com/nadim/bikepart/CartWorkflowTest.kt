@@ -34,20 +34,22 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)
         } else (hasText(text) or hasContentDescription(text)) and hasClickAction()
         val node = compose.onNode(target)
-        when (text) {
-            "Save and return to drafts", "Delete draft" -> {
-                androidx.test.espresso.Espresso.closeSoftKeyboard()
-                compose.onNodeWithContentDescription("Draft actions").performClick()
-                node.performClick()
-            }
-            else -> {
-                compose.waitUntil(15_000) { compose.onAllNodes(target).fetchSemanticsNodes().size == 1 }
-                if (text !in listOf("Sales", "Home", "Back", "New sale")) node.performScrollTo()
-                node.performClick()
-            }
-        }
+        compose.waitUntil(15_000) { compose.onAllNodes(target).fetchSemanticsNodes().size == 1 }
+        if (text !in listOf("Sales", "Home", "Back", "New sale") &&
+            (text != "Add items" || !node.isDisplayed())) node.performScrollTo()
+        node.performClick()
     }
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
+    private fun returnToDrafts() {
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        click("Back"); await("New sale")
+    }
+    private fun deleteCurrentDraftFromList(cartId: String) {
+        returnToDrafts()
+        val saved = snapshot().carts.single { it.id == cartId }
+        compose.onNodeWithContentDescription("Actions for Draft ${saved.displayNumber}").performScrollTo().performClick()
+        compose.onNodeWithText("Delete draft").performClick()
+    }
     private fun waitSaved(customer: String) { compose.waitUntil(15_000) { snapshot().carts.any { it.customer == customer } } }
     private fun label(customer: String) { compose.onNodeWithContentDescription("Customer label (optional)").performScrollTo().performTextReplacement(customer); waitSaved(customer); await("Saved on this phone") }
     private fun addProduct(title: String, pieces: String) {
@@ -194,7 +196,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 addressField.performScrollTo().performTextReplacement("Unsold draft address")
                 compose.waitUntil(15_000) { snapshot().carts.single { it.id == draftId }.customerAddress == "Unsold draft address" }
                 await("Saved on this phone")
-                click("Delete draft")
+                deleteCurrentDraftFromList(requireNotNull(draftId))
                 compose.onNode(hasText("Delete") and hasClickAction()).performClick()
                 await("New sale")
                 compose.waitUntil(15_000) { snapshot().carts.none { it.id == draftId } }
@@ -299,12 +301,12 @@ class CartWorkflowTest : VerifiedActivityTest() {
             await("Saved draft total: ₹320")
             compose.onNodeWithContentDescription("Decrease quantity of $title").performScrollTo().performClick()
             await("Saved draft total: ₹240")
-            click("Save and return to drafts")
+            returnToDrafts()
             click("New sale"); await("Customer label (optional)"); label(secondCustomer)
             val second = snapshot().carts.single { it.customer == secondCustomer }; cartIds += second.id
             addProduct(title, "1")
             compose.onNodeWithText("Other drafts: 3 pieces").assertDoesNotExist()
-            click("Save and return to drafts"); click("Draft ${first.displayNumber}")
+            returnToDrafts(); click("Draft ${first.displayNumber}")
             phone.assertTextContains("+1 202 555 0100").performScrollTo().performTextClearance()
             compose.waitUntil(15_000) { snapshot().carts.single { it.id == first.id }.customerPhone.isEmpty() }
             await("Saved on this phone")
@@ -339,7 +341,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             await("No items in this draft. Add an item to begin.")
             assertEquals(0L, snapshot().carts.single { it.id == first.id }.totalRupees)
             await("Saved on this phone")
-            click("Delete draft")
+            deleteCurrentDraftFromList(first.id)
             compose.onNode(hasText("Delete") and hasClickAction()).performClick()
             compose.waitUntil(15_000) { snapshot().carts.none { it.id == first.id } }
             click("Draft ${second.displayNumber}"); await("Saved draft total: ₹95")
@@ -418,7 +420,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithText(savedTotal).assertIsDisplayed()
                 compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo()
                 capture("carts-total-${mode.name}-$scale")
-                click("Save and return to drafts"); click(empty.name)
+                returnToDrafts(); click("Draft ${empty.displayNumber}")
                 await("No items in this draft. Add an item to begin.")
                 capture("carts-empty-${mode.name}-$scale")
             }

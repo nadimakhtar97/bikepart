@@ -75,6 +75,9 @@ A descriptive field added to one product, which becomes a category attribute onl
 **Storage location**:
 A bin, shelf or other place where staff can find a stocked product. A product can have several locations while retaining one combined stock count.
 
+**Managed photo asset (planned)**:
+Verified immutable compressed product image identified by SHA-256 and byte size within one shop dataset. Provider location is server-owned and can change without changing the reference. See [managed photos](docs/sync/managed-photos/README.md).
+
 **Shop backup**:
 A recovery copy of the shop's catalog, stock and sale history, unfinished carts, settings and associated files. It includes only changes successfully backed up; changes still held solely on a lost phone cannot be recovered from it.
 

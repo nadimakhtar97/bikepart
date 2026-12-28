@@ -137,7 +137,7 @@ class LiveProductLifecycleUiTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {},
+                edit = {}, editPhone = {}, step = { _, _ -> }, retry = {}, reload = {},
                 removeProduct = {},
             )
         }
@@ -154,7 +154,7 @@ class LiveProductLifecycleUiTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { id, delta -> if (delta == -1) removed = id }, add = {}, retry = {}, reload = {},
+                edit = {}, editPhone = {}, step = { id, delta -> if (delta == -1) removed = id }, retry = {}, reload = {},
                 removeProduct = {},
             )
         }

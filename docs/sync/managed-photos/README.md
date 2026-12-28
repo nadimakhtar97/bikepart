@@ -1,0 +1,26 @@
+# Managed product photos and portable recovery
+
+**Start here.** This planned replacement for phone-owned Google Drive sync keeps photo identity independent of storage. It is not active yet. No changes to stock, sales, buying-cost or contact permissions.
+
+| What do I need? | Read |
+| --- | --- |
+| Architecture, data model, permissions, phone flows | [Design](../../superpowers/specs/2026-12-28-managed-photo-assets-design.md) |
+| PR phases, exact checks and implementation status | [Plan](../../superpowers/plans/2026-12-28-managed-photo-assets-plan.md) |
+| Connect account, capacity, move, reconcile, prerequisites and cost | [Operations](operations.md) |
+| Portable backup and restore | [Backup](backup.md) |
+
+```mermaid
+flowchart LR
+  A[Admin: compress and Room queue] --> F[Authorized Functions]
+  S[Staff: product photo read] --> F
+  F --> R[Asset registry: hash to verified location]
+  F --> D[Drive primary or approved secondary]
+  F -. future adapter .-> P[Other provider]
+  F --> B[Independent portable backup]
+```
+
+A product's ordered photo list contains SHA-256 + byte size, never a Drive link. The first photo stays primary. The server resolves the verified location; users never receive storage credentials or public links.
+
+**Vocabulary:** canonical photo = exact compressed bytes; asset = one verified hash/size per shop/dataset; locator = provider/account/folder/object IDs + revision; pin = evidence an operation or backup still needs a location; reconcile = explicit Admin recovery of specifically granted missing files; restore point = complete business snapshot plus all verified blobs.
+
+Current app still uses private phone-owned Drive photos. The new path stays inactive until compatible server/client gates are verified and a separate rollout is approved. No live data, credentials, billing, deployment, resets or deletions authorized by these PRs.

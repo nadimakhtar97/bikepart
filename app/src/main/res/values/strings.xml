@@ -301,7 +301,6 @@
     <string name="cart_pieces_label">Pieces</string>
     <string name="cart_invalid_quantity">Enter a positive whole-piece quantity.</string>
     <string name="cart_saved_line_total">Saved line total: ₹%s</string>
-    <string name="cart_actions">Draft actions</string>
     <string name="cart_details">Details</string>
     <string name="cart_hide_details">Hide details</string>
     <string name="cart_increase_quantity">Increase quantity of %1$s</string>
@@ -321,11 +320,7 @@
     <string name="cart_add_products">Add items</string>
     <string name="cart_add_products_supporting">Search or scan another product</string>
     <string name="cart_checkout">Checkout</string>
-    <string name="cart_save_return">Save and return to drafts</string>
     <string name="cart_discard">Delete draft</string>
-    <string name="cart_discard_stock_note">This deletes the draft. Stock stays unchanged.</string>
-    <string name="cart_discard_confirm">Delete</string>
-    <string name="cart_keep">Keep draft</string>
     <string name="cart_product_picker_search">Search products for draft</string>
     <string name="cart_no_matching">No matching products</string>
     <string name="cart_selected_product">Selected product</string>
