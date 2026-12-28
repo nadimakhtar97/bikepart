@@ -178,14 +178,33 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).retire(draft, proof, current)
     }
 
+    /** Do not retire a possibly submitted draft on an absent-list observation.
+     * The exact server cancellation must first return terminal proof. */
+    internal suspend fun cancelManagedBackupDraft(draft: ManagedBackupDraft, client: com.nadim.bikepart.sync.PortableBackupClient,
+        member: ShopMembership, current: () -> Boolean) {
+        checkActive(); check(current() && member.role == ShopRole.Admin && member.uid == draft.actorUid)
+        val proof = if (draft.serverStarted) {
+            client.cancelCapture(draft.snapshot, draft.accountKey)
+            ManagedBackupRetirement.Cancelled(draft.snapshot.captureId)
+        } else ManagedBackupRetirement.NeverSubmitted(draft.snapshot.captureId)
+        check(current()); retireManagedBackupDraft(draft, proof, member, current)
+    }
+
     internal fun managedRestoreStagingDirectory(): java.io.File = java.io.File(driveDirectory, "managed-restore-staging")
 
-    internal suspend fun discardManagedRestoreStaging(archive: java.io.File, current: () -> Boolean) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        check(current()); val directory = requireNotNull(archive.canonicalFile.parentFile)
-        require(directory.parentFile == managedRestoreStagingDirectory().canonicalFile && UUID.fromString(directory.name).toString() == directory.name &&
-            archive.name.endsWith(".zip") && UUID.fromString(archive.nameWithoutExtension).toString() == archive.nameWithoutExtension)
-        check(current()); if (directory.exists()) check(directory.deleteRecursively())
-    }
+    /** Only the validated summary escapes the private restore scratch scope.
+     * The validation copy is inside that same scope, including its Room files. */
+    internal suspend fun previewManagedRestore(client: com.nadim.bikepart.sync.PortableBackupClient, accountKey: String,
+        capture: com.nadim.bikepart.sync.PortableCompletedCapture, current: () -> Boolean,
+        status: (com.nadim.bikepart.sync.PortableBackupProgress) -> Unit): ManagedRestorePreview =
+        com.nadim.bikepart.sync.PortableBackupTransfer(client).withRestoredMaterial(context, accountKey, capture.capture.captureId,
+            managedRestoreStagingDirectory(), current, status) { material ->
+            check(current() && material.source == capture)
+            RestoreValidation.prepare(context, material.archive, java.io.File(material.archive.parentFile, "validation")).use { staged ->
+                check(current() && staged.snapshot.datasetId == capture.source.datasetId && staged.snapshot.revision == capture.capture.revision)
+                ManagedRestorePreview(staged.snapshot.products.size, staged.snapshot.revision)
+            }
+        }
 
     internal suspend fun openManagedBackupPhoto(capture: ManagedBusinessSnapshot, reference: PhotoReference,
         member: ShopMembership, current: () -> Boolean): java.io.InputStream? {
@@ -2522,7 +2541,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 val database = openDatabase(context, storage.database(generation))
                 Shop(database, ProductPhotos(storage.photos(generation), context), storage.backups(generation), storage.drive(generation),
                     context.applicationContext, storage, generation).also {
-                    try { it.initialize() } catch (error: Throwable) { database.close(); throw error }
+                    try {
+                        it.initialize()
+                        ManagedRestoreStaging.cleanAbandoned(context, it.managedRestoreStagingDirectory())
+                    } catch (error: Throwable) { database.close(); throw error }
                 }
             }
         }

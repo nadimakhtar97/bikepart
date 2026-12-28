@@ -3,14 +3,12 @@ package com.nadim.bikepart.sync
 import android.content.Context
 import android.os.StatFs
 import com.nadim.bikepart.shop.ManagedBusinessSnapshot
+import com.nadim.bikepart.shop.ManagedRestoreStaging
 import com.nadim.bikepart.shop.PhotoReference
 import com.nadim.bikepart.shop.inspectManagedBusinessSnapshot
 import com.nadim.bikepart.shop.reassembleManagedArchive
 import java.io.File
 import java.io.InputStream
-import java.util.UUID
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal data class PortableBackupProgress(val verified: Int, val total: Int)
 internal data class PortableRestoreMaterial(val archive: File, val source: PortableCompletedCapture)
@@ -73,21 +71,17 @@ internal class PortableBackupTransfer(private val client: PortableBackupClient) 
      * and verify bounded chunks into a unique app-private staging directory,
      * reconstruct complete v3 archive; caller still validates and never silently
      * activates a live shop replacement. */
-    suspend fun restore(context: Context, accountKey: String, captureId: String, parent: File, current: () -> Boolean,
-        status: (PortableBackupProgress) -> Unit): PortableRestoreMaterial = withContext(Dispatchers.IO) {
-        check(current())
-        val selected = client.openRestore(accountKey, captureId)
-        val refs = dependencies(captureId, accountKey, current)
-        require(refs.size == selected.dependencyCount)
-        val total = refs.fold(selected.snapshot.sizeBytes) { bytes, ref -> Math.addExact(bytes, ref.sizeBytes) }
-        check(parent.isDirectory || parent.mkdirs())
-        // Conservative space for downloaded objects, full archive and isolated
-        // DB/blob validation copy; stop before filling phone storage.
-        val requiredBytes = Math.addExact(Math.multiplyExact(total, 4), 64L * 1024 * 1024)
-        check(StatFs(parent.absolutePath).availableBytes >= requiredBytes) { "backup-insufficient-local-storage" }
-        val directory = File(parent, UUID.randomUUID().toString()).apply { check(mkdirs()) }
-        var keep = false
-        try {
+    suspend fun <T> withRestoredMaterial(context: Context, accountKey: String, captureId: String, parent: File,
+        current: () -> Boolean, status: (PortableBackupProgress) -> Unit, consume: suspend (PortableRestoreMaterial) -> T): T =
+        ManagedRestoreStaging.withDirectory(context, parent) { directory ->
+            check(current())
+            val selected = client.openRestore(accountKey, captureId)
+            val refs = dependencies(captureId, accountKey, current)
+            require(refs.size == selected.dependencyCount)
+            val total = refs.fold(selected.snapshot.sizeBytes) { bytes, ref -> Math.addExact(bytes, ref.sizeBytes) }
+            // Space for exact objects, reconstructed archive and validation copy.
+            val requiredBytes = Math.addExact(Math.multiplyExact(total, 4), 64L * 1024 * 1024)
+            check(StatFs(directory.absolutePath).availableBytes >= requiredBytes) { "backup-insufficient-local-storage" }
             val snapshotFile = downloadPortableObject(selected.snapshot, File(directory, "business-subset.zip"), current) { offset ->
                 client.readRestoreChunk(accountKey, captureId, "snapshot", selected.snapshot, offset)
             }
@@ -106,8 +100,7 @@ internal class PortableBackupTransfer(private val client: PortableBackupClient) 
                 status(PortableBackupProgress(++verified, refs.size + 1))
             }
             val archive = reassembleManagedArchive(context, subset, directory, current) { File(blobDirectory, it.sha256) }
-            check(current()); keep = true
-            PortableRestoreMaterial(archive, selected)
-        } finally { if (!keep) directory.deleteRecursively() }
-    }
+            check(current())
+            consume(PortableRestoreMaterial(archive, selected)).also { check(current()) }
+        }
 }

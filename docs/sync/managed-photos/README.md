@@ -21,6 +21,7 @@
 | Android portable business subset and restore validation | [Android portable backup](android-portable.md) |
 | Portable backup and restore | [Backup](backup.md) |
 | Android backup usage and verification boundary | [Portable phone workflow](portable-phone.md) |
+| Cancellation races and private preview cleanup | [Managed backup lifecycle](lifecycle.md) |
 
 ```mermaid
 flowchart LR

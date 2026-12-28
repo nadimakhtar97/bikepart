@@ -88,11 +88,15 @@ internal class PortableBackupClient(private val scope: PortableBackupScope, priv
         result.exact("accountKey", "enabled"); require(result.get("enabled") == true)
         return uuid(result.getString("accountKey"))
     }
-    suspend fun beginCapture(capture: ManagedBusinessSnapshot, accountKey: String): PortableUploadState {
+    private fun captureDescriptor(capture: ManagedBusinessSnapshot, accountKey: String): JSONObject {
         require(capture.scope.projectId == scope.projectId && capture.scope.shopId == scope.shopId)
         val identity = PortableCaptureIdentity(uuid(capture.captureId), capture.revision, capture.capturedAt, 3, capture.roomVersion, capture.roomIdentity)
         val ref = PortableBackupReference(capture.sha256, capture.sizeBytes)
-        val result = call("BeginCapture", JSONObject().put("source", capture.scope.json()).put("capture", identity.json()).put("accountKey", uuid(accountKey)).put("snapshot", ref.json()))
+        return JSONObject().put("source", capture.scope.json()).put("capture", identity.json()).put("accountKey", uuid(accountKey)).put("snapshot", ref.json())
+    }
+    suspend fun beginCapture(capture: ManagedBusinessSnapshot, accountKey: String): PortableUploadState {
+        val ref = PortableBackupReference(capture.sha256, capture.sizeBytes)
+        val result = call("BeginCapture", captureDescriptor(capture, accountKey))
         result.exact("captureId", "status", "uploadId", "nextOffset"); require(result.getString("captureId") == capture.captureId)
         return uploadState(result, ref, setOf("pending", "snapshot-verified", "complete"))
     }
@@ -141,8 +145,15 @@ internal class PortableBackupClient(private val scope: PortableBackupScope, priv
         result.exact("status", "captureId", "planDigest"); require(result.getString("status") == "complete" && result.getString("captureId") == captureId)
         return hash(result.getString("planDigest"))
     }
-    suspend fun cancelCapture(captureId: String) {
-        val result = call("CancelCapture", JSONObject().put("captureId", uuid(captureId)))
+    suspend fun cancelCapture(captureId: String) = cancelCapture(captureId, null)
+    /** Exact local draft descriptor is required for an absent server job:
+     * only a transactional terminal tombstone can fence a late begin. */
+    suspend fun cancelCapture(capture: ManagedBusinessSnapshot, accountKey: String) =
+        cancelCapture(capture.captureId, captureDescriptor(capture, accountKey))
+    private suspend fun cancelCapture(captureId: String, descriptor: JSONObject?) {
+        val request = JSONObject().put("captureId", uuid(captureId))
+        if (descriptor != null) request.put("descriptor", descriptor)
+        val result = call("CancelCapture", request)
         result.exact("status", "captureId"); require(result.getString("status") == "cancelled" && result.getString("captureId") == captureId)
     }
     suspend fun listPendingCaptures(): List<PortablePendingCapture> {

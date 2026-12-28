@@ -54,3 +54,45 @@ test('existing independently verified backup object avoids redundant mobile phot
 test('current Admin can discover and explicitly cancel stale-source or disabled-account incomplete staging, never Staff',async()=>{
   const f=fixture(),b=await f.api.beginCapture(start);await chunk(f.api,b.uploadId,0,snapshot.subarray(0,65536));f.db.rows.set('shops/shop/members/admin2',{role:'admin',active:true});f.db.rows.set('shops/shop/members/admin',{role:'admin',active:false});f.db.rows.set('shops/shop/sync/live',{state:'active',schemaVersion:2,minimumClientProtocol:2,datasetId:'88888888-8888-4888-8888-888888888888',epoch:'99999999-9999-4999-8999-999999999999'});f.db.rows.set(f.accountPath,{...f.account,enabled:false,authorizationRevision:2});const other=makePortableBackupIngress({...f.options,idToken:'admin2'}),staff=makePortableBackupIngress({...f.options,idToken:'staff'});await assert.rejects(staff.listPendingCaptures({scope}),/denied/);const pending=await other.listPendingCaptures({scope});assert.equal(pending.captures.length,1);assert.equal(pending.captures[0].captureId,capture.captureId);await assert.rejects(staff.cancelCapture({captureId:capture.captureId}),/denied/);assert.equal((await other.cancelCapture({captureId:capture.captureId})).status,'cancelled');assert.deepEqual(await other.listPendingCaptures({scope}),{captures:[]})
 })
+
+test('descriptor cancellation before begin commits a terminal tombstone, not a budget slot',async()=>{
+  const f=fixture(),request={captureId:capture.captureId,descriptor:start}
+  await assert.rejects(f.api.cancelCapture({captureId:capture.captureId}),/denied/)
+  await assert.rejects(makePortableBackupIngress({...f.options,idToken:'staff'}).cancelCapture(request),/denied/)
+  assert.deepEqual(await f.api.cancelCapture(request),{status:'cancelled',captureId:capture.captureId})
+  assert.deepEqual(await f.api.cancelCapture(request),{status:'cancelled',captureId:capture.captureId})
+  assert.deepEqual(await f.api.listPendingCaptures({scope}),{captures:[]})
+  await assert.rejects(f.api.beginCapture(start),/backup-identity-reuse/)
+  await assert.rejects(f.api.cancelCapture({...request,descriptor:{...start,snapshot:ref(Buffer.from('different'))}}),/backup-identity-reuse/)
+})
+
+test('begin first then exact descriptor cancellation preserves verified provider objects and rejects mismatches',async()=>{
+  const f=fixture(),request={captureId:capture.captureId,descriptor:start};await stage(f);await f.api.sealSnapshot({captureId:capture.captureId})
+  await assert.rejects(f.api.cancelCapture({...request,descriptor:{...start,capture:{...capture,revision:'6'}}}),/backup-identity-reuse/)
+  f.db.rows.set('shops/shop/members/other',{role:'admin',active:true})
+  await assert.rejects(makePortableBackupIngress({...f.options,idToken:'other'}).cancelCapture(request),/backup-identity-reuse/)
+  assert.deepEqual(await f.api.cancelCapture(request),{status:'cancelled',captureId:capture.captureId})
+  assert.deepEqual(f.uploaded.get('snapshot'),snapshot)
+  await assert.rejects(f.api.beginCapture(start),/backup-identity-reuse/)
+})
+
+test('disabled approved account can terminally cancel a never-begun exact draft, wrong scope/account cannot',async()=>{
+  const f=fixture(),request={captureId:capture.captureId,descriptor:start}
+  await assert.rejects(f.api.cancelCapture({...request,descriptor:{...start,source:{...source,shopId:'other'}}}),/denied/)
+  await assert.rejects(f.api.cancelCapture({...request,descriptor:{...start,accountKey:'99999999-9999-4999-8999-999999999999'}}),/denied/)
+  f.db.rows.set(f.accountPath,{...f.account,enabled:false})
+  assert.deepEqual(await f.api.cancelCapture(request),{status:'cancelled',captureId:capture.captureId})
+})
+
+test('absent ingress with independent capture, completion or budget evidence cannot claim terminal cancellation',async()=>{
+  const request={captureId:capture.captureId,descriptor:start}
+  for(const [path,data,reason] of [
+    ['shops/shop/portableBackupCaptures/'+capture.captureId,{state:'pending',verifiedPins:1},'backup-verification-failed'],
+    ['shops/shop/portableBackupAccounts/'+accountKey+'/completedCaptures/'+capture.captureId,{state:'complete'},'backup-completion-conflict'],
+    ['shops/shop/portableBackupIngressBudget/current',{schemaVersion:1,activeCaptureIds:[capture.captureId]},'backup-verification-failed']]){
+    const f=fixture();f.db.rows.set(path,data)
+    await assert.rejects(f.api.cancelCapture(request),new RegExp(reason))
+    assert.equal(f.db.rows.has('shops/shop/portableBackupIngressJobs/'+capture.captureId),false)
+    assert.deepEqual(f.db.rows.get(path),data)
+  }
+})

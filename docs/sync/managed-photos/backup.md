@@ -48,7 +48,8 @@ All callable names begin with `portableBackup` and capitalized action. Each requ
 | `BeginPhoto` | `captureId,reference` | `status,uploadId,nextOffset` (`uploadId:null` if independently verified backup copy reused) |
 | `SealPhoto` | `captureId,uploadId` | `status,reference` |
 | `CompleteCapture` | `captureId` | `status,captureId,planDigest` |
-| `ListPendingCaptures`, `CancelCapture` | shop `scope` or `captureId` | bounded pending capture summaries; explicit cancelled status |
+| `ListPendingCaptures` | shop `scope` | bounded pending capture summaries |
+| `CancelCapture` | `captureId` for a known server job, or `captureId, descriptor` for an exact local draft (descriptor is the original BeginCapture source/capture/accountKey/snapshot object) | explicit terminal cancelled status; an absent exact draft creates a transactionally fenced tombstone, not an upload slot |
 | `ListCompletedCaptures` | `scope,accountKey,afterCaptureId,limit` | `captures,nextCaptureId` (50 max, UUID order) |
 | `OpenRestore` | `accountKey,captureId` | `source,capture,snapshot,dependencyCount,planDigest` |
 | `ListRestoreDependencies` | `accountKey,captureId,afterIndex,limit` | `references,nextIndex` |
