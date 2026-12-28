@@ -38,8 +38,9 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
 
     private fun click(text: String) {
         await(text)
-        compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
-            .performScrollTo().performClick()
+        val node = compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
+        if (text != "Add items" || !node.isDisplayed()) node.performScrollTo()
+        node.performClick()
     }
 
     private fun tab(text: String) {
@@ -123,9 +124,8 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 val pickerSearch = compose.onNodeWithContentDescription("Search products for draft")
                 pickerSearch.performTextReplacement("Synthetic pad")
                 pickerSearch.performImeAction()
-                click("Synthetic pad detail update")
                 await("On hand: 7 pieces")
-                applyProduct(shop, session, 5, "Synthetic pad picker update", "Picker changed while selected", 100)
+                applyProduct(shop, session, 5, "Synthetic pad picker update", "Picker changed while open", 100)
                 await("Synthetic pad picker update")
                 pickerSearch.assertTextContains("Synthetic pad")
                 compose.onNodeWithText("Synthetic pad detail update").assertDoesNotExist()
@@ -133,7 +133,7 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                     shop.applyConfirmedStock(session.datasetId, id, 6, 2, UUID.randomUUID().toString())
                 })
                 await("On hand: 6 pieces")
-                click("Add to draft")
+                click("Synthetic pad picker update")
                 await("Saved on this phone")
                 val cart = runBlocking { shop.snapshot().carts.single() }
                 val attempt = runBlocking { shop.prepareOnlineCheckout(cart.id, cart.editVersion, "100", session.member.uid) }
@@ -161,9 +161,18 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 assertEquals(5L, runBlocking { shop.snapshot().products.single().quantity })
                 android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(name).path,
                     null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
-                    db.rawQuery("SELECT COUNT(*) FROM live_sync_outbox", null).use { cursor ->
-                        assertTrue(cursor.moveToFirst())
-                        assertEquals("Remote apply must not echo editable intents", 0L, cursor.getLong(0))
+                    db.rawQuery("SELECT payloadJson FROM live_sync_outbox", null).use { cursor ->
+                        val localWrites = buildList {
+                            while (cursor.moveToNext()) add(JSONObject(cursor.getString(0)).getJSONArray("changes"))
+                        }
+                        // The explicit picker add and terminal checkout are legitimate
+                        // local cart edits; none of the remote catalog updates can echo.
+                        assertEquals("One local draft creation and one terminal edit", 2, localWrites.size)
+                        localWrites.forEach { changes ->
+                            assertEquals(1, changes.length())
+                            assertEquals("cart", changes.getJSONObject(0).getString("audience"))
+                            assertEquals("carts-" + cart.id, changes.getJSONObject(0).getString("recordKey"))
+                        }
                     }
                 }
             }
@@ -183,8 +192,8 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 compose.onNodeWithText("More").performClick()
                 await("Sync status")
                 compose.onNodeWithText("Sync status").performScrollTo().performClick()
-                await("This phone has not confirmed live sync for the shop.")
-                compose.onNodeWithText("This phone is not set up to send product edits yet.").assertExists()
+                compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("This phone has not confirmed live sync for the shop.").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("This phone is not set up to send product edits yet.").assertExists()
             }
         } finally {
             context.deleteDatabase(name)
@@ -201,10 +210,10 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 compose.onNodeWithText("More").performClick()
                 await("Sync status")
                 compose.onNodeWithText("Sync status").performScrollTo().performClick()
-                await("Live sync is active.")
-                compose.onNodeWithText("This phone is connected to send product edits.").assertExists()
+                compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Live sync is active.").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("This phone is connected to send product edits.").assertExists()
                 compose.onNodeWithText("A connection does not confirm that an edit synced. This screen has no history of confirmed edits.").assertExists()
-                compose.onNodeWithText("Waiting to sync").assertDoesNotExist()
+                compose.onNodeWithContentDescription("0 edits saved on this phone, not sent").assertExists()
             }
         } finally {
             shopSession.liveMarkerOverride = null

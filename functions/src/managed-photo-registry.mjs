@@ -27,7 +27,7 @@ export function matchesAsset(asset, scope, reference) {
  * stable on retries; concurrent distinct operation uploads may leave a retained
  * candidate, but can never replace an already committed hash location.
  */
-export async function uploadManagedAsset({db,auth,config,adapter,accountKey,idToken}, request) {
+export async function uploadManagedAsset({db,auth,config,adapter,accountKey,idToken,assertReservation}, request) {
   const {scope,productId,operationId,reference,bytes}=request
   if (!uuid(operationId) || !token(accountKey)) throw new Error('invalid-photo')
   verifyAssetBytes(reference,bytes)
@@ -41,6 +41,8 @@ export async function uploadManagedAsset({db,auth,config,adapter,accountKey,idTo
     const assetRef=base.collection('managedPhotoAssets').doc(immutableReference.sha256)
     const [accountSnap,opSnap,assetSnap]=await tx.getAll(account,opRef,assetRef)
     const destination=accountDestination(accountSnap.data(),immutableScope,accountKey,adapter?.provider)
+    // Trusted service-level reservation fence, never supplied by callable data.
+    if(assertReservation)await assertReservation(tx,destination)
     const op=opSnap.data(), asset=assetSnap.data()
     if (opSnap.exists && (op.schemaVersion!==1 || op.requestDigest!==bodyDigest ||
         op.datasetId!==immutableScope.datasetId || op.actorUid!==uid ||
