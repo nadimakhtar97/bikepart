@@ -124,6 +124,11 @@ class PortableBackupCallableEmulatorTest {
                         assertEquals(1, preview.productCount); assertEquals(capture.revision, preview.revision)
                         assertTrue(staging.listFiles().orEmpty().isEmpty())
                     }
+                    var stillCurrent = true
+                    assertNotNull(runCatching {
+                        shop.previewManagedRestore(receiver, account, listed, { stillCurrent }) { stillCurrent = false }
+                    }.exceptionOrNull())
+                    assertTrue(staging.listFiles().orEmpty().isEmpty())
                     assertArrayEquals(photoBytes, shop.readPhoto(ref))
                     assertNotNull(runCatching { staff.openRestore(account, capture.captureId) }.exceptionOrNull())
                 }

@@ -56,6 +56,15 @@ internal fun ManagedPortableBackupRoute(model: ShopViewModel) {
     var confirmCapture by remember(generation) { mutableStateOf(false) }
     var confirmCancel by remember(generation) { mutableStateOf<ManagedBackupDraft?>(null) }
     var restorePreview by remember(generation) { mutableStateOf<ManagedRestorePreview?>(null) }
+    // A role/account/generation change may recompose this route without
+    // removing it. Cancel the old socket rather than leave its private preview
+    // scratch active until a long server request finishes.
+    DisposableEffect(generation) {
+        onDispose {
+            transferJob?.cancel()
+            pendingAuthorization?.cancel()
+        }
+    }
     suspend fun refresh() {
         val session = model.managedPortableBackupSession() ?: return
         val available = session.client.listAccounts()
