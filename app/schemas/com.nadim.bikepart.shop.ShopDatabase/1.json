@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "9332b8119aa766dc1a065ff61d825ed8",
+    "identityHash": "9bcf622221d402b5d97488ee723b7508",
     "entities": [
       {
         "tableName": "draft_numbers",
@@ -1867,7 +1867,7 @@
       },
       {
         "tableName": "primary_stock_ledger",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `authorityEpoch` INTEGER NOT NULL, `sequence` INTEGER NOT NULL, `datasetId` TEXT NOT NULL, `liveEpoch` TEXT NOT NULL, `checkoutFence` INTEGER NOT NULL, `installationId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `kind` TEXT NOT NULL, `payload` TEXT NOT NULL, `payloadSha256` TEXT NOT NULL, `signature` TEXT NOT NULL, `acknowledged` INTEGER NOT NULL, PRIMARY KEY(`operationId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `authorityEpoch` INTEGER NOT NULL, `sequence` INTEGER NOT NULL, `datasetId` TEXT NOT NULL, `liveEpoch` TEXT NOT NULL, `checkoutFence` INTEGER NOT NULL, `installationId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `kind` TEXT NOT NULL, `payload` TEXT NOT NULL, `payloadSha256` TEXT NOT NULL, `signature` TEXT NOT NULL, `acknowledged` INTEGER NOT NULL, `productId` TEXT, `localInputSha256` TEXT, PRIMARY KEY(`operationId`))",
         "fields": [
           {
             "fieldPath": "operationId",
@@ -1946,6 +1946,16 @@
             "columnName": "acknowledged",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "productId",
+            "columnName": "productId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "localInputSha256",
+            "columnName": "localInputSha256",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -1964,6 +1974,17 @@
             ],
             "orders": [],
             "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_primary_stock_ledger_authorityEpoch_sequence` ON `${TABLE_NAME}` (`authorityEpoch`, `sequence`)"
+          },
+          {
+            "name": "index_primary_stock_ledger_kind_productId_sequence",
+            "unique": false,
+            "columnNames": [
+              "kind",
+              "productId",
+              "sequence"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_primary_stock_ledger_kind_productId_sequence` ON `${TABLE_NAME}` (`kind`, `productId`, `sequence`)"
           }
         ]
       },
@@ -2901,7 +2922,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9332b8119aa766dc1a065ff61d825ed8')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9bcf622221d402b5d97488ee723b7508')"
     ]
   }
 }

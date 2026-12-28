@@ -291,6 +291,70 @@ class PrimaryCheckoutLedgerTest {
         }
     }
 
+    @Test fun emptyPrimaryCanOpenProductAndSellBeforeAnyCloudPublication() = runBlocking {
+        withShop { shop, _, _ ->
+            val device = signer()
+            val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+            shop.acceptVerifiedPrimaryAuthority(scope, PrimaryAuthorityStatus("active", device.publicIdentity.installationId, 1L, 0L), device)
+            val member = owner.copy(permissions = setOf(ShopPermission.EditProducts))
+            val category = shop.snapshot().categories.first().id
+            val openingId = UUID.randomUUID().toString()
+            assertTrue(runCatching { shop.createProductAsPrimary(scope, device, owner, openingId, "Synthetic opening", category,
+                "", "10", "80") { true } }.isFailure)
+            val product = shop.createProductAsPrimary(scope, device, member, openingId, "Synthetic opening", category,
+                "", "10", "80") { true }
+            assertEquals(product, shop.createProductAsPrimary(scope, device, member, openingId, "Synthetic opening", category,
+                "", "10", "80") { true })
+            assertTrue(runCatching { shop.createProductAsPrimary(scope, device, member, openingId, "Synthetic opening", category,
+                "", "11", "80") { true } }.isFailure)
+            assertTrue(runCatching { shop.createProductAsPrimary(scope, device, member, UUID.randomUUID().toString(), "x".repeat(4097),
+                category, "", "10", "80") { true } }.isFailure)
+            assertEquals(1, shop.pendingPrimaryLedger().size)
+            assertEquals("catalog-stock", shop.pendingPrimaryLedger().single().kind)
+            assertEquals(10L, shop.snapshot().products.single().quantity)
+            assertEquals(10L, shop.openingHistory(product).single().quantity)
+            assertTrue(runCatching { shop.createProduct("Legacy opening", category, "", "1", "80") }.isFailure)
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0L, "", mapOf(product to "3"))
+            shop.checkoutAsPrimary(scope, device, member, cart, version, "240") { true }
+            assertEquals(7L, shop.snapshot().products.single().quantity)
+            assertEquals(listOf("catalog-stock", "sale"), shop.pendingPrimaryLedger().map { it.kind })
+            assertEquals(listOf(1L, 2L), shop.pendingPrimaryLedger().map { it.sequence })
+            assertTrue(shop.stockSyncOutbox().isEmpty())
+        }
+    }
+
+    @Test fun primaryDeleteRestoreAndArchiveAreOrderedAndKeepPhysicalStock() = runBlocking {
+        withShop { shop, _, _ ->
+            val device = signer()
+            val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+            shop.acceptVerifiedPrimaryAuthority(scope, PrimaryAuthorityStatus("active", device.publicIdentity.installationId, 1L, 0L), device)
+            val member = owner.copy(permissions = setOf(ShopPermission.EditProducts, ShopPermission.CorrectStock))
+            val category = shop.snapshot().categories.first().id
+            val product = shop.createProductAsPrimary(scope, device, member, UUID.randomUUID().toString(), "Synthetic lifecycle",
+                category, "", "2", "80") { true }
+            assertTrue(runCatching { shop.archiveProductAsPrimary(scope, device, member, UUID.randomUUID().toString(), product) { true } }.isFailure)
+            val deletion = UUID.randomUUID().toString()
+            shop.deleteProductAsPrimary(scope, device, member, deletion, product) { true }
+            shop.deleteProductAsPrimary(scope, device, member, deletion, product) { true }
+            assertTrue(shop.snapshot().products.single().deleted)
+            assertEquals(2L, shop.snapshot().products.single().quantity)
+            val restore = UUID.randomUUID().toString()
+            assertTrue(runCatching { shop.restoreProductAsPrimary(scope, device, member, restore, product) { true } }.isFailure)
+            shop.restoreProductAsPrimary(scope, device, member.copy(role = ShopRole.Admin), restore, product) { true }
+            assertTrue(!shop.snapshot().products.single().deleted)
+            assertEquals(2L, shop.snapshot().products.single().quantity)
+            shop.correctStockAsPrimary(scope, device, member, UUID.randomUUID().toString(), product, CorrectionKind.PhysicalCount,
+                "0", "Synthetic count") { true }
+            shop.archiveProductAsPrimary(scope, device, member, UUID.randomUUID().toString(), product) { true }
+            assertTrue(shop.snapshot().products.single().archived)
+            assertEquals(0L, shop.snapshot().products.single().quantity)
+            assertEquals(listOf("catalog-stock", "catalog-stock", "catalog-stock", "correction", "catalog-stock"),
+                shop.pendingPrimaryLedger().map { it.kind })
+            assertEquals(listOf(1L, 2L, 3L, 4L, 5L), shop.pendingPrimaryLedger().map { it.sequence })
+        }
+    }
+
     @Test fun firstActivationRejectsNonemptyRoomEvenWithoutLegacyQueue() = runBlocking {
         withShop { shop, _, _ ->
             val device = signer()

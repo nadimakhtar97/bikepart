@@ -8,8 +8,6 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.shop.Shop
-import com.nadim.bikepart.shop.ProductRow
-import com.nadim.bikepart.shop.BalanceRow
 import com.nadim.bikepart.shop.CorrectionKind
 import java.net.HttpURLConnection
 import java.net.URL
@@ -53,7 +51,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 val adminUid = requireNotNull(admin.signInAnonymously().awaitResult().user).uid
                 val scope = PrimaryCheckoutScope(project, shop, localShop.datasetId(), UUID.randomUUID().toString(), 0)
                 val root = "http://127.0.0.1:$firestorePort/v1/projects/$project/databases/(default)/documents/shops/$shop"
-                seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "owner", "permissions" to emptyList<String>()))
+                seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "owner", "permissions" to listOf("editProducts")))
                 seed("$root/members/$adminUid", mapOf("active" to true, "role" to "admin", "permissions" to emptyList<String>()))
                 seed("$root/sync/live", mapOf("schemaVersion" to 2, "minimumClientProtocol" to 2,
                     "datasetId" to scope.datasetId, "epoch" to scope.liveEpoch, "state" to "active"))
@@ -82,25 +80,36 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals("active", ownerClient.status().state)
                 localShop.activatePrimaryCheckout(scope, ownerClient, signer) { true }
                 assertTrue(localShop.hasLocalPrimaryAuthority())
-                // Explicit synthetic opening fixture only: real opening writer is a later phase.
-                val productId = UUID.randomUUID().toString()
-                val sku = "BP-" + productId.uppercase(java.util.Locale.ROOT)
-                val db = Shop.openDatabase(context, dbName)
-                try {
-                    db.dao().insertProduct(ProductRow(productId, sku, "Synthetic pad", localShop.snapshot().categories.first().id, "", 25L))
-                    db.dao().insertBalance(BalanceRow(productId, 10L))
-                } finally { db.close() }
-                seed("$root/stockBalances/$productId", mapOf("schemaVersion" to 1, "datasetId" to scope.datasetId,
-                    "liveEpoch" to scope.liveEpoch, "authorityEpoch" to 1, "onHand" to "10", "revision" to 0,
-                    "operationId" to UUID.randomUUID().toString()))
-                seed("$root/liveGenerations/${scope.liveEpoch}/publicHeads/products-$productId",
-                    mapOf("deleted" to false, "fields" to mapOf("sku" to sku, "archived" to false)))
+                val member = ShopMembership(ownerUid, ShopRole.Owner, setOf(ShopPermission.EditProducts))
+                val category = localShop.snapshot().categories.first()
+                val generation = "$root/liveGenerations/${scope.liveEpoch}"
+                val categoryKey = "categories-${category.id}"
+                val stamp = mapOf("editedAtMillis" to "1000", "counter" to "0", "actorId" to ownerUid,
+                    "operationId" to UUID.randomUUID().toString())
+                val productId = localShop.createProductAsPrimary(scope, signer, member, UUID.randomUUID().toString(),
+                    "Synthetic pad", category.id, "", "10", "25") { true }
+                val opening = localShop.pendingPrimaryLedger().single()
+                // Missing metadata is a recoverable dependency, never a reason to skip the signed opening.
+                val waiting = runCatching { localShop.publishNextPrimaryStock(scope, ownerClient) { true } }.exceptionOrNull()
+                assertEquals("authority-catalog-waiting", (waiting as PrimaryCheckoutFailure).reason)
+                assertEquals(opening, localShop.pendingPrimaryLedger().single())
+                seed("$generation/publicHeads/$categoryKey", mapOf("recordKey" to categoryKey,
+                    "fields" to mapOf("name" to category.name, "position" to "0"),
+                    "stamps" to mapOf("name" to stamp, "position" to stamp), "deleted" to false,
+                    "dependencies" to emptyList<String>()))
                 val cart = localShop.createCart()
-                val version = localShop.saveCart(cart, 0L, "Synthetic", mapOf(productId to "2"))
-                val sale = localShop.checkoutAsPrimary(scope, signer, ShopMembership(ownerUid, ShopRole.Owner, emptySet()),
+                val version = localShop.saveCart(cart, 0L, "Synthetic", mapOf(productId to "3"))
+                val sale = localShop.checkoutAsPrimary(scope, signer, member,
                     cart, version, "100") { true }
                 assertEquals(cart, sale.id)
-                assertEquals(8L, localShop.snapshot().products.single().quantity)
+                assertEquals(7L, localShop.snapshot().products.single().quantity)
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                assertEquals("10", serverString("$root/stockBalances/$productId", "onHand"))
+                val session = LiveSyncSession(scope.datasetId, scope.liveEpoch, member)
+                localShop.stageLiveCommit(serverCommit(generation, 1), session) { true }
+                assertEquals(1L, localShop.liveSyncAppliedRevision(session))
+                assertEquals(7L, localShop.snapshot().products.single().quantity)
+                assertEquals(10L, localShop.openingHistory(productId).single().quantity)
                 val journal = localShop.pendingPrimaryLedger().single()
                 val lostSale = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
                     val result = ownerTransport.call(action, data)
@@ -109,7 +118,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 })
                 assertTrue(runCatching { localShop.publishNextPrimaryStock(scope, lostSale) { true } }.isFailure)
                 assertEquals(journal, localShop.pendingPrimaryLedger().single())
-                assertEquals(1L, ownerClient.status().lastConfirmedSequence)
+                assertEquals(2L, ownerClient.status().lastConfirmedSequence)
                 val wrongResponse = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
                     ownerTransport.call(action, data).put("payloadSha256", "0".repeat(64))
                 })
@@ -127,8 +136,8 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertTrue(localShop.publishNextPrimaryStock(scope, changedSession) { true })
                 assertTrue(localShop.pendingPrimaryLedger().isEmpty())
                 assertTrue(!localShop.publishNextPrimaryStock(scope, ownerClient) { true })
-                assertEquals(1L, ownerClient.status().lastConfirmedSequence)
-                assertEquals("8", serverString("$root/stockBalances/$productId", "onHand"))
+                assertEquals(2L, ownerClient.status().lastConfirmedSequence)
+                assertEquals("7", serverString("$root/stockBalances/$productId", "onHand"))
                 assertEquals(journal.payload, serverString("$root/sales/$cart", "payloadJson"))
                 assertEquals(1, localShop.salesForTest().size)
                 val movementMember = ShopMembership(ownerUid, ShopRole.Owner, setOf(ShopPermission.ReceiveStock, ShopPermission.CorrectStock))
@@ -139,18 +148,44 @@ class PrimaryCheckoutCallableEmulatorTest {
                 localShop.receiveStockAsPrimary(scope, signer, movementMember, arrivalId, productId, "3", "20") { true }
                 localShop.correctStockAsPrimary(scope, signer, movementMember, correctionId, productId, CorrectionKind.Damage,
                     "1", "Synthetic damage") { true }
-                assertEquals(10L, localShop.snapshot().products.single().quantity)
+                assertEquals(9L, localShop.snapshot().products.single().quantity)
                 val movements = localShop.pendingPrimaryLedger()
                 assertEquals(listOf("arrival", "correction"), movements.map { it.kind })
-                assertEquals(listOf(2L, 3L), movements.map { it.sequence })
-                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
-                assertEquals("11", serverString("$root/stockBalances/$productId", "onHand"))
+                assertEquals(listOf(3L, 4L), movements.map { it.sequence })
                 assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
                 assertEquals("10", serverString("$root/stockBalances/$productId", "onHand"))
-                assertEquals(3L, ownerClient.status().lastConfirmedSequence)
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                assertEquals("9", serverString("$root/stockBalances/$productId", "onHand"))
+                assertEquals(4L, ownerClient.status().lastConfirmedSequence)
                 assertEquals(movements[0].payload, serverString("$root/stockOperations/$arrivalId", "payloadJson"))
                 assertEquals(movements[1].payload, serverString("$root/stockOperations/$correctionId", "payloadJson"))
                 assertTrue(localShop.pendingPrimaryLedger().isEmpty())
+                // A delayed accepted delete must not undo a newer local restore.
+                val elevated = movementMember.copy(role = ShopRole.Admin)
+                seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "admin", "permissions" to emptyList<String>()))
+                localShop.deleteProductAsPrimary(scope, signer, elevated, UUID.randomUUID().toString(), productId) { true }
+                localShop.restoreProductAsPrimary(scope, signer, elevated, UUID.randomUUID().toString(), productId) { true }
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                val adminSession = LiveSyncSession(scope.datasetId, scope.liveEpoch, elevated)
+                localShop.stageLiveCommit(serverCommit(generation, 2), adminSession) { true }
+                assertEquals(2L, localShop.liveSyncAppliedRevision(adminSession))
+                assertTrue(!localShop.snapshot().products.single().deleted)
+                assertEquals(9L, localShop.snapshot().products.single().quantity)
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                localShop.stageLiveCommit(serverCommit(generation, 3), adminSession) { true }
+                assertEquals(3L, localShop.liveSyncAppliedRevision(adminSession))
+                assertTrue(!localShop.snapshot().products.single().deleted)
+                localShop.correctStockAsPrimary(scope, signer, elevated, UUID.randomUUID().toString(), productId,
+                    CorrectionKind.PhysicalCount, "0", "Synthetic zero") { true }
+                localShop.archiveProductAsPrimary(scope, signer, elevated, UUID.randomUUID().toString(), productId) { true }
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                localShop.stageLiveCommit(serverCommit(generation, 4), adminSession) { true }
+                assertEquals(4L, localShop.liveSyncAppliedRevision(adminSession))
+                assertTrue(localShop.snapshot().products.single().archived)
+                assertEquals(0L, localShop.snapshot().products.single().quantity)
+                assertEquals("0", serverString("$root/stockBalances/$productId", "onHand"))
+                assertEquals(8L, ownerClient.status().lastConfirmedSequence)
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }
@@ -173,6 +208,32 @@ class PrimaryCheckoutCallableEmulatorTest {
             assertEquals(200, connection.responseCode)
             val result = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
             result.getJSONObject("fields").getJSONObject(key).getString("stringValue")
+        } finally { connection.disconnect() }
+    }
+
+    private suspend fun serverCommit(generation: String, revision: Int): String = withContext(Dispatchers.IO) {
+        fun decode(value: JSONObject): Any = when {
+            value.has("stringValue") -> value.getString("stringValue")
+            value.has("integerValue") -> value.getString("integerValue").toLong()
+            value.has("booleanValue") -> value.getBoolean("booleanValue")
+            value.has("nullValue") -> JSONObject.NULL
+            value.has("arrayValue") -> JSONArray().apply {
+                val items = value.getJSONObject("arrayValue").optJSONArray("values") ?: JSONArray()
+                for (i in 0 until items.length()) put(decode(items.getJSONObject(i)))
+            }
+            value.has("mapValue") -> JSONObject().apply {
+                val fields = value.getJSONObject("mapValue").optJSONObject("fields") ?: JSONObject()
+                fields.keys().forEach { key -> put(key, decode(fields.getJSONObject(key))) }
+            }
+            else -> error("Unsupported Firestore commit fixture")
+        }
+        val id = revision.toString().padStart(16, '0')
+        val connection = URL("$generation/publicCommits/$id").openConnection() as HttpURLConnection
+        try {
+            connection.setRequestProperty("Authorization", "Bearer owner")
+            assertEquals(200, connection.responseCode)
+            val document = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+            decode(JSONObject().put("mapValue", JSONObject().put("fields", document.getJSONObject("fields")))).toString()
         } finally { connection.disconnect() }
     }
 

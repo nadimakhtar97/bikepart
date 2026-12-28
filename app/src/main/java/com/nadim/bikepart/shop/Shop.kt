@@ -9,8 +9,7 @@ import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.PrimaryAuthorityStatus
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
 import com.nadim.bikepart.sync.PrimaryCheckoutClient
-import com.nadim.bikepart.sync.PRIMARY_SALE_PAYLOAD_LIMIT_BYTES
-import com.nadim.bikepart.sync.PRIMARY_MOVEMENT_PAYLOAD_LIMIT_BYTES
+import com.nadim.bikepart.sync.primaryStockPayloadLimit
 import com.nadim.bikepart.sync.PrimaryCheckoutScope
 import com.nadim.bikepart.sync.PrimaryStockProof
 import com.nadim.bikepart.sync.DrivePhoto
@@ -514,6 +513,19 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             if (history != null && (history.quantity != opening.quantity || history.recordedAt != opening.recordedAtMillis)) {
                 throw LiveApplyDeferred("opening-history-mismatch")
             }
+            val authority = dao.primaryAuthority()
+            if (authority != null) {
+                val journal = dao.primaryLedgerOperation(opening.operationId)
+                    ?: throw LiveApplyDeferred("waiting-primary-opening-evidence")
+                val catalog = journal.checkedCatalog(authority)
+                val signedOpening = catalog.getJSONArray("changes").getJSONObject(0).getJSONObject("fields").getJSONObject("openingStock")
+                check(authority.datasetId == commit.datasetId && authority.liveEpoch == commit.epoch &&
+                    journal.productId == opening.productId && catalog.getString("kind") == "create-product" &&
+                    signedOpening.getString("quantity") == opening.quantity.toString() &&
+                    signedOpening.getString("recordedAtMillis") == opening.recordedAtMillis.toString() &&
+                    dao.product(opening.productId) != null && (opening.quantity == 0L || history != null)) { "primary-opening-evidence-mismatch" }
+                continue
+            }
             if (dao.product(opening.productId) != null && dao.stockSyncHead(opening.productId) == null) {
                 val projected = projectPendingStock(commit.datasetId, opening.productId, opening.quantity, opening.operationId)
                 if (projected == null || dao.balances().single { it.productId == opening.productId }.quantity != projected) {
@@ -527,6 +539,13 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         sessionCurrent: () -> Boolean): Boolean {
         var changed = false
         for (opening in commit.stockInitializations) {
+            if (dao.primaryAuthority() != null) {
+                // The signed opening was checked before catalog application. The
+                // local balance may already include later sales and corrections.
+                dao.putLiveRecordVersion(LiveRecordVersionRow("public", "openingStock-${opening.productId}",
+                    canonicalLiveJson(opening.json()), "{}", false, commit.revision))
+                continue
+            }
             val before = dao.balances().single { it.productId == opening.productId }.quantity
             if (opening.quantity > 0 && dao.openings(opening.productId).isEmpty()) {
                 dao.insertOpening(OpeningRow(opening.productId, opening.quantity, opening.recordedAtMillis))
@@ -693,28 +712,74 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         } else if (actorUid != null) dao.queueProductPhotos(id, actorUid)
     }
 
-    suspend fun createProduct(title: String, categoryId: String, description: String, openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(), locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
+    suspend fun createProduct(title: String, categoryId: String, description: String, openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(), locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String = "0", photoActorUid: String? = null): String =
+        createProductInternal(title, categoryId, description, openingPieces, priceRupees, allowSimilar, attributes,
+            modelIds, locationIds, photo, buyingPriceRupees, photoActorUid, null, null)
+
+    internal suspend fun createProductAsPrimary(scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, operationId: String, title: String, categoryId: String, description: String,
+        openingPieces: String, priceRupees: String, allowSimilar: Boolean = false,
+        attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(),
+        locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep,
+        buyingPriceRupees: String = "0", sessionCurrent: () -> Boolean): String =
+        createProductInternal(title, categoryId, description, openingPieces, priceRupees, allowSimilar, attributes,
+            modelIds, locationIds, photo, buyingPriceRupees, member.uid, operationId,
+            PrimaryCheckoutContext(scope, device, member, sessionCurrent))
+
+    private suspend fun createProductInternal(title: String, categoryId: String, description: String,
+        openingPieces: String, priceRupees: String, allowSimilar: Boolean, attributes: Map<String, AttributeValue>,
+        modelIds: Set<String>, locationIds: Set<String>, photo: PhotoChange, buyingPriceRupees: String,
+        photoActorUid: String?, operationId: String?, primary: PrimaryCheckoutContext?): String {
         val mode = currentManagedMode()
         val imported = (photo as? PhotoChange.Import)?.let { importProductPhoto(it, mode) }
         return activeTransaction {
-            requireLegacyStockWriter()
+            val authority = if (primary == null) { requireLegacyStockWriter(); null }
+                else requirePrimaryStockAuthority(primary, ShopPermission.EditProducts)
             verifyPhotoMode(mode)
-            validateProduct(title, categoryId)
-            val values = validateAttributes(categoryId, attributes)
             val quantity = parseWhole(context, openingPieces, ProductField.OpeningStock)
             val price = parseWhole(context, priceRupees, ProductField.SellingPrice)
             val buyingPrice = parseWhole(context, buyingPriceRupees, ProductField.PurchaseCost)
-            if (!allowSimilar && dao.products().any { LookupNames.key(it.title) == LookupNames.key(title) && it.categoryId == categoryId }) throw SimilarProduct(context.getString(R.string.a_similar_product_already_exists_open))
-            val id = UUID.randomUUID().toString()
-            dao.insertProduct(ProductRow(id, "BP-${id.uppercase(Locale.ROOT)}", title.trim(), categoryId, description.trim(), price, buyingPriceRupees = buyingPrice))
+            if (primary != null) {
+                if (primary.member.role != ShopRole.Admin) require(buyingPrice == 0L)
+                require(title.trim().length <= 4096 && description.trim().length <= 4096) { "catalog-text-budget" }
+                require(attributes.size <= 100 && modelIds.size <= 100 && locationIds.size <= 100)
+                require(attributes.values.filterIsInstance<AttributeValue.Text>().all { it.text.length <= 4096 })
+            }
+            val id = operationId ?: UUID.randomUUID().toString()
+            if (primary != null) require(UUID.fromString(id).toString() == id)
+            val sku = "BP-${id.uppercase(Locale.ROOT)}"
+            val intended = Product(id, sku, title.trim(), categoryId, description.trim(), price, quantity,
+                attributes = attributes, modelIds = modelIds, locationIds = locationIds)
+            val inputDigest = if (primary != null) LocalBackup.hash(canonicalLiveJson(intended.liveProductFields()
+                .put("openingQuantity", quantity.toString()).put("buyingPrice", buyingPrice.toString())
+                .put("photo", imported?.sha256 ?: JSONObject.NULL)).encodeToByteArray()) else null
+            if (primary != null) dao.primaryLedgerOperation(id)?.let { previous ->
+                requirePrimaryReplay(primary, requireNotNull(authority), id, "catalog-stock")
+                check(previous.productId == id && previous.localInputSha256 == inputDigest &&
+                    JSONObject(previous.payload).getJSONObject("catalog").getString("kind") == "create-product")
+                return@activeTransaction id
+            }
+            validateProduct(title, categoryId)
+            val values = validateAttributes(categoryId, attributes)
+            if (!allowSimilar && dao.productsInCategory(categoryId).any { LookupNames.key(it.title) == LookupNames.key(title) }) throw SimilarProduct(context.getString(R.string.a_similar_product_already_exists_open))
+            dao.insertProduct(ProductRow(id, sku, title.trim(), categoryId, description.trim(), price, buyingPriceRupees = buyingPrice))
             dao.insertValues(values.map { it.copy(productId = id) })
             saveFindingDetails(id, modelIds, locationIds)
             if (imported != null) {
                 dao.putPhoto(ProductPhotoRow(id, imported.sha256, imported.sizeBytes))
                 queuePhotoChange(id, photoActorUid, mode)
             }
+            val recordedAt = System.currentTimeMillis()
             dao.insertBalance(BalanceRow(id, quantity))
-            if (quantity > 0) dao.insertOpening(OpeningRow(id, quantity, System.currentTimeMillis(), buyingPrice))
+            if (quantity > 0) dao.insertOpening(OpeningRow(id, quantity, recordedAt, buyingPrice))
+            if (primary != null) {
+                val fields = intended.copy(attributes = values.associate { it.definitionId to decodeValue(it) }).liveProductFields()
+                    .put("openingStock", JSONObject().put("quantity", quantity.toString()).put("recordedAtMillis", recordedAt.toString()))
+                appendPrimaryCatalog(primary, requireNotNull(authority), id, id, "create-product", fields, inputDigest)
+                if (primary.member.role == ShopRole.Admin)
+                    dao.queuePrimaryOpeningCosts(id, primary.member.uid, id, quantity, buyingPrice)
+                if (!primary.sessionCurrent()) throw CancellationException("Primary opening session changed")
+            }
             advanceRevision()
             id
         }
@@ -1034,6 +1099,46 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             context.getString(R.string.cannot_archive_while_an_unfinished_cart)
         }
         dao.updateProduct(product.copy(archived = true))
+        advanceRevision()
+    }
+
+    internal suspend fun archiveProductAsPrimary(scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, operationId: String, productId: String, sessionCurrent: () -> Boolean) =
+        changePrimaryProductLifecycle(PrimaryCheckoutContext(scope, device, member, sessionCurrent), operationId, productId, "edit")
+
+    internal suspend fun deleteProductAsPrimary(scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, operationId: String, productId: String, sessionCurrent: () -> Boolean) =
+        changePrimaryProductLifecycle(PrimaryCheckoutContext(scope, device, member, sessionCurrent), operationId, productId, "delete")
+
+    internal suspend fun restoreProductAsPrimary(scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, operationId: String, productId: String, sessionCurrent: () -> Boolean) =
+        changePrimaryProductLifecycle(PrimaryCheckoutContext(scope, device, member, sessionCurrent), operationId, productId, "restore")
+
+    private suspend fun changePrimaryProductLifecycle(primary: PrimaryCheckoutContext, operationId: String,
+        productId: String, kind: String) = activeTransaction {
+        val authority = requirePrimaryStockAuthority(primary, ShopPermission.EditProducts)
+        require(kind != "restore" || primary.member.role == ShopRole.Admin)
+        dao.primaryLedgerOperation(operationId)?.let { previous ->
+            requirePrimaryReplay(primary, authority, operationId, "catalog-stock")
+            check(previous.productId == productId && JSONObject(previous.payload).getJSONObject("catalog").getString("kind") == kind)
+            return@activeTransaction
+        }
+        val product = requireNotNull(dao.product(productId))
+        val changed = when (kind) {
+            "edit" -> {
+                check(!product.deleted && !product.archived)
+                check(dao.checkoutBalances(listOf(productId)).single().quantity == 0L)
+                check(dao.checkoutAffectedCartLines(listOf(productId)).isEmpty())
+                product.copy(archived = true)
+            }
+            "delete" -> { check(!product.deleted); product.copy(deleted = true) }
+            "restore" -> { check(product.deleted); product.copy(deleted = false) }
+            else -> error("Unknown primary lifecycle")
+        }
+        dao.updateProduct(changed)
+        val fields = if (kind == "edit") JSONObject().put("archived", true) else JSONObject()
+        appendPrimaryCatalog(primary, authority, operationId, productId, kind, fields)
+        if (!primary.sessionCurrent()) throw CancellationException("Primary lifecycle session changed")
         advanceRevision()
     }
 
@@ -1690,7 +1795,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             check(!authority.blocked && authority.scope() == scope)
             if (!sessionCurrent()) throw CancellationException("Primary publication session changed")
             dao.pendingPrimaryLedger(1).singleOrNull()?.also {
-                check(it.kind in setOf("sale", "arrival", "correction") && it.sequence == authority.lastConfirmedSequence + 1 &&
+                check(it.kind in setOf("sale", "arrival", "correction", "catalog-stock") && it.sequence == authority.lastConfirmedSequence + 1 &&
                     it.authorityEpoch == authority.authorityEpoch && it.installationId == authority.installationId &&
                     it.datasetId == scope.datasetId && it.liveEpoch == scope.liveEpoch && it.checkoutFence == scope.checkoutFence)
             }
@@ -1771,10 +1876,19 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         .put("productId", productId).put("quantity", quantity.toString()).put("before", before.toString())
         .put("after", after.toString()).put("recordedAt", recordedAt.toString())
 
+    private suspend fun appendPrimaryCatalog(primary: PrimaryCheckoutContext, authority: PrimaryLocalAuthorityRow,
+        operationId: String, productId: String, kind: String, fields: JSONObject, inputDigest: String? = null) {
+        val catalog = dao.capturePrimaryCatalog(authority.datasetId, authority.liveEpoch, primary.member.uid,
+            operationId, kind, productId, fields)
+        val body = canonicalLiveJson(JSONObject().put("schemaVersion", 1).put("kind", "catalog-stock")
+            .put("actorUid", primary.member.uid).put("operationId", operationId).put("catalog", catalog))
+        appendPrimaryJournal(primary, authority, operationId, "catalog-stock", body, productId, inputDigest)
+    }
+
     private suspend fun appendPrimaryJournal(primary: PrimaryCheckoutContext, authority: PrimaryLocalAuthorityRow,
-        operationId: String, kind: String, payload: String) {
+        operationId: String, kind: String, payload: String, productId: String? = null, localInputSha256: String? = null) {
         val bytes = payload.encodeToByteArray()
-        val limit = if (kind == "sale") PRIMARY_SALE_PAYLOAD_LIMIT_BYTES else PRIMARY_MOVEMENT_PAYLOAD_LIMIT_BYTES
+        val limit = primaryStockPayloadLimit(kind)
         check(bytes.size in 1..limit)
         val sequence = Math.addExact(authority.lastLocalSequence, 1L)
         val sha256 = LocalBackup.hash(bytes)
@@ -1782,7 +1896,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             primary.member.uid, operationId, sequence, sha256)
         val signature = primary.device.signStock(proof)
         dao.insertPrimaryLedger(PrimaryStockLedgerRow(operationId, authority.authorityEpoch, sequence, authority.datasetId,
-            authority.liveEpoch, authority.checkoutFence, authority.installationId, primary.member.uid, kind, payload, sha256, signature))
+            authority.liveEpoch, authority.checkoutFence, authority.installationId, primary.member.uid, kind, payload, sha256, signature,
+            productId = productId, localInputSha256 = localInputSha256))
         dao.putPrimaryAuthority(authority.copy(lastLocalSequence = sequence))
     }
 

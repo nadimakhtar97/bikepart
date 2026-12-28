@@ -242,6 +242,51 @@ internal suspend fun ShopDao.queueLiveProductEdit(
     }
 }
 
+/** Capture one stock-affecting catalog command in the primary transaction.
+ * The caller signs this exact v2 envelope inside the primary stock envelope.
+ * No independent catalog outbox entry is created for the stock operation. */
+internal suspend fun ShopDao.capturePrimaryCatalog(
+    datasetId: String, epoch: String, actorUid: String, operationId: String,
+    kind: String, productId: String, fields: JSONObject,
+): JSONObject {
+    initializeLiveSyncClock(LiveSyncClockRow(deviceId = UUID.randomUUID().toString()))
+    val clock = requireNotNull(liveSyncClock())
+    val now = System.currentTimeMillis()
+    val (stamp, nextClock) = issueLiveEditStamp(
+        LiveClockState(clock.lastIssuedMillis, clock.counter, clock.serverTimeOffsetMillis),
+        now, actorUid, operationId,
+    )
+    require(stamp.editedAtMillis <= Math.addExact(Math.addExact(now, clock.serverTimeOffsetMillis ?: 0L), 300_000L)) { "catalog-clock-ahead" }
+    requireStableId(productId)
+    requireStableId(operationId)
+    val key = "products-$productId"
+    val dependencies = liveFieldDependencies(key, fields).sorted()
+    // Match the server's bounded v2 command before committing an immutable
+    // primary journal entry. A permanently rejected opening would block sales.
+    require(dependencies.size <= 16) { "catalog-dependency-budget" }
+    val change = JSONObject().put("audience", "public").put("recordKey", key)
+        .put("fields", fields).put("dependencies", JSONArray(dependencies))
+    val body = JSONObject().put("schemaVersion", 2).put("datasetId", datasetId).put("epoch", epoch)
+        .put("kind", kind).put("operationId", operationId).put("actorUid", actorUid).put("deviceId", clock.deviceId)
+        .put("editedAtMillis", stamp.editedAtMillis.toString()).put("counter", stamp.counter.toString())
+        .put("changes", JSONArray().put(change))
+    putLiveSyncClock(clock.copy(lastIssuedMillis = nextClock.lastIssuedMillis, counter = nextClock.counter))
+    return body
+}
+
+internal suspend fun ShopDao.queuePrimaryOpeningCosts(productId: String, actorUid: String,
+    openingOperationId: String, quantity: Long, cost: Long) {
+    val dependency = JSONArray(listOf("products-$productId"))
+    val changes = JSONArray().put(JSONObject().put("audience", "private")
+        .put("recordKey", "productCosts-$productId")
+        .put("fields", JSONObject().put("buyingPrice", cost.toString())).put("dependencies", dependency))
+    if (quantity > 0) changes.put(JSONObject().put("audience", "private")
+        .put("recordKey", "openingCosts-$productId")
+        .put("fields", JSONObject().put("openingOperationId", openingOperationId)
+            .put("buyingPrice", cost.toString())).put("dependencies", dependency))
+    enqueueCatalogCapture(requireNotNull(datasetId()), actorUid, UUID.randomUUID().toString(), "edit", changes)
+}
+
 /** An arrival may update catalog prices, but those are metadata, not a
  * stock writer. Capture only the changed price fields rather than scanning
  * the full catalog. Buying price is only included for an Admin caller. */
@@ -306,7 +351,7 @@ private fun CategoryAttribute.liveFields(): JSONObject = JSONObject()
     .put("owner", JSONObject().put("categoryId", categoryId).put("productId", productId ?: JSONObject.NULL))
     .put("name", name).put("type", type.name).put("required", required).put("unit", unit).put("retired", retired)
 
-private fun Product.liveProductFields(): JSONObject = JSONObject()
+internal fun Product.liveProductFields(): JSONObject = JSONObject()
     .put("fitments", JSONArray(modelIds.sorted())).put("locations", JSONArray(locationIds.sorted()))
     .put("sku", sku).put("title", title).put("description", description)
     .put("priceRupees", priceRupees.toString()).put("threshold", lowStockThreshold?.toString() ?: JSONObject.NULL)
