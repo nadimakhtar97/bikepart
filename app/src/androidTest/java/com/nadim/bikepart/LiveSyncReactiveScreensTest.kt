@@ -38,8 +38,9 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
 
     private fun click(text: String) {
         await(text)
-        compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
-            .performScrollTo().performClick()
+        val node = compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
+        if (text != "Add items" || !node.isDisplayed()) node.performScrollTo()
+        node.performClick()
     }
 
     private fun tab(text: String) {

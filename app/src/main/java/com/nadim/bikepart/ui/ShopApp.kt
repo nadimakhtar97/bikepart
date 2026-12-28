@@ -899,7 +899,8 @@ private fun AuthorizedShopApp(
                                                     navigateTo(Screen.Cart)
                                                 },
                                                 onDeleteCarts = { versions ->
-                                                    model.write({
+                                                    // Match the Checkout-authorized draft editor deletion; keep version checks in Room.
+                                                    model.write(ShopPermission.Checkout, {
                                                         versions.forEach { (id, version) -> discardCart(id, version) }
                                                     })
                                                 },
@@ -1243,7 +1244,6 @@ private fun AuthorizedShopApp(
                                                 selectCustomerContact = model::selectCustomerContact,
                                                 step = model::stepCart,
                                                 removeProduct = model::removeCartProduct,
-                                                pause = ::back,
                                                 addProduct = { navigateTo(Screen.CartProducts) },
                                                 retry = { model.retryCart() },
                                                 reload = model::reloadCart,
@@ -1257,23 +1257,6 @@ private fun AuthorizedShopApp(
                                                             model.error.value = null
                                                             navigateTo(Screen.Checkout)
                                                         }
-                                                    }
-                                                },
-                                                discard = {
-                                                    cartDraft?.let { draft ->
-                                                        model.write(
-                                                            ShopPermission.Checkout,
-                                                            {
-                                                                discardCart(
-                                                                    draft.cart.id,
-                                                                    draft.cart.editVersion
-                                                                )
-                                                            },
-                                                            {
-                                                                newCartId =
-                                                                    ""; selectTab(Screen.Carts)
-                                                            },
-                                                        )
                                                     }
                                                 },
                                             )

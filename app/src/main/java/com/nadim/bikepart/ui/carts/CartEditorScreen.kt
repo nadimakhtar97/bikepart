@@ -47,7 +47,7 @@ import java.math.BigInteger
 
 @Composable
 internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: Boolean, error: ShopError?,
-    edit: (String) -> Unit, add: () -> Unit, retry: () -> Unit, reload: () -> Unit,
+    edit: (String) -> Unit, retry: () -> Unit, reload: () -> Unit,
     editPhone: (String) -> Unit, step: (String, Int) -> Unit,
     editAddress: ((String) -> Unit)? = null,
     customerSuggestions: List<CustomerContact> = emptyList(),
@@ -96,11 +96,6 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
                 }
             }
         }
-    }
-    ShopListGroup {
-        ShopListRow(stringResource(R.string.cart_add_products),
-            supporting = stringResource(R.string.cart_add_products_supporting), icon = R.drawable.ic_add,
-            enabled = !busy && !draft.dirty, onClick = add)
     }
     ShopGroup {
         // Autosave buffers typing while a commit is pending; structural actions wait.

@@ -1,0 +1,49 @@
+# Implementation plan: managed photo assets
+
+[Hub](../../sync/managed-photos/README.md) | [Design](../specs/2026-12-28-managed-photo-assets-design.md).
+
+Separate PRs, target develop or explicit stacked dependency branch if preceding PR unmerged. Never deploy/merge or configure real provider during development. Build/test via synthetic project and isolated Android emulators, not shop phones. Each phase includes security/contract review, docs update, red-green behavior tests, exact test outcomes and remaining activation gates.
+
+## Phase 1 — inactive foundation (this PR)
+
+- [x] Add `functions/test/managed-photo-assets.test.mjs` first; test 500000 cap, empty/oversize/noncanonical reference, exact SHA/size, no cross-scope/destination/adapter mismatch, read-back corrupt provider, repeated stable operation, same bytes copied to a second provider; no product/registry publication.
+- [x] Add `functions/src/managed-photo-assets.mjs`: strict `assetReference(bytes)`, `verifyAssetBytes(reference,bytes)`, `stageVerifiedAsset(adapter, request)`, `readVerifiedAsset(adapter,scope,location,reference)`. Adapter accepts bounded Buffer, trusted scope/destination, opaque operation ID; only verified candidate returned, not committed locator. Max500000 for new canonical bytes; no claims of JPEG validation yet.
+- [x] Register tests in functions/package.json, no dependency/exported trigger/network/rules/Room changes.
+- [x] Run pinned Node 22.15.1 `node --test functions/test/managed-photo-assets.test.mjs`, `bash tools/ci/test-functions.sh` (ICU76 checks and all Node units), `git diff --check`. Documentation links check. No Android code changed, no emulator needed for this pure contract.
+
+## Phase 2 — server authority and Drive (depends on 1)
+
+Planned new files functions/src/managed-photo-auth.mjs, managed-photo-registry.mjs, managed-photo-service.mjs, managed-photo-drive.mjs, managed-photo-oauth.mjs; functions/src/index.mjs guarded exports; firestore.rules explicit deny client registry access as needed, never widen existing audiences. Implement tests before each layer.
+
+1. Trusted Firebase Auth/active membership/current marker + dataset/epoch/product access; exact role allowlists; test forged caller/role/dataset, pending/revoked, owner/staff catalog read vs Admin only writes. Recheck after provider I/O.
+2. Firestore registry reservation, immutable op digest/idempotency, transaction CAS and publication only of verified refs; fake adapter tests with real Functions/Auth/Firestore emulator, duplicated/out-of-order operations, wrong hash, missing/deleted product, conditional conflict, bounded list/head/cursor. Deny direct client metadata/writes. Separate version/cutover marker, legacy guard, no activation yet.
+3. Drive adapter REST requests fixed endpoints/ids, idempotent create, verify exact private account/folder/file provenance and readback; bounded download, retry status mapping; mocked HTTP tests (wrong account, public/foreign file, oversize/corrupt, transient).
+4. Explicit OAuth enrollment with state/PKCE/code exchange, subject binding, secret storage adapter, revocation/reconnect. Synthetic token/secret-store fixtures; no actual secrets/consent. If secure design can't work with supported endpoint and scopes, stop and report specific requirement.
+
+Acceptance: pinned Functions unit and emulator scripts from functions/README.md plus new real callable emulator tests; deny tests for all new rules/paths; no client ability to call fake mode in hosted build. Real staging OAuth/Drive remain pending separately.
+
+## Phase 3 — Android sync and staff reads (depends on 2)
+
+Existing files ProductPhotos.kt, ProductPhotoDraft.kt, ProductPhotos UI (PhotoField), PrivateProductPhotoSync.kt, ProductPhotoSyncState.kt, Shop DAO/Database, ShopSession coordinator, PhoneSetupDownloader.kt, account routes; planned new ManagedPhotoEncoder.kt, ManagedPhotoClient.kt, ManagedPhotoSync.kt. Refactor exact interfaces after review; no duplicate writer. Implement bounded orientation/quality/dimensions, explicit errors and preview/cache tests, durable Room intent + WorkManager retry, callable client and distinct photo head checkpoint. Staff accepted head/cache read only, no Drive prompts; admin connection UI explicit. Core setup can finish if managed blob unavailable but photo heads status honest; test existing private costs and stock/sales unchanged. Validate restart, offline, duplicate, superseded edit, 20 photos/order, removal, tombstone, role change and legacy gating. Room v1 policy regenerate current schema only if needed; no destructive app reset.
+
+Acceptance: `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleStaging :app:lintDebug`. Actual Android API37 + local Auth/Firestore/Functions + synthetic provider two phone/workspaces: admin add/edit/remove, fresh staff and Admin, denied access, retries, process restart, missing assets and cache. APKSim only optional visual smoke, not sync proof. Verify no networking in offline Staging and production unchanged before marker.
+
+## Phase 4 — capacity, move, reconcile (depends on 2 and 3)
+
+Account capacity/reservation service + pure deterministic selector + move/reconcile background service, Admin settings and progress. Test primary full, secondary approved, all unavailable, unknown quota and throttle, concurrent reservations. Move read/verify/create/verify/CAS with old-location pins; interruption at every boundary, conflict, revocation, concurrent reader, exact bytes and location revision. Manual picker explicitly grants selected files, hash mismatch and foreign scope deny; never scan unrestricted. Test fake provider cross-provider moves, actual local callable and Android Admin UI, no actual Drive quota claim.
+
+## Phase 5 — backup/restore (depends on 4)
+
+LocalBackup.kt, DriveBackup.kt, provider-backed backup manifest and pin service; optional separately authorized backup account. Explicit format version; coherent snapshot, dedup blob copy and independent verified manifest, incomplete cannot restore. Android staged restore existing validation and activation, new dataset registry with exact refs, no credential restore. Tests: backup while moving and editing, failure before completion, manifest/blob tampering, expired grant, provider swap, old backup recoverability, permissions, cross-dataset denial, unchanged stock/sales/contacts/cost. No deletion automation. Actual isolated Android + backend integration and portable archive tests required.
+
+## Status table
+
+| Phase | Status and evidence |
+| --- | --- |
+| 1 | Implemented inactive contract; 6/6 focused fake-adapter tests and 66/66 pinned Functions unit tests + ICU parity passed. Relative links and diff checked; no exported functions or live behavior |
+| 2 | Planned, not implemented |
+| 3 | Planned, not implemented |
+| 4 | Planned, not implemented |
+| 5 | Planned, not implemented |
+| Hosted Staging consent, two real phones, move/reconcile, backup restore | Not authorized or verified. Explicit approval required |
+| Production deployment/migration/reset/deletion | Not authorized |
