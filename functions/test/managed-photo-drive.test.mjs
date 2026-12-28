@@ -96,3 +96,33 @@ test('metadata cap and network stream interruption fail without returning bytes'
   const interrupted=makeManagedDriveAdapter({scope,destination,subject:'sub',credential:async()=>({subject:'sub',accessToken:'synthetic-token'}),fetch:async()=>new Response(new ReadableStream({start(controller){controller.error(new Error('private transport detail'))}}))})
   await assert.rejects(interrupted.allocateObjectKey(scope,destination),error=>error.message==='retry')
 })
+
+import { makeManagedDriveFolderBinder } from '../src/managed-photo-drive.mjs'
+test('folder uses explicit pre-reserved Drive ID; verifies owner, purpose and scope even on conflict',async()=>{
+  let creates=0
+  const binding=managedDriveBinding(scope,destination.accountKey)
+  const calls=[]
+  const fetch=async(url,options)=>{
+    const u=new URL(url);calls.push(u)
+    const json=(value,status=200)=>new Response(JSON.stringify(value),{status})
+    if(u.pathname.endsWith('/generateIds'))return json({ids:['new-folder']})
+    if(u.pathname==='/drive/v3/files'&&options.method==='POST'){
+      creates++;const body=JSON.parse(options.body)
+      assert.equal(body.id,'new-folder');assert.equal(body.mimeType,'application/vnd.google-apps.folder')
+      assert.equal(body.name,'BikePart Staging managed product photos')
+      assert.deepEqual(body.appProperties,{bikepartScope:binding,bikepartPurpose:'live'})
+      return creates===1?json({id:'new-folder'}):json({},409)
+    }
+    if(u.pathname.endsWith('/permissions'))return json({permissions:[{type:'user',role:'owner'}]})
+    if(u.pathname.endsWith('/new-folder'))return json({id:'new-folder',mimeType:'application/vnd.google-apps.folder',trashed:false,ownedByMe:true,appProperties:{bikepartScope:binding,bikepartPurpose:'live'}})
+    throw new Error('unexpected')
+  }
+  const folder=makeManagedDriveFolderBinder({scope,accountKey:destination.accountKey,subject:'sub',
+    folderLabel:'BikePart Staging managed product photos',credential:async()=>({subject:'sub',accessToken:'token'}),fetch})
+  assert.equal(await folder.allocateFolderKey(),'new-folder')
+  await folder.bindFolder('new-folder',false)
+  await folder.bindFolder('new-folder',false)
+  await folder.bindFolder('new-folder',true)
+  assert.equal(creates,2,'reconnect verifies existing folder without create')
+  assert.equal(calls.filter(u=>u.pathname.endsWith('/generateIds')).length,1)
+})

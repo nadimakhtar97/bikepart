@@ -52,30 +52,7 @@ function sameScope(a,b) {
   return ['projectId','shopId','datasetId','epoch'].every(key=>a[key]===b[key])
 }
 
-/** Inactive server-only adapter. A credential supplier has already verified the
- * Google subject and holds server-side consent; no Android tokens are accepted.
- * The registry must durably reserve allocateObjectKey() output before invoking
- * putIfAbsent(...,objectKey). Only fixed Drive endpoints and registered folder
- * are reachable. Not exported or connected to production OAuth here.
- */
-export function makeManagedDriveAdapter({scope,destination,subject,credential,fetch}) {
-  checkScope(scope)
-  if (destination?.provider!=='drive' || !token(destination.accountKey) ||
-      !token(destination.folderKey) || typeof subject!=='string' || !subject ||
-      typeof credential!=='function' || typeof fetch!=='function') denied()
-  const boundScope={...scope}, bound={...destination}, binding=managedDriveBinding(boundScope,bound.accountKey)
-  function checkTarget(candidateScope,target,hasObject=false) {
-    if(!sameScope(candidateScope,boundScope) || target?.provider!=='drive' ||
-        target.accountKey!==bound.accountKey || target.folderKey!==bound.folderKey ||
-        (hasObject && !token(target.objectKey))) denied()
-  }
-  async function access() {
-    let verified
-    try {verified=await credential()} catch {throw new Error('reconnect-required')}
-    if(verified?.subject!==subject || typeof verified.accessToken!=='string' ||
-        !verified.accessToken || /[\r\n]/.test(verified.accessToken)) denied()
-    return verified.accessToken
-  }
+function scopedClient(fetch,binding) {
   async function request(url,accessToken,{method='GET',body,contentType,allowConflict=false}={}) {
     let response
     try {
@@ -104,6 +81,34 @@ export function makeManagedDriveAdapter({scope,destination,subject,credential,fe
         permissions.permissions[0].role!=='owner') fail()
     return value
   }
+  return {request,privateMetadata}
+}
+
+/** Inactive server-only adapter. A credential supplier has already verified the
+ * Google subject and holds server-side consent; no Android tokens are accepted.
+ * The registry must durably reserve allocateObjectKey() output before invoking
+ * putIfAbsent(...,objectKey). Only fixed Drive endpoints and registered folder
+ * are reachable. Not exported or connected to production OAuth here.
+ */
+export function makeManagedDriveAdapter({scope,destination,subject,credential,fetch}) {
+  checkScope(scope)
+  if (destination?.provider!=='drive' || !token(destination.accountKey) ||
+      !token(destination.folderKey) || typeof subject!=='string' || !subject ||
+      typeof credential!=='function' || typeof fetch!=='function') denied()
+  const boundScope={...scope}, bound={...destination}, binding=managedDriveBinding(boundScope,bound.accountKey)
+  function checkTarget(candidateScope,target,hasObject=false) {
+    if(!sameScope(candidateScope,boundScope) || target?.provider!=='drive' ||
+        target.accountKey!==bound.accountKey || target.folderKey!==bound.folderKey ||
+        (hasObject && !token(target.objectKey))) denied()
+  }
+  async function access() {
+    let verified
+    try {verified=await credential()} catch {throw new Error('reconnect-required')}
+    if(verified?.subject!==subject || typeof verified.accessToken!=='string' ||
+        !verified.accessToken || /[\r\n]/.test(verified.accessToken)) denied()
+    return verified.accessToken
+  }
+  const {request,privateMetadata}=scopedClient(fetch,binding)
   async function folder(accessToken) {
     const metadata=await privateMetadata(bound.folderKey,accessToken)
     if(metadata.mimeType!==FOLDER || metadata.appProperties?.bikepartPurpose!=='live') fail()
@@ -154,6 +159,45 @@ export function makeManagedDriveAdapter({scope,destination,subject,credential,fe
       await folder(accessToken)
       if(await file(location.objectKey,accessToken,maxBytes)!==sha256) fail()
       return bytes
+    },
+  }
+}
+
+/** New folder IDs are generated and reserved by the enrollment attempt before
+ * creation. Existing bound folders are only verified, never recreated by name.
+ * Caller supplies trusted account-scoped credential and explicit environment label.
+ */
+export function makeManagedDriveFolderBinder({scope,accountKey,subject,folderLabel,credential,fetch}) {
+  const binding=managedDriveBinding(scope,accountKey)
+  if(typeof subject!=='string'||!subject||typeof credential!=='function'||typeof fetch!=='function'||
+      !['BikePart managed product photos','BikePart Staging managed product photos'].includes(folderLabel)) denied()
+  const {request,privateMetadata}=scopedClient(fetch,binding)
+  async function access() {
+    let value
+    try{value=await credential()}catch{throw new Error('reconnect-required')}
+    if(value?.subject!==subject||typeof value.accessToken!=='string'||!value.accessToken||/[\r\n]/.test(value.accessToken))denied()
+    return value.accessToken
+  }
+  return {
+    async allocateFolderKey() {
+      const accessToken=await access()
+      const value=await json(await request(API+'/files/generateIds?count=1&space=drive&type=files',accessToken))
+      if(!Array.isArray(value?.ids)||value.ids.length!==1||!token(value.ids[0]))fail()
+      return value.ids[0]
+    },
+    async bindFolder(folderKey,existing) {
+      if(!token(folderKey)||typeof existing!=='boolean')denied()
+      const accessToken=await access()
+      if(!existing){
+        const response=await request(API+'/files?ignoreDefaultVisibility=true&fields=id',accessToken,{
+          method:'POST',contentType:'application/json',allowConflict:true,body:JSON.stringify({
+            id:folderKey,name:folderLabel,mimeType:FOLDER,appProperties:{bikepartScope:binding,bikepartPurpose:'live'},
+          })})
+        if(response&&(await json(response))?.id!==folderKey)fail()
+      }
+      const metadata=await privateMetadata(folderKey,accessToken)
+      if(metadata.mimeType!==FOLDER||metadata.appProperties?.bikepartPurpose!=='live')fail()
+      return folderKey
     },
   }
 }
