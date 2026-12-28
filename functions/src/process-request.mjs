@@ -24,6 +24,13 @@ export async function processRequest(db, shopId, request, options = {}) {
         base.collection('managedPhotoCursor').doc('current'))
       if (photoProtocol.data()?.state==='active' || photoCursor.exists) return reject('managed-photo-active')
     }
+    // The future server-owned authority record freezes old product stock and
+    // lifecycle writers even in the preparing or retired state. Existing terminal
+    // results above remain replayable without effects. Pure metadata can continue.
+    const stockAffecting=request.changes.some(c=>recordType(c.recordKey)==='products' &&
+      (['create','create-product','delete','restore'].includes(request.kind) || Object.hasOwn(c.fields,'archived')))
+    if(stockAffecting && (await tx.get(db.doc(`shops/${shopId}/checkoutAuthority/current`))).exists)
+      return reject('primary-authority-required')
     const openingChange=request.kind==='create-product' ? request.changes.find(c=>recordType(c.recordKey)==='products') : null
     const opening=openingChange ? {productId:openingChange.recordKey.slice('products-'.length),...openingChange.fields.openingStock} : null
     const changes=request.changes.map(c=> {

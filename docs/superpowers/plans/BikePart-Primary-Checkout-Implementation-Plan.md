@@ -101,6 +101,8 @@ Phase 1 evidence: docs and baseline tests completed; 153 JVM, 177 Functions test
 - [ ] Create Kotlin `sync/CheckoutAuthority.kt` model and typed states; retain current server permission and dataset fences. Persist only enrollment proof/epoch metadata in Room; key material outside backup.
 - [ ] Test create/activate/retire idempotently, role revoked, lost device, reload and same UID distinct installations. Negative direct Firestore write cases must be rejected by deployed schema rules in local emulator. No runtime activation yet.
 
+Phase 2A implements the offline device key/proofs, trusted enrollment/preparation helpers and legacy-writer fences. It remains inactive: Phase 2B must verify real Auth transport, current authority/readiness state, Android enrollment integration and explicitly gated activation with the ledger. No authority state is created by the shipped entry point yet. See [security review](../../reviews/primary-checkout-authority-security.md).
+
 ### Phase 3 — Primary durable transaction ledger and outbox
 - [ ] Test `primaryAuthorityAllowsFullVerifiedStock`: 50k SKU baseline, product A stock 10, sale 10 accepted once; next sale rejected, no per-SKU allocation row needed.
 - [ ] Test simultaneous local operations, competing sale/correction, product archival boundary, Room transaction rollback and process restart.

@@ -393,15 +393,16 @@ test('active v2 tombstone rejects a malicious new online checkout hold',async()=
   assert.deepEqual((await f.shop.collection('stockBalances').doc(f.productId).get()).data(),f.head)
   assert.equal((await f.shop.collection('sales').get()).size,0)
 })
-// Post-change contract verification: absent accepted authority is not a legacy
-// fallback, but a different dataset or inactive v2 marker is intentionally legacy.
-test('v2 arrival fails closed for missing accepted product and leaves other datasets and inactive markers unchanged',async()=> {
+// Legacy fallback was removed in ADR 0010. All unavailable/mismatched
+// lifecycle authority must fail closed, including a paused live marker.
+test('v2 arrival fails closed for missing accepted product, other datasets and inactive markers',async()=> {
   for(const mode of ['missing','foreign-dataset','paused']) {
     const f=await financialFixture();await f.remove()
     if(mode==='missing')await f.base.collection('publicHeads').doc(f.key).delete()
     if(mode==='foreign-dataset')await f.shop.collection('sync').doc('live').update({datasetId:randomUUID()})
     if(mode==='paused')await f.shop.collection('sync').doc('live').update({state:'paused'})
-    await arrival(f,mode==='missing'?403:200)
+    await arrival(f,403)
+    assert.deepEqual((await f.shop.collection('stockBalances').doc(f.productId).get()).data(),f.head)
   }
 })
 test('explicit newer Admin restoration reopens arrivals and editors cannot restore through rules',async()=> {
@@ -472,7 +473,7 @@ test('unrelated deletion invalidates pending staging and finalization, and resto
   await finish(f,fresh)
   assert.equal((await f.shop.collection('sales').get()).size,1)
 })
-test('active v2 rejects missing or spoofed lifecycle epoch and malformed fence, legacy datasets keep old attempts',async()=> {
+test('active v2 rejects missing or spoofed lifecycle epoch, malformed fence and paused marker',async()=> {
   const f=await financialFixture(), attempt=await begin(f)
   const candidate=async(patch,expected=403)=> {
     const next={...attempt,saleId:randomUUID(),attemptId:randomUUID(),...patch}
@@ -489,7 +490,7 @@ test('active v2 rejects missing or spoofed lifecycle epoch and malformed fence, 
   await f.shop.collection('sync').doc('live').update({epoch:randomUUID()})
   await stage(f,attempt,f.productId,f.head,403)
   await f.shop.collection('sync').doc('live').update({state:'paused'})
-  await candidate({lifecycleEpoch:undefined,lifecycleFence:undefined},200)
+  await candidate({lifecycleEpoch:undefined,lifecycleFence:undefined},403)
 })
 test('24-product active v2 checkout stays within staged rules lookup limits',async(t)=> {
   const f=await financialFixture(), products=[f.productId,...Array.from({length:23},()=>randomUUID())]
