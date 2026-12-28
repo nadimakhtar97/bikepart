@@ -14,6 +14,9 @@ import org.junit.Test
 
 @HiltAndroidTest
 class TemplateWorkflowTest : HiltShopTest() {
+    @org.junit.Before fun requireTemplateRegressionBuild() {
+        org.junit.Assume.assumeTrue("Run with -PbikepartTestProductTemplates=true in a disposable Debug test build", BuildConfig.PRODUCT_TEMPLATES_ENABLED)
+    }
     @get:Rule val compose = createEmptyComposeRule()
     private fun await(text: String) = compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun click(text: String) {
@@ -124,23 +127,25 @@ class TemplateWorkflowTest : HiltShopTest() {
             input("Opening stock (pieces)", "0"); input("Selling price (whole rupees)", "120")
             compose.onNodeWithText("Save product").performScrollTo()
             androidx.test.espresso.Espresso.closeSoftKeyboard()
-            click("Save product"); await("Edit details")
+            click("Save product"); await("Product details")
             val product = snapshot().products.single { it.title == productTitle }
             assertEquals(0L, product.quantity); assertEquals(120L, product.priceRupees)
             assertTrue(product.locationIds.isEmpty())
             val definition = snapshot().attributes.single { it.productId == product.id }
             assertEquals("Local code", definition.name)
             assertEquals(AttributeValue.Text("A-01"), product.attributes[definition.id])
-            click("Copy catalog details"); await("Save product")
+            compose.onNodeWithContentDescription("More product actions").performClick()
+            compose.onNodeWithText("Copy catalog details").performClick(); await("Save product")
             input("Title (required)", "Copied product $suffix")
             input("Opening stock (pieces)", "1"); input("Selling price (whole rupees)", "85")
             androidx.test.espresso.Espresso.closeSoftKeyboard()
-            click("Save product"); await("Edit details")
+            click("Save product"); await("Product details")
             val copied = snapshot().products.single { it.title == "Copied product $suffix" }
             assertEquals(1L, copied.quantity); assertEquals(85L, copied.priceRupees)
             assertNotEquals(product.sku, copied.sku)
             assertNotEquals(definition.id, snapshot().attributes.single { it.productId == copied.id }.id)
-            click("Create template from product")
+            compose.onNodeWithContentDescription("More product actions").performClick()
+            compose.onNodeWithText("Create template from product").performClick()
             input("Title (required)", "From product $suffix")
             androidx.test.espresso.Espresso.closeSoftKeyboard()
             click("Save template"); await("Edit template")

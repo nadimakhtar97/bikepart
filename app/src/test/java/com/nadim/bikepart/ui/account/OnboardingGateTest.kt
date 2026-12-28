@@ -49,4 +49,13 @@ class OnboardingGateTest {
         assertEquals(SetupGate.SetupFailed, setupGate(PhoneSetup.NeedsSetup, SetupFailure.Offline))
         assertEquals(SetupGate.BlockedDifferentDataset, setupGate(PhoneSetup.BlockedDifferentDataset, null))
     }
+
+    @Test fun transientRecheckIsPresentationOnlyForPreviouslyReadyWorkspace() {
+        assertEquals(true, shouldShowWorkspaceRecheck(null, null, true))
+        assertEquals(false, shouldShowWorkspaceRecheck(null, null, false))
+        assertEquals(false, shouldShowWorkspaceRecheck(null, SetupFailure.LoadFailed, true))
+        assertEquals(false, shouldShowWorkspaceRecheck(PhoneSetup.NeedsSetup, null, true))
+        assertEquals(false, shouldShowWorkspaceRecheck(PhoneSetup.BlockedDifferentDataset, null, true))
+        assertEquals(false, shouldShowWorkspaceRecheck(PhoneSetup.Ready, null, true))
+    }
 }

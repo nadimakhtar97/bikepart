@@ -37,6 +37,52 @@ with visible text labels, and a selectable Appearance row with a passive
 `RadioButton`. Shared components support screen-specific accessibility labels,
 long text, disabled states and keyboard navigation.
 
+### Motion and screen continuity
+
+Use the shared Navigation 3 `ShopNavigationDisplay` for destination changes,
+including the synthetic Debug Demo. Do not wrap each route in its own full-screen
+`AnimatedContent`, `Crossfade`, or manual delay. Use the existing Material 3
+Expressive `MaterialTheme.motionScheme` fast spatial/effects specs: ordinary
+hierarchical push/pop moves the incoming surface a small logical 12dp in
+opposite directions (RTL-aware), with a nearly opaque effect. Peer primary tabs
+use a quiet non-directional effect. The themed `surface` behind the changing
+content remains stable. Respect system animation-duration scaling; frequent
+shop actions must remain available and not wait for animation. Keep existing
+Material tabs, sheets, dialogs and native system flows in their own animation
+and accessibility contracts.
+
+The shop presently shares selected product/cart/form state across routes. A
+transition must have only one live destination and one action/effect owner; the
+active-entry gate surrounds Navigation 3's saveable-state decorator so a route
+can preserve its saved UI without composing two versions. Do not retain an
+outgoing scanner/camera/cart/checkout/receipt or sensitive account, backup,
+diagnostic or USB label route for visual animation. Those route boundaries snap
+rather than risking stale form state/callbacks. Predictive Back follows the
+current allowed surface for ordinary routes; cancellation leaves the same route,
+commit runs the existing Back action once. Do not compose a previous live route
+with the current selection merely to provide a preview. A richer previous-screen
+preview requires independent per-entry state/lifecycle and permission evidence.
+
+A same-route data update, list refresh, progress update, or active primary-tab
+reselection is not a new destination. Preserve search, scroll and saveable state;
+only explicit programmatic search/filter shortcuts may intentionally reset
+those values. Treat route identity and stack changes as one navigation decision.
+Transient access/phone setup rechecks of a previously verified same workspace
+use a neutral same-theme checking surface, not retained authorized contents.
+Actual sign-out, revocation, different identity/dataset and setup failures remain
+immediate gates. Never animate stale protected pixels across these boundaries,
+mask a loading error, delay authorization, or change sync/access cadence to make
+an animation look smoother.
+
+Inspect [Navigation 3 transition guidance](https://developer.android.com/guide/navigation/navigation-3/animate-destinations),
+[Material motion scheme](https://developer.android.com/reference/kotlin/androidx/compose/material3/MotionScheme),
+and [predictive Back design](https://developer.android.com/design/ui/mobile/guides/patterns/predictive-back)
+against the pinned dependency versions. Test normal and disabled animation scale,
+forward/back, repeated rapid navigation, cancel/commit, same-route refresh,
+recreation, input/scroll state and access-gate behavior. APKSim is useful for
+visual smoke only; verify gesture semantics on an actual emulator/device and
+report physical frame-time/jank checks separately.
+
 ## Platform foundations and visual styles
 
 Use `ShopTextField` for form inputs. It wraps Compose Material 3's

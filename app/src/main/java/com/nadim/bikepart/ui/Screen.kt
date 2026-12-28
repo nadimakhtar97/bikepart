@@ -1,5 +1,6 @@
 package com.nadim.bikepart.ui
 
+import com.nadim.bikepart.BuildConfig
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
@@ -104,8 +105,9 @@ internal fun ShopMembership?.allows(screen: Screen): Boolean {
         Screen.Sales, is Screen.SalesForRange, Screen.Receipt, Screen.Reports -> allows(ShopPermission.ReadSales)
         Screen.ReceiveProducts, Screen.Arrival -> allows(ShopPermission.ReceiveStock)
         Screen.Correction -> allows(ShopPermission.CorrectStock)
-        Screen.Create, Screen.Edit, Screen.Fields, Screen.Templates, Screen.TemplateDetail,
-        Screen.TemplateForm, Screen.Categories, is Screen.CategoryDetail, Screen.FindingLookups ->
+        Screen.Templates, Screen.TemplateDetail, Screen.TemplateForm ->
+            BuildConfig.PRODUCT_TEMPLATES_ENABLED && allows(ShopPermission.EditProducts)
+        Screen.Create, Screen.Edit, Screen.Fields, Screen.Categories, is Screen.CategoryDetail, Screen.FindingLookups ->
             allows(ShopPermission.EditProducts)
         Screen.DeveloperOption, Screen.Backups, Screen.Labels, Screen.CatalogSync, Screen.SyncStatus ->
             role == ShopRole.Admin
@@ -116,8 +118,11 @@ internal fun ShopMembership?.allows(screen: Screen): Boolean {
 internal val LocalShopMembership = staticCompositionLocalOf<ShopMembership?> { null }
 
 @Suppress("DEPRECATION")
-internal fun Screen.migratedForRestore(): Screen =
-    if (this is Screen.CatalogSync) Screen.SyncStatus else this
+internal fun Screen.migratedForRestore(): Screen = when {
+    this is Screen.CatalogSync -> Screen.SyncStatus
+    !BuildConfig.PRODUCT_TEMPLATES_ENABLED && this in listOf(Screen.Templates, Screen.TemplateDetail, Screen.TemplateForm) -> Screen.More
+    else -> this
+}
 
 internal val screenSaver: Saver<Screen, Any> = Saver(
     save = { it },
@@ -128,7 +133,10 @@ internal val screenBackStackSaver: Saver<MutableList<Screen>, Any> = listSaver(
     save = { stack -> stack.toList() },
     restore = { screens ->
         mutableStateListOf<Screen>().apply {
-            addAll(screens.map { (it as Screen).migratedForRestore() })
+            screens.forEach { saved ->
+                val screen = (saved as Screen).migratedForRestore()
+                if (lastOrNull() != screen) add(screen)
+            }
         }
     },
 )

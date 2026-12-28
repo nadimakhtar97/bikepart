@@ -32,7 +32,7 @@ import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.carts.CartEditor
 import com.nadim.bikepart.ui.products.ArchivedProducts
 import com.nadim.bikepart.ui.products.ProductDetails
-import com.nadim.bikepart.ui.products.ProductEditAction
+import com.nadim.bikepart.ui.products.ProductDetailActions
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -91,13 +91,12 @@ class LiveProductLifecycleUiTest(
 
     private fun showDetails(member: ShopMembership = admin, item: Product = product) {
         show(member) {
-            ProductEditAction(item, false) {}
+            ProductDetailActions(item, false, onEdit = {})
             ProductDetails(
                 shop = shop.copy(products = listOf(item)), product = item,
-                onManage = {}, loadPhoto = { null }, busy = false,
-                onCopy = {}, onTemplate = {}, onCorrection = {}, onArchive = {},
+                loadPhoto = { null }, busy = false,
+                onCorrection = {},
                 onReceive = {}, onLabels = {},
-                correctionHistory = {},
             )
         }
     }
@@ -116,8 +115,8 @@ class LiveProductLifecycleUiTest(
     @Test fun adminCanReachExplicitRestoreOnDeletedDetail() {
         showDetails()
         compose.onNodeWithText(product.title).assertExists()
-        compose.onNodeWithText("Restore product").performScrollTo()
-            .assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithContentDescription("More product actions").performClick()
+        compose.onNodeWithText("Restore product").assertIsDisplayed().assertIsEnabled()
     }
 
     @Test fun ownerWithAllPermissionsCannotRestoreDeletedProduct() {
@@ -138,7 +137,8 @@ class LiveProductLifecycleUiTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {},
+                edit = {}, editPhone = {}, step = { _, _ -> }, retry = {}, reload = {},
+                removeProduct = {},
             )
         }
         compose.onNodeWithText(product.title).assertExists()
@@ -154,7 +154,8 @@ class LiveProductLifecycleUiTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { id, delta -> if (delta == -1) removed = id }, add = {}, retry = {}, reload = {},
+                edit = {}, editPhone = {}, step = { id, delta -> if (delta == -1) removed = id }, retry = {}, reload = {},
+                removeProduct = {},
             )
         }
         compose.onNodeWithText(product.title).assertExists()
@@ -179,10 +180,12 @@ class LiveProductLifecycleUiTest(
     @Test fun activeProductDeletionRequiresConfirmation() {
         showDetails(item = product.copy(deleted = false))
         compose.onNodeWithText(product.title).assertExists()
-        compose.onNodeWithText("Delete product").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithContentDescription("More product actions").performClick()
+        compose.onNodeWithText("Delete product").assertIsEnabled().performClick()
         compose.onNodeWithText("Delete product?").assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
         compose.onNodeWithText("Delete product?").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More product actions").performClick()
         compose.onNodeWithText("Edit details").assertExists()
     }
 }
