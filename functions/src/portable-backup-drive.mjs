@@ -87,6 +87,19 @@ export function makePortableDriveAdapter({backupScope,subject,credential,fetch,m
       if(total!==ref.sizeBytes||digest.digest('hex')!==ref.sha256||used<1)fail()
       await send(true);await folder();await file(args)
     },
+    async readRange(args){
+      target(args,true);const {offset}=args,size=args.reference.sizeBytes
+      if(!Number.isSafeInteger(offset)||offset<0||offset%PORTABLE_CHUNK_MAX_BYTES!==0||offset>=size)fail()
+      const count=Math.min(PORTABLE_CHUNK_MAX_BYTES,size-offset),end=offset+count-1
+      await folder();await file(args)
+      const response=await c.request(API+'/files/'+args.location.objectKey+'?alt=media',{headers:{Range:`bytes=${offset}-${end}`}})
+      const length=response.headers.get('content-length')
+      if(response.status!==206||response.headers.get('content-range')!==`bytes ${offset}-${end}/${size}`||(length!==null&&length!==String(count))||!response.body){await response.body?.cancel();fail()}
+      const reader=response.body.getReader(),bytes=Buffer.alloc(count);let used=0
+      try{for(;;){const part=await reader.read();if(part.done)break;if(part.value.length>count-used)fail();bytes.set(part.value,used);used+=part.value.length}if(used!==count)fail()}
+      finally{await reader.cancel();reader.releaseLock()}
+      await folder();await file(args);return bytes
+    },
     async openRead(args){
       target(args,true);await folder();await file(args)
       const response=await c.request(API+'/files/'+args.location.objectKey+'?alt=media'),declared=response.headers.get('content-length')

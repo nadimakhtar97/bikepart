@@ -1,11 +1,12 @@
 import {createHash} from 'node:crypto'
+import {FieldPath} from 'firebase-admin/firestore'
 import {digest} from './commit.mjs'
 import {authorizeManagedPhoto,verifyManagedPhotoToken} from './managed-photo-auth.mjs'
 import {
   validatePortableBackupPlan, requiredBackupObjects, requiredBackupObject, verifyPortableBackupPin,
   validatePortableBackupPin, acceptPortableBackupPin, buildPortableBackupManifest,
   verifyPortableBackupCompletion, validatePortableBackupMarker, normalizePortableRestoreSelection, preparePortableRestore,
-  encodePortableBackupManifest, PORTABLE_CHUNK_MAX_BYTES,
+  encodePortableBackupManifest, PORTABLE_CHUNK_MAX_BYTES, inspectPortableRestoreSnapshot, restorePinIdentity, validateRestorePin,
 } from './portable-backup.mjs'
 
 // INTERNAL ONLY. These shop-level collections intentionally do not depend on
@@ -259,6 +260,9 @@ export async function completePortableBackupCapture(options,value,receipt,limits
       return validatePortableBackupMarker(selected.capture.marker,limits)
     }
     tx.update(selected.captureRef,{state:'complete',marker,completedAt:time(options)})
+    // Immutable redacted restore history, independent of historical live epoch.
+    tx.create(selected.shop.collection('portableBackupAccounts').doc(plan.destination.accountKey).collection('completedCaptures').doc(plan.capture.captureId),{
+      source:plan.source,capture:plan.capture,snapshot:plan.snapshot,dependencyCount:expected-1,planDigest:plan.planDigest})
     return marker
   })
 }
@@ -273,7 +277,7 @@ async function restoreState(tx,options,selection,uid,limits,accountRevision) {
   if(!positive(data.expectedPins)||data.verifiedPins!==data.expectedPins)fail('backup-verification-failed')
   const marker=validatePortableBackupMarker(data.marker,limits)
   if(!markerMatches(data,marker))fail('backup-verification-failed')
-  return {marker,accountRevision:selected.accountRevision}
+  return {marker,accountRevision:selected.accountRevision,shop:selected.shop}
 }
 
 /** Trusted restore orchestrator only. A completed provider manifest marker is
@@ -403,4 +407,61 @@ export async function uploadPortableBackupManifest(options,value,limits){
   async function* open(){for(let offset=0;offset<bytes.length;offset+=PORTABLE_CHUNK_MAX_BYTES)yield bytes.subarray(offset,offset+PORTABLE_CHUNK_MAX_BYTES)}
   const receipt=await putReserved(fenced,plan,descriptor,open,uid,expected,limits,accountRevision)
   return completePortableBackupCapture(fenced,plan,receipt,limits)
+}
+
+
+/** Derive historical selection exclusively from a completed server marker.
+ * Client provides opaque account/capture ID only, never a source locator. */
+export async function lookupPortableRestoreSelection(options,request,limits){
+  if(!token(request.accountKey)||typeof request.captureId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(request.captureId))fail('denied')
+  const uid=await actor(options)
+  return options.db.runTransaction(async tx=>{
+    const shop=options.db.doc('shops/'+options.config.shopId),data=(await tx.get(shop.collection('portableBackupCaptures').doc(request.captureId))).data()
+    if(!data||data.destination?.accountKey!==request.accountKey)fail('denied')
+    const selection=normalizePortableRestoreSelection({source:data.source,captureId:request.captureId,destination:data.destination})
+    const state=await restoreState(tx,options,selection,uid,limits);return {selection,marker:state.marker,accountRevision:state.accountRevision}
+  })
+}
+export async function listPortableCompletedCaptures(options,request,limits){
+  const {scope,accountKey,afterCaptureId,limit}=request
+  if(!scope||Object.keys(scope).length!==2||scope.projectId!==options.config.projectId||scope.shopId!==options.config.shopId||!token(accountKey)||!(afterCaptureId===null||typeof afterCaptureId==='string'&&/^[a-f0-9-]{36}$/.test(afterCaptureId))||!Number.isSafeInteger(limit)||limit<1||limit>50)fail('denied')
+  const uid=await actor(options)
+  return options.db.runTransaction(async tx=>{
+    const shop=options.db.doc('shops/'+scope.shopId),accountRef=shop.collection('portableBackupAccounts').doc(accountKey),account=(await tx.get(accountRef)).data()
+    if(!account)fail('denied')
+    await gate(tx,options,{source:scope,destination:{provider:account.provider,accountKey,folderKey:account.folderKey}},uid,'restore')
+    let query=accountRef.collection('completedCaptures').orderBy(FieldPath.documentId()).limit(limit+1);if(afterCaptureId!==null)query=query.startAfter(afterCaptureId)
+    const rows=(await tx.get(query)).docs,selected=rows.slice(0,limit),captures=[]
+    for(const row of selected){const data=row.data(),captureId=row.id,state=await restoreState(tx,options,normalizePortableRestoreSelection({source:data.source,captureId,destination:{provider:account.provider,accountKey,folderKey:account.folderKey}}),uid,limits)
+      if(data.planDigest!==state.marker.planDigest||data.capture?.captureId!==captureId)fail('backup-verification-failed');captures.push({source:data.source,capture:data.capture,snapshot:data.snapshot,dependencyCount:data.dependencyCount,planDigest:data.planDigest})}
+    return {captures,nextCaptureId:rows.length>limit?selected.at(-1).id:null}
+  })
+}
+function restoreServices(options,selection,uid,state,limits,staging){
+  return {authorize:async context=>{
+    if(context.operation!=='restore'||context.captureId!==selection.captureId||!same(context.source,selection.source)||!same(context.backupScope,scopeFor(selection)))return false
+    await stillActor(options,uid);const current=await options.db.runTransaction(tx=>restoreState(tx,options,selection,uid,limits,state.accountRevision));return same(current.marker,state.marker)
+  },openRead:options.openRead,staging}
+}
+export async function inspectStoredRestoreSnapshot(options,value,staging,limits){
+  const selection=normalizePortableRestoreSelection(value),uid=await actor(options),state=await options.db.runTransaction(tx=>restoreState(tx,options,selection,uid,limits))
+  return inspectPortableRestoreSnapshot(state.marker,selection,restoreServices(options,selection,uid,state,limits,staging),limits)
+}
+export async function readStoredRestoreRange(options,value,request,limits){
+  const selection=normalizePortableRestoreSelection(value),uid=await actor(options),offset=request.offset
+  if(!Number.isSafeInteger(offset)||offset<0||offset%PORTABLE_CHUNK_MAX_BYTES!==0||typeof options.adapter?.readRange!=='function')fail('invalid-portable-backup')
+  async function read(tx,revision){
+    const state=await restoreState(tx,options,selection,uid,limits,revision),object=restorePinIdentity(state.marker,request.kind,request.reference,limits)
+    if(offset>=object.reference.sizeBytes)fail('invalid-portable-backup')
+    const {objectRef,pinRef}=objectRefs(state.shop,object),[objectData,pinData]=await tx.getAll(objectRef,pinRef)
+    if(!objectData.exists||!pinData.exists)fail('backup-verification-failed')
+    const pin=validateRestorePin(state.marker,object,pinData.data(),limits),registered=checkedObject(selection,object,objectData.data())
+    if(!same(registered,{kind:pin.kind,reference:pin.reference,location:pin.location,locationRevision:pin.locationRevision}))fail('backup-verification-failed')
+    return {pin,marker:state.marker,revision:state.accountRevision}
+  }
+  const before=await options.db.runTransaction(tx=>read(tx))
+  const bytes=await options.adapter.readRange({backupScope:before.pin.backupScope,kind:before.pin.kind,reference:before.pin.reference,location:before.pin.location,offset})
+  if(!(bytes instanceof Uint8Array)||bytes.length!==Math.min(PORTABLE_CHUNK_MAX_BYTES,before.pin.reference.sizeBytes-offset))fail('backup-verification-failed')
+  await stillActor(options,uid);const after=await options.db.runTransaction(tx=>read(tx,before.revision));if(!same(before.pin,after.pin)||!same(before.marker,after.marker))fail('session-changed')
+  return Buffer.from(bytes)
 }

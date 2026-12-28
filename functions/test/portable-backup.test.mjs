@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto'
 import {
   makePortableBackupPlan, requiredBackupObjects, verifyPortableBackupPin,
   acceptPortableBackupPin, buildPortableBackupManifest, encodePortableBackupManifest,
-  verifyPortableBackupCompletion, preparePortableRestore,
+  verifyPortableBackupCompletion, preparePortableRestore, inspectPortableRestoreSnapshot,
 } from '../src/portable-backup.mjs'
 
 const limits={maxSnapshotBytes:2_000_000,maxPhotoReferences:100,maxManifestBytes:100_000}
@@ -209,4 +209,10 @@ test('restore aborts on manifest tamper, missing/corrupt blob, wrong business re
   let calls=0
   const revoked={...storage.services,authorize:async request=>++calls<=3 && storage.services.authorize(request)}
   await reject(staging(p),revoked,/backup-denied/)
+})
+
+test('restore transport preflight verifies exact manifest and business subset before advertising dependencies, not photo activation',async()=>{
+  const p=plan(),storage=fakeStorage(p),done=await completed(p,storage),stage=staging(p);storage.reads.length=0
+  const manifest=await inspectPortableRestoreSnapshot(done.marker,selection(p),{...storage.services,staging:stage.service},limits)
+  assert.deepEqual(manifest.plan,p);assert.equal(storage.reads.length,2);assert.equal(stage.finished,0)
 })

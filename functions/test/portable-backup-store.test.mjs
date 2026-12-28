@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
+import {makePortableBackupEgress} from '../src/portable-backup-egress.mjs'
 import {memoryStore} from './memory-store.mjs'
 import {makePortableBackupPlan,requiredBackupObjects,encodePortableBackupManifest} from '../src/portable-backup.mjs'
 import {
   reservePortableBackup,findPortableBackupObject,registerPortableBackupPin,
   readPortableBackupManifest,completePortableBackupCapture,loadPortableRestoreMarker,prepareStoredPortableRestore,
-  uploadPortableBackupObject,uploadPortableBackupManifest,
+  uploadPortableBackupObject,uploadPortableBackupManifest,inspectStoredRestoreSnapshot,readStoredRestoreRange,
 } from '../src/portable-backup-store.mjs'
 
 const limits={maxSnapshotBytes:1000000,maxPhotoReferences:100,maxManifestBytes:100000}
@@ -247,4 +248,20 @@ test('manifest writer builds from durable pins and retries immutable manifest ob
   assert.deepEqual(await loadPortableRestoreMarker(u.options,selection(p),limits),marker)
   assert.deepEqual(await uploadPortableBackupManifest(u.options,p,limits),marker)
   assert.equal(u.counts().allocations,3)
+})
+
+test('historical restore egress verifies manifest and subset, returns redacted descriptor and only exact authorized bounded chunks',async()=>{
+  const f=fixture(),u=uploadFixture(f),p=plan();await reservePortableBackup(u.options,p,limits)
+  for(const obj of requiredBackupObjects(p,limits))await uploadPortableBackupObject(u.options,p,{kind:obj.kind,reference:obj.reference},async()=>[obj.kind==='photo'?image:snapshot],limits)
+  await uploadPortableBackupManifest(u.options,p,limits)
+  f.db.rows.set(shopPath+'/sync/live',{state:'active',schemaVersion:2,minimumClientProtocol:2,datasetId:'88888888-8888-4888-8888-888888888888',epoch:'99999999-9999-4999-8999-999999999999'})
+  const adapter={...u.options.adapter,readRange:async({location,offset})=>f.provider.get(location.objectKey).subarray(offset,offset+65536)}
+  const option={...u.options,adapter,inspectSubset:async()=>({datasetId:source.datasetId,capture:p.capture,photoSets:p.photoSets}),jobService:{inspectRestore:(selection,stage)=>inspectStoredRestoreSnapshot({...u.options,adapter},selection,stage,limits),readRestoreRange:(selection,request)=>readStoredRestoreRange({...u.options,adapter},selection,request,limits)}}
+  const api=makePortableBackupEgress(option),request={accountKey:destination.accountKey,captureId:p.capture.captureId}
+  await assert.rejects(api.readRestoreChunk({...request,kind:'photo',reference:ref(image),offset:0}),/backup-incomplete/)
+  const opened=await api.openRestore(request);assert.deepEqual(opened,{source:p.source,capture:p.capture,snapshot:p.snapshot,dependencyCount:1,planDigest:p.planDigest})
+  assert.deepEqual(await api.listRestoreDependencies({...request,afterIndex:0,limit:100}),{references:[ref(image)],nextIndex:null})
+  const piece=await api.readRestoreChunk({...request,kind:'photo',reference:ref(image),offset:0});assert.deepEqual(Buffer.from(piece.bytesBase64,'base64'),image);assert.equal(piece.nextOffset,image.length);assert.equal(piece.chunkSha256,ref(image).sha256)
+  await assert.rejects(api.readRestoreChunk({...request,kind:'photo',reference:ref(Buffer.from('foreign')),offset:0}),/backup-verification-failed|invalid-portable-backup/)
+  f.db.rows.set(accountPath,{...f.account,enabled:false,authorizationRevision:2});await assert.rejects(api.readRestoreChunk({...request,kind:'photo',reference:ref(image),offset:0}),/denied|session-changed/)
 })
