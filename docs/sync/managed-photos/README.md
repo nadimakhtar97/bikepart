@@ -19,6 +19,7 @@
 | Bounded Admin preview and resumable managed move jobs | [Bulk move](bulk-move.md) |
 | Android portable business subset and restore validation | [Android portable backup](android-portable.md) |
 | Portable backup and restore | [Backup](backup.md) |
+| Android backup usage and verification boundary | [Portable phone workflow](portable-phone.md) |
 
 ```mermaid
 flowchart LR

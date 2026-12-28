@@ -7,9 +7,18 @@ import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.MAX_MANAGED_PHOTO_BYTES
 import com.nadim.bikepart.shop.PhotoReference
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -284,41 +293,71 @@ private fun stagingManagedPhotoBase(projectId: String): String {
     return "https://asia-south2-bikepart-staging-97.cloudfunctions.net/managedPhoto"
 }
 
-private class ManagedPhotoHttpTransport(private val auth: FirebaseAuth, private val actorUid: String,
-    private val base: String) : ManagedPhotoTransport {
+/** The server caps these operations at 540 seconds. Ordinary metadata and
+ * chunks keep their short deadline. Pausing cancels the socket, not committed
+ * server work; the next explicit resume reuses the same capture/offset. */
+internal data class ManagedCallableDeadlines(val normalMs: Int = 30_000, val longMs: Int = 550_000) {
+    init { require(normalMs in 1..30_000 && longMs in normalMs..550_000) }
+}
+private val managedCallableBase = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .build()
+private const val MAX_CALLABLE_BYTES = 1_000_000
+
+internal class ManagedPhotoHttpTransport(private val auth: FirebaseAuth, private val actorUid: String,
+    private val base: String, private val allowedMethods: Set<String> = setOf("Mode", "ListAccounts", "BeginEnrollment", "FinishEnrollment", "PreviewMove", "ListMoveJobs", "ReadMove", "ConfirmMove", "RunMove", "PauseMove", "ResumeMove", "ListAssets", "ReconcileBytes", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"),
+    private val longMethods: Set<String> = emptySet(), deadlines: ManagedCallableDeadlines = ManagedCallableDeadlines()) : ManagedPhotoTransport {
+    init { require(allowedMethods.containsAll(longMethods)) }
+    private fun timed(ms: Int) = managedCallableBase.newBuilder()
+        .readTimeout(ms.toLong(), TimeUnit.MILLISECONDS)
+        .callTimeout(ms.toLong() + 15_000, TimeUnit.MILLISECONDS)
+        .build()
+    private val normalClient = timed(deadlines.normalMs)
+    private val longClient = if (longMethods.isEmpty()) normalClient else timed(deadlines.longMs)
+
     override suspend fun call(method: String, data: JSONObject): Any? = withContext(Dispatchers.IO) {
-        require(method in setOf("Mode", "ListAccounts", "BeginEnrollment", "FinishEnrollment", "PreviewMove", "ListMoveJobs", "ReadMove", "ConfirmMove", "RunMove", "PauseMove", "ResumeMove", "ListAssets", "ReconcileBytes", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
+        require(method in allowedMethods)
         val actor = auth.currentUser?.takeIf { it.uid == actorUid } ?: throw ManagedPhotoFailure("denied")
         val token = actor.getIdToken(false).awaitResult().token ?: throw ManagedPhotoFailure("denied")
         if (auth.currentUser !== actor) throw ManagedPhotoFailure("session-changed")
         val payload = JSONObject().put("data", data).toString().encodeToByteArray()
-        require(payload.size <= 1_000_000)
-        val connection = URL(base + method).openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = "POST"
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 30_000
-            connection.doOutput = true
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setFixedLengthStreamingMode(payload.size)
-            connection.outputStream.use { it.write(payload) }
-            val status = connection.responseCode
-            val input = if (status in 200..299) connection.inputStream else connection.errorStream
-            val bytes = input?.use { it.readNBytes(1_000_001) } ?: throw ManagedPhotoFailure("retry")
-            if (bytes.size > 1_000_000) throw ManagedPhotoFailure("verification-failed")
-            if (auth.currentUser !== actor) throw ManagedPhotoFailure("session-changed")
-            val response = JSONObject(bytes.decodeToString())
-            if (status !in 200..299) {
-                val reason = response.optJSONObject("error")?.optString("message")
-                throw ManagedPhotoFailure(reason?.takeIf { it in setOf("denied", "session-changed", "invalid-photo",
-                    "verification-failed", "reconnect-required", "identity-reuse", "capacity-exhausted", "retry") } ?: "retry")
-            }
-            response.exact("result")
-            response.get("result").takeUnless { it == JSONObject.NULL }
-        } finally {
-            connection.disconnect()
+        require(payload.size <= MAX_CALLABLE_BYTES)
+        val request = Request.Builder().url(base + method)
+            .header("Authorization", "Bearer $token")
+            .post(payload.toRequestBody("application/json".toMediaType())).build()
+        val call = (if (method in longMethods) longClient else normalClient).newCall(request)
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val result = response.use {
+                            val body = it.body ?: throw ManagedPhotoFailure("retry")
+                            if (body.contentLength() > MAX_CALLABLE_BYTES) throw ManagedPhotoFailure("verification-failed")
+                            val bytes = body.byteStream().readNBytes(MAX_CALLABLE_BYTES + 1)
+                            if (bytes.size > MAX_CALLABLE_BYTES) throw ManagedPhotoFailure("verification-failed")
+                            if (auth.currentUser !== actor) throw ManagedPhotoFailure("session-changed")
+                            val json = JSONObject(bytes.decodeToString())
+                            if (!it.isSuccessful) {
+                                val reason = json.optJSONObject("error")?.optString("message")
+                                throw ManagedPhotoFailure(reason?.takeIf { value -> value in setOf("denied", "session-changed", "invalid-photo",
+                                    "verification-failed", "reconnect-required", "identity-reuse", "capacity-exhausted", "retry", "invalid-portable-backup", "backup-consent-required") } ?: "retry")
+                            }
+                            json.exact("result")
+                            json.get("result").takeUnless { value -> value == JSONObject.NULL }
+                        }
+                        if (continuation.isActive) continuation.resume(result)
+                    } catch (error: Exception) {
+                        if (continuation.isActive) continuation.resumeWithException(error)
+                    }
+                }
+            })
         }
     }
 }

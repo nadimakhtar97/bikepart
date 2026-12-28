@@ -1,0 +1,42 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "functions": [
+    {
+      "source": "functions/test/managed-photo-callable-harness",
+      "codebase": "managed-photo-test-only",
+      "runtime": "nodejs22"
+    },
+    {
+      "source": "functions/test/portable-backup-callable-harness",
+      "codebase": "portable-backup-test",
+      "runtime": "nodejs22"
+    }
+  ],
+  "emulators": {
+    "functions": {
+      "host": "127.0.0.1",
+      "port": 8381
+    },
+    "auth": {
+      "host": "127.0.0.1",
+      "port": 9299
+    },
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8280,
+      "websocketPort": 9150
+    },
+    "hub": {
+      "port": 4509
+    },
+    "logging": {
+      "port": 4510
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}

@@ -61,6 +61,8 @@ data class CartDraft(val cart: Cart, val customer: String = cart.customer,
 private class CartWriteConflict(val cartId: String, cause: StaleCart) : Exception(cause.message, cause)
 
 /** Authorization state captured when photo consent starts; delivery must match this snapshot. */
+internal data class ManagedPortableBackupSession(val source: com.nadim.bikepart.sync.ManagedPhotoScope, val client: com.nadim.bikepart.sync.PortableBackupClient, val shop: Shop, val member: ShopMembership, val current: () -> Boolean)
+
 internal data class ManagedPhotoAccountSession(val client: com.nadim.bikepart.sync.ManagedPhotoClient, val current: () -> Boolean)
 
 internal data class PhotoAuthorizationRequest(
@@ -903,6 +905,21 @@ class ShopViewModel @Inject internal constructor(
         if (!active()) return null
         val client = shopSession.managedPhotoAccountClient(dataset, member, ::active) ?: return null
         return ManagedPhotoAccountSession(client, ::active).takeIf { active() }
+    }
+
+    internal suspend fun managedPortableBackupSession(): ManagedPortableBackupSession? {
+        if (!shopSession.managedPhotosEnabled || phoneSetup.value != PhoneSetup.Ready) return null
+        val account = access.value
+        val member = account.membership?.takeIf { it.role == ShopRole.Admin } ?: return null
+        val opened = readyShop.value ?: return null
+        val dataset = state.value?.takeIf { it.managedPhotoMode }?.datasetId ?: return null
+        val revision = accessRevision
+        fun active() = readyShop.value === opened && access.value == account && accessRevision == revision &&
+            account.status == ShopAccess.Status.Verified && auth.currentUser?.uid == member.uid && shopRepository.isCurrent(opened) &&
+            state.value?.datasetId == dataset && phoneSetup.value == PhoneSetup.Ready
+        if (!active()) return null
+        val (source, client) = shopSession.portableBackupClient(dataset, member, ::active) ?: return null
+        return ManagedPortableBackupSession(source, client, opened, member, ::active).takeIf { active() }
     }
 
     internal fun photoAuthorizationGeneration(): String {

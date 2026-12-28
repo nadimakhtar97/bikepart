@@ -78,6 +78,7 @@ internal interface ShopSession {
     val managedPhotosEnabled: Boolean get() = false
     suspend fun managedPhotoSync(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoSync? = null
     suspend fun managedPhotoAccountClient(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoClient? = null
+    suspend fun portableBackupClient(datasetId: String, member: ShopMembership, current: () -> Boolean): Pair<com.nadim.bikepart.sync.ManagedPhotoScope, com.nadim.bikepart.sync.PortableBackupClient>? = null
     fun privateProductPhotoSync(): PrivateProductPhotoSync?
     fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription
 }
@@ -159,6 +160,17 @@ internal class DefaultShopSession @Inject constructor(
     override suspend fun managedPhotoAccountClient(datasetId: String, member: ShopMembership, current: () -> Boolean): com.nadim.bikepart.sync.ManagedPhotoClient? {
         if (member.role != com.nadim.bikepart.sync.ShopRole.Admin) return null
         return managedPhotoClient(datasetId, member, current)?.second
+    }
+
+    override suspend fun portableBackupClient(datasetId: String, member: ShopMembership, current: () -> Boolean): Pair<com.nadim.bikepart.sync.ManagedPhotoScope, com.nadim.bikepart.sync.PortableBackupClient>? {
+        if (!managedPhotosEnabled || member.role != com.nadim.bikepart.sync.ShopRole.Admin ||
+            !com.nadim.bikepart.shop.connectedStagingDriveIdentity(context) || auth.currentUser?.uid != member.uid || !current()) return null
+        val marker = liveMarker(datasetId) ?: return null
+        if (!current() || auth.currentUser?.uid != member.uid) return null
+        val scope = com.nadim.bikepart.sync.ManagedPhotoScope("bikepart-staging-97", sharedShop.shop().id, datasetId, marker.epoch)
+        val backupScope = com.nadim.bikepart.sync.PortableBackupScope(scope.projectId, scope.shopId)
+        return scope to com.nadim.bikepart.sync.PortableBackupClient(backupScope,
+            com.nadim.bikepart.sync.PortableBackupStagingTransport(auth, member.uid, scope.projectId))
     }
 
     override fun privateProductPhotoSync(): PrivateProductPhotoSync =

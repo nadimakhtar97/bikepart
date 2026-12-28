@@ -150,6 +150,43 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return captureManagedBusinessSnapshot(context, database, java.io.File(driveDirectory, "managed-subsets"), scope, member) { current() && runCatching { checkActive() }.isSuccess }
     }
 
+    internal suspend fun startManagedBackupDraft(scope: com.nadim.bikepart.sync.ManagedPhotoScope, member: ShopMembership,
+        accountKey: String, current: () -> Boolean): ManagedBackupDraft {
+        val store = ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets"))
+        check(store.list(scope, member.uid, current).size < 2) { context.getString(R.string.managed_backup_pending_limit) }
+        val capture = captureManagedBusinessSnapshot(scope, member, current)
+        val draft = ManagedBackupDraft(capture, member.uid, accountKey)
+        store.save(draft, current)
+        return draft
+    }
+
+    internal suspend fun managedBackupDrafts(scope: com.nadim.bikepart.sync.ManagedPhotoScope, member: ShopMembership,
+        current: () -> Boolean): List<ManagedBackupDraft> {
+        checkActive(); if (member.role != com.nadim.bikepart.sync.ShopRole.Admin || !current()) return emptyList()
+        return ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).list(scope, member.uid, current)
+    }
+
+    internal suspend fun markManagedBackupStarted(draft: ManagedBackupDraft, member: ShopMembership, current: () -> Boolean): ManagedBackupDraft {
+        checkActive(); check(current() && member.role == com.nadim.bikepart.sync.ShopRole.Admin && member.uid == draft.actorUid)
+        val next = draft.copy(serverStarted = true)
+        ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).save(next, current)
+        return next
+    }
+
+    internal suspend fun retireManagedBackupDraft(draft: ManagedBackupDraft, proof: ManagedBackupRetirement, member: ShopMembership, current: () -> Boolean) {
+        checkActive(); check(current() && member.role == com.nadim.bikepart.sync.ShopRole.Admin && member.uid == draft.actorUid)
+        ManagedBackupDrafts(context, java.io.File(driveDirectory, "managed-subsets")).retire(draft, proof, current)
+    }
+
+    internal fun managedRestoreStagingDirectory(): java.io.File = java.io.File(driveDirectory, "managed-restore-staging")
+
+    internal suspend fun discardManagedRestoreStaging(archive: java.io.File, current: () -> Boolean) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        check(current()); val directory = requireNotNull(archive.canonicalFile.parentFile)
+        require(directory.parentFile == managedRestoreStagingDirectory().canonicalFile && UUID.fromString(directory.name).toString() == directory.name &&
+            archive.name.endsWith(".zip") && UUID.fromString(archive.nameWithoutExtension).toString() == archive.nameWithoutExtension)
+        check(current()); if (directory.exists()) check(directory.deleteRecursively())
+    }
+
     internal suspend fun openManagedBackupPhoto(capture: ManagedBusinessSnapshot, reference: PhotoReference,
         member: ShopMembership, current: () -> Boolean): java.io.InputStream? {
         val allowed = activeTransaction {

@@ -1131,7 +1131,9 @@ private fun AuthorizedShopApp(
                                             }
                                         }
                                         is Screen.Backups -> {
-                                            BackupsRoute(
+                                            if (shop.managedPhotoMode && model.managedPhotosEnabled) {
+                                                com.nadim.bikepart.ui.backups.ManagedPortableBackupRoute(model)
+                                            } else BackupsRoute(
                                                 model = model,
                                                 shop = shop,
                                                 localCapture = localCapture,

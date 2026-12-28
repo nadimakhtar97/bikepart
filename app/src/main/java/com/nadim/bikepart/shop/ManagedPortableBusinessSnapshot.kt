@@ -127,6 +127,22 @@ internal suspend fun captureManagedBusinessSnapshot(context: Context, database: 
     }
 }
 
+/** Independently derive ordered owners/refs from a downloaded exact subset. */
+internal suspend fun inspectManagedBusinessSnapshot(context: Context, file: File, source: ManagedPhotoScope, captureId: String,
+    revision: Long, capturedAt: Long, roomVersion: Int, roomIdentity: String, sha256: String, sizeBytes: Long): ManagedBusinessSnapshot = withContext(Dispatchers.IO) {
+    require(file.length() == sizeBytes && sizeBytes in 1..MAX_MANAGED_BUSINESS_SNAPSHOT_BYTES && hashFile(file) == sha256)
+    val parsed = LocalBackup.readManagedSubset(context, file)
+    require(parsed.datasetId == source.datasetId && parsed.revision == revision)
+    ZipFile(file).use { zip ->
+        val manifest = JSONObject(zip.getInputStream(zip.getEntry("manifest.json")).use { LocalBackup.utf8(it.readNBytes(MAX_MANAGED_BACKUP_MANIFEST_BYTES + 1)) })
+        val schema = JSONObject(zip.getInputStream(zip.getEntry("schema.json")).use { LocalBackup.utf8(it.readNBytes(MAX_MANAGED_BACKUP_MANIFEST_BYTES + 1)) })
+        require(manifest.getString("captureId") == captureId && manifest.getString("capturedAt").toLong() == capturedAt &&
+            manifest.getInt("roomVersion") == roomVersion && schema.getString("roomIdentity") == roomIdentity)
+    }
+    ManagedBusinessSnapshot(file, source, captureId, revision, capturedAt, roomVersion, roomIdentity, sha256, sizeBytes,
+        photoSets(parsed.tables.getValue("product_photos").records, parsed.tables.getValue("product_templates").records))
+}
+
 /** Rebuild a complete v3 archive using verified independent backup blobs only.
  * The returned file is still isolated staging; caller must run full existing
  * restore validation and obtain separate replacement/activation approval. */
