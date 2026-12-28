@@ -1,5 +1,6 @@
 import { createHash,randomBytes } from 'node:crypto'
 import { MAX_MANAGED_PHOTO_BYTES, verifyAssetBytes } from './managed-photo-assets.mjs'
+import { readDriveQuota } from './managed-photo-capacity.mjs'
 
 const API='https://www.googleapis.com/drive/v3'
 const UPLOAD='https://www.googleapis.com/upload/drive/v3/files'
@@ -62,26 +63,38 @@ function scopedClient(fetch,binding) {
     } catch {throw new Error('retry')}
     if (allowConflict && response.status===409) {await response.body?.cancel();return null}
     if (!response.ok) {
+      if(response.status===403) {
+        // Only explicit provider reasons justify fallback; never log response contents.
+        let reasons
+        try {const value=await json(response);reasons=value?.error?.errors?.map(x=>x?.reason)}catch{}
+        if(Array.isArray(reasons)&&reasons.length>0&&reasons.every(x=>x==='storageQuotaExceeded'))throw new Error('capacity-exhausted')
+        if(Array.isArray(reasons)&&reasons.length>0&&reasons.every(x=>['rateLimitExceeded','userRateLimitExceeded'].includes(x)))throw new Error('retry')
+        denied()
+      }
       await response.body?.cancel()
       if(response.status===401) throw new Error('reconnect-required')
-      if(response.status===403) denied()
       if(response.status===429 || response.status>=500) throw new Error('retry')
       fail()
     }
     return response
   }
-  async function privateMetadata(id,accessToken) {
+  async function ownedMetadata(id,accessToken) {
     const url=API+'/files/'+id+'?fields=id,mimeType,trashed,ownedByMe,driveId,parents,size,appProperties'
     const value=await json(await request(url,accessToken))
     if(value?.id!==id || value.trashed!==false || value.ownedByMe!==true ||
-        value.driveId || value.appProperties?.bikepartScope!==binding) fail()
+        value.driveId) fail()
     const permissions=await json(await request(API+'/files/'+id+'/permissions?pageSize=100&fields=nextPageToken,permissions(type,role)',accessToken))
     if(permissions?.nextPageToken || !Array.isArray(permissions?.permissions) ||
         permissions.permissions.length!==1 || permissions.permissions[0].type!=='user' ||
         permissions.permissions[0].role!=='owner') fail()
     return value
   }
-  return {request,privateMetadata}
+  async function privateMetadata(id,accessToken) {
+    const value=await ownedMetadata(id,accessToken)
+    if(value.appProperties?.bikepartScope!==binding)fail()
+    return value
+  }
+  return {request,privateMetadata,ownedMetadata}
 }
 
 /** Inactive server-only adapter. A credential supplier has already verified the
@@ -103,12 +116,15 @@ export function makeManagedDriveAdapter({scope,destination,subject,credential,fe
   }
   async function access() {
     let verified
-    try {verified=await credential()} catch {throw new Error('reconnect-required')}
+    try {verified=await credential()} catch(error) {
+      if(['denied','session-changed','retry','reconnect-required'].includes(error?.message))throw new Error(error.message)
+      throw new Error('retry')
+    }
     if(verified?.subject!==subject || typeof verified.accessToken!=='string' ||
         !verified.accessToken || /[\r\n]/.test(verified.accessToken)) denied()
     return verified.accessToken
   }
-  const {request,privateMetadata}=scopedClient(fetch,binding)
+  const {request,privateMetadata,ownedMetadata}=scopedClient(fetch,binding)
   async function folder(accessToken) {
     const metadata=await privateMetadata(bound.folderKey,accessToken)
     if(metadata.mimeType!==FOLDER || metadata.appProperties?.bikepartPurpose!=='live') fail()
@@ -124,6 +140,12 @@ export function makeManagedDriveAdapter({scope,destination,subject,credential,fe
   }
   return {
     provider:'drive',
+    async quota(candidateScope,target) {
+      checkTarget(candidateScope,target)
+      const accessToken=await access()
+      await folder(accessToken)
+      return readDriveQuota(await json(await request(API+'/about?fields=storageQuota(limit,usage)',accessToken)))
+    },
     async allocateObjectKey(candidateScope,target) {
       checkTarget(candidateScope,target)
       const accessToken=await access()
@@ -147,6 +169,28 @@ export function makeManagedDriveAdapter({scope,destination,subject,credential,fe
       if(response && (await json(response))?.id!==objectKey) fail()
       await file(objectKey,accessToken,reference.sizeBytes,reference,operationId)
       return {provider:'drive',accountKey:bound.accountKey,folderKey:bound.folderKey,objectKey}
+    },
+    /** Only explicit Admin recovery uses this exact drive.file-granted object.
+     * It may lack managed metadata; verify private ownership, exact bytes and
+     * stable parent, then the caller copies into its bound managed folder. */
+    async readGranted(candidateScope,target,objectKey,reference) {
+      checkTarget(candidateScope,target)
+      if(!token(objectKey)||!Number.isSafeInteger(reference?.sizeBytes)||reference.sizeBytes<1||
+          reference.sizeBytes>MAX_MANAGED_PHOTO_BYTES)fail()
+      const accessToken=await access()
+      await folder(accessToken)
+      const check=async()=>{
+        const value=await ownedMetadata(objectKey,accessToken)
+        if(value.mimeType!=='image/jpeg'||value.size!==String(reference.sizeBytes)||
+            !Array.isArray(value.parents)||value.parents.length!==1||!token(value.parents[0]))fail()
+        return value.parents[0]
+      }
+      const parent=await check()
+      const bytes=await boundedBytes(await request(API+'/files/'+objectKey+'?alt=media',accessToken),reference.sizeBytes)
+      verifyAssetBytes(reference,bytes)
+      await folder(accessToken)
+      if(await check()!==parent)fail()
+      return bytes
     },
     async read(candidateScope,location,maxBytes) {
       checkTarget(candidateScope,location,true)

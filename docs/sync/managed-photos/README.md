@@ -15,6 +15,7 @@
 | Android durable queue, accepted refs and local cache | [Android state](android-state.md) |
 | Connect, consent, reconnect and prerequisites | [Onboarding](onboarding.md) |
 | Connect account, capacity, move, reconcile, prerequisites and cost | [Operations](operations.md) |
+| Implemented server capacity, retained moves and exact granted-file recovery | [Capacity and relocation](capacity-move-reconcile.md) |
 | Portable backup and restore | [Backup](backup.md) |
 
 ```mermaid

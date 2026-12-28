@@ -1,5 +1,6 @@
 import { authorizeManagedPhoto,verifyManagedPhotoToken } from './managed-photo-auth.mjs'
-import { accountDestination,uploadManagedAsset } from './managed-photo-registry.mjs'
+import { accountDestination } from './managed-photo-registry.mjs'
+import { makeManagedPhotoCapacityOperations } from './managed-photo-capacity-registry.mjs'
 import { publishManagedPhotoHead,readManagedPhotoHead,readManagedPhotoBlob,readManagedPhotoChanges } from './managed-photo-heads.mjs'
 import { beginManagedPhotoEnrollment,finishManagedPhotoEnrollment,listManagedPhotoAccounts } from './managed-photo-enrollment.mjs'
 import { exchangeManagedDriveCode,refreshManagedDriveToken } from './managed-photo-oauth.mjs'
@@ -15,7 +16,7 @@ const token=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)
  * default adapter is Drive. Synthetic provider factories are injected only by
  * tests, not an environment switch in a deployed endpoint.
  */
-export function makeManagedPhotoService({db,auth,config,oauthConfig,secretStore,fetch,folderLabel,providerFactory}) {
+export function makeManagedPhotoService({db,auth,config,oauthConfig,secretStore,fetch,folderLabel,providerFactory,capacityPolicy}) {
   if(typeof fetch!=='function'||typeof secretStore?.store!=='function'||typeof secretStore?.read!=='function'||
       !config?.projectId||!config?.shopId||!oauthConfig?.clientId) throw new Error('session-changed')
   function context(idToken) {return {db,auth,config,idToken}}
@@ -86,18 +87,12 @@ export function makeManagedPhotoService({db,auth,config,oauthConfig,secretStore,
     await db.runTransaction(tx=>session(tx,ctx,scope,uid,productId,'write'))
     await validateManagedPhotoImage(request.reference,request.bytes)
     if(await verifiedActor(ctx)!==uid)deny()
-    const {accountKey,account}=await db.runTransaction(async tx=>{
-      const base=await session(tx,ctx,scope,uid,productId,'write')
-      const settings=(await tx.get(base.collection('managedPhotoSettings').doc('current'))).data()
-      if(settings?.schemaVersion!==1||settings.datasetId!==scope.datasetId||settings.epoch!==scope.epoch||
-          !token(settings.primaryAccountKey))throw new Error('reconnect-required')
-      const accountKey=settings.primaryAccountKey,account=(await tx.get(base.collection('managedPhotoAccounts').doc(accountKey))).data()
-      if(!account?.enabled)throw new Error('reconnect-required')
-      accountDestination(account,scope,accountKey,account.provider)
-      return {accountKey,account}
-    })
-    const adapter=await adapterFor(ctx,scope,uid,productId,'write',accountKey,account)
-    return uploadManagedAsset({...ctx,adapter,accountKey},request)
+    return capacity.upload(ctx,request,uid)
+  }
+  const capacity=makeManagedPhotoCapacityOperations({db,auth,config,adapterFor,capacityPolicy})
+  async function relocate(ctx,request,kind) {
+    const uid=await verifiedActor(ctx)
+    return capacity[kind](ctx,request,uid)
   }
   async function readBlob(ctx,request) {
     const uid=await verifiedActor(ctx)
@@ -114,6 +109,8 @@ export function makeManagedPhotoService({db,auth,config,oauthConfig,secretStore,
     beginEnrollment:(idToken,request)=>beginManagedPhotoEnrollment(enrollment(context(idToken)),request),
     finishEnrollment:(idToken,request)=>finishManagedPhotoEnrollment(enrollment(context(idToken)),request),
     upload:(idToken,request)=>upload(context(idToken),request),
+    move:(idToken,request)=>relocate(context(idToken),request,'move'),
+    reconcile:(idToken,request)=>relocate(context(idToken),request,'reconcile'),
     publish:(idToken,request)=>publishManagedPhotoHead(context(idToken),request),
     readHead:(idToken,request)=>readManagedPhotoHead(context(idToken),request),
     readChanges:(idToken,request)=>readManagedPhotoChanges(context(idToken),request),

@@ -16,13 +16,15 @@ function parse(action,data) {
   const keys={
     mode:['scope'],listAccounts:['scope'],beginEnrollment:['scope','accountKey'],finishEnrollment:['scope','attemptId','code'],
     upload:['scope','productId','operationId','reference','bytesBase64'],
+    move:['scope','reference','operationId','destinationAccountKey','expectedLocationRevision'],
+    reconcile:['scope','reference','operationId','destinationAccountKey','expectedLocationRevision','objectKey'],
     publish:['scope','productId','operationId','editedAtMillis','counter','photos'],
     readHead:['scope','productId'],readChanges:['scope','afterRevision','limit'],
     readBlob:['scope','productId','reference'],
   }[action]
   shape(data,keys)
   const request={...data,scope:scope(data.scope)}
-  if(action==='upload'||action==='readBlob') request.reference=checkedReference(data.reference)
+  if(['upload','readBlob','move','reconcile'].includes(action)) request.reference=checkedReference(data.reference)
   if(action==='upload') {
     const text=data.bytesBase64
     if(typeof text!=='string'||text.length>MAX_BASE64||text.length<4||text.length%4!==0||
@@ -58,7 +60,7 @@ const errorMap={
   'capacity-exhausted':['resource-exhausted','capacity-exhausted'],
   retry:['unavailable','retry'],
 }
-const ACTIONS=['mode','listAccounts','beginEnrollment','finishEnrollment','upload','publish','readHead','readChanges','readBlob']
+const ACTIONS=['mode','listAccounts','beginEnrollment','finishEnrollment','upload','move','reconcile','publish','readHead','readChanges','readBlob']
 
 /** Handler for trusted service factory. No raw errors, IDs, bodies or tokens
  * in callable responses/logs. Reject unauthenticated and oversized/unknown
@@ -85,7 +87,9 @@ export function managedPhotoCallableHandler(service,action) {
 
 /** Gen2 limits bound per-instance image/byte work. Factory is inactive until
  * an explicit trusted config wrapper exports these functions. No fake hosted
- * adapter switch and no storage-account, secret or locator parameters.
+ * adapter switch. Only Admin move/reconcile accepts an opaque approved account
+ * handle; reconcile additionally accepts one explicitly granted file object key.
+ * No folder, provider, URL or secret parameters, and no locator responses.
  */
 export function makeManagedPhotoCallables(service) {
   return Object.fromEntries(ACTIONS.map(action=>['managedPhoto'+action[0].toUpperCase()+action.slice(1),
