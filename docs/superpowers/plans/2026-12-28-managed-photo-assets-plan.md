@@ -47,7 +47,8 @@ LocalBackup.kt, DriveBackup.kt, provider-backed backup manifest and pin service;
 | 2D | Inactive OAuth/system-code exchange, one-use Admin enrollment, private folder ID reservation, scoped Secret Manager version transport. 14/14 focused actual backend emulator and 18/18 pure transport/enrollment; real provider pending. |
 | 2E | Inactive canonical JPEG validator, 4/4 actual synthetic decoder tests, full 94/94 pinned Functions units + ICU parity. Android compatibility pending. |
 | 2F | Inactive composed Gen2 callable factory, 2/2 pure service and 1/1 actual local callable/Auth/Firestore test (7.49s); production index exports nothing. Android wire/Room integration and real provider pending. |
-| 3 | Planned, not implemented |
+| 3A | Inactive Android sampled encoder and callable client; actual API37 red→green 4/4, corrected Debug/test APK/lint, 148/148 JVM + Offline Staging earlier check. [Evidence](../../sync/managed-photos/android-encoder.md). |
+| 3B+ | Durable Room/worker/setup and staff UI integration pending |
 | 4 | Planned, not implemented |
 | 5 | Planned, not implemented |
 | Hosted Staging consent, two real phones, move/reconcile, backup restore | Not authorized or verified. Explicit approval required |

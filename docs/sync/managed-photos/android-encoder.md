@@ -1,0 +1,9 @@
+# Android canonical encoder and callable contract
+
+[Start here](README.md). Inactive Android foundation, not wired to normal shop screens or sync worker yet. Private temporary source file, 20 MiB input cap, sampled ImageDecoder target max1600px edge and sRGB/orientation, no app camera-resolution bitmap. Flatten transparent pixels on white, bounded JPEG quality/downsize attempts, maximum500000 bytes, small valid image allowed; explicit invalid/oversize error and temporary cleanup. Android encoder writes an ICC APP2 profile even in sRGB; strip encoder application/comment metadata before hashing without changing JPEG scan bytes. Never recompress a downloaded, moved or backed-up blob.
+
+Android wire client validates exact ordered hash/size refs and contiguous page metadata; checks downloaded bytes/hash before cache. Explicit Debug-only synthetic loopback transport, no Production endpoint or fallback. User-facing Room/outbox and setup integration remain next phase.
+
+## Actual verification
+
+Latest develop integration checkout included 2b84f6b upstream Cart/Product Details changes. Full pre-fix Android build: Debug/Offline Staging/test APK, 148/148 JVM, lint passed. Real API37 focused test RED 3/4: Android produced 1062-byte baseline 320×160 JPEG with 456-byte sRGB ICC APP2; strict server rejects. Synthetic diagnostic showed stripping only ICC produces 588-byte JPEG accepted by full server decoder. Fixed metadata trimming before hash, rebuilt Debug + test APK + lint. Same local real Android/Auth/Firestore/Gen2 callable harness GREEN 4/4 (8.33s): detail/size/aspect, EXIF rotation and source artist removal, invalid+oversize temporary cleanup, Android canonical upload retry + publication, Staff exact byte/page read then removal denied. No actual Drive, hosted config or physical phone. Isolated emulator only.
