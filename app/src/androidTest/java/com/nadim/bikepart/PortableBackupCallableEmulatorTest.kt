@@ -33,7 +33,6 @@ class PortableBackupCallableEmulatorTest {
         val other = FirebaseApp.initializeApp(context, options, "portable-restore-" + UUID.randomUUID())
         val staffApp = FirebaseApp.initializeApp(context, options, "portable-staff-" + UUID.randomUUID())
         val database = "portable-callable-${UUID.randomUUID()}.db"
-        val restoreDirectory = File(context.noBackupFilesDir, "portable-callable-test-${UUID.randomUUID()}")
         try {
             withTimeout(180_000) {
                 val auth = FirebaseAuth.getInstance(app).apply { useEmulator("127.0.0.1", authPort) }
@@ -68,18 +67,32 @@ class PortableBackupCallableEmulatorTest {
                     val account = client.finishEnrollment(attempt.attemptId, "synthetic-code")
                     assertTrue(client.listAccounts().any { it.accountKey == account && it.enabled })
                     assertNotNull(runCatching { staff.listAccounts() }.exceptionOrNull())
+                    // Two interrupted starts persisted before any server request must
+                    // release their local slots only after exact server terminal proof.
+                    val abandoned = List(2) { shop.markManagedBackupStarted(shop.startManagedBackupDraft(source, member, account) { true }, member) { true } }
+                    assertEquals(2, shop.managedBackupDrafts(source, member) { true }.size)
+                    assertNotNull(runCatching { shop.startManagedBackupDraft(source, member, account) { true } }.exceptionOrNull())
+                    // A phone-local marker alone is not authoritative.
+                    val refused = runCatching { client.beginCapture(abandoned.first().snapshot, account) }.exceptionOrNull() as? ManagedPhotoFailure
+                    assertEquals("session-changed", refused?.reason)
+                    assertTrue(client.listPendingCaptures().isEmpty())
+                    assertNotNull(runCatching { shop.cancelManagedBackupDraft(abandoned.first(), client, member) { true } }.exceptionOrNull())
+                    assertTrue(abandoned.first().snapshot.file.exists())
+                    seed("$root/liveGenerations/${source.epoch}/managedPhotoProtocol/current", JSONObject()
+                        .put("schemaVersion", 1).put("datasetId", source.datasetId).put("epoch", source.epoch).put("state", "active"))
+                    for (draft in abandoned) {
+                        shop.cancelManagedBackupDraft(draft, client, member) { true }
+                        assertFalse(draft.snapshot.file.exists())
+                        assertNotNull(runCatching { client.beginCapture(draft.snapshot, account) }.exceptionOrNull())
+                    }
+                    assertTrue(shop.managedBackupDrafts(source, member) { true }.isEmpty())
+                    assertTrue(client.listPendingCaptures().isEmpty())
                     val draft = shop.markManagedBackupStarted(shop.startManagedBackupDraft(source, member, account) { true }, member) { true }
                     val capture = draft.snapshot
                     if (InstrumentationRegistry.getArguments().getString("exportSyntheticManagedSubset") == "true") {
                         capture.file.copyTo(File(context.cacheDir, "portable-http-synthetic-subset.zip"), overwrite = true)
                         File(context.cacheDir, "portable-http-synthetic-photo.jpg").writeBytes(photoBytes)
                     }
-                    // A phone-local marker alone is not authoritative: require the actual
-                    // active server generation before any backup bytes can be accepted.
-                    val refused = runCatching { client.beginCapture(capture, account) }.exceptionOrNull() as? ManagedPhotoFailure
-                    assertEquals("session-changed", refused?.reason)
-                    seed("$root/liveGenerations/${source.epoch}/managedPhotoProtocol/current", JSONObject()
-                        .put("schemaVersion", 1).put("datasetId", source.datasetId).put("epoch", source.epoch).put("state", "active"))
                     // Upload one exact chunk first, then the normal producer resumes the same capture.
                     val begin = client.beginCapture(capture, account)
                     val first = capture.file.inputStream().use { it.readNBytes(PORTABLE_BACKUP_CHUNK_BYTES) }
@@ -95,15 +108,26 @@ class PortableBackupCallableEmulatorTest {
                     // Synthetic historical restore: source live epoch no longer current.
                     seed("$root/sync/live", JSONObject().put("schemaVersion", 2).put("minimumClientProtocol", 2)
                         .put("datasetId", UUID.randomUUID().toString()).put("epoch", UUID.randomUUID().toString()).put("state", "active"))
-                    val material = PortableBackupTransfer(receiver).restore(context, account, capture.captureId, restoreDirectory, { true }) {}
-                    shop.validateLocalRestore(material.archive).use { staged ->
-                        val product = staged.snapshot.products.single { it.id == id }
-                        assertEquals(4L, product.quantity); assertEquals(77L, product.buyingPriceRupees); assertEquals(ref, product.photo)
-                        assertArrayEquals(photoBytes, staged.readPhoto(ref))
+                    val staging = shop.managedRestoreStagingDirectory()
+                    PortableBackupTransfer(receiver).withRestoredMaterial(context, account, capture.captureId, staging, { true }, {}) { material ->
+                        shop.validateLocalRestore(material.archive).use { staged ->
+                            val product = staged.snapshot.products.single { it.id == id }
+                            assertEquals(4L, product.quantity); assertEquals(77L, product.buyingPriceRupees); assertEquals(ref, product.photo)
+                            assertArrayEquals(photoBytes, staged.readPhoto(ref))
+                        }
                     }
+                    assertTrue("validated preview must not retain its source staging directory", staging.listFiles().orEmpty().isEmpty())
+                    // This is the exact route operation. Repeated validation returns only
+                    // the summary, never lends a live archive to the composable.
+                    repeat(2) {
+                        val preview = shop.previewManagedRestore(receiver, account, listed, { true }) {}
+                        assertEquals(1, preview.productCount); assertEquals(capture.revision, preview.revision)
+                        assertTrue(staging.listFiles().orEmpty().isEmpty())
+                    }
+                    assertArrayEquals(photoBytes, shop.readPhoto(ref))
                     assertNotNull(runCatching { staff.openRestore(account, capture.captureId) }.exceptionOrNull())
                 }
             }
-        } finally { app.delete(); other.delete(); staffApp.delete(); restoreDirectory.deleteRecursively(); context.deleteDatabase(database) }
+        } finally { app.delete(); other.delete(); staffApp.delete(); context.deleteDatabase(database) }
     }
 }

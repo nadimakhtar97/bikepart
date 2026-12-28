@@ -1634,6 +1634,6 @@
     <string name="managed_restore_validate">Download and validate</string>
     <string name="managed_restore_verified">Verified restore material is ready in isolated staging. No live shop replacement was performed.</string>
     <string name="managed_restore_preview">Validated %1$d products at revision %2$d. Current shop is unchanged; live recovery requires separate approved activation.</string>
-    <string name="managed_restore_discard_preview">Discard downloaded preview</string>
+    <string name="managed_restore_discard_preview">Dismiss preview</string>
     <string name="managed_backup_remote_pending">Incomplete server backup from another session: %1$d of %2$d objects verified. Cancel only if no longer needed.</string>
 </resources>
