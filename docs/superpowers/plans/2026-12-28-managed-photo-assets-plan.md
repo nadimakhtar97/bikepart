@@ -45,7 +45,8 @@ LocalBackup.kt, DriveBackup.kt, provider-backed backup manifest and pin service;
 | 2B | Internal head/commit/cursor and authorized reads, legacy writer fence. Pure memory-store 5/5 and real local Auth/Firestore/Functions focused 12/12 (5.96s). [Details](../../sync/managed-photos/heads.md). |
 | 2C | Inactive Drive transport with durable generated-ID reservation, 14/14 pure asset+mock and full 90/90 local backend emulator. [Details](../../sync/managed-photos/drive-adapter.md). |
 | 2D | Inactive OAuth/system-code exchange, one-use Admin enrollment, private folder ID reservation, scoped Secret Manager version transport. 14/14 focused actual backend emulator and 18/18 pure transport/enrollment; real provider pending. |
-| 2E+ | Actual callable + image validation, real provider/Android integration still pending |
+| 2E | Inactive canonical JPEG validator, 4/4 actual synthetic decoder tests, full 94/94 pinned Functions units + ICU parity. Android compatibility pending. |
+| 2F+ | Actual callable, real provider/Android integration still pending |
 | 3 | Planned, not implemented |
 | 4 | Planned, not implemented |
 | 5 | Planned, not implemented |
