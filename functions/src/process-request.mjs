@@ -4,9 +4,21 @@ import { digest, canonical, canMirror, buildCommit, snapshotIdentity } from './c
 export async function processRequest(db, shopId, request, options = {}) {
   // No activation is performed here. Only an explicitly provisioned active marker admits work.
   validateRequest(request, options.receivedAt ?? Date.now())
+  return db.runTransaction(tx=>processCatalogTransaction(tx,db,shopId,request,options,false))
+}
+
+/** Internal-only composition point. The signed primary service has already
+ * authenticated the exact catalog request and locked the authority sequence
+ * in THIS transaction. It alone writes the primary stock/receipt/sequence.
+ * Do not pass client data as this option to the ordinary request processor. */
+export async function processAuthorizedPrimaryCatalog(tx,db,shopId,request){
+  validateRequest(request)
+  return processCatalogTransaction(tx,db,shopId,request,{},true)
+}
+
+async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
   const base=db.doc(`shops/${shopId}/liveGenerations/${request.epoch}`)
   const resultRef=base.collection('results').doc(request.operationId), bodyDigest=digest(request)
-  return db.runTransaction(async tx => {
     const [marker,member,result]=await tx.getAll(db.doc(`shops/${shopId}/sync/live`),db.doc(`shops/${shopId}/members/${request.actorUid}`),resultRef)
     if (result.exists && result.data().requestDigest !== bodyDigest) return {status:'rejected',code:'identity-reuse'}
     if (result.exists && !['waiting-dependency','waiting-console-deletion'].includes(result.data().status)) return result.data()
@@ -29,8 +41,9 @@ export async function processRequest(db, shopId, request, options = {}) {
     // results above remain replayable without effects. Pure metadata can continue.
     const stockAffecting=request.changes.some(c=>recordType(c.recordKey)==='products' &&
       (['create','create-product','delete','restore'].includes(request.kind) || Object.hasOwn(c.fields,'archived')))
-    if(stockAffecting && (await tx.get(db.doc(`shops/${shopId}/checkoutAuthority/current`))).exists)
+    if(stockAffecting && !primary && (await tx.get(db.doc(`shops/${shopId}/checkoutAuthority/current`))).exists)
       return reject('primary-authority-required')
+    if(primary && !stockAffecting)return reject('primary-catalog-operation-required')
     const openingChange=request.kind==='create-product' ? request.changes.find(c=>recordType(c.recordKey)==='products') : null
     const opening=openingChange ? {productId:openingChange.recordKey.slice('products-'.length),...openingChange.fields.openingStock} : null
     const changes=request.changes.map(c=> {
@@ -233,10 +246,10 @@ export async function processRequest(db, shopId, request, options = {}) {
     // Check before any business writes so overflow cannot publish an unfenced head.
     const invalidatesCheckout=planned.some(p=>recordType(p.c.recordKey)==='products' && p.prior?.deleted===false && p.next.deleted===true)
     const checkoutFence=Object.hasOwn(active,'checkoutFence') ? active.checkoutFence : 0
-    if(invalidatesCheckout && (!Number.isSafeInteger(checkoutFence) || checkoutFence<0 || checkoutFence===Number.MAX_SAFE_INTEGER)) return reject('checkout-fence-overflow')
+    if(invalidatesCheckout && !primary && (!Number.isSafeInteger(checkoutFence) || checkoutFence<0 || checkoutFence===Number.MAX_SAFE_INTEGER)) return reject('checkout-fence-overflow')
     const value=outcome(commits.length?'applied':'superseded',null,{superseded,revisions:Object.fromEntries(commits.map(c=>[c.audience,c.revision]))})
-    if(invalidatesCheckout)tx.update(marker.ref,{checkoutFence:checkoutFence+1})
-    if(opening) {
+    if(invalidatesCheckout && !primary)tx.update(marker.ref,{checkoutFence:checkoutFence+1})
+    if(opening && !primary) {
       const quantity=BigInt(opening.quantity)
       tx.create(db.doc(`shops/${shopId}/stockBalances/${opening.productId}`),{datasetId:request.datasetId,onHand:quantity,revision:0,operationId:request.operationId,allocationDesignationId:'',allocatedQuantity:0n})
       tx.create(db.doc(`shops/${shopId}/stockOperations/${request.operationId}`),{
@@ -273,7 +286,6 @@ export async function processRequest(db, shopId, request, options = {}) {
     }
     tx.set(resultRef,value)
     return value
-  })
 }
 export async function retryWaiting(db,shopId,epoch,limit=50) {
   const base=db.doc(`shops/${shopId}/liveGenerations/${epoch}`)

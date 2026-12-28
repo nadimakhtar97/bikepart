@@ -406,3 +406,81 @@ test('a staff seller without checkout can publish only explicitly permitted prim
     verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'},p.requestSale(sale,2)))
   assert.equal(p.db.rows.get(p.stock).onHand,'13')
 })
+
+
+function catalogFixture(){
+  const p=publicationFixture(),base='shops/'+p.config.shopId,generation=base+'/liveGenerations/'+p.f.scope.liveEpoch
+  const categoryId=randomUUID(),productId=randomUUID(),category='categories-'+categoryId,key='products-'+productId
+  const now=Date.now()-10000
+  p.db.rows.set(p.membership,{active:true,role:'admin',permissions:[]})
+  const categoryHead={recordKey:category,fields:{name:'Synthetic category',position:'0'},stamps:{
+    name:{editedAtMillis:'1000',counter:'0',actorId:'owner',operationId:randomUUID()},
+    position:{editedAtMillis:'1000',counter:'0',actorId:'owner',operationId:randomUUID()}},deleted:false,dependencies:[]}
+  p.db.rows.set(generation+'/publicHeads/'+category,categoryHead)
+  const opening={schemaVersion:2,datasetId:p.f.scope.datasetId,epoch:p.f.scope.liveEpoch,operationId:randomUUID(),
+    actorUid:'owner',deviceId:randomUUID(),kind:'create-product',editedAtMillis:String(now),counter:'0',
+    changes:[{audience:'public',recordKey:key,fields:{title:'Synthetic part',sku:'BP-'+productId.toUpperCase(),
+      description:'',priceRupees:'25',threshold:null,archived:false,categoryAttributes:{categoryId,attributes:{}},
+      openingStock:{quantity:'10',recordedAtMillis:String(now)}},dependencies:[category]}]}
+  const options={config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'}
+  const signed=(catalog,sequence=1,keyPair=p.f.keys.privateKey)=>{
+    const body={schemaVersion:1,kind:'catalog-stock',actorUid:catalog.actorUid,operationId:catalog.operationId,catalog}
+    const payload=JSON.stringify(body),envelope={...p.envelope,operationId:body.operationId,sequence,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),keyPair).toString('base64url')}
+  }
+  const lifecycle=(kind,counter,fields={})=>({...opening,kind,operationId:randomUUID(),counter:String(counter),
+    changes:[{audience:'public',recordKey:key,fields,dependencies:[]}]})
+  return {...p,base,generation,key,category,categoryHead,productId,opening,lifecycle,signed,
+    publish:req=>authority.publishPrimaryCatalog(options,req),stock:base+'/stockBalances/'+productId}
+}
+test('signed first product opening publishes catalog, exact stock and next primary sequence atomically',async()=>{
+  const p=catalogFixture(),req=p.signed(p.opening)
+  const result=await p.publish(req)
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.get(p.stock).authorityEpoch,p.record.authorityEpoch)
+  assert.equal(p.db.rows.get(p.generation+'/publicHeads/'+p.key).fields.title,'Synthetic part')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,1)
+  const receipt=p.db.rows.get(p.base+'/stockOperations/'+p.opening.operationId)
+  assert.equal(receipt.kind,'opening')
+  assert.equal(JSON.parse(receipt.payloadJson).quantity,'10')
+  const before=structuredClone(p.db.rows)
+  assert.deepEqual(await p.publish(req),result)
+  assert.deepEqual(p.db.rows,before)
+  await assert.rejects(p.publish(p.signed({...p.opening,changes:[{...p.opening.changes[0],
+    fields:{...p.opening.changes[0].fields,openingStock:{quantity:'11',recordedAtMillis:'1'}}}]})))
+  assert.deepEqual(p.db.rows,before)
+})
+test('missing dependencies and unauthorized opening do not advance stock sequence or leave partial catalog',async()=>{
+  const p=catalogFixture(),req=p.signed(p.opening)
+  p.db.rows.delete(p.generation+'/publicHeads/'+p.category)
+  const before=structuredClone(p.db.rows)
+  await assert.rejects(p.publish(req))
+  assert.deepEqual(p.db.rows,before)
+  p.db.rows.set(p.generation+'/publicHeads/'+p.category,p.categoryHead)
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:[]})
+  await assert.rejects(p.publish(req))
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['editProducts']})
+  await p.publish(req)
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+})
+test('ordered primary delete/restore retain stock and do not invalidate the live fence',async()=>{
+  const p=catalogFixture()
+  await p.publish(p.signed(p.opening))
+  await assert.rejects(p.publish(p.signed(p.lifecycle('edit',1,{archived:true}),2)))
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,1)
+  const remove=p.lifecycle('delete',2)
+  await p.publish(p.signed(remove,2))
+  assert.equal(p.db.rows.get(p.generation+'/publicHeads/'+p.key).deleted,true)
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.get(p.marker).checkoutFence,7)
+  const restore=p.lifecycle('restore',3)
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['editProducts']})
+  await assert.rejects(p.publish(p.signed(restore,3)))
+  p.db.rows.set(p.membership,{active:true,role:'admin',permissions:[]})
+  await p.publish(p.signed(restore,3))
+  assert.equal(p.db.rows.get(p.generation+'/publicHeads/'+p.key).deleted,false)
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.get(p.marker).checkoutFence,7)
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,3)
+})

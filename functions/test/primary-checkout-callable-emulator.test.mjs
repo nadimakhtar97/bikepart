@@ -144,6 +144,59 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   assert.equal((await shop.collection('primaryStockCommits').get()).size,4)
   assert.equal((await shop.collection('stockOperations').get()).size,2)
   assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,4)
+  // Signed catalog opening and lifecycle share the same sequence, never
+  // the old independent product opening writer.
+  const generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+  const newProduct=randomUUID(),categoryId=randomUUID(),category='categories-'+categoryId,
+    productKey='products-'+newProduct,now=Date.now()-10000
+  const openingRequest={schemaVersion:2,datasetId:scope.datasetId,epoch:scope.liveEpoch,operationId:randomUUID(),
+    actorUid:owner.uid,deviceId,kind:'create-product',editedAtMillis:String(now),counter:'0',
+    changes:[{audience:'public',recordKey:productKey,fields:{title:'Synthetic opening',sku:'BP-'+newProduct.toUpperCase(),
+      description:'',priceRupees:'25',threshold:null,archived:false,categoryAttributes:{categoryId,attributes:{}},
+      openingStock:{quantity:'10',recordedAtMillis:String(now)}},dependencies:[category]}]}
+  const makeCatalog=(catalog,sequence)=>{
+    const payload=JSON.stringify({schemaVersion:1,kind:'catalog-stock',actorUid:owner.uid,operationId:catalog.operationId,catalog})
+    const envelope={purpose:'publish-stock',scope,authorityEpoch:1,installationId:challenge.installationId,
+      actorUid:owner.uid,operationId:catalog.operationId,sequence,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),first.privateKey).toString('base64url')}
+  }
+  await shop.collection('members').doc(owner.uid).update({permissions:['receiveStock','correctStock','editProducts']})
+  const openingSigned=makeCatalog(openingRequest,5)
+  const missing=await call('PublishCatalog',owner,openingSigned)
+  assert.equal(missing.status,400);assert.equal(missing.payload.error.message,'authority-catalog-waiting')
+  assert.equal((await generation.collection('results').doc(openingRequest.operationId).get()).exists,false)
+  const stamp={editedAtMillis:'1000',counter:'0',actorId:owner.uid,operationId:randomUUID()}
+  await generation.collection('publicHeads').doc(category).set({recordKey:category,
+    fields:{name:'Synthetic category',position:'0'},stamps:{name:stamp,position:stamp},deleted:false,dependencies:[]})
+  const [opened,openedAgain]=await Promise.all([call('PublishCatalog',owner,openingSigned),call('PublishCatalog',owner,openingSigned)])
+  assert.equal(opened.status,200);assert.deepEqual(opened.payload.result,openedAgain.payload.result)
+  const newStock=shop.collection('stockBalances').doc(newProduct)
+  assert.equal((await newStock.get()).data().onHand,'10')
+  assert.equal((await generation.collection('publicHeads').doc(productKey).get()).data().fields.title,'Synthetic opening')
+  const lifecycle=(kind,counter,fields={})=>({...openingRequest,operationId:randomUUID(),kind,counter:String(counter),
+    changes:[{audience:'public',recordKey:productKey,fields,dependencies:[]}]})
+  assert.equal((await call('PublishCatalog',owner,makeCatalog(lifecycle('edit',1,{archived:true}),6))).status,400)
+  const remove=lifecycle('delete',2)
+  assert.equal((await call('PublishCatalog',owner,makeCatalog(remove,6))).status,200)
+  assert.equal((await generation.collection('publicHeads').doc(productKey).get()).data().deleted,true)
+  assert.equal((await newStock.get()).data().onHand,'10')
+  const restore=lifecycle('restore',3)
+  assert.equal((await call('PublishCatalog',owner,makeCatalog(restore,7))).status,403)
+  await shop.collection('members').doc(owner.uid).update({role:'admin'})
+  assert.equal((await call('PublishCatalog',owner,makeCatalog(restore,7))).status,200)
+  assert.equal((await generation.collection('publicHeads').doc(productKey).get()).data().deleted,false)
+  assert.equal((await newStock.get()).data().onHand,'10')
+  const count={...correction,operationId:randomUUID(),productId:newProduct,correctionKind:'PhysicalCount',
+    quantity:'0',before:'10',after:'0',reason:'Synthetic count'}
+  assert.equal((await call('PublishMovement',owner,makeMovement(count,8))).status,200)
+  assert.equal((await call('PublishCatalog',owner,makeCatalog(lifecycle('edit',4,{archived:true}),9))).status,200)
+  assert.equal((await generation.collection('publicHeads').doc(productKey).get()).data().fields.archived,true)
+  assert.equal((await newStock.get()).data().onHand,'0')
+  assert.equal((await shop.collection('sync').doc('live').get()).data().checkoutFence??0,0)
+  assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,9)
+  assert.deepEqual((await call('PublishCatalog',owner,openingSigned)).payload.result,opened.payload.result)
+  assert.equal((await newStock.get()).data().onHand,'0')
   await shop.collection('members').doc(owner.uid).update({active:false})
   assert.equal((await call('AuthorityStatus',owner,{scope})).status,403)
   assert.equal((await call('PublishSale',owner,request)).status,403)
