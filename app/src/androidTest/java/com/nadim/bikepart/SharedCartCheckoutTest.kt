@@ -141,12 +141,10 @@ class SharedCartCheckoutTest {
                     busy = false,
                     error = null,
                     edit = {}, editPhone = {}, step = { _, _ -> },
-                    pause = {},
                     addProduct = {},
                     retry = {},
                     reload = {},
                     checkout = {},
-                    discard = {},
                     removeProduct = {},
                 )
             }
