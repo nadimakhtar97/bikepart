@@ -8,6 +8,8 @@ import com.nadim.bikepart.R
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.PrimaryAuthorityStatus
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
+import com.nadim.bikepart.sync.PrimaryCheckoutClient
+import com.nadim.bikepart.sync.PRIMARY_SALE_PAYLOAD_LIMIT_BYTES
 import com.nadim.bikepart.sync.PrimaryCheckoutScope
 import com.nadim.bikepart.sync.PrimaryStockProof
 import com.nadim.bikepart.sync.DrivePhoto
@@ -1599,7 +1601,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      */
     internal suspend fun acceptVerifiedPrimaryAuthority(
         scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus, device: PrimaryCheckoutDeviceSigner,
+        sessionCurrent: () -> Boolean = { true },
     ) = activeTransaction {
+        if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
         scope.validate()
         require(status.state == "active" && status.primaryInstallationId == device.publicIdentity.installationId)
         val epoch = requireNotNull(status.authorityEpoch)
@@ -1612,12 +1616,48 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 confirmed in previous.lastConfirmedSequence..previous.lastLocalSequence)
             return@activeTransaction
         }
-        check(confirmed == 0L && dao.stockSyncOutbox().isEmpty() &&
-            dao.offlineAllocations().isEmpty() && dao.queuedOfflineSales().isEmpty() &&
-            dao.pendingPrimaryLedger(1).isEmpty())
+        check(epoch == 1L && confirmed == 0L && !dao.hasNonemptyPrimaryBaseline())
         dao.putPrimaryAuthority(PrimaryLocalAuthorityRow(projectId = scope.projectId, shopId = scope.shopId,
             datasetId = scope.datasetId, liveEpoch = scope.liveEpoch, checkoutFence = scope.checkoutFence,
             authorityEpoch = epoch, installationId = device.publicIdentity.installationId))
+        if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
+    }
+
+    /** Never bind a nonempty phone or accept a stale setup result. The server
+     * activation itself fences legacy stock writes; final runtime must also
+     * gate local writes while preparation/verification is pending. */
+    internal suspend fun activatePrimaryCheckout(scope: PrimaryCheckoutScope, client: PrimaryCheckoutClient,
+        device: PrimaryCheckoutDeviceSigner, sessionCurrent: () -> Boolean) {
+        require(client.scope == scope)
+        activeTransaction {
+            check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null && !dao.hasNonemptyPrimaryBaseline())
+            if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
+        }
+        val status = client.activate(device)
+        acceptVerifiedPrimaryAuthority(scope, status, device, sessionCurrent)
+    }
+
+    /** One ordered journal element; no automatic fallback and no acknowledgement
+     * if transport is uncertain or the current local authority/session changed. */
+    internal suspend fun publishNextPrimarySale(scope: PrimaryCheckoutScope, client: PrimaryCheckoutClient,
+        sessionCurrent: () -> Boolean): Boolean {
+        require(client.scope == scope)
+        val next = activeTransaction {
+            val authority = requireNotNull(dao.primaryAuthority())
+            check(!authority.blocked && authority.scope() == scope)
+            if (!sessionCurrent()) throw CancellationException("Primary publication session changed")
+            dao.pendingPrimaryLedger(1).singleOrNull()?.also {
+                check(it.kind == "sale" && it.sequence == authority.lastConfirmedSequence + 1 &&
+                    it.authorityEpoch == authority.authorityEpoch && it.installationId == authority.installationId &&
+                    it.datasetId == scope.datasetId && it.liveEpoch == scope.liveEpoch && it.checkoutFence == scope.checkoutFence)
+            }
+        } ?: return false
+        val proof = PrimaryStockProof(scope, next.authorityEpoch, next.installationId, next.actorUid,
+            next.operationId, next.sequence, next.payloadSha256)
+        val confirmation = client.publishSale(proof, next.payload, next.signature)
+        check(acknowledgePrimaryLedger(scope, next.authorityEpoch, confirmation.sequence,
+            confirmation.operationId, confirmation.payloadSha256, sessionCurrent))
+        return true
     }
 
     internal suspend fun hasLocalPrimaryAuthority(): Boolean = activeTransaction { dao.primaryAuthority() != null }
@@ -1643,20 +1683,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      * payload fingerprints never advance the high-water mark or lose pending work.
      */
     internal suspend fun acknowledgePrimaryLedger(scope: PrimaryCheckoutScope, authorityEpoch: Long,
-        sequence: Long, operationId: String, payloadSha256: String): Boolean = activeTransaction {
+        sequence: Long, operationId: String, payloadSha256: String,
+        sessionCurrent: () -> Boolean = { true }): Boolean = activeTransaction {
+        if (!sessionCurrent()) throw CancellationException("Primary publication session changed")
         val authority = dao.primaryAuthority() ?: return@activeTransaction false
-        if (authority.projectId != scope.projectId || authority.shopId != scope.shopId ||
-            authority.datasetId != scope.datasetId || authority.liveEpoch != scope.liveEpoch ||
-            authority.authorityEpoch != authorityEpoch) return@activeTransaction false
+        if (authority.blocked || authority.scope() != scope || authority.authorityEpoch != authorityEpoch) return@activeTransaction false
         val row = dao.primaryLedgerOperation(operationId) ?: return@activeTransaction false
         if (row.authorityEpoch != authorityEpoch || row.sequence != sequence ||
-            row.datasetId != scope.datasetId || row.liveEpoch != scope.liveEpoch || row.checkoutFence != scope.checkoutFence ||
+            row.installationId != authority.installationId || row.datasetId != scope.datasetId || row.liveEpoch != scope.liveEpoch || row.checkoutFence != scope.checkoutFence ||
             row.payloadSha256 != payloadSha256) return@activeTransaction false
         if (row.acknowledged) return@activeTransaction sequence <= authority.lastConfirmedSequence
         if (sequence != authority.lastConfirmedSequence + 1 || sequence > authority.lastLocalSequence)
             return@activeTransaction false
         dao.markPrimaryLedgerAcknowledged(operationId)
         dao.putPrimaryAuthority(authority.copy(lastConfirmedSequence = sequence))
+        if (!sessionCurrent()) throw CancellationException("Primary publication session changed")
         true
     }
 
@@ -1859,6 +1900,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val active = requireNotNull(authority)
             val sequence = Math.addExact(active.lastLocalSequence, 1L)
             val payload = primaryCheckoutPayload(sale, snapshots, cartOriginDeviceId, primary.member.uid).toString()
+            check(payload.encodeToByteArray().size <= PRIMARY_SALE_PAYLOAD_LIMIT_BYTES)
             val sha256 = LocalBackup.hash(payload.encodeToByteArray())
             val proof = PrimaryStockProof(primary.scope, active.authorityEpoch, active.installationId,
                 primary.member.uid, sale.id, sequence, sha256)
@@ -1891,6 +1933,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      */
     private suspend fun primaryCheckoutPayload(sale: SaleRow, lines: List<SaleLineRow>,
         cartOriginDeviceId: String, cashierUid: String): JSONObject {
+        fun bounded(value: String, max: Int) = value.encodeToByteArray().size <= max && '\u0000' !in value
+        check(bounded(sale.customer, 512) && bounded(sale.originLabel, 512) && bounded(sale.customerPhone, 128) &&
+            lines.all { bounded(it.title, 4096) && bounded(it.category, 4096) &&
+                bounded(it.description, 4096) && bounded(it.fitment, 4096) })
         val payload = checkoutPayload(sale, lines, null, cartOriginDeviceId)
         payload.put("schemaVersion", 1).put("kind", "sale").put("cashierUid", cashierUid)
         payload.put("originLabel", sale.originLabel)

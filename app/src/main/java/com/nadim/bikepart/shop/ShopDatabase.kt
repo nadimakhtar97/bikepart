@@ -241,6 +241,14 @@ internal interface ShopDao {
     suspend fun catalogValues(id: String): List<AttributeValueRow>
     @Query("SELECT SUM(quantity) FROM opening_stock WHERE productId = :id")
     suspend fun catalogOpeningStock(id: String): Long?
+    @Query("""SELECT EXISTS(SELECT 1 FROM products) OR EXISTS(SELECT 1 FROM balances)
+        OR EXISTS(SELECT 1 FROM sales) OR EXISTS(SELECT 1 FROM opening_stock)
+        OR EXISTS(SELECT 1 FROM stock_arrivals) OR EXISTS(SELECT 1 FROM stock_corrections)
+        OR EXISTS(SELECT 1 FROM carts) OR EXISTS(SELECT 1 FROM stock_sync_outbox)
+        OR EXISTS(SELECT 1 FROM stock_sync_heads) OR EXISTS(SELECT 1 FROM online_checkout_receipts)
+        OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
+        OR EXISTS(SELECT 1 FROM primary_stock_ledger)""")
+    suspend fun hasNonemptyPrimaryBaseline(): Boolean
     @Query("SELECT * FROM primary_local_authority WHERE id = 1")
     suspend fun primaryAuthority(): PrimaryLocalAuthorityRow?
     @Upsert suspend fun putPrimaryAuthority(row: PrimaryLocalAuthorityRow)
