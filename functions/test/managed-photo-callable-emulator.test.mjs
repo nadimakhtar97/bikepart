@@ -31,8 +31,9 @@ async function setup(){
   assert.equal((await processRequest(db,shopId,{schemaVersion:2,datasetId,epoch,operationId:randomUUID(),actorUid:admin.uid,deviceId:'phone',kind:'create',editedAtMillis:String(Date.now()-1000),counter:'0',
     changes:[{audience:'public',recordKey:'products-'+productId,fields:{title:'Synthetic',sku:'BP-'+productId.toUpperCase(),description:'Synthetic',priceRupees:'25',threshold:null,archived:false,categoryAttributes:{categoryId,attributes:{}}},dependencies:[]}]})).status,'applied')
   await base.collection('managedPhotoProtocol').doc('current').set({schemaVersion:1,state:'active',datasetId,epoch})
-  await base.collection('managedPhotoSettings').doc('current').set({schemaVersion:1,datasetId,epoch,primaryAccountKey:'fake-account'})
-  await base.collection('managedPhotoAccounts').doc('fake-account').set({schemaVersion:1,datasetId,epoch,provider:'fake',folderKey:'private-folder',purpose:'live',enabled:true})
+  const accountKey=randomUUID()
+  await base.collection('managedPhotoSettings').doc('current').set({schemaVersion:1,datasetId,epoch,primaryAccountKey:accountKey})
+  await base.collection('managedPhotoAccounts').doc(accountKey).set({schemaVersion:1,datasetId,epoch,provider:'fake',folderKey:'private-folder',purpose:'live',enabled:true})
   return {scope,shop,base,admin,staff,productId}
 }
 async function call(action,actor,data){

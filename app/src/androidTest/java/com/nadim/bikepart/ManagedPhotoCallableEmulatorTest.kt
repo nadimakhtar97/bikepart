@@ -79,8 +79,8 @@ class ManagedPhotoCallableEmulatorTest {
                 seed("$root/sync/live", mapOf("schemaVersion" to 2, "minimumClientProtocol" to 2, "datasetId" to dataset, "epoch" to epoch, "state" to "active"))
                 seed("$base/publicHeads/products-$product", mapOf("recordKey" to "products-$product", "deleted" to false))
                 seed("$base/managedPhotoProtocol/current", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch, "state" to "active"))
-                seed("$base/managedPhotoSettings/current", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch, "primaryAccountKey" to "fake-account"))
-                seed("$base/managedPhotoAccounts/fake-account", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch,
+                seed("$base/managedPhotoSettings/current", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch, "primaryAccountKey" to "11111111-1111-4111-8111-111111111111"))
+                seed("$base/managedPhotoAccounts/11111111-1111-4111-8111-111111111111", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch,
                     "provider" to "fake", "folderKey" to "private-folder", "purpose" to "live", "enabled" to true))
                 val adminClient = ManagedPhotoClient(scope, ManagedPhotoEmulatorTransport(adminAuth, admin, project, functionsPort))
                 val staffClient = ManagedPhotoClient(scope, ManagedPhotoEmulatorTransport(staffAuth, staff, project, functionsPort))
@@ -143,8 +143,8 @@ class ManagedPhotoCallableEmulatorTest {
                     seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff", "permissions" to emptyList<String>()))
                     seed("$root/sync/live", mapOf("schemaVersion" to 2, "minimumClientProtocol" to 2, "datasetId" to dataset, "epoch" to epoch, "state" to "active"))
                     seed("$base/managedPhotoProtocol/current", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch, "state" to "active"))
-                    seed("$base/managedPhotoSettings/current", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch, "primaryAccountKey" to "fake-account"))
-                    seed("$base/managedPhotoAccounts/fake-account", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch,
+                    seed("$base/managedPhotoSettings/current", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch, "primaryAccountKey" to "11111111-1111-4111-8111-111111111111"))
+                    seed("$base/managedPhotoAccounts/11111111-1111-4111-8111-111111111111", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch,
                         "provider" to "fake", "folderKey" to "private-folder", "purpose" to "live", "enabled" to true))
                     val client = ManagedPhotoClient(scope, ManagedPhotoEmulatorTransport(adminAuth, adminUid, project, functionsPort))
                     val sync = ManagedPhotoSync(scope, client)
@@ -204,6 +204,64 @@ class ManagedPhotoCallableEmulatorTest {
             adminApp.delete()
             staffApp.delete()
         }
+    }
+
+    @Test fun actualBatchMoveAndExactSelectedBytesRecoveryKeepStaffProductRefStable(): Unit = runBlocking {
+        val authPort = port("liveAuthPort")
+        val firestorePort = port("liveFirestorePort")
+        val functionsPort = port("managedPhotoFunctionsPort")
+        val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key").setProjectId(project)
+            .setApplicationId("1:123456789:android:123456789").build()
+        val adminApp = FirebaseApp.initializeApp(context, options, "managed-move-admin-" + UUID.randomUUID())
+        val staffApp = FirebaseApp.initializeApp(context, options, "managed-move-staff-" + UUID.randomUUID())
+        try {
+            withTimeout(120_000) {
+                val adminAuth = FirebaseAuth.getInstance(adminApp).apply { useEmulator("127.0.0.1", authPort) }
+                val staffAuth = FirebaseAuth.getInstance(staffApp).apply { useEmulator("127.0.0.1", authPort) }
+                val adminUid = requireNotNull(adminAuth.signInAnonymously().awaitResult().user).uid
+                val staffUid = requireNotNull(staffAuth.signInAnonymously().awaitResult().user).uid
+                val dataset = UUID.randomUUID().toString(); val epoch = UUID.randomUUID().toString(); val product = UUID.randomUUID().toString()
+                val scope = ManagedPhotoScope(project, shopId, dataset, epoch)
+                val primary = UUID.randomUUID().toString(); val secondary = UUID.randomUUID().toString()
+                val root = "http://127.0.0.1:$firestorePort/v1/projects/$project/databases/(default)/documents/shops/$shopId"
+                val base = "$root/liveGenerations/$epoch"
+                seed("$root/members/$adminUid", mapOf("active" to true, "role" to "admin", "permissions" to emptyList<String>()))
+                seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff", "permissions" to emptyList<String>()))
+                seed("$root/sync/live", mapOf("schemaVersion" to 2, "minimumClientProtocol" to 2, "datasetId" to dataset, "epoch" to epoch, "state" to "active"))
+                seed("$base/managedPhotoProtocol/current", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch, "state" to "active"))
+                seed("$base/managedPhotoSettings/current", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch, "primaryAccountKey" to primary, "accountKeys" to listOf(primary, secondary)))
+                for ((key, folder) in listOf(primary to "private-primary", secondary to "private-secondary")) seed("$base/managedPhotoAccounts/$key", mapOf("schemaVersion" to 1, "datasetId" to dataset, "epoch" to epoch, "provider" to "fake", "folderKey" to folder, "purpose" to "live", "enabled" to true))
+                seed("$base/publicHeads/products-$product", mapOf("recordKey" to "products-$product", "deleted" to false))
+                val bitmap = Bitmap.createBitmap(96, 48, Bitmap.Config.ARGB_8888)
+                val source = try { bitmap.eraseColor(Color.RED); ByteArrayOutputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() } } finally { bitmap.recycle() }
+                val bytes = ManagedPhotoEncoder(context).encode(PhotoChange.Import { source.inputStream() })
+                val reference = PhotoReference(LocalBackup.hash(bytes), bytes.size.toLong())
+                val admin = ManagedPhotoClient(scope, ManagedPhotoEmulatorTransport(adminAuth, adminUid, project, functionsPort))
+                val staff = ManagedPhotoClient(scope, ManagedPhotoEmulatorTransport(staffAuth, staffUid, project, functionsPort))
+                admin.upload(product, UUID.randomUUID().toString(), reference, bytes)
+                admin.publish(product, UUID.randomUUID().toString(), System.currentTimeMillis(), 0, listOf(reference))
+                assertArrayEquals(bytes, staff.readBlob(product, reference))
+                val jobId = UUID.randomUUID().toString()
+                val preview = admin.previewMove(primary, secondary, jobId)
+                assertEquals("preview", preview.state); assertEquals(1, preview.assetCount); assertEquals(reference.sizeBytes, preview.totalBytes)
+                assertEquals(reference, preview.assets?.single()?.reference)
+                assertEquals("ready", admin.confirmMove(jobId, listOf(reference.sha256)).state)
+                val moved = admin.runMove(jobId)
+                assertEquals("complete", moved.state); assertEquals(1, moved.verifiedCount)
+                assertEquals(jobId, admin.listMoveJobs().jobs.single().jobId)
+                assertTrue(admin.listAssets(primary).assets.isEmpty())
+                val actual = admin.listAssets(secondary).assets.single()
+                assertEquals(reference, actual.reference); assertEquals(2L, actual.locationRevision)
+                assertArrayEquals(bytes, staff.readBlob(product, reference))
+                val recovered = admin.reconcileBytes(reference, UUID.randomUUID().toString(), secondary, actual.locationRevision, bytes)
+                assertEquals(3L, recovered)
+                assertEquals(3L, admin.listAssets(secondary).assets.single().locationRevision)
+                assertEquals(listOf(reference), staff.readHead(product)?.photos)
+                assertArrayEquals(bytes, staff.readBlob(product, reference))
+                assertEquals("denied", (runCatching { staff.listAssets(secondary) }.exceptionOrNull() as? ManagedPhotoFailure)?.reason)
+                assertEquals("denied", (runCatching { staff.previewMove(secondary, primary, UUID.randomUUID().toString()) }.exceptionOrNull() as? ManagedPhotoFailure)?.reason)
+            }
+        } finally { adminApp.delete(); staffApp.delete() }
     }
 
     private fun port(name: String): Int = requireNotNull(InstrumentationRegistry.getArguments().getString(name)?.toIntOrNull()?.takeIf { it in 1..65535 }) {

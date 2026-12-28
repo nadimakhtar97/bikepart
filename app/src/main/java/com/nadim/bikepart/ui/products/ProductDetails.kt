@@ -3,6 +3,9 @@ package com.nadim.bikepart.ui.products
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -11,9 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -22,17 +25,21 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.sync.ShopRole
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.CorrectionKind
@@ -53,109 +60,67 @@ import com.nadim.bikepart.ui.components.ProductPhoto
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopSecondaryButton
+import com.nadim.bikepart.ui.components.ShopStatusChip
+import com.nadim.bikepart.ui.components.ShopStatusTone
 import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.stock.StockHealthIndicator
 import com.nadim.bikepart.ui.theme.ShopSpacing
 
 @Composable
-internal fun ProductDetails(shop: ShopSnapshot, product: Product, onManage: () -> Unit, loadPhoto: PhotoLoader,
-    busy: Boolean, onCopy: () -> Unit, onTemplate: () -> Unit, onCorrection: (CorrectionKind) -> Unit, onArchive: () -> Unit,
-    onReceive: () -> Unit, onLabels: () -> Unit,
-    correctionHistory: @Composable () -> Unit,
-    onDelete: () -> Unit = {},
-    onRestore: () -> Unit = {},
+internal fun ProductDetails(
+    shop: ShopSnapshot, product: Product, loadPhoto: PhotoLoader, busy: Boolean,
+    onCorrection: (CorrectionKind) -> Unit, onReceive: () -> Unit,
+    onLabels: () -> Unit, threshold: @Composable () -> Unit = {}, history: @Composable () -> Unit = {},
 ) {
-    var confirmDelete by rememberSaveable(product.id) { mutableStateOf(false) }
     val access = LocalShopMembership.current
-    val canEdit = access.allows(Screen.Edit)
     val canReceive = access.allows(Screen.Arrival)
+    val canCorrect = access.allows(Screen.Correction)
     val canLabel = access.allows(Screen.Labels)
-    val canReadBuyingPrices = access?.role == com.nadim.bikepart.sync.ShopRole.Admin
-    if (confirmDelete && product.availableForSelection && canEdit) AlertDialog(
-        onDismissRequest = { if (!busy) confirmDelete = false },
-        title = { Text(stringResource(R.string.product_lifecycle_delete_confirm)) },
-        text = { Text(stringResource(R.string.product_lifecycle_delete_desc), modifier = Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = {
-            TextButton(onClick = { confirmDelete = false; onDelete() }, enabled = !busy,
-                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
-                Text(stringResource(R.string.product_lifecycle_delete))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { confirmDelete = false }, enabled = !busy,
-                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+    val canReadBuyingPrices = access?.role == ShopRole.Admin
     // Managed photos follow catalog-read authority; legacy photos and costs remain Admin-only.
     val canReadPhotos = canReadBuyingPrices || (access != null && shop.managedPhotoMode)
     val photos = if (canReadPhotos) (listOfNotNull(product.photo) + product.additionalPhotos)
         .map { DraftPhoto(reference = it) } else emptyList()
+    // Hoist viewer and pager state so switching between a row and a stacked summary
+    // does not close the viewer or forget the currently selected photo.
     var viewing by rememberSaveable(product.id, canReadPhotos) { mutableStateOf<Int?>(null) }
+    val pager = key(product.id, canReadPhotos) { rememberPagerState { photos.size } }
     viewing?.let { ProductPhotoViewer(photos, it, loadPhoto, close = { viewing = null }) }
-    val primary = if (!canReadPhotos || product.photo == null) Modifier else Modifier.viewPhoto(0) { viewing = it }
     val colors = MaterialTheme.colorScheme
-    // At large system text the photo would squeeze the title into a narrow column.
-    val stackHeader = LocalDensity.current.fontScale >= 1.5f
     val summary: @Composable ColumnScope.() -> Unit = {
         Text(product.title, style = MaterialTheme.typography.titleLarge)
-        Text(shop.categories.single { it.id == product.categoryId }.name, style = MaterialTheme.typography.bodySmall,
+        Text(shop.categories.single { it.id == product.categoryId }.name, style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant)
-        Spacer(Modifier.height(4.dp))
-        Text(stringResource(R.string.pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.selling_price, indianNumber(product.priceRupees)), style = MaterialTheme.typography.titleMedium)
-        if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)), style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(2.dp))
-        if (product.deleted) Text(stringResource(R.string.product_lifecycle_deleted), style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        else if (product.archived) Text(stringResource(R.string.product_archived_label), style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Spacer(Modifier.height(ShopSpacing.tiny))
+        Text(stringResource(R.string.selling_price, indianNumber(product.priceRupees)), style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.titleLarge)
+        if (product.deleted) ShopStatusChip(stringResource(R.string.product_lifecycle_deleted), ShopStatusTone.Danger,
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        else if (product.archived) ShopStatusChip(stringResource(R.string.product_archived_label), ShopStatusTone.Neutral,
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         else StockHealthIndicator(product)
+        if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)),
+            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
     }
-    Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceContainerLow) {
-        if (stackHeader) Column(Modifier
-            .fillMaxWidth()
-            .padding(ShopSpacing.content),
-            verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-            ProductPhoto(product.photo.takeIf { canReadPhotos }, loadPhoto, primary.size(96.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp), content = summary)
-        } else Row(Modifier
-            .fillMaxWidth()
-            .padding(ShopSpacing.content), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
-            ProductPhoto(product.photo.takeIf { canReadPhotos }, loadPhoto, primary.size(104.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), content = summary)
-        }
-    }
-    if (canReadPhotos && product.additionalPhotos.isNotEmpty()) {
-        ShopSection(stringResource(R.string.photos_gallery)) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                itemsIndexed(photos) { index, photo ->
-                    ProductPhoto(photo.reference, loadPhoto, Modifier.size(160.dp).viewPhoto(index) { viewing = it })
-                }
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = colors.surfaceContainerLow) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(ShopSpacing.content)) {
+            // Keep the title and price full width at large system text or narrow windows.
+            val stackHeader = LocalDensity.current.fontScale >= 1.5f || maxWidth < 280.dp
+            if (stackHeader) Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
+                InlineProductGallery(photos, loadPhoto, pager, Modifier.fillMaxWidth()) { viewing = it }
+                Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny), content = summary)
+            } else Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.content), verticalAlignment = Alignment.Top) {
+                InlineProductGallery(photos, loadPhoto, pager, Modifier.width(112.dp)) { viewing = it }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny), content = summary)
             }
         }
     }
+    if (!product.availableForSelection) Text(stringResource(R.string.product_inactive_retained),
+        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
     if (shop.missingRequired(product.id).isNotEmpty()) Text(stringResource(R.string.product_catalog_incomplete), style = MaterialTheme.typography.bodyMedium)
-    if (product.availableForSelection && access.allows(Screen.Correction)) {
-        ShopSectionHeader(stringResource(R.string.product_correct_stock))
-        ShopListGroup {
-            CorrectionKind.entries.forEachIndexed { index, kind ->
-                ShopListRow(
-                    stringResource(R.string.correction_record, stringResource(kind.label).lowercase()),
-                    supporting = when (kind) {
-                        CorrectionKind.PhysicalCount -> stringResource(R.string.product_physical_count_supporting)
-                        CorrectionKind.Damage -> stringResource(R.string.product_damage_supporting)
-                        CorrectionKind.Loss -> stringResource(R.string.product_loss_supporting)
-                    },
-                    icon = R.drawable.ic_inventory,
-                    enabled = !busy,
-                    onClick = { onCorrection(kind) },
-                    position = ShopListPosition(index, CorrectionKind.entries.size)
-                )
-            }
-        }
-    }
+    ProductQuickActions(product, busy, canReceive, canCorrect, canLabel, onReceive, onCorrection, onLabels)
+    FindingSummary(shop, product)
     ShopSection(stringResource(R.string.product_details_section)) {
         Text(product.description.ifBlank { stringResource(R.string.product_no_description) }, style = MaterialTheme.typography.bodyLarge)
         val attributes = shop.attributes.filter { it.appliesTo(product.categoryId, product.id) && (!it.retired || it.id in product.attributes) }
@@ -171,7 +136,8 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onManage: () -
                     fieldName,
                     supporting = supportingText,
                     position = ShopListPosition(index, attributes.size),
-                    minHeight = 56.dp
+                    minHeight = 56.dp,
+                    wrapText = true,
                 )
             }
         }
@@ -192,53 +158,101 @@ internal fun ProductDetails(shop: ShopSnapshot, product: Product, onManage: () -
                     definition.name,
                     supporting = supportingText,
                     position = ShopListPosition(index, product.historicalAttributes.size),
-                    minHeight = 56.dp
+                    minHeight = 56.dp,
+                    wrapText = true,
                 )
             }
         }
     }
-    if (product.deleted) ShopSection(stringResource(R.string.product_lifecycle_availability)) {
-        Text(stringResource(R.string.product_lifecycle_deleted_desc), style = MaterialTheme.typography.bodyMedium)
-        if (access?.role == ShopRole.Admin) ShopSecondaryButton(
-            onClick = onRestore, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
-        ) { Text(stringResource(R.string.product_lifecycle_restore)) }
+    threshold()
+    history()
+
+}
+
+/** One inline gallery (including the primary photo), with the same read-only fullscreen viewer. */
+@Composable
+private fun InlineProductGallery(
+    photos: List<DraftPhoto>, load: PhotoLoader, pager: PagerState, modifier: Modifier, onView: (Int) -> Unit,
+) {
+    if (photos.isEmpty()) {
+        ProductPhoto(null, load, modifier.height(112.dp))
+        return
     }
-    correctionHistory()
-    FindingSummary(shop, product)
-    if ((product.archived || product.deleted) && canLabel) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
-        icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels)
-    if (product.availableForSelection && (canEdit || canReceive || canLabel)) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
+        if (photos.size > 1) Text(stringResource(R.string.photos_gallery), style = MaterialTheme.typography.labelMedium)
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxWidth().height(112.dp).testTag("productDetailsGallery"),
+            userScrollEnabled = photos.size > 1,
+        ) { index ->
+            ProductPhoto(photos[index].reference, load, Modifier.fillMaxSize().viewPhoto(index, onView))
+        }
+        Text(
+            stringResource(R.string.photos_position, pager.currentPage.coerceIn(photos.indices) + 1, photos.size),
+            style = MaterialTheme.typography.labelMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+private data class ProductQuickAction(val label: String, val supporting: String, val icon: Int, val onClick: () -> Unit)
+
+@Composable
+private fun ProductQuickActions(
+    product: Product, busy: Boolean, canReceive: Boolean, canCorrect: Boolean, canLabel: Boolean,
+    onReceive: () -> Unit, onCorrection: (CorrectionKind) -> Unit, onLabels: () -> Unit,
+) {
+    val active = product.availableForSelection
+    var choosingCorrection by rememberSaveable(product.id, active, canCorrect) { mutableStateOf(false) }
+    val actions = buildList {
+        if (active && canReceive) add(ProductQuickAction(
+            stringResource(R.string.product_receive_stock), stringResource(R.string.product_receive_stock_supporting),
+            R.drawable.ic_inventory, onReceive,
+        ))
+        if (active && canCorrect) add(ProductQuickAction(
+            stringResource(R.string.product_correct_stock), stringResource(R.string.product_correct_stock_supporting),
+            R.drawable.ic_inventory, { choosingCorrection = true },
+        ))
+        if (canLabel) add(ProductQuickAction(
+            stringResource(R.string.product_preview_labels), stringResource(R.string.product_preview_labels_supporting),
+            R.drawable.ic_template, onLabels,
+        ))
+    }
+    if (actions.isNotEmpty()) {
         ShopSectionHeader(stringResource(R.string.product_actions))
-        val labelIndex = if (canReceive) 1 else 0
-        val editIndex = labelIndex + if (canLabel) 1 else 0
-        val count = editIndex + if (canEdit) 3 else 0
         ShopListGroup {
-            if (canReceive) ShopListRow(stringResource(R.string.product_receive_stock), supporting = stringResource(R.string.product_receive_stock_supporting),
-                icon = R.drawable.ic_inventory, enabled = !busy, onClick = onReceive, position = ShopListPosition(0, count))
-            if (canLabel) ShopListRow(stringResource(R.string.product_preview_labels), supporting = stringResource(R.string.product_preview_labels_supporting),
-                icon = R.drawable.ic_template, enabled = !busy, onClick = onLabels, position = ShopListPosition(labelIndex, count))
-            if (canEdit) ShopListRow(stringResource(R.string.scanner_copy_catalog), supporting = stringResource(R.string.product_copy_catalog_supporting),
-                icon = R.drawable.ic_add, enabled = !busy, onClick = onCopy, position = ShopListPosition(editIndex, count))
-            if (canEdit) ShopListRow(stringResource(R.string.product_create_template), supporting = stringResource(R.string.product_create_template_supporting),
-                icon = R.drawable.ic_template, enabled = !busy, onClick = onTemplate, position = ShopListPosition(editIndex + 1, count))
-            if (canEdit) ShopListRow(
-                stringResource(R.string.product_manage_fields),
-                supporting = stringResource(R.string.product_manage_fields_supporting),
-                icon = R.drawable.ic_settings, enabled = !busy, onClick = onManage, position = ShopListPosition(editIndex + 2, count))
-        }
-        if (canEdit) ShopSection(stringResource(R.string.product_lifecycle_availability)) {
-            Text(stringResource(R.string.product_lifecycle_delete_desc), style = MaterialTheme.typography.bodyMedium)
-            ShopSecondaryButton(
-                onClick = { confirmDelete = true }, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
-            ) { Text(stringResource(R.string.product_lifecycle_delete)) }
-        }
-        if (canEdit) ShopSection(stringResource(R.string.product_archive_section)) {
-            Text(stringResource(R.string.product_archive_desc), style = MaterialTheme.typography.bodyMedium)
-            ShopSecondaryButton(onClick = onArchive, enabled = !busy, modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.product_archive_btn)) }
+            actions.forEachIndexed { index, action ->
+                ShopListRow(action.label, supporting = action.supporting, icon = action.icon, enabled = !busy,
+                    onClick = action.onClick, position = ShopListPosition(index, actions.size), wrapText = true)
+            }
         }
     }
+    if (choosingCorrection && active && canCorrect) AlertDialog(
+        onDismissRequest = { if (!busy) choosingCorrection = false },
+        title = { Text(stringResource(R.string.product_correct_stock)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ShopListGroup {
+                    CorrectionKind.entries.forEachIndexed { index, kind ->
+                        ShopListRow(
+                            stringResource(R.string.correction_record, stringResource(kind.label).lowercase()),
+                            supporting = stringResource(when (kind) {
+                                CorrectionKind.PhysicalCount -> R.string.product_physical_count_supporting
+                                CorrectionKind.Damage -> R.string.product_damage_supporting
+                                CorrectionKind.Loss -> R.string.product_loss_supporting
+                            }),
+                            enabled = !busy, onClick = { choosingCorrection = false; onCorrection(kind) },
+                            position = ShopListPosition(index, CorrectionKind.entries.size), wrapText = true,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { choosingCorrection = false }, enabled = !busy,
+                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }

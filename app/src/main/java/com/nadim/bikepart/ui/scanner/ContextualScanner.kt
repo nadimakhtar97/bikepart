@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nadim.bikepart.BarcodeHistoryReader
+import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.BarcodeTarget
@@ -177,7 +178,9 @@ internal fun ContextualScanner(shop: ShopSnapshot, purpose: ScanPurpose, busy: B
                     }
                 }
             }
-            is ScanTarget.Template -> if (purpose == ScanPurpose.Catalog) ShopSection(stringResource(R.string.scanner_scanned_template)) {
+            is ScanTarget.Template -> if (!BuildConfig.PRODUCT_TEMPLATES_ENABLED) {
+                ScannerErrorNotice(stringResource(R.string.product_templates_disabled_scan))
+            } else if (purpose == ScanPurpose.Catalog) ShopSection(stringResource(R.string.scanner_scanned_template)) {
                 Text(target.template.catalog.title)
                 if (canEdit) ShopPrimaryButton(stringResource(R.string.scanner_use_template), enabled = !busy) { attempt++; copy(shop.prefillTemplate(target.template.id)) }
             } else ScannerErrorNotice(stringResource(R.string.scanner_template_only_note))

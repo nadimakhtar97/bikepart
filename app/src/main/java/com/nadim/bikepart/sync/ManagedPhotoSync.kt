@@ -5,7 +5,7 @@ import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 
 internal enum class ManagedPhotoMode { Legacy, Managed, Blocked }
-internal enum class ManagedPhotoProgress { Ready, Syncing, Retry, Connect, Blocked }
+internal enum class ManagedPhotoProgress { Ready, Syncing, Retry, Connect, CapacityFull, Blocked }
 
 /** Bounded Room-first managed photo synchronization. The verified public
  * catalog and private financial streams remain independent. Pending edits
@@ -58,7 +58,7 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ManagedPhotoFailure) {
-                if (failure.reason == "reconnect-required") throw failure
+                if (failure.reason in setOf("reconnect-required", "capacity-exhausted")) throw failure
                 retry = true
                 Timber.w("step=managed_photo_publication outcome=retry reason=%s", failure.reason)
             } catch (_: Exception) {
@@ -101,7 +101,7 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ManagedPhotoFailure) {
-                if (failure.reason == "reconnect-required") throw failure
+                if (failure.reason in setOf("reconnect-required", "capacity-exhausted")) throw failure
                 retry = true
                 Timber.w("step=managed_photo_cache outcome=retry reason=%s", failure.reason)
             } catch (_: Exception) {
@@ -123,7 +123,7 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: ManagedPhotoFailure) {
-            if (current()) status(if (failure.reason == "reconnect-required") ManagedPhotoProgress.Connect else ManagedPhotoProgress.Retry)
+            if (current()) status(when (failure.reason) { "reconnect-required" -> ManagedPhotoProgress.Connect; "capacity-exhausted" -> ManagedPhotoProgress.CapacityFull; else -> ManagedPhotoProgress.Retry })
             true
         } catch (_: Exception) {
             if (current()) status(ManagedPhotoProgress.Retry)
@@ -138,15 +138,30 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
         status(ManagedPhotoProgress.Syncing)
         return try {
             val initial = pull(shop, member, current)
-            val outbound = drain(shop, member, current)
+            var attention: ManagedPhotoProgress? = null
+            val outbound = try { drain(shop, member, current) }
+                catch (failure: ManagedPhotoFailure) {
+                    attention = when (failure.reason) {
+                        "reconnect-required" -> ManagedPhotoProgress.Connect
+                        "capacity-exhausted" -> ManagedPhotoProgress.CapacityFull
+                        else -> throw failure
+                    }
+                    true
+                }
+            // Upload quota/reconnect must not prevent receiving already accepted photos.
             val inbound = pull(shop, member, current)
-            val missing = cache(shop, member, current)
+            val missing = try { cache(shop, member, current) }
+                catch (failure: ManagedPhotoFailure) {
+                    if (failure.reason != "reconnect-required") throw failure
+                    if (attention == null) attention = ManagedPhotoProgress.Connect
+                    true
+                }
             val retry = initial || outbound || inbound || missing
-            if (current()) status(if (retry) ManagedPhotoProgress.Retry else ManagedPhotoProgress.Ready)
+            if (current()) status(attention ?: if (retry) ManagedPhotoProgress.Retry else ManagedPhotoProgress.Ready)
             retry
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: ManagedPhotoFailure) {
-            if (current()) status(if (failure.reason == "reconnect-required") ManagedPhotoProgress.Connect else ManagedPhotoProgress.Retry)
+            if (current()) status(when (failure.reason) { "reconnect-required" -> ManagedPhotoProgress.Connect; "capacity-exhausted" -> ManagedPhotoProgress.CapacityFull; else -> ManagedPhotoProgress.Retry })
             true
         } catch (_: Exception) {
             if (current()) status(ManagedPhotoProgress.Retry)

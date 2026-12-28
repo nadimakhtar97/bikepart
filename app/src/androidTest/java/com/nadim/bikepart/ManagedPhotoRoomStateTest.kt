@@ -77,6 +77,49 @@ class ManagedPhotoRoomStateTest {
         }
     }
 
+    @Test fun capacityFullPreservesPendingEditAndStillReceivesOtherAcceptedImage(): Unit = runBlocking {
+        Shop.open(context, "managed-quota-" + UUID.randomUUID() + ".db").use { shop ->
+            val s = scope(shop.datasetId())
+            assertTrue(shop.enableManagedPhotoMode(s, admin) { true })
+            val category = shop.snapshot().categories.first().id
+            val pendingProduct = shop.createProduct("Local pending photo", category, "", "0", "10", photo = photo(), photoActorUid = admin.uid)
+            val receivingProduct = shop.createProduct("Other accepted photo", category, "", "0", "10")
+            val pending = shop.managedPendingPhotos(s, admin).single()
+            val incomingBitmap = Bitmap.createBitmap(60, 30, Bitmap.Config.ARGB_8888)
+            val raw = try {
+                incomingBitmap.eraseColor(Color.BLUE)
+                ByteArrayOutputStream().use { out -> incomingBitmap.compress(Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() }
+            } finally { incomingBitmap.recycle() }
+            val incomingBytes = com.nadim.bikepart.shop.ManagedPhotoEncoder(context).encode(PhotoChange.Import { raw.inputStream() })
+            val reference = PhotoReference(com.nadim.bikepart.shop.LocalBackup.hash(incomingBytes), incomingBytes.size.toLong())
+            val referenceJson = org.json.JSONObject().put("sha256", reference.sha256).put("sizeBytes", reference.sizeBytes)
+            val head = org.json.JSONObject().put("productId", receivingProduct).put("operationId", UUID.randomUUID().toString())
+                .put("revision", 1).put("photos", org.json.JSONArray().put(referenceJson))
+            val client = com.nadim.bikepart.sync.ManagedPhotoClient(s, com.nadim.bikepart.sync.ManagedPhotoTransport { method, data ->
+                when(method) {
+                    "Mode" -> org.json.JSONObject().put("mode", "managed")
+                    "ReadChanges" -> org.json.JSONObject().put("targetRevision", 1).put("throughRevision", 1)
+                        .put("changes", org.json.JSONArray().apply {
+                            if (data.getLong("afterRevision") == 0L) put(org.json.JSONObject().put("revision", 1).put("productId", receivingProduct).put("head", head))
+                        })
+                    "Upload" -> throw com.nadim.bikepart.sync.ManagedPhotoFailure("capacity-exhausted")
+                    "ReadBlob" -> org.json.JSONObject().put("reference", referenceJson).put("bytesBase64", android.util.Base64.encodeToString(incomingBytes, android.util.Base64.NO_WRAP))
+                    else -> error("Unexpected request: $method")
+                }
+            })
+            var status: com.nadim.bikepart.sync.ManagedPhotoProgress? = null
+            assertTrue(com.nadim.bikepart.sync.ManagedPhotoSync(s, client).runOnce(shop, admin, { true }) { status = it })
+            assertEquals(com.nadim.bikepart.sync.ManagedPhotoProgress.CapacityFull, status)
+            assertEquals(pending, shop.managedPendingPhotos(s, admin).single())
+            assertEquals(pendingProduct, pending.productId)
+            assertEquals(1, shop.snapshot().managedPhotoPendingCount)
+            assertArrayEquals(incomingBytes, shop.readPhoto(reference))
+            assertEquals(reference, shop.snapshot().products.single { it.id == receivingProduct }.photo)
+            shop.managedPhotoMembership(staff) { true }
+            assertEquals(0, shop.snapshot().managedPhotoPendingCount)
+        }
+    }
+
     @Test fun managedStateCannotBeMisrepresentedAsCompleteLegacyBackup(): Unit = runBlocking {
         Shop.open(context, "managed-backup-" + UUID.randomUUID() + ".db").use { shop ->
             assertTrue(shop.enableManagedPhotoMode(scope(shop.datasetId()), admin) { true })

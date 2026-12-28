@@ -9,7 +9,7 @@ import { managedPhotoCallableHandler } from '../src/managed-photo-callable.mjs'
 
 function fixture() {
   const db=memoryStore(),scope={projectId:'demo-bikepart-permissions',shopId:'synthetic',datasetId:randomUUID(),epoch:randomUUID()}
-  const productId=randomUUID(),accountKey='account-a',config={projectId:scope.projectId,shopId:scope.shopId}
+  const productId=randomUUID(),accountKey=randomUUID(),config={projectId:scope.projectId,shopId:scope.shopId}
   const shop='shops/'+scope.shopId,base=shop+'/liveGenerations/'+scope.epoch
   db.rows.set(shop+'/sync/live',{state:'active',schemaVersion:2,minimumClientProtocol:2,datasetId:scope.datasetId,epoch:scope.epoch})
   db.rows.set(shop+'/members/admin',{active:true,role:'admin'})
@@ -20,7 +20,7 @@ function fixture() {
   db.rows.set(base+'/managedPhotoAccounts/'+accountKey,{schemaVersion:1,datasetId:scope.datasetId,epoch:scope.epoch,provider:'fake',folderKey:'folder',purpose:'live',enabled:true})
   const auth={app:{options:{projectId:scope.projectId}},verifyIdToken:async token=>({uid:token,aud:scope.projectId})}
   const objects=new Map();let calls=0
-  const providerFactory=async()=>{calls++;return{provider:'fake',async putIfAbsent(scope,destination,reference,operationId,bytes){
+  const providerFactory=async()=>{calls++;return{provider:'fake',async quota(){return {limitBytes:'15000000000',usageBytes:'0'}},async putIfAbsent(scope,destination,reference,operationId,bytes){
     if(!objects.has(operationId))objects.set(operationId,Buffer.from(bytes));return {...destination,objectKey:operationId}
   },async read(scope,location){return Buffer.from(objects.get(location.objectKey))}}}
   const service=makeManagedPhotoService({db,auth,config,oauthConfig:{clientId:'synthetic'},folderLabel:'BikePart Staging managed product photos',

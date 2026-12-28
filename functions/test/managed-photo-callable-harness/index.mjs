@@ -17,7 +17,7 @@ const service=makeManagedPhotoService({db,auth,config:{projectId,shopId},oauthCo
     if(destination.provider!=='fake'||scope.projectId!==projectId||scope.shopId!==shopId)throw new Error('denied')
     const key=location=>digest([scope,location])
     const ref=location=>db.doc('shops/'+shopId+'/liveGenerations/'+scope.epoch+'/managedPhotoTestObjects/'+key(location))
-    return {provider:'fake',async putIfAbsent(scopeAgain,target,reference,operationId,bytes){
+    return {provider:'fake',async quota(){return {limitBytes:'15000000000',usageBytes:'0'}},async putIfAbsent(scopeAgain,target,reference,operationId,bytes){
       if(digest(scopeAgain)!==digest(scope)||digest(target)!==digest(destination))throw new Error('denied')
       const location={...destination,objectKey:operationId}
       await ref(location).create({bytes:bytes.toString('base64')}).catch(e=>{if(e.code!==6)throw e})
@@ -38,3 +38,13 @@ export const managedPhotoPublish=callables.managedPhotoPublish
 export const managedPhotoReadHead=callables.managedPhotoReadHead
 export const managedPhotoReadChanges=callables.managedPhotoReadChanges
 export const managedPhotoReadBlob=callables.managedPhotoReadBlob
+
+export const managedPhotoPreviewMove=callables.managedPhotoPreviewMove
+export const managedPhotoConfirmMove=callables.managedPhotoConfirmMove
+export const managedPhotoReadMove=callables.managedPhotoReadMove
+export const managedPhotoRunMove=callables.managedPhotoRunMove
+export const managedPhotoPauseMove=callables.managedPhotoPauseMove
+export const managedPhotoResumeMove=callables.managedPhotoResumeMove
+export const managedPhotoListMoveJobs=callables.managedPhotoListMoveJobs
+export const managedPhotoListAssets=callables.managedPhotoListAssets
+export const managedPhotoReconcileBytes=callables.managedPhotoReconcileBytes

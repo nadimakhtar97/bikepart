@@ -34,7 +34,7 @@ internal fun privatePhotoAuthorization(email: String) = com.google.android.gms.a
     .setRequestedScopes(listOf(com.google.android.gms.common.api.Scope("https://www.googleapis.com/auth/drive.file")))
     .build()
 
-internal enum class ProductPhotoSyncStatus { Connect, Ready, Syncing, Retry, Conflict, AccountMismatch }
+internal enum class ProductPhotoSyncStatus { Connect, Ready, Syncing, Retry, Conflict, AccountMismatch, StorageFull }
 
 internal enum class PhotoBlobCache { Cached, Retry, Denied }
 

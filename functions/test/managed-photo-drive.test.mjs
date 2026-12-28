@@ -19,10 +19,12 @@ function fixture(mode={}) {
     const u=new URL(url); calls.push({url:u,options})
     assert.equal(options.redirect,'error')
     assert.equal(options.headers.Authorization,'Bearer synthetic-token')
+    if(u.pathname.endsWith('/about'))return json(mode.quota??{storageQuota:{limit:'15000000000',usage:'12345'}})
     if(u.pathname.endsWith('/generateIds')) return json({ids:['generated-id']})
     if(u.pathname.endsWith('/permissions')) return json(mode.permissions??{permissions:[{type:'user',role:'owner'}]})
     if(u.pathname.endsWith('/folder-a')) return json({...folder,...mode.folder})
     if(u.pathname.endsWith('/generated-id') && u.searchParams.get('alt')==='media') {
+      if(mode.mediaStatus)return new Response('private provider response',{status:mode.mediaStatus})
       if(mode.media) return new Response(mode.media)
       return new Response(bytes)
     }
@@ -125,4 +127,45 @@ test('folder uses explicit pre-reserved Drive ID; verifies owner, purpose and sc
   await folder.bindFolder('new-folder',true)
   assert.equal(creates,2,'reconnect verifies existing folder without create')
   assert.equal(calls.filter(u=>u.pathname.endsWith('/generateIds')).length,1)
+})
+
+test('quota uses the bound private folder and exact about.get storageQuota fields; missing limit is unknown',async()=>{
+  const f=fixture()
+  assert.deepEqual(await f.adapter.quota(scope,destination),{limitBytes:'15000000000',usageBytes:'12345'})
+  const about=f.calls.find(c=>c.url.pathname.endsWith('/about'))
+  assert.equal(about.url.searchParams.get('fields'),'storageQuota(limit,usage)')
+  assert.equal(await fixture({quota:{storageQuota:{usage:'12345'}}}).adapter.quota(scope,destination),null)
+  const foreign=fixture()
+  await assert.rejects(foreign.adapter.quota(scope,{...destination,accountKey:'other'}),/denied/)
+  assert.equal(foreign.calls.length,0)
+})
+test('only explicit storage quota/reconnect errors permit fallback; credential transients stay retry',async()=>{
+  const adapterFor=async(reason)=>makeManagedDriveAdapter({scope,destination,subject:'sub',credential:async()=>({subject:'sub',accessToken:'synthetic-token'}),
+    fetch:async()=>new Response(JSON.stringify({error:{errors:[{reason}]}}),{status:403})})
+  for(const [reason,code] of [['storageQuotaExceeded','capacity-exhausted'],['userRateLimitExceeded','retry'],['insufficientPermissions','denied']]){
+    await assert.rejects((await adapterFor(reason)).quota(scope,destination),e=>e.message===code)
+  }
+  for(const [message,expected] of [['retry','retry'],['reconnect-required','reconnect-required'],['session-changed','session-changed'],['unexpected private error','retry']]){
+    const adapter=makeManagedDriveAdapter({scope,destination,subject:'sub',credential:async()=>{throw new Error(message)},fetch:async()=>{throw new Error('unexpected network')}})
+    await assert.rejects(adapter.quota(scope,destination),e=>e.message===expected)
+  }
+})
+
+test('explicitly granted private exact-file recovery can read unbound bytes but never broad-list or mutate',async()=>{
+  const f=fixture({file:{parents:['other-private-folder'],appProperties:{}}})
+  await assert.rejects(f.adapter.read(scope,location,reference.sizeBytes),/verification-failed/)
+  assert.deepEqual(await f.adapter.readGranted(scope,destination,location.objectKey,reference),bytes)
+  assert.equal(f.calls.some(c=>c.options.method!=='GET'),false)
+  assert.equal(f.calls.some(c=>c.url.pathname==='/drive/v3/files'),false)
+  for(const mode of [{file:{ownedByMe:false}},{file:{driveId:'shared-drive'}},{permissions:{permissions:[{type:'anyone',role:'reader'}]}},{media:Buffer.from('wrong bytes')},{media:bytes.subarray(0,bytes.length-1)}]) {
+    await assert.rejects(fixture(mode).adapter.readGranted(scope,destination,location.objectKey,reference),/verification-failed/)
+  }
+})
+
+test('granted-file media revocation/denial stops recovery; no provider mutation',async()=>{
+  for(const [status,reason] of [[401,'reconnect-required'],[403,'denied'],[503,'retry']]){
+    const f=fixture({file:{parents:['other-private-folder'],appProperties:{}},mediaStatus:status})
+    await assert.rejects(f.adapter.readGranted(scope,destination,location.objectKey,reference),e=>e.message===reason)
+    assert.equal(f.calls.some(c=>c.options.method!=='GET'),false)
+  }
 })
