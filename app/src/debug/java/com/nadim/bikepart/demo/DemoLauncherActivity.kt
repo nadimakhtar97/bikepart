@@ -112,9 +112,15 @@ private fun DemoCounter(demo: DemoShop, exit: () -> Unit) {
                 }
             }
             if (root || demo.admin) demo.error?.let { Text(it.message, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error) }
-            Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) { DemoRoutes(demo) }
+            Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) {
+                ShopNavigationDisplay(demo.navigationStack, onBack = { if (!demo.busy) back() }, modifier = Modifier.fillMaxSize(), motionAllowed = !demo.busy) {
+                    DemoRoutes(demo)
+                }
+            }
             if (root && !demo.admin) ShopBottomBar(demo.staff, screen, demo.busy) {
-                if (it == Screen.Stock) demo.stock(null) else demo.tab(it)
+                if (shouldSelectPrimaryTab(screen, screen, it)) {
+                    if (it == Screen.Stock) demo.stock(null) else demo.tab(it)
+                }
             }
         }
     }
@@ -184,10 +190,10 @@ private fun DemoRoutes(demo: DemoShop) {
             CartRoute(data, draft, busy, demo.error,
                 edit = { demo.edit(draft.copy(customer = it)) },
                 editPhone = { demo.edit(draft.copy(phone = it)) },
-                step = demo::step, pause = demo::back, addProduct = { demo.save { demo.go(Screen.CartProducts) } },
+                step = demo::step, addProduct = { demo.save { demo.go(Screen.CartProducts) } },
                 retry = { demo.save() }, reload = demo::reload,
                 checkout = { demo.save { if (demo.draft?.cart?.lines?.isNotEmpty() == true) demo.go(Screen.Checkout) } },
-                discard = { demo.delete(mapOf(draft.cart.id to draft.cart.editVersion)) })
+                removeProduct = demo::removeCartProduct)
         }
         Screen.CartProducts -> CartProductsRoute(data, demo.draft, busy, demo.error, { null }, manual, clear, demo::add)
         Screen.Checkout -> CheckoutRoute(data, demo.draft?.cart, null, busy, demo.error, clear, { cart, cash, _ -> demo.complete(cart, cash) }, history, allowReceiptShare = false)

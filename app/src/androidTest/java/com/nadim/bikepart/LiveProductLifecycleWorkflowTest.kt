@@ -19,7 +19,8 @@ import org.junit.Test
 
 /** Post-change full-app verification: navigation → ViewModel → real transactional Room. */
 @HiltAndroidTest
-class LiveProductLifecycleWorkflowTest : HiltShopTest() {
+class LiveProductLifecycleWorkflowTest : VerifiedActivityTest() {
+    override val fixtureDatabase = "live-lifecycle-${UUID.randomUUID()}.db"
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private fun await(text: String) = compose.waitUntil(15_000) {
@@ -28,8 +29,8 @@ class LiveProductLifecycleWorkflowTest : HiltShopTest() {
     private fun snapshot() = runBlocking { repository.currentShop().snapshot() }
 
     @Test fun twoDeletedCartLinesCanBeRemovedThroughTheRealCartRouteOneAtATime() {
-        val name = "live-cart-lifecycle-${UUID.randomUUID()}.db"
-        shopSession.databaseName = name
+        grantNotificationPermission()
+        val name = fixtureDatabase
         val (first, second) = runBlocking {
             val shop = repository.currentShop()
             val category = shop.snapshot().categories.first().id
@@ -37,11 +38,12 @@ class LiveProductLifecycleWorkflowTest : HiltShopTest() {
             val second = shop.createProduct("Synthetic deleted bolt", category, "", "3", "10")
             val cart = shop.createCart()
             shop.saveCart(cart, 0, "Synthetic unavailable lines", mapOf(first to "1", second to "1"))
-            shop.deleteProduct(first, TestShopSession.admin)
-            shop.deleteProduct(second, TestShopSession.admin)
+            val member = fixtureMembership(requireNotNull(shopSession.actorUid()))
+            shop.deleteProduct(first, member)
+            shop.deleteProduct(second, member)
             first to second
         }
-        val label = snapshot().carts.single().name
+        val label = snapshot().carts.single().customer
         try { ActivityScenario.launch(MainActivity::class.java).use {
             await("New sale")
             compose.onNode(hasText("Sales") and SemanticsMatcher.expectValue(
@@ -49,10 +51,12 @@ class LiveProductLifecycleWorkflowTest : HiltShopTest() {
             await(label)
             compose.onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
             await("This product was deleted. Remove it from this draft or replace it before checkout.")
-            compose.onNodeWithContentDescription("Remove Synthetic deleted brake pad").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Actions for Synthetic deleted brake pad").performScrollTo().performClick()
+            compose.onNodeWithText("Remove product").performClick()
             compose.waitUntil(15_000) { snapshot().carts.single().lines.size == 1 }
             assertEquals(second, snapshot().carts.single().lines.single().productId)
-            compose.onNodeWithContentDescription("Remove Synthetic deleted bolt").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Actions for Synthetic deleted bolt").performScrollTo().performClick()
+            compose.onNodeWithText("Remove product").performClick()
             compose.waitUntil(15_000) { snapshot().carts.single().lines.isEmpty() }
             assertEquals(setOf(first, second), snapshot().products.map { it.id }.toSet())
             assertTrue(snapshot().products.all { it.quantity == 3L && it.deleted })
@@ -60,8 +64,8 @@ class LiveProductLifecycleWorkflowTest : HiltShopTest() {
     }
 
     @Test fun confirmedDeleteAndAdminRestoreUseRealRoomWithoutChangingStockCartOrReceipt() {
-        val name = "live-lifecycle-workflow-${UUID.randomUUID()}.db"
-        shopSession.databaseName = name
+        grantNotificationPermission()
+        val name = fixtureDatabase
         val (productId, receipt, original) = runBlocking {
             val shop = repository.currentShop()
             val id = shop.createProduct("Synthetic retained brake pad", shop.snapshot().categories.first().id, "Workshop replacement", "3", "80")
@@ -74,22 +78,23 @@ class LiveProductLifecycleWorkflowTest : HiltShopTest() {
         }
         val cartId = receipt.cartId
         try { ActivityScenario.launch(MainActivity::class.java).use {
-            await("New sale")
-            compose.onNodeWithText("Stock").performClick()
+            await("Stock")
+            compose.onNode(hasText("Stock") and hasClickAction()).performClick()
             await("Synthetic retained brake pad")
             compose.onNode(hasText("Synthetic retained brake pad") and hasClickAction()).performScrollTo().performClick()
-            await("Delete product")
-            compose.onNodeWithText("Delete product").performScrollTo().performClick()
-            compose.onNode(hasText("Delete product") and hasAnyAncestor(isDialog())).performClick()
+            compose.clickProductDetailAction("Delete product")
+            compose.onNodeWithText("Cancel").performClick()
+            assertEquals(original, snapshot())
+            compose.confirmProductLifecycleAction("Delete product")
             compose.waitUntil(15_000) { snapshot().products.single().deleted }
-            await("Restore product")
+            await("Deleted product")
             assertEquals(original.products.single().copy(deleted = true), snapshot().products.single())
             assertEquals(original.carts, snapshot().carts)
             assertEquals(receipt, runBlocking { repository.currentShop().receipt(cartId) })
-            compose.onNodeWithText("Restore product").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("More product actions").assertIsDisplayed()
             val image = File(context.getExternalFilesDir(null), "live-product-deleted-workflow.png")
             image.outputStream().use { stream -> compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, stream) }
-            compose.onNodeWithText("Restore product").performClick()
+            compose.confirmProductLifecycleAction("Restore product")
             compose.waitUntil(15_000) { !snapshot().products.single().deleted }
             assertEquals(original.products.single(), snapshot().products.single())
             assertEquals(productId, snapshot().products.single().id)

@@ -204,7 +204,10 @@ your account, to see what this phone is waiting on. This screen is not a
 | --- | --- |
 | Stock changes or offline sales **waiting to sync** | Leave the original change or receipt in place. Reconnect using the normal shop account and give the phone time to send it. Don't ring up the same sale again just because the other phone can't see it yet. |
 | A stock change **needs review** | Read the reason and compare the two stock counts. Ask the shop admin if you can't resolve it. Don't enter a second correction just to clear a warning. |
-| This phone **is not enrolled**, or edits are **waiting to enroll** | Ask the admin to check the signed-in account, shop membership and phone setup. Local visibility is not confirmation that someone else received the edit. |
+| **Saved here, not sent** (Product edits) | The edit is stored on this phone but has not been sent. If Product edit uploads are **Not set up**, ask the admin to check the account, membership and phone setup. Setup and a held edit are separate readings. |
+| **Queued to send** or **Awaiting server result** | Give sync time after reconnecting. Do not repeat a saved edit just because it has not reached another phone. |
+| **Rejected by server** | Ask an admin to compare the saved change with the shared shop before editing again. The rejected count does not include unrelated held or queued edits. |
+| **Live sync: Not confirmed** | This phone has not confirmed the live-sync marker; this doesn't prove the shop is offline or that earlier edits failed. |
 | **Photo access needed** or a photo account mismatch | Check photo access under **More → Google account** with the admin. Keep the photo folder private. This status is separate from shop backups and from the stock queue. |
 
 Even when the visible counters are zero, confirm an important edit or receipt
