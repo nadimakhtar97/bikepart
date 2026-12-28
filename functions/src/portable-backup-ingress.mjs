@@ -170,6 +170,14 @@ export function makePortableBackupIngress(options){
       if(!job&&allowAbsent&&hasDescriptor){
         const {destination}=await gate(tx,descriptor.source,descriptor.accountKey,uid,undefined,true)
         const plan=makePortableBackupPlan({source:descriptor.source,capture:descriptor.capture,destination,snapshot:descriptor.snapshot,photoSets:[]},limits)
+        // Missing ingress alone cannot override inconsistent independent pin,
+        // completed-index or active-budget evidence. Never acknowledge removal
+        // of local source bytes when a durable capture may already exist.
+        const [durable,completed,budget]=await tx.getAll(shop.collection('portableBackupCaptures').doc(captureId),
+          shop.collection('portableBackupAccounts').doc(descriptor.accountKey).collection('completedCaptures').doc(captureId),budgetRef)
+        if(completed.exists||durable.data()?.state==='complete')fail('backup-completion-conflict')
+        const active=budget.data()?.activeCaptureIds??[]
+        if(durable.exists||!Array.isArray(active)||active.some(id=>!uuid(id))||new Set(active).size!==active.length||active.includes(captureId))fail('backup-verification-failed')
         const tombstone={schemaVersion:1,source:plan.source,capture:plan.capture,destination,snapshot:plan.snapshot,actorUid:uid,state:'cancelled',snapshotUploadId:null,activeUploadId:null,planDigest:null,verifiedPins:0,totalPins:0,dependencyCount:0}
         tx.create(jobRef,tombstone);return tombstone
       }

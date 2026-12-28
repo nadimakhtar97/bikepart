@@ -83,3 +83,16 @@ test('disabled approved account can terminally cancel a never-begun exact draft,
   f.db.rows.set(f.accountPath,{...f.account,enabled:false})
   assert.deepEqual(await f.api.cancelCapture(request),{status:'cancelled',captureId:capture.captureId})
 })
+
+test('absent ingress with independent capture, completion or budget evidence cannot claim terminal cancellation',async()=>{
+  const request={captureId:capture.captureId,descriptor:start}
+  for(const [path,data,reason] of [
+    ['shops/shop/portableBackupCaptures/'+capture.captureId,{state:'pending',verifiedPins:1},'backup-verification-failed'],
+    ['shops/shop/portableBackupAccounts/'+accountKey+'/completedCaptures/'+capture.captureId,{state:'complete'},'backup-completion-conflict'],
+    ['shops/shop/portableBackupIngressBudget/current',{schemaVersion:1,activeCaptureIds:[capture.captureId]},'backup-verification-failed']]){
+    const f=fixture();f.db.rows.set(path,data)
+    await assert.rejects(f.api.cancelCapture(request),new RegExp(reason))
+    assert.equal(f.db.rows.has('shops/shop/portableBackupIngressJobs/'+capture.captureId),false)
+    assert.deepEqual(f.db.rows.get(path),data)
+  }
+})
