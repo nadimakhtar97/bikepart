@@ -299,7 +299,7 @@ class ProductMetadataVisibilityTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {},
+                edit = {}, editPhone = {}, step = { _, _ -> }, retry = {}, reload = {},
                 removeProduct = {})
         }
         compose.onNodeWithText(product.title).assertExists()

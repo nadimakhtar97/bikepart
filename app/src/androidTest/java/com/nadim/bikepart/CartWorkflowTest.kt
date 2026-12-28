@@ -42,7 +42,8 @@ class CartWorkflowTest : VerifiedActivityTest() {
             }
             else -> {
                 compose.waitUntil(15_000) { compose.onAllNodes(target).fetchSemanticsNodes().size == 1 }
-                if (text !in listOf("Sales", "Home", "Back", "New sale")) node.performScrollTo()
+                if (text !in listOf("Sales", "Home", "Back", "New sale") &&
+                    (text != "Add items" || !node.isDisplayed())) node.performScrollTo()
                 node.performClick()
             }
         }

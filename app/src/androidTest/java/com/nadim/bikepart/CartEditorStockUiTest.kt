@@ -60,7 +60,7 @@ class CartEditorStockUiTest(private val widthDp: Int, private val fontScale: Flo
                             Column(Modifier.verticalScroll(rememberScrollState())) {
                                 CartEditor(shop, cart, draftState.value, false, null,
                                     edit = {}, editPhone = {}, step = { _, _ -> },
-                                    add = {}, retry = {}, reload = {},
+                                    retry = {}, reload = {},
                                     removeProduct = { removed = it })
                             }
                         }
