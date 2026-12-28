@@ -112,6 +112,8 @@ Phase 2B verified inactive authenticated callable transport, sanitized status an
 - [ ] Implement verified publication with stable sequence + operation identity; repeated publish returns same receipt, wrong epoch/fingerprint/sequence fails safely. Test remote projection and stock exactly once.
 - [ ] Verify full Room test suite and local Auth/Firestore/Functions integration.
 
+Phase 3A local Room transaction complete: full-stock signed receipt journal, bounded checkout queries, persistent denial and ordered acknowledgement, device-only backup exclusion; 23 API37 checkout regressions passed. Phase 3B verified empty activation and server atomic projection next; Phase 3C opening/arrivals/corrections and lifecycle still required. [Ledger review](../../reviews/primary-checkout-room-ledger.md).
+
 ### Phase 4 — Mediated online secondary checkout
 - [ ] Add request transport and primary request processor in dedicated Kotlin sync modules; typed states and canonical payload validation in trusted backend. Use existing cart ownership, cashier permissions and outbox, adapt foreign-origin receipt application explicitly instead of bypassing guards.
 - [ ] Test two secondaries compete for last piece; primary local checkout interleaves; primary disconnects before claim, after claim, after Room commit, after remote commit; secondary reconnect/restart; old request cancel/retry; revoked membership.

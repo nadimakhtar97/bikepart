@@ -1,0 +1,199 @@
+package com.nadim.bikepart
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
+import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.LocalBackup
+import com.nadim.bikepart.sync.PrimaryAuthorityStatus
+import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
+import com.nadim.bikepart.sync.PrimaryCheckoutPublicKey
+import com.nadim.bikepart.sync.PrimaryCheckoutScope
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
+import java.util.UUID
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PrimaryCheckoutLedgerTest {
+    private val owner = ShopMembership("owner", ShopRole.Owner, emptySet())
+    private val staff = ShopMembership("staff", ShopRole.Staff, emptySet())
+
+    private fun signer(): PrimaryCheckoutDeviceSigner {
+        val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        return PrimaryCheckoutDeviceSigner(PrimaryCheckoutPublicKey.from(keys.public), keys.private)
+    }
+
+    private suspend fun bind(shop: Shop, device: PrimaryCheckoutDeviceSigner): PrimaryCheckoutScope {
+        val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+        shop.acceptVerifiedPrimaryAuthority(scope, PrimaryAuthorityStatus("active", device.publicIdentity.installationId, 1L, 0L), device)
+        return scope
+    }
+
+    @Test fun fullVerifiedStockCanBeSoldWithoutAllocationAndRetrySurvivesReopen() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Synthetic pad", shop.snapshot().categories.first().id, "", "10", "80")
+            val device = signer()
+            val scope = bind(shop, device)
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0, "", mapOf(product to "10"))
+            val sale = shop.checkoutAsPrimary(scope, device, owner, cart, version, "800") { true }
+            assertEquals(cart, sale.id)
+            assertEquals(0L, shop.snapshot().products.single { it.id == product }.quantity)
+            assertTrue(shop.snapshot().offlineStockAllocations.isEmpty())
+            assertTrue(shop.stockSyncOutbox().isEmpty()) // legacy route must not also upload.
+            val row = shop.pendingPrimaryLedger().single()
+            assertEquals(1L, row.sequence)
+            assertEquals(cart, row.operationId)
+            assertEquals(owner.uid, row.actorUid)
+            assertTrue(row.signature.isNotBlank())
+            Shop.open(context, name).use { reopened ->
+                assertEquals(sale.id, reopened.checkoutAsPrimary(scope, device, owner, cart, version, "800") { true }.id)
+                assertEquals(row, reopened.pendingPrimaryLedger().single())
+                assertEquals(1, reopened.salesForTest().size)
+                assertTrue(runCatching {
+                    reopened.checkoutAsPrimary(scope, signer(), owner, cart, version, "800") { true }
+                }.isFailure)
+                // An old or out-of-order acknowledgement must leave the journal intact.
+                assertTrue(!reopened.acknowledgePrimaryLedger(scope, 1L, 2L, cart, row.payloadSha256))
+                assertTrue(!reopened.acknowledgePrimaryLedger(scope, 1L, 1L, cart, "0".repeat(64)))
+                assertEquals(1, reopened.pendingPrimaryLedger().size)
+                assertTrue(reopened.acknowledgePrimaryLedger(scope, 1L, 1L, cart, row.payloadSha256))
+                assertTrue(reopened.pendingPrimaryLedger().isEmpty())
+                assertEquals(1, reopened.salesForTest().size)
+            }
+        }
+    }
+
+    @Test fun twoCompetingPrimaryCartsCannotSellLastPieceAndLegacyPathIsBlocked() = runBlocking {
+        withShop { shop, _, _ ->
+            val product = shop.createProduct("Last part", shop.snapshot().categories.first().id, "", "1", "80")
+            val device = signer()
+            val scope = bind(shop, device)
+            val a = shop.createCart(); val b = shop.createCart()
+            val av = shop.saveCart(a, 0, "", mapOf(product to "1"))
+            val bv = shop.saveCart(b, 0, "", mapOf(product to "1"))
+            assertTrue(runCatching { shop.checkoutNew(a, av, "80", owner.uid) }.isFailure)
+            assertTrue(runCatching { shop.prepareOnlineCheckout(a, av, "80", owner.uid) }.isFailure)
+            assertTrue(runCatching { shop.checkoutAsPrimary(scope, device, staff, a, av, "80") { true } }.isFailure)
+            assertTrue(runCatching { shop.checkoutAsPrimary(scope, device, owner, a, av, "80") { false } }.isFailure)
+            val outcomes = coroutineScope {
+                listOf(async { runCatching { shop.checkoutAsPrimary(scope, device, owner, a, av, "80") { true } } },
+                    async { runCatching { shop.checkoutAsPrimary(scope, device, owner, b, bv, "80") { true } } }).map { it.await() }
+            }
+            assertEquals(1, outcomes.count { it.isSuccess })
+            assertEquals(1, shop.salesForTest().size)
+            assertEquals(1, shop.pendingPrimaryLedger().size)
+            assertEquals(0L, shop.snapshot().products.single { it.id == product }.quantity)
+        }
+    }
+
+    @Test fun ledgerInsertFailureRollsBackReceiptStockCartAndSequence() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Synthetic rollback", shop.snapshot().categories.first().id, "", "2", "80")
+            val device = signer()
+            val scope = bind(shop, device)
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
+            SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
+                db.execSQL("CREATE TRIGGER reject_primary_ledger BEFORE INSERT ON primary_stock_ledger BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END")
+            }
+            val before = shop.snapshot()
+            assertTrue(runCatching { shop.checkoutAsPrimary(scope, device, owner, cart, version, "80") { true } }.isFailure)
+            assertEquals(before, shop.snapshot())
+            assertNull(shop.receipt(cart))
+            assertTrue(shop.pendingPrimaryLedger().isEmpty())
+            SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
+                db.execSQL("DROP TRIGGER reject_primary_ledger")
+            }
+            shop.checkoutAsPrimary(scope, device, owner, cart, version, "80") { true }
+            assertEquals(1L, shop.pendingPrimaryLedger().single().sequence)
+            assertEquals(1L, shop.snapshot().products.single { it.id == product }.quantity)
+        }
+    }
+
+
+    @Test fun remoteLegacyStockHistoryCannotCreatePrimaryStockAndBackupNeverCopiesAuthority() = runBlocking {
+        withShop { shop, context, _ ->
+            val product = shop.createProduct("Synthetic stock", shop.snapshot().categories.first().id, "", "10", "80")
+            val device = signer()
+            val scope = bind(shop, device)
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0, "", mapOf(product to "2"))
+            shop.checkoutAsPrimary(scope, device, owner, cart, version, "160") { true }
+            assertTrue(!shop.applyConfirmedStock(scope.datasetId, product, 10L, 0L, "old-confirmation"))
+            val accepted = shop.applyConfirmedStockOperation(scope.datasetId, UUID.randomUUID().toString(), owner.uid,
+                "arrival", product, """{"quantity":1,"recordedAt":0,"unitCostRupees":0}""", 8L, 9L)
+            assertTrue("Old arrival must not mutate primary ledger", !accepted)
+            assertEquals(8L, shop.snapshot().products.single { it.id == product }.quantity)
+            assertTrue(runCatching { shop.receiveStock(UUID.randomUUID().toString(), product, "1", "5", actorUid = owner.uid) }.isFailure)
+            assertTrue(runCatching { shop.createProduct("Unjournaled stock", shop.snapshot().categories.first().id, "", "1", "80") }.isFailure)
+            val directory = java.io.File(context.cacheDir, "primary-backup-${UUID.randomUUID()}")
+            try {
+                val contents = LocalBackup.read(context, shop.captureLocalBackup(directory).file)
+                assertEquals(1, contents.tables.getValue("sales").records.size)
+                assertTrue("Authority and signatures must be excluded from portable backup",
+                    "primary_local_authority" !in contents.tables && "primary_stock_ledger" !in contents.tables)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
+
+    @Test fun fullLongAmountsAreCanonicalDecimalStringsInNewSignedPayload() = runBlocking {
+        withShop { shop, _, _ ->
+            val max = Long.MAX_VALUE.toString()
+            val product = shop.createProduct("Exact amount", shop.snapshot().categories.first().id, "", "1", max)
+            val device = signer()
+            val scope = bind(shop, device)
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
+            assertEquals(Long.MAX_VALUE, shop.checkoutAsPrimary(scope, device, owner, cart, version, max) { true }.cashRupees)
+            val row = shop.pendingPrimaryLedger().single()
+            val payload = org.json.JSONObject(row.payload)
+            assertEquals(max, payload.get("cashRupees"))
+            assertEquals(max, payload.get("totalRupees"))
+            assertEquals(max, payload.getJSONArray("lines").getJSONObject(0).get("quotedPriceRupees"))
+            assertEquals("1", payload.getJSONArray("lines").getJSONObject(0).get("quantity"))
+            assertEquals(LocalBackup.hash(row.payload.encodeToByteArray()), row.payloadSha256)
+        }
+    }
+
+    @Test fun verifiedAuthorityDenialPersistsAcrossReopenAndNeverFallsBackToLegacy() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Synthetic block", shop.snapshot().categories.first().id, "", "2", "80")
+            val device = signer()
+            val scope = bind(shop, device)
+            val first = shop.createCart()
+            val v1 = shop.saveCart(first, 0, "", mapOf(product to "1"))
+            shop.checkoutAsPrimary(scope, device, owner, first, v1, "80") { true }
+            val second = shop.createCart()
+            val v2 = shop.saveCart(second, 0, "", mapOf(product to "1"))
+            assertTrue(shop.blockLocalPrimaryAuthority(scope, 1L))
+            Shop.open(context, name).use { reopened ->
+                assertTrue(runCatching { reopened.checkoutAsPrimary(scope, device, owner, second, v2, "80") { true } }.isFailure)
+                assertTrue(runCatching { reopened.checkoutNew(second, v2, "80", owner.uid) }.isFailure)
+                assertTrue(runCatching { reopened.acceptVerifiedPrimaryAuthority(scope,
+                    PrimaryAuthorityStatus("active", device.publicIdentity.installationId, 1L, 0L), device) }.isFailure)
+                assertEquals(1, reopened.pendingPrimaryLedger().size)
+                assertEquals(1, reopened.salesForTest().size)
+                assertEquals(1L, reopened.snapshot().products.single { it.id == product }.quantity)
+            }
+        }
+    }
+
+    private suspend fun withShop(action: suspend (Shop, Context, String) -> Unit) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "primary-ledger-${UUID.randomUUID()}.db"
+        try { Shop.open(context, name).use { action(it, context, name) } }
+        finally { context.deleteDatabase(name) }
+    }
+}
