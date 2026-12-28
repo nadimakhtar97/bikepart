@@ -192,8 +192,8 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 compose.onNodeWithText("More").performClick()
                 await("Sync status")
                 compose.onNodeWithText("Sync status").performScrollTo().performClick()
-                await("This phone has not confirmed live sync for the shop.")
-                compose.onNodeWithText("This phone is not set up to send product edits yet.").assertExists()
+                compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("This phone has not confirmed live sync for the shop.").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("This phone is not set up to send product edits yet.").assertExists()
             }
         } finally {
             context.deleteDatabase(name)
@@ -210,10 +210,10 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 compose.onNodeWithText("More").performClick()
                 await("Sync status")
                 compose.onNodeWithText("Sync status").performScrollTo().performClick()
-                await("Live sync is active.")
-                compose.onNodeWithText("This phone is connected to send product edits.").assertExists()
+                compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Live sync is active.").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("This phone is connected to send product edits.").assertExists()
                 compose.onNodeWithText("A connection does not confirm that an edit synced. This screen has no history of confirmed edits.").assertExists()
-                compose.onNodeWithText("Waiting to sync").assertDoesNotExist()
+                compose.onNodeWithContentDescription("0 edits saved on this phone, not sent").assertExists()
             }
         } finally {
             shopSession.liveMarkerOverride = null
