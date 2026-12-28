@@ -3,7 +3,6 @@ package com.nadim.bikepart.ui.carts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -27,8 +26,6 @@ import com.nadim.bikepart.shop.isForeignOrigin
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.theme.shopIconVector
 import com.nadim.bikepart.ui.components.ErrorSnackbar
-import com.nadim.bikepart.ui.components.ShopMenuAction
-import com.nadim.bikepart.ui.components.ShopOverflowMenu
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
@@ -43,12 +40,10 @@ internal fun CartRoute(
     edit: (String) -> Unit,
     editPhone: (String) -> Unit,
     step: (String, Int) -> Unit,
-    pause: () -> Unit,
     addProduct: () -> Unit,
     retry: () -> Unit,
     reload: () -> Unit,
     checkout: () -> Unit,
-    discard: () -> Unit,
     editAddress: ((String) -> Unit)? = null,
     customerSuggestions: List<CustomerContact> = emptyList(),
     selectCustomerContact: (CustomerContact) -> Unit = {},
@@ -61,7 +56,6 @@ internal fun CartRoute(
     val unavailableLines = cart?.lines?.any { line ->
         shop.products.find { it.id == line.productId }?.availableForSelection != true
     } == true
-    var confirmDiscard by rememberSaveable(cart?.id) { mutableStateOf(false) }
     val cartTitle = cart?.let {
         if (it.isForeignOrigin(shop.localOriginDeviceId)) {
             stringResource(R.string.cart_number_with_origin, it.displayNumber, stringResource(R.string.cart_origin_other_phone))
@@ -88,20 +82,6 @@ internal fun CartRoute(
                 title = cartTitle ?: stringResource(R.string.title_unfinished_bill),
                 showBack = true,
                 enabled = !busy,
-                actions = if (draft != null) {
-                    {
-                        ShopOverflowMenu(
-                            label = stringResource(R.string.cart_actions),
-                            enabled = !busy,
-                            actions = listOf(
-                                ShopMenuAction(stringResource(R.string.cart_save_return), R.drawable.ic_check, onClick = pause),
-                                ShopMenuAction(stringResource(R.string.cart_discard), R.drawable.ic_close, enabled = !draft.dirty) {
-                                    confirmDiscard = true
-                                },
-                            ),
-                        )
-                    }
-                } else null,
             )
         },
         bottomBar = { if (!needsEditingSpace) Column { footer() } },
@@ -123,23 +103,6 @@ internal fun CartRoute(
                 if (needsEditingSpace) footer()
             }
         }
-    }
-
-    if (confirmDiscard && cart != null) {
-        AlertDialog(
-            onDismissRequest = { if (!busy) confirmDiscard = false },
-            title = { Text(stringResource(R.string.discard, cartTitle ?: stringResource(R.string.cart_3, cart.displayNumber))) },
-            text = { Text(stringResource(R.string.cart_discard_stock_note)) },
-            confirmButton = {
-                TextButton(
-                    onClick = { confirmDiscard = false; discard() },
-                    enabled = !busy,
-                ) { Text(stringResource(R.string.cart_discard_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDiscard = false }) { Text(stringResource(R.string.cart_keep)) }
-            },
-        )
     }
 }
 
