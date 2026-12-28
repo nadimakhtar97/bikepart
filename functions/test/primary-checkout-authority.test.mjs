@@ -585,3 +585,104 @@ test('only the primary key can list a bounded active queue; cancelled or rejecte
   await p.call(p.make('reject','owner',next,'insufficient-stock'))
   assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
 })
+
+
+function mediatedSaleFixture(){
+  const p=secondaryRequestFixture(),productId=p.cart.lines[0].productId,stock=p.base+'/stockBalances/'+productId
+  const head=p.base+'/liveGenerations/'+p.f.scope.liveEpoch+'/publicHeads/products-'+productId
+  p.db.rows.set(stock,{schemaVersion:1,datasetId:p.f.scope.datasetId,liveEpoch:p.f.scope.liveEpoch,authorityEpoch:p.record.authorityEpoch,
+    onHand:'10',revision:0,operationId:randomUUID()})
+  const sku='BP-'+productId.toUpperCase()
+  p.db.rows.set(head,{deleted:false,fields:{sku,archived:false}})
+  const sale={schemaVersion:1,kind:'sale',cashierUid:p.staff,saleId:p.cartId,cartId:p.cartId,cartNumber:p.cart.cartNumber,
+    customer:p.cart.customer,customerPhone:p.cart.customerPhone,recordedAt:'12345',totalRupees:'50',cashRupees:'100',changeRupees:'50',
+    originDeviceId:p.cart.originDeviceId,originLabel:p.cart.originLabel,deviceId:randomUUID(),
+    secondaryRequest:{requestId:p.requestId,payloadSha256:p.make('submit').envelope.payloadSha256},
+    lines:[{productId,sku,title:'Synthetic part',category:'Synthetic',description:'',fitment:'',
+      quantity:'2',quotedPriceRupees:'25',previousBalance:'10',resultingBalance:'8',movement:'-2'}]}
+  const options={config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'}
+  const signed=(body=sale,sequence=1)=>{
+    const payload=JSON.stringify(body),envelope={...p.envelope,operationId:body.saleId,sequence,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),p.f.keys.privateKey).toString('base64url')}
+  }
+  const publish=(req=signed())=>authority.publishPrimarySale(options,req)
+  return {...p,stock,head,sale,signed,publish}
+}
+test('claimed secondary sale confirms exact stock, original cashier, request and receipt atomically',async()=>{
+  const p=mediatedSaleFixture()
+  await p.call(p.make('submit'))
+  await assert.rejects(p.publish()) // no claim
+  await p.call(p.make('claim','owner'))
+  const req=p.signed()
+  const result=await p.publish(req)
+  assert.equal(p.db.rows.get(p.stock).onHand,'8')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,1)
+  const receipt=p.db.rows.get(p.base+'/sales/'+p.cartId)
+  assert.equal(receipt.actorUid,p.staff)
+  assert.equal(receipt.executorUid,'owner')
+  assert.equal(receipt.payloadJson,req.payload)
+  const state=await p.call(p.make('status'))
+  assert.equal(state.state,'confirmed')
+  assert.equal(state.receipt.payload,req.payload)
+  assert.equal(state.receipt.payloadSha256,req.envelope.payloadSha256)
+  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
+  const after=structuredClone(p.db.rows)
+  assert.deepEqual(await p.publish(req),result)
+  assert.deepEqual(p.db.rows,after)
+  await assert.rejects(p.call(p.make('submit',p.staff,randomUUID())))
+  await assert.rejects(p.call(p.make('reject','owner',p.requestId,'insufficient-stock')))
+})
+test('claimed request rejects changed cashier, quote, customer, cash, revoked permission and request fingerprint',async()=>{
+  const p=mediatedSaleFixture()
+  await p.call(p.make('submit'))
+  await p.call(p.make('claim','owner'))
+  const snapshot=structuredClone(p.db.rows)
+  for(const body of [{...p.sale,cashierUid:'owner'},{...p.sale,customer:'Modified'},
+    {...p.sale,cashRupees:'101',changeRupees:'51'},
+    {...p.sale,secondaryRequest:{...p.sale.secondaryRequest,payloadSha256:'a'.repeat(64)}},
+    {...p.sale,lines:[{...p.sale.lines[0],quotedPriceRupees:'26'}],totalRupees:'52',changeRupees:'48'}]){
+    await assert.rejects(p.publish(p.signed(body)))
+    assert.deepEqual(p.db.rows,snapshot)
+  }
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:false,role:'staff',permissions:['checkout']})
+  await assert.rejects(p.publish())
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+})
+test('direct primary sale on the same shared cart settles secondary attempt without a duplicate sale',async()=>{
+  const p=mediatedSaleFixture()
+  await p.call(p.make('submit'))
+  const {secondaryRequest,...direct}=p.sale
+  await p.publish(p.signed({...direct,cashierUid:'owner'}))
+  const result=await p.call(p.make('status'))
+  assert.equal(result.state,'rejected')
+  assert.equal(result.rejectionReason,'cart-already-sold')
+  assert.equal(result.receipt,undefined)
+  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
+  await assert.rejects(p.publish())
+  assert.equal(p.db.rows.get(p.stock).onHand,'8')
+})
+
+test('accepted shared cart snapshot must match checkout; pending and confirmed carts cannot be edited',async()=>{
+  const p=mediatedSaleFixture(),base=p.base+'/liveGenerations/'+p.f.scope.liveEpoch
+  const key='carts-'+p.cartId
+  const fields={cartId:p.cartId,number:p.cart.cartNumber,customer:p.cart.customer,editVersion:p.cart.editVersion,
+    originDeviceId:p.cart.originDeviceId,originLabel:p.cart.originLabel,lines:p.cart.lines,terminal:false}
+  const stamp={editedAtMillis:'1000',counter:'0',actorId:'owner',operationId:randomUUID()}
+  const head={recordKey:key,fields,stamps:Object.fromEntries(Object.keys(fields).map(k=>[k,stamp])),deleted:false,dependencies:[]}
+  p.db.rows.set(base+'/cartHeads/'+key,{...head,fields:{...fields,editVersion:'9'}})
+  await assert.rejects(p.call(p.make('submit')))
+  p.db.rows.set(base+'/cartHeads/'+key,head)
+  await p.call(p.make('submit'))
+  p.db.rows.set(p.membership,{active:true,role:'admin',permissions:[]})
+  const edit=()=>({schemaVersion:2,datasetId:p.f.scope.datasetId,epoch:p.f.scope.liveEpoch,operationId:randomUUID(),
+    actorUid:'owner',deviceId:randomUUID(),kind:'edit',editedAtMillis:String(Date.now()),counter:'0',
+    changes:[{audience:'cart',recordKey:key,fields:{...fields,customer:'Changed',editVersion:'4'},dependencies:[]}]})
+  const {processRequest}=await import('../src/process-request.mjs')
+  assert.equal((await processRequest(p.db,p.config.shopId,edit())).code,'cart-checkout-pending')
+  await p.call(p.make('claim','owner'))
+  await p.publish()
+  assert.equal((await processRequest(p.db,p.config.shopId,edit())).code,'cart-terminal')
+  assert.equal(p.db.rows.get(p.stock).onHand,'8')
+})

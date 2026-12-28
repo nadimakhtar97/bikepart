@@ -82,6 +82,9 @@ service cloud.firestore {
       match /checkoutActivationChallenges/{challengeId} {
         allow read, write: if false;
       }
+      match /primaryCartTerminals/{cartId} {
+        allow read, write: if false;
+      }
       match /primaryCheckoutRequests/{requestId} {
         allow read, write: if false;
       }
