@@ -36,7 +36,7 @@ data class OfflineStockAllocation(val designationId: String, val remaining: Long
 enum class Appearance(@param:androidx.annotation.StringRes val label: Int) {
     System(R.string.system), Light(R.string.light), Dark(R.string.dark)
 }
-data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap(), val localOriginDeviceId: String = "", val managedPhotoMode: Boolean = false, val managedPhotoEditorUid: String? = null, val managedPhotoAccepted: Map<String, List<PhotoReference>> = emptyMap(), val managedPhotoCacheRevision: Long = 0, val managedPhotoMetadataReady: Boolean = true)
+data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap(), val localOriginDeviceId: String = "", val managedPhotoMode: Boolean = false, val managedPhotoEditorUid: String? = null, val managedPhotoAccepted: Map<String, List<PhotoReference>> = emptyMap(), val managedPhotoCacheRevision: Long = 0, val managedPhotoMetadataReady: Boolean = true, val managedPhotoPendingCount: Int = 0)
 enum class ProductField(@param:androidx.annotation.StringRes val label: Int) { Title(R.string.title), Category(R.string.category_2), OpeningStock(R.string.opening_stock), SellingPrice(R.string.selling_price_2), Attribute(R.string.category_field), DefinitionName(R.string.field_name_label), DefinitionType(R.string.field_type), Fitment(R.string.finding_fitment_only), Location(R.string.location_2), Photo(R.string.photo), CorrectionQuantity(R.string.correction_quantity), CorrectionReason(R.string.correction_reason), LowStockThreshold(R.string.threshold_field_label), CartQuantity(R.string.cart_quantity), CashReceived(R.string.cash_received_3), ArrivalQuantity(R.string.arrival_quantity), PurchaseCost(R.string.buying_price), LabelCopies(R.string.label_copies_label) }
 class ShopValidation(val field: ProductField, message: String, val definitionId: String? = null) : IllegalArgumentException(message)
 private class ManagedPhotoProjectionDeferred : Exception()
@@ -199,13 +199,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val state = requireNotNull(dao.state())
         val photoRows = dao.productPhotos().groupBy { it.productId }
         val managed = dao.managedPhotoState()
+        val productRows = dao.products()
+        val activeProductIds = productRows.filterNot { it.deleted }.map { it.id }.toSet()
         val balances = dao.balances().associateBy { it.productId }
         val values = dao.values().groupBy { it.productId }
         val fitments = dao.fitments().groupBy { it.productId }
         val locations = dao.productLocations().groupBy { it.productId }
         val cartLines = dao.cartLines().groupBy { it.cartId }
         val display = dao.activeDraftNumbers().associateBy { it.cartId }
-        ShopSnapshot(dao.categories().map { Category(it.id, it.name, it.deleted) }, dao.products().map {
+        ShopSnapshot(dao.categories().map { Category(it.id, it.name, it.deleted) }, productRows.map {
             val productPhotos = photoRows[it.id].orEmpty().map { row -> PhotoReference(row.sha256, row.sizeBytes) }
             Product(it.id, it.sku, it.title, it.categoryId, it.description, it.priceRupees, requireNotNull(balances[it.id]).quantity, values[it.id].orEmpty().filter { it.historyId.isEmpty() }.associate { value -> value.definitionId to decodeValue(value) }, values[it.id].orEmpty().filter { it.historyId.isNotEmpty() }.map { value -> HistoricalAttribute(value.historyId, value.definitionId, decodeValue(value)) }, fitments[it.id].orEmpty().map { row -> row.modelId }.toSet(), locations[it.id].orEmpty().map { row -> row.locationId }.toSet(), productPhotos.firstOrNull(), it.lowStockThreshold, it.archived, productPhotos.drop(1), it.buyingPriceRupees, it.deleted)
         }, state.revision, Appearance.valueOf(state.appearance),
@@ -221,7 +223,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.offlineAllocations().associate { it.productId to OfflineStockAllocation(it.designationId, it.remaining) },
             dao.liveSyncClock()?.deviceId.orEmpty(), managed != null, managed?.editorUid,
             if (managed == null) emptyMap() else dao.managedPhotoAcceptedRows().associate { it.productId to it.head().photos },
-            managed?.cacheRevision ?: 0, managed?.metadataReady ?: true)
+            managed?.cacheRevision ?: 0, managed?.metadataReady ?: true,
+            if (managed?.editorUid == null) 0 else dao.managedPhotoPendingRows().count { it.actorUid == managed.editorUid && it.productId in activeProductIds })
     }
 
     /** Catalog and any associated private cost evidence commit with the local data. */

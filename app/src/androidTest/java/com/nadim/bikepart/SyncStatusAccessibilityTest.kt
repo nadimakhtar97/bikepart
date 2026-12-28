@@ -151,9 +151,10 @@ class SyncStatusAccessibilityTest(
         stock: StockSyncOverview = stockSync,
         live: LiveSyncOverview = LiveSyncOverview(edits = LiveEditCounts(held = 3)),
         photo: ProductPhotoSyncStatus = ProductPhotoSyncStatus.Ready,
+        snapshot: ShopSnapshot = shop,
     ) {
         SyncStatusRoute(
-            shop = shop,
+            shop = snapshot,
             liveSync = live,
             stockSync = stock,
             photoStatus = photo,
@@ -358,6 +359,21 @@ class SyncStatusAccessibilityTest(
         capture(if (fontScale < 2f) "healthy-connection" else "unconfirmed-connection")
         assertNoInternalIdentifiers()
         assertNoManualSyncControls()
+    }
+
+    @Test
+    fun managedPhotoQueueAndStorageFullRemainVisibleOnDashboard() {
+        val photo = mutableStateOf(ProductPhotoSyncStatus.Ready)
+        val managed = shop.copy(managedPhotoMode = true, managedPhotoPendingCount = 2)
+        render(scrollable = false, narrow = fontScale >= 2f) { SyncStatus(photo = photo.value, snapshot = managed) }
+        val pending = context.resources.getQuantityString(R.plurals.managed_photo_pending_updates, 2, 2)
+        compose.onNodeWithText(context.getString(R.string.private_photo_syncing)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(pending).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { photo.value = ProductPhotoSyncStatus.StorageFull }
+        compose.onNodeWithText(context.getString(R.string.managed_photo_storage_full)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(pending).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { photo.value = ProductPhotoSyncStatus.Connect }
+        compose.onNodeWithText(context.getString(R.string.managed_storage_connect_needed)).performScrollTo().assertIsDisplayed()
     }
 
     private fun capture(label: String) {

@@ -52,7 +52,7 @@ internal fun SyncStatusRoute(
         ShopRouteColumn(contentPadding = padding) {
             ProductEditsCard(liveSync)
             ConnectionCard(liveSync)
-            PhotoSyncCard(photoStatus)
+            PhotoSyncCard(photoStatus, shop.managedPhotoMode, shop.managedPhotoPendingCount)
             OfflineCheckoutControls(
                 shop = shop,
                 stockSync = stockSync,
@@ -123,7 +123,9 @@ private fun SyncStateLine(icon: Int, title: String, status: String, description:
 }
 
 @Composable
-private fun PhotoSyncCard(status: ProductPhotoSyncStatus) {
+private fun PhotoSyncCard(initialStatus: ProductPhotoSyncStatus, managed: Boolean, pendingCount: Int) {
+    // A local photo queue must not be displayed as fully ready.
+    val status = if (pendingCount > 0 && initialStatus == ProductPhotoSyncStatus.Ready) ProductPhotoSyncStatus.Syncing else initialStatus
     val (badge, tone) = when (status) {
         ProductPhotoSyncStatus.Connect -> R.string.sync_photo_access_short to ShopStatusTone.Warning
         ProductPhotoSyncStatus.AccountMismatch -> R.string.sync_photo_account_short to ShopStatusTone.Danger
@@ -131,21 +133,25 @@ private fun PhotoSyncCard(status: ProductPhotoSyncStatus) {
         ProductPhotoSyncStatus.Syncing -> R.string.sync_photo_syncing_short to ShopStatusTone.Accent
         ProductPhotoSyncStatus.Retry -> R.string.sync_photo_retry_short to ShopStatusTone.Warning
         ProductPhotoSyncStatus.Conflict -> R.string.sync_photo_conflict_short to ShopStatusTone.Danger
+        ProductPhotoSyncStatus.StorageFull -> R.string.sync_photo_storage_full_short to ShopStatusTone.Danger
     }
     ShopGroup(title = stringResource(R.string.sync_photo_heading), spacing = ShopSpacing.small) {
         ShopStatusChip(stringResource(badge), tone)
-        Text(photoStatusText(status), style = MaterialTheme.typography.bodyMedium)
+        Text(photoStatusText(status, managed), style = MaterialTheme.typography.bodyMedium)
+        if (pendingCount > 0) Text(pluralStringResource(R.plurals.managed_photo_pending_updates, pendingCount, pendingCount),
+            style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
-private fun photoStatusText(status: ProductPhotoSyncStatus): String = stringResource(when (status) {
-    ProductPhotoSyncStatus.Connect -> R.string.private_photo_access_needed
+private fun photoStatusText(status: ProductPhotoSyncStatus, managed: Boolean): String = stringResource(when (status) {
+    ProductPhotoSyncStatus.Connect -> if (managed) R.string.managed_storage_connect_needed else R.string.private_photo_access_needed
     ProductPhotoSyncStatus.AccountMismatch -> R.string.private_photo_account_mismatch
-    ProductPhotoSyncStatus.Ready -> R.string.private_photo_ready
+    ProductPhotoSyncStatus.Ready -> if (managed) R.string.managed_photo_ready else R.string.private_photo_ready
     ProductPhotoSyncStatus.Syncing -> R.string.private_photo_syncing
-    ProductPhotoSyncStatus.Retry -> R.string.private_photo_retry
+    ProductPhotoSyncStatus.Retry -> if (managed) R.string.managed_photo_retry else R.string.private_photo_retry
     ProductPhotoSyncStatus.Conflict -> R.string.private_photo_conflict
+    ProductPhotoSyncStatus.StorageFull -> R.string.managed_photo_storage_full
 })
 
 /** Render a count with an explicit status, never as a server-confirmed total. TalkBack reads the full plural label. */

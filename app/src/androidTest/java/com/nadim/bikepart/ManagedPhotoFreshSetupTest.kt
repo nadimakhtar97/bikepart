@@ -30,8 +30,8 @@ class ManagedPhotoFreshSetupTest {
                 val scope = ManagedPhotoScope("demo-bikepart-permissions", remote.id, session.datasetId, session.epoch)
                 val base = "$root/liveGenerations/${session.epoch}"
                 seed("$base/managedPhotoProtocol/current", JSONObject().put("schemaVersion", 1).put("datasetId", session.datasetId).put("epoch", session.epoch).put("state", "active"))
-                seed("$base/managedPhotoSettings/current", JSONObject().put("schemaVersion", 1).put("datasetId", session.datasetId).put("epoch", session.epoch).put("primaryAccountKey", "fake-account"))
-                seed("$base/managedPhotoAccounts/fake-account", JSONObject().put("schemaVersion", 1).put("datasetId", session.datasetId).put("epoch", session.epoch)
+                seed("$base/managedPhotoSettings/current", JSONObject().put("schemaVersion", 1).put("datasetId", session.datasetId).put("epoch", session.epoch).put("primaryAccountKey", "11111111-1111-4111-8111-111111111111"))
+                seed("$base/managedPhotoAccounts/11111111-1111-4111-8111-111111111111", JSONObject().put("schemaVersion", 1).put("datasetId", session.datasetId).put("epoch", session.epoch)
                     .put("provider", "fake").put("folderKey", "private-folder").put("purpose", "live").put("enabled", true))
                 val costKey = "productCosts-${product.id}"
                 val dependency = "products-${product.id}"

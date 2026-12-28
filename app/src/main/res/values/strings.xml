@@ -1377,6 +1377,7 @@
     <string name="sync_photo_syncing_short">Syncing</string>
     <string name="sync_photo_retry_short">Needs attention</string>
     <string name="sync_photo_conflict_short">Photo conflict</string>
+    <string name="sync_photo_storage_full_short">Storage full</string>
     <string name="sync_remote_stock">Remote stock: %1$s</string>
     <string name="sync_status_automatic_help">BikePart saves on this phone first. Sync runs automatically when the phone can connect to the shop.</string>
     <string name="live_sync_active">Live sync is active.</string>
@@ -1622,4 +1623,36 @@
     <string name="managed_storage_cancelled">Storage consent cancelled. Nothing was connected.</string>
     <string name="managed_storage_connected">Private storage account verified.</string>
     <string name="managed_photo_backup_unavailable">Managed photo backup is not available until portable recovery is configured. Your shop and photos are unchanged.</string>
+    <string name="managed_storage_connect_needed">Private photo storage needs an Admin connection or reconnection. Your local photos remain saved.</string>
+    <string name="managed_photo_ready">Managed photo sync is up to date.</string>
+    <string name="managed_photo_retry">Photo sync will retry. Your local changes and product data are preserved.</string>
+    <string name="managed_photo_storage_full">Photo storage is full. Local photos remain queued; an Admin can connect another storage account or free capacity.</string>
+    <plurals name="managed_photo_pending_updates"><item quantity="one">%d product photo update waiting</item><item quantity="other">%d product photo updates waiting</item></plurals>
+    <string name="managed_move_title">Move stored photos</string>
+    <string name="managed_move_help">Choose two approved accounts. Preview freezes up to 50 photos at a time. Source copies are retained; leaving this screen stops new moves, and you can resume a saved batch later.</string>
+    <string name="managed_move_from">From account</string>
+    <string name="managed_move_to">To account</string>
+    <string name="managed_move_preview">Preview batch</string>
+    <string name="managed_move_preview_count">%1$d photos in this batch, %2$s</string>
+    <string name="managed_move_progress">%1$d verified, %2$d conflicts, %3$d waiting</string>
+    <string name="managed_move_confirm">Confirm and move</string>
+    <string name="managed_move_confirm_message">Move %1$d photos (%2$s) to the selected private storage account? Each copy is verified before switching its location. Original copies are retained.</string>
+    <string name="managed_move_complete">Batch verified. Original copies are retained.</string>
+    <string name="managed_move_review">Some photos changed concurrently. Review a fresh preview before moving them.</string>
+    <string name="managed_move_next">Next batch</string>
+    <string name="managed_move_resume">Resume batch</string>
+    <string name="managed_move_pause">Pause after current photo</string>
+    <string name="managed_move_refresh_jobs">Refresh saved batches</string>
+    <string name="managed_move_more_jobs">More saved batches</string>
+    <string name="managed_move_saved_batch">Saved batch %1$d: %2$d of %3$d verified</string>
+    <string name="managed_move_retry">Storage operation not verified. Your photos and original copies are retained. Refresh or retry.</string>
+    <string name="managed_reconcile_title">Recover a missing stored photo</string>
+    <string name="managed_reconcile_help">Choose a stored photo and the exact original compressed file using the phone file picker. The file must match the recorded content. It will be verified and copied into the selected approved account; original copies are not deleted.</string>
+    <string name="managed_reconcile_list">List stored photos</string>
+    <string name="managed_reconcile_choose">Choose file for %1$s (%2$s)</string>
+    <string name="managed_reconcile_stored_photo">Stored image</string>
+    <string name="managed_reconcile_wrong_file">This file does not match the recorded photo. Nothing was changed.</string>
+    <string name="managed_reconcile_confirm">Verify and recover</string>
+    <string name="managed_reconcile_confirm_message">The selected file matches exactly. Copy it to the approved account and switch the verified location? No source copy will be deleted.</string>
+    <string name="managed_reconcile_success">Photo location verified and recovered.</string>
 </resources>

@@ -39,12 +39,13 @@ internal fun ShopSnapshot.visibleTo(membership: ShopMembership?): ShopSnapshot? 
             product.copy(photo = refs.firstOrNull(), additionalPhotos = refs.drop(1))
         }
     } else products
-    if (admin) return copy(products = visibleProducts)
+    if (admin) return copy(products = visibleProducts, managedPhotoPendingCount = managedPhotoPendingCount.takeIf { managedPhotoEditorUid == membership.uid } ?: 0)
     return copy(
         products = visibleProducts.map { it.copy(buyingPriceRupees = 0,
             photo = it.photo.takeIf { managedPhotoMode }, additionalPhotos = if (managedPhotoMode) it.additionalPhotos else emptyList()) },
         managedPhotoEditorUid = null,
         managedPhotoAccepted = emptyMap(),
+        managedPhotoPendingCount = 0,
         openings = openings.mapValues { (_, opening) -> opening.copy(buyingPriceRupees = 0) },
         templates = templates.map { it.copy(catalog = it.catalog.copy(photo = null)) },
         carts = if (membership.allows(ShopPermission.Checkout)) carts else emptyList(),
