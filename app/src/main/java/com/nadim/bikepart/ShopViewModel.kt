@@ -288,6 +288,8 @@ class ShopViewModel @Inject internal constructor(
     private var captureJob: Job? = null
     private var exportJob: Job? = null
     internal val photoSyncStatus = syncCoordinator.photoSyncStatus
+    internal val managedPhotoMode = syncCoordinator.managedPhotoMode
+    internal val managedPhotosEnabled get() = shopSession.managedPhotosEnabled
     internal val stockSync = syncCoordinator.stockSync
     internal val liveSync = syncCoordinator.liveSync
     private val stockReceiver get() = syncCoordinator.stockReceiver
@@ -894,6 +896,8 @@ class ShopViewModel @Inject internal constructor(
         val account = access.value
         val member = account.membership ?: return null
         val current = readyShop.value ?: return null
+        if (shopSession.managedPhotosEnabled && !current.legacyPhotoModeConfirmed()) return null
+        if (state.value?.managedPhotoMode == true) return null
         if (member.uid != uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified ||
             state.value?.datasetId != datasetId || !shopRepository.isCurrent(current)) return null
         return PhotoAuthorizationRequest(uid, datasetId, account, current, accessRevision)
@@ -905,6 +909,8 @@ class ShopViewModel @Inject internal constructor(
         val member = account.membership ?: return
         val current = readyShop.value ?: return
         val revision = accessRevision
+        if (shopSession.managedPhotosEnabled && !current.legacyPhotoModeConfirmed()) return
+        if (state.value?.managedPhotoMode == true) return
         if (member.uid != request.uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified ||
             state.value?.datasetId != request.datasetId || request.revision != revision ||
             request.account != account || request.shop !== current) return

@@ -9,6 +9,7 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.StockOutboxDrain
 import com.nadim.bikepart.sync.LiveSyncSession
+import com.nadim.bikepart.sync.ManagedPhotoMode
 import com.nadim.bikepart.sync.isStockDrainCandidate
 import com.nadim.bikepart.sync.isRetryableOutboxError
 import javax.inject.Inject
@@ -28,8 +29,10 @@ internal class OutboxSyncCoordinator @Inject constructor(
     private val session: ShopSession,
 ) {
     private val mutex = Mutex()
+    private val managedPhotoMutex = Mutex()
 
     suspend fun <T> withDrainLock(block: suspend () -> T): T = mutex.withLock { block() }
+    suspend fun <T> withManagedPhotoLock(block: suspend () -> T): T = managedPhotoMutex.withLock { block() }
 
     /** True means WorkManager should retry with backoff. */
     suspend fun drain(shop: Shop, sessionCurrent: () -> Boolean = { true }): Boolean = withDrainLock {
@@ -63,7 +66,8 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val photoPending = photos != null && shop.photoSyncRows(datasetId).values.any {
                     it.pendingId != null && it.actorUid == actor.uid && it.conflictVersion == null
                 }
-                if ((stock == null && live == null && !photoPending && !needsEnrollment && contacts == null) || !current()) {
+                val managedPending = session.managedPhotosEnabled && shop.hasManagedPhotoPending(actor.uid, datasetId)
+                if ((stock == null && live == null && !photoPending && !managedPending && !needsEnrollment && contacts == null) || !current()) {
                     return@withRemoteSubmissions false
                 }
                 suspend fun verify(): ShopMembership? = session.verifyOutboxMembership(actor.uid).also {
@@ -86,8 +90,18 @@ internal class OutboxSyncCoordinator @Inject constructor(
                     StockOutboxDrain(stock, ::verify).run(shop, actor.uid, datasetId, membership, ready, ::current)
                 }
                 val photoAdmin = membership?.takeIf { it.role == ShopRole.Admin }
-                val photoRetry = if (photoPending && photoAdmin != null) retryable(::current) {
-                    photos?.drainPending(shop, photoAdmin, ::current) == true
+                val photoRetry = if ((photoPending || managedPending) && photoAdmin != null) retryable(::current) {
+                    if (session.managedPhotosEnabled) withManagedPhotoLock {
+                        try {
+                            val sync = session.managedPhotoSync(datasetId, photoAdmin, ::current)
+                            when (sync?.prepare(shop, photoAdmin, ::current)) {
+                                ManagedPhotoMode.Managed -> sync.runPrepared(shop, photoAdmin, ::current)
+                                ManagedPhotoMode.Legacy -> photoPending && photos?.drainPending(shop, photoAdmin, ::current) == true
+                                else -> current()
+                            }
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { current() }
+                    } else if (shop.managedPhotoState() == null) photos?.drainPending(shop, photoAdmin, ::current) == true else false
                 } else false
                 if (liveRetry || photoRetry) {
                     val reason = if (liveRetry) "catalog" else "photo"

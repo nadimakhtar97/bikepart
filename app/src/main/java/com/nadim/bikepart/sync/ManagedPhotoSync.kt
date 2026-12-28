@@ -58,6 +58,7 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ManagedPhotoFailure) {
+                if (failure.reason == "reconnect-required") throw failure
                 retry = true
                 Timber.w("step=managed_photo_publication outcome=retry reason=%s", failure.reason)
             } catch (_: Exception) {
@@ -100,6 +101,7 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ManagedPhotoFailure) {
+                if (failure.reason == "reconnect-required") throw failure
                 retry = true
                 Timber.w("step=managed_photo_cache outcome=retry reason=%s", failure.reason)
             } catch (_: Exception) {
@@ -116,16 +118,7 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
         return try {
             when (prepare(shop, member, current)) {
                 ManagedPhotoMode.Legacy, ManagedPhotoMode.Blocked -> { status(ManagedPhotoProgress.Blocked); false }
-                ManagedPhotoMode.Managed -> {
-                    status(ManagedPhotoProgress.Syncing)
-                    val initial = pull(shop, member, current)
-                    val outbound = drain(shop, member, current)
-                    val inbound = pull(shop, member, current)
-                    val missing = cache(shop, member, current)
-                    val retry = initial || outbound || inbound || missing
-                    if (current()) status(if (retry) ManagedPhotoProgress.Retry else ManagedPhotoProgress.Ready)
-                    retry
-                }
+                ManagedPhotoMode.Managed -> runPrepared(shop, member, current, status)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -137,4 +130,28 @@ internal class ManagedPhotoSync(private val scope: ManagedPhotoScope, private va
             true
         }
     }
+
+    /** Caller has just verified managed mode under the shared sync mutex. */
+    suspend fun runPrepared(shop: Shop, member: ShopMembership, current: () -> Boolean,
+        status: (ManagedPhotoProgress) -> Unit = {}): Boolean {
+        if (!current()) return false
+        status(ManagedPhotoProgress.Syncing)
+        return try {
+            val initial = pull(shop, member, current)
+            val outbound = drain(shop, member, current)
+            val inbound = pull(shop, member, current)
+            val missing = cache(shop, member, current)
+            val retry = initial || outbound || inbound || missing
+            if (current()) status(if (retry) ManagedPhotoProgress.Retry else ManagedPhotoProgress.Ready)
+            retry
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: ManagedPhotoFailure) {
+            if (current()) status(if (failure.reason == "reconnect-required") ManagedPhotoProgress.Connect else ManagedPhotoProgress.Retry)
+            true
+        } catch (_: Exception) {
+            if (current()) status(ManagedPhotoProgress.Retry)
+            true
+        }
+    }
+
 }

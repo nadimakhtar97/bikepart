@@ -64,7 +64,7 @@ import org.junit.Test
  */
 class PhoneSetupEmulatorTest {
 
-    private class Fixture(
+    internal class Fixture(
         val context: Context,
         val app: FirebaseApp,
         val store: FirebaseFirestore,
@@ -94,9 +94,9 @@ class PhoneSetupEmulatorTest {
      * to the signed-in account (staff-readable by ID under firestore.rules);
      * [LatestOperation.OTHER] receipts belong to a different actor.
      */
-    private enum class LatestOperation { SALE, ARRIVAL_OWN, ARRIVAL_OTHER, CORRECTION_OWN, CORRECTION_OTHER }
+    internal enum class LatestOperation { SALE, ARRIVAL_OWN, ARRIVAL_OTHER, CORRECTION_OWN, CORRECTION_OTHER }
 
-    private suspend fun withFixture(
+    internal suspend fun withFixture(
         role: ShopRole = ShopRole.Admin,
         permissions: Set<ShopPermission> = emptySet(),
         emptyGeneration: Boolean = false,
@@ -104,6 +104,7 @@ class PhoneSetupEmulatorTest {
         structuredSale: Boolean = false,
         mismatchedSaleOrigin: Boolean = false,
         latest: LatestOperation = LatestOperation.SALE,
+        syntheticShopId: String? = null,
         action: suspend Fixture.() -> Unit,
     ) {
         val (authPort, firestorePort) = ports()
@@ -123,8 +124,8 @@ class PhoneSetupEmulatorTest {
             withTimeout(90_000) {
                 val auth = FirebaseAuth.getInstance(app).apply { useEmulator("127.0.0.1", authPort) }
                 val uid = requireNotNull(auth.signInAnonymously().awaitResult().user).uid
-                val remote = store.collection("shops").document(id)
-                val root = "http://127.0.0.1:$firestorePort/v1/projects/demo-bikepart-permissions/databases/(default)/documents/shops/$id"
+                val remote = store.collection("shops").document(syntheticShopId ?: id)
+                val root = "http://127.0.0.1:$firestorePort/v1/projects/demo-bikepart-permissions/databases/(default)/documents/shops/${remote.id}"
                 val member = ShopMembership(uid, role, permissions)
 
                 // Source shop in Room (SEPARATE database), used only to harvest
@@ -324,7 +325,7 @@ class PhoneSetupEmulatorTest {
             .put("deleted", false).put("dependencies", JSONArray(deps)).put("recordedAtMillis", 1_000L)
     }
 
-    private suspend fun Fixture.runSetup(
+    internal suspend fun Fixture.runSetup(
         sessionCurrent: () -> Boolean = { true },
         expected: VerifiedShop = VerifiedShop(session.datasetId, session.epoch),
         onStage: (SetupStage) -> Unit = {},
