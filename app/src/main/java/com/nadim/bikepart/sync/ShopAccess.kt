@@ -32,9 +32,19 @@ internal data class ShopAccess(
 internal fun ShopSnapshot.visibleTo(membership: ShopMembership?): ShopSnapshot? {
     if (membership == null) return null
     if (membership.role == ShopRole.PendingApproval) return null
-    if (membership.role == ShopRole.Admin) return this
+    val admin = membership.role == ShopRole.Admin
+    val visibleProducts = if (managedPhotoMode && (!admin || managedPhotoEditorUid != membership.uid)) {
+        products.map { product ->
+            val refs = managedPhotoAccepted[product.id].orEmpty()
+            product.copy(photo = refs.firstOrNull(), additionalPhotos = refs.drop(1))
+        }
+    } else products
+    if (admin) return copy(products = visibleProducts)
     return copy(
-        products = products.map { it.copy(buyingPriceRupees = 0, photo = null, additionalPhotos = emptyList()) },
+        products = visibleProducts.map { it.copy(buyingPriceRupees = 0,
+            photo = it.photo.takeIf { managedPhotoMode }, additionalPhotos = if (managedPhotoMode) it.additionalPhotos else emptyList()) },
+        managedPhotoEditorUid = null,
+        managedPhotoAccepted = emptyMap(),
         openings = openings.mapValues { (_, opening) -> opening.copy(buyingPriceRupees = 0) },
         templates = templates.map { it.copy(catalog = it.catalog.copy(photo = null)) },
         carts = if (membership.allows(ShopPermission.Checkout)) carts else emptyList(),

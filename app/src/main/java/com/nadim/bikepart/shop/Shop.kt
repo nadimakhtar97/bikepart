@@ -36,9 +36,10 @@ data class OfflineStockAllocation(val designationId: String, val remaining: Long
 enum class Appearance(@param:androidx.annotation.StringRes val label: Int) {
     System(R.string.system), Light(R.string.light), Dark(R.string.dark)
 }
-data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap(), val localOriginDeviceId: String = "")
+data class ShopSnapshot(val categories: List<Category>, val products: List<Product>, val revision: Long, val appearance: Appearance, val attributes: List<CategoryAttribute> = emptyList(), val options: List<AttributeOption> = emptyList(), val datasetId: String = "", val makes: List<MotorcycleMake> = emptyList(), val models: List<MotorcycleModel> = emptyList(), val locations: List<StorageLocation> = emptyList(), val templates: List<ProductTemplate> = emptyList(), val openings: Map<String, OpeningStock> = emptyMap(), val carts: List<Cart> = emptyList(), val barcodeAliases: List<BarcodeAlias> = emptyList(), val labelPreferences: LabelPreferences = LabelPreferences(), val offlineStockAllocations: Map<String, OfflineStockAllocation> = emptyMap(), val localOriginDeviceId: String = "", val managedPhotoMode: Boolean = false, val managedPhotoEditorUid: String? = null, val managedPhotoAccepted: Map<String, List<PhotoReference>> = emptyMap(), val managedPhotoCacheRevision: Long = 0, val managedPhotoMetadataReady: Boolean = true)
 enum class ProductField(@param:androidx.annotation.StringRes val label: Int) { Title(R.string.title), Category(R.string.category_2), OpeningStock(R.string.opening_stock), SellingPrice(R.string.selling_price_2), Attribute(R.string.category_field), DefinitionName(R.string.field_name_label), DefinitionType(R.string.field_type), Fitment(R.string.finding_fitment_only), Location(R.string.location_2), Photo(R.string.photo), CorrectionQuantity(R.string.correction_quantity), CorrectionReason(R.string.correction_reason), LowStockThreshold(R.string.threshold_field_label), CartQuantity(R.string.cart_quantity), CashReceived(R.string.cash_received_3), ArrivalQuantity(R.string.arrival_quantity), PurchaseCost(R.string.buying_price), LabelCopies(R.string.label_copies_label) }
 class ShopValidation(val field: ProductField, message: String, val definitionId: String? = null) : IllegalArgumentException(message)
+private class ManagedPhotoProjectionDeferred : Exception()
 
 internal suspend fun ShopDao.projectProductPhotos(datasetId: String, id: String, version: Long,
     references: List<PhotoReference>, verified: suspend (PhotoReference) -> Boolean,
@@ -187,6 +188,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     suspend fun snapshot(): ShopSnapshot = activeTransaction {
         val state = requireNotNull(dao.state())
         val photoRows = dao.productPhotos().groupBy { it.productId }
+        val managed = dao.managedPhotoState()
         val balances = dao.balances().associateBy { it.productId }
         val values = dao.values().groupBy { it.productId }
         val fitments = dao.fitments().groupBy { it.productId }
@@ -207,7 +209,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 cart.readStockReductions(), cart.originDeviceId, cart.originLabel, cart.customerPhone, display[cart.id]?.ordinal ?: cart.number, display[cart.id]?.day, cart.customerAddress) },
             dao.barcodeAliases().map { it.toAlias() }, LabelPreferences(LabelMedia.valueOf(state.labelMedia), state.labelCopies),
             dao.offlineAllocations().associate { it.productId to OfflineStockAllocation(it.designationId, it.remaining) },
-            dao.liveSyncClock()?.deviceId.orEmpty())
+            dao.liveSyncClock()?.deviceId.orEmpty(), managed != null, managed?.editorUid,
+            if (managed == null) emptyMap() else dao.managedPhotoAcceptedRows().associate { it.productId to it.head().photos },
+            managed?.cacheRevision ?: 0, managed?.metadataReady ?: true)
     }
 
     /** Catalog and any associated private cost evidence commit with the local data. */
@@ -558,9 +562,47 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         checkout(completedCart, version, "1500")
     }
 
+    private suspend fun currentManagedMode() = activeTransaction { dao.managedPhotoState() }
+    @Volatile private var verifiedLegacyPhotoMode = false
+
+    internal fun confirmLegacyPhotoMode(confirmed: Boolean) { verifiedLegacyPhotoMode = confirmed }
+
+    private fun requirePhotoModeKnown(mode: ManagedPhotoStateRow?) {
+        if (com.nadim.bikepart.BuildConfig.MANAGED_PHOTO_SYNC && mode == null && !verifiedLegacyPhotoMode) {
+            throw ShopValidation(ProductField.Photo, context.getString(R.string.managed_photos_loading))
+        }
+    }
+
+    private suspend fun importProductPhoto(source: PhotoChange.Import, mode: ManagedPhotoStateRow?): PhotoReference {
+        requirePhotoModeKnown(mode)
+        if (mode == null) return photos.import(source)
+        val canonical = ManagedPhotoEncoder(context).encode(source)
+        return photos.import(PhotoChange.Import { canonical.inputStream() })
+    }
+
+    private suspend fun verifyPhotoMode(mode: ManagedPhotoStateRow?) {
+        val actual = dao.managedPhotoState()
+        if (mode?.copy(appliedRevision = 0, cacheRevision = 0, metadataReady = false) != actual?.copy(appliedRevision = 0, cacheRevision = 0, metadataReady = false)) {
+            throw ShopValidation(ProductField.Photo, context.getString(R.string.photos_changed))
+        }
+    }
+
+    private suspend fun queuePhotoChange(id: String, actorUid: String?, mode: ManagedPhotoStateRow?) {
+        requirePhotoModeKnown(mode)
+        if (mode != null) {
+            if (actorUid == null || actorUid != mode.editorUid ||
+                dao.managedPhotoPending(id)?.let { it.actorUid != actorUid } == true) {
+                throw ShopValidation(ProductField.Photo, context.getString(R.string.managed_photo_admin_required))
+            }
+            dao.queueManagedPhotoChange(id, actorUid, mode)
+        } else if (actorUid != null) dao.queueProductPhotos(id, actorUid)
+    }
+
     suspend fun createProduct(title: String, categoryId: String, description: String, openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, attributes: Map<String, AttributeValue> = emptyMap(), modelIds: Set<String> = emptySet(), locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
-        val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
+        val mode = currentManagedMode()
+        val imported = (photo as? PhotoChange.Import)?.let { importProductPhoto(it, mode) }
         return activeTransaction {
+            verifyPhotoMode(mode)
             validateProduct(title, categoryId)
             val values = validateAttributes(categoryId, attributes)
             val quantity = parseWhole(context, openingPieces, ProductField.OpeningStock)
@@ -573,7 +615,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             saveFindingDetails(id, modelIds, locationIds)
             if (imported != null) {
                 dao.putPhoto(ProductPhotoRow(id, imported.sha256, imported.sizeBytes))
-                if (photoActorUid != null) dao.queueProductPhotos(id, photoActorUid)
+                queuePhotoChange(id, photoActorUid, mode)
             }
             dao.insertBalance(BalanceRow(id, quantity))
             if (quantity > 0) dao.insertOpening(OpeningRow(id, quantity, System.currentTimeMillis(), buyingPrice))
@@ -589,16 +631,18 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      */
     suspend fun editProduct(id: String, title: String, categoryId: String, description: String, attributes: Map<String, AttributeValue>? = null, categoryMappings: Map<String, String> = emptyMap(), modelIds: Set<String>? = null, locationIds: Set<String>? = null, photo: PhotoChange = PhotoChange.Keep, buyingPriceRupees: String? = null, sellingPriceRupees: String? = null, photoActorUid: String? = null,
         photoEdit: ProductPhotoEdit? = null) {
+        val mode = currentManagedMode()
         val edit = photoEdit?.takeIf { it.draft.changed }
         val resolved = edit?.let {
             require(photoActorUid != null && photo == PhotoChange.Keep)
             if (it.draft.items.size > MAX_PRODUCT_PHOTOS) {
                 throw ShopValidation(ProductField.Photo, context.getString(R.string.photos_limit, MAX_PRODUCT_PHOTOS))
             }
-            it.draft.resolve { uri -> photos.import(it.source(uri)) }
+            it.draft.resolve { uri -> importProductPhoto(it.source(uri), mode) }
         }
-        val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
+        val imported = (photo as? PhotoChange.Import)?.let { importProductPhoto(it, mode) }
         activeTransaction {
+            verifyPhotoMode(mode)
             validateProduct(title, categoryId, id)
             val product = requireActiveProduct(id)
             val buyingPrice = buyingPriceRupees?.let { parseWhole(context, it, ProductField.PurchaseCost) } ?: product.buyingPriceRupees
@@ -639,7 +683,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     resolved.forEachIndexed { position, ref ->
                         dao.putPhoto(ProductPhotoRow(id, ref.sha256, ref.sizeBytes, position))
                     }
-                    dao.queueProductPhotos(id, requireNotNull(photoActorUid))
+                    queuePhotoChange(id, photoActorUid, mode)
                 }
             } else when (photo) {
                 PhotoChange.Keep -> Unit
@@ -649,7 +693,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     dao.putPhoto(ProductPhotoRow(id, requireNotNull(imported).sha256, imported.sizeBytes))
                 }
             }
-            if (photoActorUid != null && photo != PhotoChange.Keep) dao.queueProductPhotos(id, photoActorUid)
+            if (photo != PhotoChange.Keep) queuePhotoChange(id, photoActorUid, mode)
             repriceUnfinishedCarts(product, sellingPrice)
             dao.updateProduct(product.copy(title = title.trim(), categoryId = categoryId, description = description.trim(),
                 priceRupees = sellingPrice, buyingPriceRupees = buyingPrice))
@@ -662,6 +706,156 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun cacheSyncedPhoto(reference: PhotoReference, bytes: ByteArray) {
         require(bytes.size.toLong() == reference.sizeBytes && LocalBackup.hash(bytes) == reference.sha256)
         check(photos.import(PhotoChange.Import { bytes.inputStream() }, repairCorrupt = true) == reference)
+    }
+
+    internal suspend fun cacheManagedPhoto(scope: com.nadim.bikepart.sync.ManagedPhotoScope,
+        reference: PhotoReference, bytes: ByteArray, current: () -> Boolean): Boolean {
+        if (!current() || currentManagedMode()?.matches(scope) != true) return false
+        if (photos.read(reference) != null) return true
+        cacheSyncedPhoto(reference, bytes)
+        return activeTransaction {
+            val state = dao.managedPhotoState()?.takeIf { it.matches(scope) } ?: return@activeTransaction false
+            if (!current()) return@activeTransaction false
+            dao.putManagedPhotoState(state.copy(cacheRevision = Math.addExact(state.cacheRevision, 1)))
+            advanceRevision()
+            true
+        }
+    }
+
+    /** Mode is persisted only after caller's verified server decision. Existing
+     * legacy photo data is not migrated, discarded or relabelled.
+     */
+    internal suspend fun enableManagedPhotoMode(scope: com.nadim.bikepart.sync.ManagedPhotoScope,
+        member: com.nadim.bikepart.sync.ShopMembership, current: () -> Boolean): Boolean = activeTransaction {
+        if (!current() || dao.datasetId() != scope.datasetId ||
+            member.role == com.nadim.bikepart.sync.ShopRole.PendingApproval) return@activeTransaction false
+        dao.managedPhotoState()?.let {
+            if (!it.matches(scope)) return@activeTransaction false
+            projectManagedPhotoMembership(it, member.takeIf { it.role == com.nadim.bikepart.sync.ShopRole.Admin }?.uid)
+            return@activeTransaction true
+        }
+        if (dao.productPhotos().isNotEmpty() || dao.photoSyncRows().isNotEmpty() ||
+            dao.liveRecordVersions().any { it.audience == "private" && it.recordKey.startsWith("productPhotos-") } ||
+            dao.templates().any { decodeCatalog(it.catalog).photo != null }) return@activeTransaction false
+        dao.putManagedPhotoState(ManagedPhotoStateRow(projectId = scope.projectId, shopId = scope.shopId,
+            datasetId = scope.datasetId, epoch = scope.epoch,
+            editorUid = member.takeIf { it.role == com.nadim.bikepart.sync.ShopRole.Admin }?.uid))
+        advanceRevision()
+        true
+    }
+
+    internal suspend fun managedPhotoState() = currentManagedMode()
+
+    internal suspend fun managedPendingPhotos(scope: com.nadim.bikepart.sync.ManagedPhotoScope,
+        member: com.nadim.bikepart.sync.ShopMembership) = activeTransaction {
+        if (dao.managedPhotoState()?.let { it.matches(scope) && it.editorUid == member.uid } != true || member.role != com.nadim.bikepart.sync.ShopRole.Admin) {
+            return@activeTransaction emptyList()
+        }
+        dao.managedPhotoPendingRows().filter { it.actorUid == member.uid && it.datasetId == scope.datasetId &&
+            it.epoch == scope.epoch && dao.product(it.productId)?.deleted == false }
+    }
+
+    internal fun observeManagedPhotoPending() = dao.observeManagedPhotoPending()
+
+    /** Pending optimistic photos belong to their captured Admin. Keep the
+     * durable intent on actor/role change but present only accepted refs to
+     * other authorized catalog viewers.
+     */
+    private suspend fun projectManagedPhotoMembership(state: ManagedPhotoStateRow, editorUid: String?) {
+        if (state.editorUid == editorUid) return
+        for (pending in dao.managedPhotoPendingRows()) {
+            if (dao.product(pending.productId)?.deleted != false) continue
+            val refs = if (pending.actorUid == editorUid) pending.references
+                else dao.managedPhotoAccepted(pending.productId)?.head()?.photos.orEmpty()
+            replaceManagedPhotoProjection(pending.productId, refs)
+        }
+        dao.putManagedPhotoState(state.copy(editorUid = editorUid))
+        advanceRevision()
+    }
+
+    internal suspend fun managedPhotoMembership(member: com.nadim.bikepart.sync.ShopMembership?, current: () -> Boolean) = activeTransaction {
+        val state = dao.managedPhotoState() ?: return@activeTransaction
+        if (current()) projectManagedPhotoMembership(state,
+            member?.takeIf { it.role == com.nadim.bikepart.sync.ShopRole.Admin }?.uid)
+    }
+
+    private suspend fun replaceManagedPhotoProjection(productId: String, references: List<PhotoReference>) {
+        val local = dao.photosForProduct(productId).map { PhotoReference(it.sha256, it.sizeBytes) }
+        if (local != references) {
+            dao.deleteAllProductPhotos(productId)
+            references.forEachIndexed { position, reference ->
+                dao.putPhoto(ProductPhotoRow(productId, reference.sha256, reference.sizeBytes, position))
+            }
+        }
+    }
+
+    internal suspend fun managedAcceptedPhotos(scope: com.nadim.bikepart.sync.ManagedPhotoScope) = activeTransaction {
+        if (dao.managedPhotoState()?.matches(scope) != true) return@activeTransaction emptyList()
+        dao.managedPhotoAcceptedRows().filter { dao.product(it.productId)?.deleted == false }.map { it.head() }
+    }
+
+    /** A received manifest is valid without its blob. Only this distinct managed
+     * audience applies missing refs; legacy private-cost/photo proof stays intact.
+     * Do not overwrite a newer local pending edit with another operation's head.
+     */
+    private suspend fun acceptManagedPhotoHead(head: com.nadim.bikepart.sync.ManagedPhotoHead) {
+        val product = dao.product(head.productId) ?: throw ManagedPhotoProjectionDeferred()
+        if (product.deleted) throw ManagedPhotoProjectionDeferred()
+        val previous = dao.managedPhotoAccepted(head.productId)
+        if (previous != null && previous.revision == head.revision && previous.head() != head) throw ManagedPhotoProjectionDeferred()
+        if (previous == null || head.revision > previous.revision) {
+            dao.putManagedPhotoAccepted(ManagedPhotoAcceptedRow(head.productId, head.operationId, head.revision,
+                managedReferencesJson(head.photos)))
+        }
+        val pending = dao.managedPhotoPending(head.productId)
+        if (pending?.operationId == head.operationId) dao.deleteManagedPhotoPending(head.productId)
+        val remaining = dao.managedPhotoPending(head.productId)
+        if (remaining == null || remaining.actorUid != dao.managedPhotoState()?.editorUid) {
+            val accepted = requireNotNull(dao.managedPhotoAccepted(head.productId)).head()
+            replaceManagedPhotoProjection(head.productId, accepted.photos)
+        }
+    }
+
+    internal suspend fun applyManagedPhotoPage(scope: com.nadim.bikepart.sync.ManagedPhotoScope,
+        member: com.nadim.bikepart.sync.ShopMembership, page: com.nadim.bikepart.sync.ManagedPhotoPage,
+        current: () -> Boolean): Boolean = try {
+        activeTransaction {
+            val state = dao.managedPhotoState()?.takeIf { it.matches(scope) } ?: return@activeTransaction false
+            if (!current() || member.role == com.nadim.bikepart.sync.ShopRole.PendingApproval ||
+                page.throughRevision !in state.appliedRevision..page.targetRevision ||
+                page.throughRevision - state.appliedRevision != page.changes.size.toLong()) return@activeTransaction false
+            page.changes.forEachIndexed { index, entry ->
+                if (entry.revision != state.appliedRevision + index + 1) throw ManagedPhotoProjectionDeferred()
+                val head = entry.head
+                if (head == null) {
+                    if (dao.product(entry.productId)?.deleted != true) throw ManagedPhotoProjectionDeferred()
+                    dao.deleteManagedPhotoPending(entry.productId)
+                } else {
+                    if (head.productId != entry.productId || head.revision !in entry.revision..page.targetRevision) throw ManagedPhotoProjectionDeferred()
+                    acceptManagedPhotoHead(head)
+                }
+            }
+            if (!current()) throw ManagedPhotoProjectionDeferred()
+            val ready = page.throughRevision == page.targetRevision
+            if (state.appliedRevision != page.throughRevision || state.metadataReady != ready) {
+                dao.putManagedPhotoState(state.copy(appliedRevision = page.throughRevision, metadataReady = ready))
+                advanceRevision()
+            }
+            true
+        }
+    } catch (_: ManagedPhotoProjectionDeferred) { false }
+
+    internal suspend fun settleManagedPhoto(scope: com.nadim.bikepart.sync.ManagedPhotoScope,
+        member: com.nadim.bikepart.sync.ShopMembership, productId: String, operationId: String,
+        accepted: com.nadim.bikepart.sync.ManagedPhotoHead, current: () -> Boolean) = activeTransaction {
+        if (!current() || dao.managedPhotoState()?.matches(scope) != true ||
+            member.role != com.nadim.bikepart.sync.ShopRole.Admin || accepted.productId != productId ||
+            dao.product(productId)?.deleted != false) return@activeTransaction
+        val pending = dao.managedPhotoPending(productId)
+        if (pending?.operationId == operationId && pending.actorUid == member.uid) dao.deleteManagedPhotoPending(productId)
+        acceptManagedPhotoHead(accepted)
+        if (!current()) throw ManagedPhotoProjectionDeferred()
+        advanceRevision()
     }
 
     internal suspend fun photoSyncRows(datasetId: String) = activeTransaction {
@@ -750,8 +944,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     suspend fun saveTemplate(catalog: CatalogDraft, id: String? = null, photo: PhotoChange = PhotoChange.Keep): String {
-        val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
+        val mode = currentManagedMode()
+        val imported = (photo as? PhotoChange.Import)?.let { importProductPhoto(it, mode) }
         return activeTransaction {
+            verifyPhotoMode(mode)
             val previous = id?.let { key -> dao.templates().single { it.id == key }.also { require(!it.retired) { context.getString(R.string.that_template_is_retired) } } }
             val old = previous?.let { decodeCatalog(it.catalog) }
             val definitions = dao.attributes()
@@ -780,9 +976,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     suspend fun createFromCatalog(catalog: CatalogDraft, openingPieces: String, priceRupees: String,
         allowSimilar: Boolean = false, locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep,
         additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
-        val imported = (photo as? PhotoChange.Import)?.let { photos.import(it) }
-        val importedAdditional = additionalPhotos.map { photos.import(it) }
+        val mode = currentManagedMode()
+        val imported = (photo as? PhotoChange.Import)?.let { importProductPhoto(it, mode) }
+        val importedAdditional = additionalPhotos.map { importProductPhoto(it, mode) }
         return activeTransaction {
+            verifyPhotoMode(mode)
             val entered = catalog.copy(photo = when (photo) {
                 PhotoChange.Keep -> catalog.photo
                 PhotoChange.Remove -> null
@@ -804,7 +1002,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             references.forEachIndexed { position, reference ->
                 dao.putPhoto(ProductPhotoRow(id, reference.sha256, reference.sizeBytes, position))
             }
-            if (photoActorUid != null && references.isNotEmpty()) dao.queueProductPhotos(id, photoActorUid)
+            if (references.isNotEmpty()) queuePhotoChange(id, photoActorUid, mode)
             id
         }
     }

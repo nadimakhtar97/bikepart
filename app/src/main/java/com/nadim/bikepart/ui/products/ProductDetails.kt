@@ -78,13 +78,14 @@ internal fun ProductDetails(
     val canCorrect = access.allows(Screen.Correction)
     val canLabel = access.allows(Screen.Labels)
     val canReadBuyingPrices = access?.role == ShopRole.Admin
-    // Photos and cost are private Admin data, even if a caller still holds an older snapshot.
-    val photos = if (canReadBuyingPrices) (listOfNotNull(product.photo) + product.additionalPhotos)
+    // Managed photos follow catalog-read authority; legacy photos and costs remain Admin-only.
+    val canReadPhotos = canReadBuyingPrices || (access != null && shop.managedPhotoMode)
+    val photos = if (canReadPhotos) (listOfNotNull(product.photo) + product.additionalPhotos)
         .map { DraftPhoto(reference = it) } else emptyList()
     // Hoist viewer and pager state so switching between a row and a stacked summary
     // does not close the viewer or forget the currently selected photo.
-    var viewing by rememberSaveable(product.id, canReadBuyingPrices) { mutableStateOf<Int?>(null) }
-    val pager = key(product.id, canReadBuyingPrices) { rememberPagerState { photos.size } }
+    var viewing by rememberSaveable(product.id, canReadPhotos) { mutableStateOf<Int?>(null) }
+    val pager = key(product.id, canReadPhotos) { rememberPagerState { photos.size } }
     viewing?.let { ProductPhotoViewer(photos, it, loadPhoto, close = { viewing = null }) }
     val colors = MaterialTheme.colorScheme
     val summary: @Composable ColumnScope.() -> Unit = {

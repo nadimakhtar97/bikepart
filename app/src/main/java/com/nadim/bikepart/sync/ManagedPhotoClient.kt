@@ -66,6 +66,12 @@ private fun JSONObject.managedHead(): ManagedPhotoHead {
 internal class ManagedPhotoClient(private val scope: ManagedPhotoScope, private val transport: ManagedPhotoTransport) {
     private fun request(productId: String): JSONObject = JSONObject().put("scope", scope.json()).put("productId", productId.also(::stableUuid))
 
+    suspend fun mode(): String {
+        val result = transport.call("Mode", JSONObject().put("scope", scope.json())) as? JSONObject ?: error("invalid-photo-result")
+        result.exact("mode")
+        return result.getString("mode").also { require(it in setOf("legacy", "managed", "blocked")) }
+    }
+
     suspend fun upload(productId: String, operationId: String, reference: PhotoReference, bytes: ByteArray) {
         require(reference.sizeBytes == bytes.size.toLong() && LocalBackup.hash(bytes) == reference.sha256)
         val data = request(productId).put("operationId", operationId.also(::stableUuid))
@@ -131,16 +137,31 @@ internal class ManagedPhotoClient(private val scope: ManagedPhotoScope, private 
  * harness. No production URL/fallback. A future rollout must provide a trusted
  * environment-specific endpoint and verify the active managed marker.
  */
-internal class ManagedPhotoEmulatorTransport(private val auth: FirebaseAuth, private val actorUid: String,
-    projectId: String, port: Int) : ManagedPhotoTransport {
-    private val base: String
-    init {
-        require(BuildConfig.DEBUG && BuildConfig.BUILD_TYPE == "debug" && projectId == "demo-bikepart-permissions" && port in 1..65535)
-        base = "http://127.0.0.1:$port/$projectId/asia-south2/managedPhoto"
-    }
+internal class ManagedPhotoEmulatorTransport(auth: FirebaseAuth, actorUid: String,
+    projectId: String, port: Int) : ManagedPhotoTransport by ManagedPhotoHttpTransport(auth, actorUid,
+    emulatorManagedPhotoBase(projectId, port))
 
+private fun emulatorManagedPhotoBase(projectId: String, port: Int): String {
+    require(BuildConfig.DEBUG && BuildConfig.BUILD_TYPE == "debug" && projectId == "demo-bikepart-permissions" && port in 1..65535)
+    return "http://127.0.0.1:$port/$projectId/asia-south2/managedPhoto"
+}
+
+/** Explicit opt-in Connected Staging only, still requires separately approved
+ * backend deployment/activation. No arbitrary URL, Debug-to-hosted fallback
+ * or Release network change.
+ */
+internal class ManagedPhotoStagingTransport(auth: FirebaseAuth, actorUid: String, projectId: String) :
+    ManagedPhotoTransport by ManagedPhotoHttpTransport(auth, actorUid, stagingManagedPhotoBase(projectId))
+
+private fun stagingManagedPhotoBase(projectId: String): String {
+    require(BuildConfig.CONNECTED_STAGING && BuildConfig.MANAGED_PHOTO_SYNC && projectId == "bikepart-staging-97")
+    return "https://asia-south2-bikepart-staging-97.cloudfunctions.net/managedPhoto"
+}
+
+private class ManagedPhotoHttpTransport(private val auth: FirebaseAuth, private val actorUid: String,
+    private val base: String) : ManagedPhotoTransport {
     override suspend fun call(method: String, data: JSONObject): Any? = withContext(Dispatchers.IO) {
-        require(method in setOf("Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
+        require(method in setOf("Mode", "Upload", "Publish", "ReadHead", "ReadChanges", "ReadBlob"))
         val actor = auth.currentUser?.takeIf { it.uid == actorUid } ?: throw ManagedPhotoFailure("denied")
         val token = actor.getIdToken(false).awaitResult().token ?: throw ManagedPhotoFailure("denied")
         if (auth.currentUser !== actor) throw ManagedPhotoFailure("session-changed")

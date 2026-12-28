@@ -55,6 +55,9 @@ failure behaviour has been exercised.
 | `product_fitments` | v2-replicated | `products-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Model ids inside the product record. |
 | `product_locations` | v2-replicated | `products-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Location ids inside the product record. |
 | `product_photo_sync` | local-only | — | — | — | — | Legacy Drive photo manifest bookkeeping (version/operationId/uploads). |
+| `managed_photo_state` | local-only | — | — | — | — | Installation-local verified managed mode and separate photo cursor. |
+| `managed_photo_pending` | local-only | — | — | — | — | Durable ordered edit intent, actor, epoch and recorded stamp. |
+| `managed_photo_accepted` | local-only | — | — | — | — | Accepted managed photo head evidence for local projection; portable product refs/blobs stay in product_photos. |
 | `product_photos` | v2-replicated | `productPhotos-*` | private | `applyLivePrivatePhotos` | `publishProductPhotosHead` | Private manifest of fileId/sha256/sizeBytes; blob verified before the row is replaced. |
 | `product_templates` | v2-replicated | `templates-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Catalog JSON plus retired. |
 | `products` | v2-replicated | `products-*` + `productCosts-*` | public + private | `projectLiveRecords` + `applyLivePrivateCost` | `queueLiveProductEdit` | Scalars and category graph are public; buyingPrice is a private record. |
@@ -87,9 +90,9 @@ failure behaviour has been exercised.
 |---|---|
 | v2-replicated | 16 |
 | legacy-immutable | 6 |
-| local-only | 18 |
+| local-only | 21 |
 | contact-replicated | 1 |
-| Total | 41 |
+| Total | 44 |
 
 ## What the automated gate checks
 

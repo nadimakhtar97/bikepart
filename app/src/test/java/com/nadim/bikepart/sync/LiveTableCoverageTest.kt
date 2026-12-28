@@ -78,6 +78,9 @@ private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
     "product_fitments" to TableCoverage(V2, listOf("products-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "product_locations" to TableCoverage(V2, listOf("products-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "product_photo_sync" to TableCoverage(LOCAL),
+    "managed_photo_state" to TableCoverage(LOCAL),
+    "managed_photo_pending" to TableCoverage(LOCAL),
+    "managed_photo_accepted" to TableCoverage(LOCAL),
     "product_photos" to TableCoverage(V2, listOf("productPhotos-*"), "private", listOf(APPLY_PHOTOS), listOf(PUB_PHOTOS)),
     "product_templates" to TableCoverage(V2, listOf("templates-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "products" to TableCoverage(V2, listOf("products-*", "productCosts-*"), "public + private",
@@ -104,7 +107,7 @@ class LiveTableCoverageTest {
         assertTrue("schema version must be $current but was $version", version == current)
         val schemaTables = Regex("\"tableName\"\\s*:\\s*\"([^\"]+)\"").findAll(schemaText)
             .map { it.groupValues[1] }.toSet()
-        assertEquals("schema table count", 41, schemaTables.size)
+        assertEquals("schema table count", 44, schemaTables.size)
         val unclassified = (schemaTables - coverageMatrix.keys).sorted()
         val stale = (coverageMatrix.keys - schemaTables).sorted()
         assertTrue("unclassified=$unclassified stale=$stale", unclassified.isEmpty() && stale.isEmpty())
@@ -162,14 +165,14 @@ class LiveTableCoverageTest {
         val codeCounts = coverageMatrix.values.groupingBy { it.bucket }.eachCount()
         assertEquals("code v2-replicated count", 16, codeCounts[V2] ?: -1)
         assertEquals("code legacy-immutable count", 6, codeCounts[LEGACY] ?: -1)
-        assertEquals("code local-only count", 18, codeCounts[LOCAL] ?: -1)
+        assertEquals("code local-only count", 21, codeCounts[LOCAL] ?: -1)
         assertEquals("code contact count", 1, codeCounts[CONTACT])
         val docCounts = parseDocCounts(docText)
         assertEquals("documented contact count", 1, docCounts[CONTACT])
         assertEquals("documented v2-replicated count", 16, docCounts[V2] ?: -1)
         assertEquals("documented legacy-immutable count", 6, docCounts[LEGACY] ?: -1)
-        assertEquals("documented local-only count", 18, docCounts[LOCAL] ?: -1)
-        assertEquals("documented total count", 41, docCounts["Total"] ?: -1)
+        assertEquals("documented local-only count", 21, docCounts[LOCAL] ?: -1)
+        assertEquals("documented total count", 44, docCounts["Total"] ?: -1)
     }
 
     @Test

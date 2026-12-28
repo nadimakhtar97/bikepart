@@ -441,6 +441,16 @@ internal interface ShopDao {
     @Query("SELECT * FROM product_photo_sync") suspend fun photoSyncRows(): List<ProductPhotoSyncRow>
     @Query("SELECT * FROM product_photo_sync") fun observePhotoSyncRows(): kotlinx.coroutines.flow.Flow<List<ProductPhotoSyncRow>>
     @Upsert suspend fun putPhotoSyncRow(row: ProductPhotoSyncRow)
+    @Query("SELECT * FROM managed_photo_state WHERE id = 1") suspend fun managedPhotoState(): ManagedPhotoStateRow?
+    @Upsert suspend fun putManagedPhotoState(row: ManagedPhotoStateRow)
+    @Query("SELECT * FROM managed_photo_pending WHERE productId = :id") suspend fun managedPhotoPending(id: String): ManagedPhotoPendingRow?
+    @Query("SELECT * FROM managed_photo_pending") suspend fun managedPhotoPendingRows(): List<ManagedPhotoPendingRow>
+    @Query("SELECT * FROM managed_photo_pending") fun observeManagedPhotoPending(): kotlinx.coroutines.flow.Flow<List<ManagedPhotoPendingRow>>
+    @Upsert suspend fun putManagedPhotoPending(row: ManagedPhotoPendingRow)
+    @Query("DELETE FROM managed_photo_pending WHERE productId = :id") suspend fun deleteManagedPhotoPending(id: String)
+    @Query("SELECT * FROM managed_photo_accepted WHERE productId = :id") suspend fun managedPhotoAccepted(id: String): ManagedPhotoAcceptedRow?
+    @Query("SELECT * FROM managed_photo_accepted") suspend fun managedPhotoAcceptedRows(): List<ManagedPhotoAcceptedRow>
+    @Upsert suspend fun putManagedPhotoAccepted(row: ManagedPhotoAcceptedRow)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putPhoto(row: ProductPhotoRow)
     @Query("DELETE FROM product_photos WHERE productId = :id AND position = (SELECT MIN(position) FROM product_photos WHERE productId = :id)") suspend fun deletePhoto(id: String)
     @Query("SELECT * FROM motorcycle_makes ORDER BY name, id") suspend fun makes(): List<MakeRow>
@@ -540,7 +550,7 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
 
 internal const val SHOP_SCHEMA_VERSION = 1
 
-@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

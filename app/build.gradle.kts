@@ -12,6 +12,8 @@ plugins {
 }
 
 val connectedStaging = providers.gradleProperty("connectedStaging").orNull?.toBooleanStrict() ?: false
+val managedPhotos = providers.gradleProperty("managedPhotos").orNull?.toBooleanStrict() ?: false
+check(!managedPhotos || connectedStaging) { "Managed photos require explicit Connected Staging opt-in" }
 val stagingConfig = layout.projectDirectory.file(
     if (connectedStaging) "src/connectedStaging/google-services.json" else "src/staging/google-services.json"
 )
@@ -66,6 +68,7 @@ android {
         versionName = "1.0"
 
         buildConfigField("boolean", "CONNECTED_STAGING", "false")
+        buildConfigField("boolean", "MANAGED_PHOTO_SYNC", "false")
         buildConfigField("boolean", "PRODUCT_TEMPLATES_ENABLED", "false")
         buildConfigField("String", "STAGING_APP_ID", "\"\"")
         testInstrumentationRunner = "com.nadim.bikepart.ShopTestRunner"
@@ -116,6 +119,7 @@ android {
             if (connectedStaging) {
                 signingConfig = signingConfigs.getByName("stagingTest")
                 buildConfigField("boolean", "CONNECTED_STAGING", "true")
+                buildConfigField("boolean", "MANAGED_PHOTO_SYNC", managedPhotos.toString())
                 buildConfigField("String", "STAGING_APP_ID", "\"$stagingAppId\"")
                 buildConfigField("String", "STAGING_CERT_SHA256", "\"$stagingCertHash\"")
                 buildConfigField("String", "STAGING_KEY_SHA256", "\"$stagingKeyHash\"")
