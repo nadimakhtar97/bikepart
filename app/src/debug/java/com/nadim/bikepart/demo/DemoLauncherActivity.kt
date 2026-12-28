@@ -112,9 +112,15 @@ private fun DemoCounter(demo: DemoShop, exit: () -> Unit) {
                 }
             }
             if (root || demo.admin) demo.error?.let { Text(it.message, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error) }
-            Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) { DemoRoutes(demo) }
+            Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) {
+                ShopNavigationDisplay(demo.navigationStack, onBack = { if (!demo.busy) back() }, modifier = Modifier.fillMaxSize(), motionAllowed = !demo.busy) {
+                    DemoRoutes(demo)
+                }
+            }
             if (root && !demo.admin) ShopBottomBar(demo.staff, screen, demo.busy) {
-                if (it == Screen.Stock) demo.stock(null) else demo.tab(it)
+                if (shouldSelectPrimaryTab(screen, screen, it)) {
+                    if (it == Screen.Stock) demo.stock(null) else demo.tab(it)
+                }
             }
         }
     }

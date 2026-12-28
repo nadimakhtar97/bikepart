@@ -3,6 +3,7 @@ package com.nadim.bikepart.demo
 import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.BuildConfig
@@ -97,11 +98,14 @@ internal class DemoShop(
     var stockSession = 0
     private val stack = mutableStateListOf<Screen>(Screen.Home)
     val screen get() = stack.last()
+    val navigationStack: List<Screen> get() = stack
     private var autosave: Job? = null
 
     fun tab(target: Screen) {
-        stack.clear()
-        stack.add(target)
+        Snapshot.withMutableSnapshot {
+            stack.clear()
+            stack.add(target)
+        }
         error = null
     }
 
