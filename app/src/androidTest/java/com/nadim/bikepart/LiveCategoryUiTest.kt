@@ -6,6 +6,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -29,6 +32,7 @@ import com.nadim.bikepart.shop.Category
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.CategoryAttribute
 import com.nadim.bikepart.shop.AttributeType
+import com.nadim.bikepart.shop.AttributeOption
 import com.nadim.bikepart.ui.catalog.CategoryFieldManagement
 import com.nadim.bikepart.ui.catalog.CategoryFieldActions
 import com.nadim.bikepart.ui.catalog.ProductLookups
@@ -154,6 +158,39 @@ class LiveCategoryUiTest(
         compose.onNodeWithText("Replace field type").assertDoesNotExist()
         compose.onNodeWithText("Add option").assertDoesNotExist()
         compose.onNodeWithText("Deleted category", substring = true).assertExists()
+    }
+
+    @Test fun categoryRetirementDialogInvalidatesStaleTargetAndRevokedPermission() {
+        val field = CategoryAttribute("position", category.id, "Position", AttributeType.SingleChoice, true, "")
+        val front = AttributeOption("front", field.id, "Front")
+        val back = AttributeOption("back", field.id, "Back")
+        val initial = shop.copy(attributes = listOf(field), options = listOf(front, back))
+        var current by mutableStateOf(initial)
+        var member by mutableStateOf(ShopMembership("sample-admin", ShopRole.Admin, emptySet()))
+        val writes = mutableListOf<String>()
+        show {
+            CompositionLocalProvider(LocalShopMembership provides member) {
+                CategoryFieldManagement(current, category.id, false, null, {},
+                    CategoryFieldActions({ _, _ -> }, { _, _, _ -> }, { writes.add(it) },
+                        { writes.add(it) }, { _, _ -> }, { _, _, _ -> }))
+            }
+        }
+        compose.onNodeWithContentDescription("Mark Front inactive").performScrollTo().performClick()
+        compose.onNodeWithText("Mark Front inactive?").assertIsDisplayed()
+        compose.onNodeWithText("Mark inactive").assertIsDisplayed().assertIsEnabled()
+        compose.runOnIdle { assertEquals(emptyList<String>(), writes); current = current.copy(options = listOf(front, back.copy(retired = true))) }
+        compose.onNodeWithText("Mark Front inactive?").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Mark Front inactive").performScrollTo().performClick()
+        compose.onNodeWithText("Mark Front inactive?").assertIsDisplayed()
+        compose.onNodeWithText("This is the last active option.", substring = true).assertExists()
+        compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Mark field inactive").performScrollTo().performClick()
+        compose.onNodeWithText("Mark Position inactive?").assertIsDisplayed()
+        compose.runOnIdle { member = ShopMembership("sample-staff", ShopRole.Staff, emptySet()) }
+        compose.onNodeWithText("Mark Position inactive?").assertDoesNotExist()
+        compose.onNodeWithText("Mark field inactive").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Mark Front inactive").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(emptyList<String>(), writes) }
     }
 
     @Test fun ownerCannotRestoreDeletedCategory() {

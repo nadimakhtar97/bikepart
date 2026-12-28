@@ -519,6 +519,12 @@
     <string name="catalog_promotion_note">If the name conflicts, choose a distinct name and meaning. Promotion never merges fields.</string>
     <string name="catalog_promote_to_category">Promote to category</string>
     <string name="catalog_retire_field">Mark field inactive</string>
+    <string name="category_mark_inactive_title">Mark %1$s inactive?</string>
+    <string name="category_confirm_inactive">Mark inactive</string>
+    <string name="category_retire_field_note">Saved field values stay on existing products. This field will no longer be available for new entries.</string>
+    <string name="category_retire_option_note">Saved option values stay on existing products. This option will no longer be available for new selections.</string>
+    <string name="category_last_required_option_warning">This is the last active option. New products in this category cannot be saved until you add an option or make this field optional or inactive.</string>
+    <string name="category_no_active_required_options">No active options. New products in this category cannot be saved until you add an option or make this field optional or inactive.</string>
     <string name="catalog_replace_field_type">Replace field type</string>
     <string name="catalog_replace_note">Use a distinct name and a new type. The original field is inactive and its values remain unchanged.</string>
 
