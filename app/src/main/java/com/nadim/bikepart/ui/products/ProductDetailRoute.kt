@@ -9,17 +9,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
-import com.nadim.bikepart.ui.theme.shopIconPainter
 import com.nadim.bikepart.SalesReadSession
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.StockHistoryReader
@@ -73,18 +77,8 @@ internal fun ProductDetailRoute(
                 showBack = true,
                 enabled = !busy,
                 actions = {
-                    ProductEditAction(product, busy, onEdit)
-                    if (product?.availableForSelection == true && membership.allows(Screen.Edit)) key(product.id, membership) {
-                        ShopOverflowMenu(
-                            label = stringResource(R.string.product_more_actions),
-                            actions = buildList {
-                                add(ShopMenuAction(stringResource(R.string.scanner_copy_catalog), R.drawable.ic_add, onClick = onCopy))
-                                if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) add(ShopMenuAction(stringResource(R.string.product_create_template), R.drawable.ic_template, onClick = onMakeTemplate))
-                                add(ShopMenuAction(stringResource(R.string.product_manage_fields), R.drawable.ic_settings, onClick = onManageFields))
-                            },
-                            enabled = !busy, wrapText = true,
-                        )
-                    }
+                    ProductDetailActions(product, busy, onEdit, onManageFields, onCopy, onMakeTemplate,
+                        onArchive, onDelete, onRestore)
                 },
             )
         },
@@ -97,9 +91,6 @@ internal fun ProductDetailRoute(
                     loadPhoto = loadPhoto,
                     busy = busy,
                     onCorrection = onCorrection,
-                    onArchive = onArchive,
-                    onDelete = onDelete,
-                    onRestore = onRestore,
                     onReceive = onReceive,
                     onLabels = onLabels,
                     threshold = {
@@ -142,15 +133,73 @@ internal fun ProductDetailRoute(
     }
 }
 
+private enum class ProductLifecycleAction { Archive, Delete, Restore }
+
+/** All product management is in one menu; lifecycle writes happen only after an explicit confirmation.
+ *  Product identity, role and lifecycle changes invalidate an open menu or dialog. The owning model
+ *  still rechecks current permission, stock and drafts transactionally when a confirmed action runs.
+ */
 @Composable
-internal fun ProductEditAction(product: Product?, busy: Boolean, onEdit: () -> Unit) {
-    if (product?.availableForSelection != true || !LocalShopMembership.current.allows(Screen.Edit)) return
-    val label = AnnotatedString(stringResource(R.string.product_edit_details))
-    IconButton(
-        onClick = onEdit,
-        enabled = !busy,
-        modifier = Modifier.size(ShopSpacing.touchTarget).semantics { text = label },
-    ) {
-        Icon(shopIconPainter(R.drawable.ic_edit), contentDescription = null)
+internal fun ProductDetailActions(
+    product: Product?, busy: Boolean, onEdit: () -> Unit,
+    onManageFields: () -> Unit = {}, onCopy: () -> Unit = {}, onMakeTemplate: () -> Unit = {},
+    onArchive: () -> Unit = {}, onDelete: () -> Unit = {}, onRestore: () -> Unit = {},
+) {
+    if (product == null) return
+    val membership = LocalShopMembership.current
+    val canEdit = product.availableForSelection && membership.allows(Screen.Edit)
+    val canRestore = product.deleted && membership?.role == ShopRole.Admin
+    if (!canEdit && !canRestore) return
+    key(product.id, membership, product.archived, product.deleted) {
+        var pending by rememberSaveable { mutableStateOf<ProductLifecycleAction?>(null) }
+        ShopOverflowMenu(
+            label = stringResource(R.string.product_more_actions),
+            actions = buildList {
+                if (canEdit) {
+                    add(ShopMenuAction(stringResource(R.string.product_edit_details), R.drawable.ic_edit, onClick = onEdit))
+                    add(ShopMenuAction(stringResource(R.string.scanner_copy_catalog), R.drawable.ic_add, onClick = onCopy))
+                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) add(ShopMenuAction(stringResource(R.string.product_create_template), R.drawable.ic_template, onClick = onMakeTemplate))
+                    add(ShopMenuAction(stringResource(R.string.product_manage_fields), R.drawable.ic_settings, onClick = onManageFields))
+                    add(ShopMenuAction(stringResource(R.string.product_archive_btn), R.drawable.ic_archive, dividerBefore = true) { pending = ProductLifecycleAction.Archive })
+                    add(ShopMenuAction(stringResource(R.string.product_lifecycle_delete), R.drawable.ic_delete, destructive = true) { pending = ProductLifecycleAction.Delete })
+                }
+                if (canRestore) add(ShopMenuAction(stringResource(R.string.product_lifecycle_restore), R.drawable.ic_check) { pending = ProductLifecycleAction.Restore })
+            },
+            enabled = !busy, wrapText = true,
+        )
+        pending?.let { action ->
+            val permitted = if (action == ProductLifecycleAction.Restore) canRestore else canEdit
+            if (permitted) {
+                val (title, message, label) = when (action) {
+                    ProductLifecycleAction.Archive -> Triple(R.string.product_archive_confirm, R.string.product_archive_desc, R.string.product_archive_btn)
+                    ProductLifecycleAction.Delete -> Triple(R.string.product_lifecycle_delete_confirm, R.string.product_lifecycle_delete_desc, R.string.product_lifecycle_delete)
+                    ProductLifecycleAction.Restore -> Triple(R.string.product_restore_confirm, R.string.product_restore_desc, R.string.product_lifecycle_restore)
+                }
+                AlertDialog(
+                    onDismissRequest = { if (!busy) pending = null },
+                    title = { Text(stringResource(title)) },
+                    text = { Text(stringResource(message), modifier = Modifier.verticalScroll(rememberScrollState())) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pending = null
+                            when (action) {
+                                ProductLifecycleAction.Archive -> onArchive()
+                                ProductLifecycleAction.Delete -> onDelete()
+                                ProductLifecycleAction.Restore -> onRestore()
+                            }
+                        }, enabled = !busy,
+                            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
+                            colors = if (action == ProductLifecycleAction.Delete) ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error) else ButtonDefaults.textButtonColors()) {
+                            Text(stringResource(label))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pending = null }, enabled = !busy, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    },
+                )
+            }
+        }
     }
 }

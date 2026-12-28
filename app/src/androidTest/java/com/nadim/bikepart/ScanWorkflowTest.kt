@@ -341,7 +341,7 @@ class ScanWorkflowTest : HiltShopTest() {
             selling.performScrollTo().assertIsDisplayed().performTextReplacement("80")
             click("Save product")
             await("Buying price: ₹45")
-            compose.onNodeWithText("Edit details").performClick()
+            compose.clickProductDetailAction("Edit details")
             buying.performScrollTo().assertIsDisplayed().assertTextContains("45").performTextReplacement("0")
             selling.performScrollTo().assertTextContains("80")
             val before = snapshot()

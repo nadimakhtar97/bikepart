@@ -22,7 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,7 +60,8 @@ import com.nadim.bikepart.ui.components.ProductPhoto
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopSecondaryButton
+import com.nadim.bikepart.ui.components.ShopStatusChip
+import com.nadim.bikepart.ui.components.ShopStatusTone
 import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.stock.StockHealthIndicator
@@ -70,32 +70,14 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 @Composable
 internal fun ProductDetails(
     shop: ShopSnapshot, product: Product, loadPhoto: PhotoLoader, busy: Boolean,
-    onCorrection: (CorrectionKind) -> Unit, onArchive: () -> Unit, onReceive: () -> Unit,
+    onCorrection: (CorrectionKind) -> Unit, onReceive: () -> Unit,
     onLabels: () -> Unit, threshold: @Composable () -> Unit = {}, history: @Composable () -> Unit = {},
-    onDelete: () -> Unit = {}, onRestore: () -> Unit = {},
 ) {
     val access = LocalShopMembership.current
-    val canEdit = access.allows(Screen.Edit)
-    var confirmDelete by rememberSaveable(product.id, canEdit, product.availableForSelection) { mutableStateOf(false) }
     val canReceive = access.allows(Screen.Arrival)
     val canCorrect = access.allows(Screen.Correction)
     val canLabel = access.allows(Screen.Labels)
     val canReadBuyingPrices = access?.role == ShopRole.Admin
-    if (confirmDelete && product.availableForSelection && canEdit) AlertDialog(
-        onDismissRequest = { if (!busy) confirmDelete = false },
-        title = { Text(stringResource(R.string.product_lifecycle_delete_confirm)) },
-        text = { Text(stringResource(R.string.product_lifecycle_delete_desc), modifier = Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = {
-            TextButton(onClick = { confirmDelete = false; onDelete() }, enabled = !busy,
-                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
-                Text(stringResource(R.string.product_lifecycle_delete))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { confirmDelete = false }, enabled = !busy,
-                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.cancel)) }
-        },
-    )
     // Photos and cost are private Admin data, even if a caller still holds an older snapshot.
     val photos = if (canReadBuyingPrices) (listOfNotNull(product.photo) + product.additionalPhotos)
         .map { DraftPhoto(reference = it) } else emptyList()
@@ -112,10 +94,10 @@ internal fun ProductDetails(
         Spacer(Modifier.height(ShopSpacing.tiny))
         Text(stringResource(R.string.selling_price, indianNumber(product.priceRupees)), style = MaterialTheme.typography.headlineSmall)
         Text(stringResource(R.string.pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.titleLarge)
-        if (product.deleted) Text(stringResource(R.string.product_lifecycle_deleted), style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        else if (product.archived) Text(stringResource(R.string.product_archived_label), style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (product.deleted) ShopStatusChip(stringResource(R.string.product_lifecycle_deleted), ShopStatusTone.Danger,
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        else if (product.archived) ShopStatusChip(stringResource(R.string.product_archived_label), ShopStatusTone.Neutral,
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         else StockHealthIndicator(product)
         if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)),
             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
@@ -133,6 +115,8 @@ internal fun ProductDetails(
             }
         }
     }
+    if (!product.availableForSelection) Text(stringResource(R.string.product_inactive_retained),
+        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
     if (shop.missingRequired(product.id).isNotEmpty()) Text(stringResource(R.string.product_catalog_incomplete), style = MaterialTheme.typography.bodyMedium)
     ProductQuickActions(product, busy, canReceive, canCorrect, canLabel, onReceive, onCorrection, onLabels)
     FindingSummary(shop, product)
@@ -181,30 +165,7 @@ internal fun ProductDetails(
     }
     threshold()
     history()
-    // Availability changes belong below everyday work and history, not amongst stock actions.
-    if (product.deleted) ShopSection(stringResource(R.string.product_lifecycle_availability)) {
-        Text(stringResource(R.string.product_lifecycle_deleted_desc), style = MaterialTheme.typography.bodyMedium)
-        if (access?.role == ShopRole.Admin) ShopSecondaryButton(
-            onClick = onRestore, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
-        ) { Text(stringResource(R.string.product_lifecycle_restore)) }
-    }
-    if (product.availableForSelection && canEdit) {
-        ShopSection(stringResource(R.string.product_archive_section)) {
-            Text(stringResource(R.string.product_archive_desc), style = MaterialTheme.typography.bodyMedium)
-            ShopSecondaryButton(onClick = onArchive, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.product_archive_btn))
-            }
-        }
-        ShopSection(stringResource(R.string.product_lifecycle_availability)) {
-            Text(stringResource(R.string.product_lifecycle_delete_desc), style = MaterialTheme.typography.bodyMedium)
-            ShopSecondaryButton(
-                onClick = { confirmDelete = true }, enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
-            ) { Text(stringResource(R.string.product_lifecycle_delete)) }
-        }
-    }
+
 }
 
 /** One inline gallery (including the primary photo), with the same read-only fullscreen viewer. */

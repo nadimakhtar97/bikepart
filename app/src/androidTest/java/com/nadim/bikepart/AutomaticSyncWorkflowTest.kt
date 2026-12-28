@@ -117,7 +117,7 @@ class AutomaticSyncWorkflowTest : HiltShopTest() {
             compose.onNodeWithText("Brake pads").performClick()
             compose.onNodeWithText("Save product").performScrollTo().performClick()
 
-            await("Edit details")
+            await("Product details")
             await(productTitle)
             compose.waitUntil(15_000) {
                 compose.onAllNodesWithContentDescription("Back").fetchSemanticsNodes().isNotEmpty()
