@@ -23,3 +23,12 @@ internal fun onboardingGate(access: ShopAccess, ownProfileRole: ShopRole?): Onbo
     access.uid != null -> OnboardingGate.Checking
     else -> OnboardingGate.SignIn
 }
+
+/** Presentation only: a known workspace can show a neutral checking surface.
+ * It must not render the shop until the existing phone-setup proof is Ready.
+ */
+internal fun shouldShowWorkspaceRecheck(
+    setup: com.nadim.bikepart.sync.PhoneSetup?,
+    failure: com.nadim.bikepart.sync.SetupFailure?,
+    hadReadyWorkspace: Boolean,
+): Boolean = hadReadyWorkspace && setup == null && failure == null
