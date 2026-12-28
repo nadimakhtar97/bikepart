@@ -45,7 +45,7 @@ import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.carts.CartEditor
 import com.nadim.bikepart.ui.carts.CartProductPicker
 import com.nadim.bikepart.ui.products.ProductDetails
-import com.nadim.bikepart.ui.products.ProductEditAction
+import com.nadim.bikepart.ui.products.ProductDetailActions
 import com.nadim.bikepart.ui.receiving.StockArrivalForm
 import com.nadim.bikepart.ui.sales.SaleReceipt
 import com.nadim.bikepart.ui.scanner.BarcodeLinker
@@ -249,6 +249,16 @@ class ProductMetadataVisibilityTest(
     }
 
     @Test
+    fun tappingPickerProductImmediatelyAddsOneWithoutQuantityForm() {
+        val added = mutableListOf<Pair<String, String>>()
+        show { CartProductPicker(shop, cart, false, null, { null }, {}, { id, count -> added.add(id to count) }) }
+        compose.onNodeWithText(product.title).performScrollTo().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf(product.id to "1"), added) }
+        compose.onNodeWithText("Selected product").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Pieces to add").assertDoesNotExist()
+    }
+
+    @Test
     fun pickerDistinguishesSameNumberDraftsAndRechecksStock() {
         val local = cart.copy(originDeviceId = "local")
         val foreign = cart.copy(id = "second", originDeviceId = "remote")
@@ -265,24 +275,22 @@ class ProductMetadataVisibilityTest(
         compose.onNodeWithText("Draft 1 · Other phone · Test customer").assertExists()
         compose.onNodeWithText(product.title).performScrollTo().assertIsNotEnabled().performTouchInput { click() }
         compose.onNodeWithText("Out of stock").assertExists()
-        compose.onNodeWithText("Add to draft").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Pieces to add").assertDoesNotExist()
         compose.runOnIdle { quantity.value = 5 }
         compose.onNodeWithText(product.title).performScrollTo().assertIsEnabled().performClick()
-        compose.onNodeWithText("Add to draft").performScrollTo().assertIsEnabled().performClick()
         compose.runOnIdle { quantity.value = 0 }
-        compose.onNodeWithText("Add to draft").performScrollTo().assertIsNotEnabled().performTouchInput { click() }
+        compose.onNodeWithText(product.title).performScrollTo().assertIsNotEnabled().performTouchInput { click() }
         compose.runOnIdle { org.junit.Assert.assertEquals(listOf(product.id to "1"), added) }
     }
 
     @Test
-    fun selectedCartProductShowsCategoryWithoutSku() {
+    fun cartPickerRowShowsCategoryWithoutSku() {
         show { CartProductPicker(shop, cart, false, null, { null }, {}, { _, _ -> }) }
-        compose.onNodeWithText(product.title).performClick()
         assertTrue(
             compose.onAllNodesWithText("Brakes", substring = true).fetchSemanticsNodes()
                 .isNotEmpty()
         )
-        compose.onNodeWithText("On hand: 5 pieces").assertExists()
+        compose.onNodeWithText("On hand: 5 pieces", substring = true).assertExists()
         assertNoProductIdentifiers()
     }
 
@@ -291,7 +299,8 @@ class ProductMetadataVisibilityTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {})
+                edit = {}, editPhone = {}, step = { _, _ -> }, retry = {}, reload = {},
+                removeProduct = {})
         }
         compose.onNodeWithText(product.title).assertExists()
         compose.onNodeWithContentDescription("Increase quantity of ${product.title}").assertExists()
@@ -305,8 +314,8 @@ class ProductMetadataVisibilityTest(
     @Test
     fun productDetailsHideIdentifiersButKeepDescriptionAndStock() {
         show {
-            ProductEditAction(product, false) {}
-            ProductDetails(shop, product, {}, { null }, false, {}, {}, {}, {}, {}, {}, {})
+            ProductDetailActions(product, false, onEdit = {})
+            ProductDetails(shop, product, { null }, false, onCorrection = {}, onReceive = {}, onLabels = {})
         }
         compose.onNodeWithText(product.description).assertExists()
         compose.onNodeWithText("5 pieces").assertExists()

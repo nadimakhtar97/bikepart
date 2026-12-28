@@ -1,6 +1,13 @@
 package com.nadim.bikepart.ui.account
 
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.nadim.bikepart.ui.components.ShopIndeterminateProgressIndicator
+import com.nadim.bikepart.ui.components.ShopStatusChip
+import com.nadim.bikepart.ui.components.ShopStatusTone
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -59,7 +66,9 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, model: ShopViewMode
     }
 
     ShopSection(stringResource(R.string.shop_members)) {
-        ShopSecondaryButton(enabled = enabled, onClick = {
+        Text(stringResource(R.string.account_members_help), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        ShopSecondaryButton(enabled = enabled, modifier = Modifier.fillMaxWidth(), onClick = {
             submit {
                 val result = sharedShop.memberships().awaitResult()
                 members = result.documents.mapNotNull(sharedShop::member)
@@ -68,11 +77,22 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, model: ShopViewMode
                 selected = null
             }
         }) {
-            Text(stringResource(R.string.shop_members_load))
+            Text(stringResource(if (members == null) R.string.shop_members_load else R.string.account_members_reload))
         }
-        if (working) Text(stringResource(R.string.shop_members_working))
-        if (failed) ErrorSnackbar(stringResource(R.string.shop_members_failed))
-        if (saved) Text(stringResource(R.string.shop_members_saved))
+        if (working) {
+            ShopIndeterminateProgressIndicator(Modifier.fillMaxWidth())
+            Text(stringResource(R.string.shop_members_working), style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        if (failed) {
+            Text(stringResource(R.string.shop_members_failed), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            ErrorSnackbar(stringResource(R.string.shop_members_failed))
+        }
+        if (saved) {
+            ShopStatusChip(stringResource(R.string.shop_members_saved), ShopStatusTone.Success,
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         val available = members
         if (available != null && available.isEmpty()) Text(stringResource(R.string.shop_members_empty))
         if (!available.isNullOrEmpty()) ShopListGroup {
@@ -83,10 +103,18 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, model: ShopViewMode
                     supporting = when {
                         member.role == ShopRole.PendingApproval && !member.phone.isNullOrBlank() -> member.phone!!
                         member.role == ShopRole.PendingApproval -> stringResource(R.string.shop_membership_pending_approval)
-                        !member.active -> stringResource(R.string.shop_member_inactive)
                         member.role == ShopRole.Owner -> stringResource(R.string.shop_membership_owner)
                         else -> stringResource(R.string.shop_membership_staff)
                     },
+                    status = {
+                        val (label, tone) = when {
+                            member.role == ShopRole.PendingApproval -> R.string.account_members_pending to ShopStatusTone.Warning
+                            !member.active -> R.string.account_members_inactive to ShopStatusTone.Neutral
+                            else -> R.string.account_members_active to ShopStatusTone.Success
+                        }
+                        ShopStatusChip(stringResource(label), tone)
+                    },
+                    wrapText = true,
                     enabled = enabled,
                     onClick = { selected = member; failed = false; saved = false },
                     showChevron = true,
@@ -96,7 +124,8 @@ internal fun MemberGrants(uid: String, accountBusy: Boolean, model: ShopViewMode
         selected?.let { member ->
             androidx.compose.runtime.key(member) {
                 var draft by remember { mutableStateOf(member) }
-                Text(stringResource(R.string.shop_member_edit, member.uid))
+                Text(stringResource(R.string.shop_member_edit, member.displayName?.takeIf { it.isNotBlank() } ?: member.uid),
+                    style = MaterialTheme.typography.titleMedium)
                 if (member.role == ShopRole.PendingApproval) {
                     Text(stringResource(R.string.shop_member_choose_role), style = MaterialTheme.typography.titleSmall)
                     ShopListGroup {

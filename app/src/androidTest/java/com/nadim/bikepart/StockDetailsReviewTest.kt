@@ -92,10 +92,10 @@ class StockDetailsReviewTest {
                     compose.waitUntil(15_000) { compose.onAllNodesWithText(part.title).fetchSemanticsNodes().isNotEmpty() }
                 }
                 compose.onNodeWithText(part.title).performScrollTo().performClick()
-                compose.onNodeWithText("Edit details").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+                compose.onNodeWithContentDescription("More product actions").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
                 compose.onNodeWithText("20 pieces").assertExists()
                 capture("details-$variant")
-                compose.onNodeWithText("Edit details").assertHeightIsAtLeast(48.dp).performClick()
+                compose.clickProductDetailAction("Edit details")
                 compose.runOnIdle { assertTrue(edited) }
                 compose.onNodeWithContentDescription("Back").performClick()
                 val search = compose.onNodeWithContentDescription("Search products")

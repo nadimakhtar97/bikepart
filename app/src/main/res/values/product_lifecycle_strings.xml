@@ -2,6 +2,10 @@
 <resources>
     <string name="product_lifecycle_deleted">Deleted product</string>
     <string name="product_lifecycle_availability">Product availability</string>
+    <string name="product_archive_confirm">Archive product?</string>
+    <string name="product_restore_confirm">Restore product?</string>
+    <string name="product_restore_desc">Remove the deleted status. Products archived earlier stay inactive. Stock balances, existing drafts, receipts and history are kept.</string>
+    <string name="product_inactive_retained">Read-only product. Details, balances, receipts and history are retained.</string>
     <string name="product_lifecycle_delete">Delete product</string>
     <string name="product_lifecycle_delete_confirm">Delete product?</string>
     <string name="product_lifecycle_delete_desc">Remove this product from active stock, receiving and new sales. Stock balances, existing draft items, receipts and history are kept. Drafts containing this product cannot check out until it is removed or replaced. Only an administrator can restore it.</string>

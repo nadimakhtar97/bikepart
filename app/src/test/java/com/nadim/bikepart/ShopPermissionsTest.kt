@@ -11,6 +11,8 @@ import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
+import com.nadim.bikepart.ui.migratedForRestore
+import com.nadim.bikepart.ui.screenBackStackSaver
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,6 +22,20 @@ class ShopPermissionsTest {
         emptyList(), listOf(Product("product", "sku", "Brake pads", "category", "", 100, 2, buyingPriceRupees = 65)),
         1, Appearance.System,
     )
+
+    @Test fun templateFlagControlsRoutesAndRestoredNavigationWithoutRemovingProductAccess() {
+        val admin = ShopMembership("admin", ShopRole.Admin, emptySet())
+        val staff = ShopMembership("editor", ShopRole.Staff, setOf(ShopPermission.EditProducts))
+        for (member in listOf(admin, staff)) {
+            for (route in listOf(Screen.Templates, Screen.TemplateDetail, Screen.TemplateForm)) {
+                assertEquals(BuildConfig.PRODUCT_TEMPLATES_ENABLED, member.allows(route))
+                assertEquals(if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) route else Screen.More, route.migratedForRestore())
+            }
+            assertTrue(member.allows(Screen.Create)); assertTrue(member.allows(Screen.Edit)); assertTrue(member.allows(Screen.CatalogSearch))
+        }
+        val restored = requireNotNull(screenBackStackSaver.restore(listOf(Screen.More, Screen.Templates, Screen.TemplateDetail, Screen.Create)))
+        assertEquals(if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) listOf(Screen.More, Screen.Templates, Screen.TemplateDetail, Screen.Create) else listOf(Screen.More, Screen.Create), restored.toList())
+    }
 
     @Test fun editPermissionDoesNotGrantPrivatePhotoAccess() {
         val product = shop.products.single().copy(photo = PhotoReference("a".repeat(64), 1),

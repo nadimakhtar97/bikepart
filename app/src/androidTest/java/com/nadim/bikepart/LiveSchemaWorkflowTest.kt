@@ -109,10 +109,12 @@ class LiveSchemaWorkflowTest : HiltShopTest() {
                 operations = assertCaptured(name, operations, "attributes-$fieldId", "required", true)
 
                 compose.onNode(hasText(optionName) and hasClickAction()).performScrollTo().performClick()
+                compose.onNode(hasText(text(R.string.category_confirm_inactive)) and hasAnyAncestor(isDialog())).performClick()
                 compose.waitUntil(15_000) { snapshot().options.single { it.id == optionId }.retired }
                 operations = assertCaptured(name, operations, "options-$optionId", "retired", true)
 
                 click(text(R.string.catalog_retire_field))
+                compose.onNode(hasText(text(R.string.category_confirm_inactive)) and hasAnyAncestor(isDialog())).performClick()
                 compose.waitUntil(15_000) { snapshot().attributes.single { it.id == fieldId }.retired }
                 operations = assertCaptured(name, operations, "attributes-$fieldId", "retired", true)
                 compose.onNodeWithText(fieldName).assertExists()

@@ -1,6 +1,7 @@
 package com.nadim.bikepart.ui
 
 import com.nadim.bikepart.BuildConfig
+import com.nadim.bikepart.shop.BarcodeTargetKind
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -34,6 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,6 +90,7 @@ import com.nadim.bikepart.ui.account.PendingApprovalRoute
 import com.nadim.bikepart.ui.account.PhoneSetupRoute
 import com.nadim.bikepart.ui.account.onboardingGate
 import com.nadim.bikepart.ui.account.setupGate
+import com.nadim.bikepart.ui.account.shouldShowWorkspaceRecheck
 import com.nadim.bikepart.ui.backups.BackupsRoute
 import com.nadim.bikepart.ui.carts.CartProductsRoute
 import com.nadim.bikepart.ui.carts.CartRoute
@@ -218,8 +222,11 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                 CompositionLocalProvider(LocalShopMembership provides authorized,
                     com.nadim.bikepart.ui.components.LocalManagedPhotoCacheRevision provides snapshot?.takeIf { it.managedPhotoMode }?.managedPhotoCacheRevision,
                     com.nadim.bikepart.ui.components.LocalManagedPhotoMetadataReady provides (snapshot?.managedPhotoMetadataReady ?: true)) {
-                    if (setupGate(phoneSetup ?: com.nadim.bikepart.sync.PhoneSetup.NeedsSetup, setupFailure) ==
-                        com.nadim.bikepart.ui.account.SetupGate.Ready) {
+                    var hadReadyWorkspace by remember(workspaceKey) { mutableStateOf(false) }
+                    val ready = setupGate(phoneSetup ?: com.nadim.bikepart.sync.PhoneSetup.NeedsSetup, setupFailure) ==
+                        com.nadim.bikepart.ui.account.SetupGate.Ready
+                    if (ready && workspaceKey != null) SideEffect { hadReadyWorkspace = true }
+                    if (ready) {
                         val shopContent: @Composable () -> Unit = {
                             AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled, workspaceKey, cameraRecovery)
                         }
@@ -227,7 +234,13 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                         if (workspaceKey == null) shopContent()
                         else workspaceState.SaveableStateProvider(workspaceKey, shopContent)
                     } else {
-                        BikepartTheme { PhoneSetupRoute(model) }
+                        // A proof recheck is still an authorization gate. Keep the
+                        // theme stable, but never render the previous shop contents.
+                        BikepartTheme(appearance = snapshot?.appearance ?: Appearance.System) {
+                            if (shouldShowWorkspaceRecheck(phoneSetup, setupFailure, hadReadyWorkspace && workspaceKey != null)) {
+                                ShopWorkspaceRecheckSurface()
+                            } else PhoneSetupRoute(model)
+                        }
                     }
                 }
             }
@@ -238,6 +251,21 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
             OnboardingGate.SignIn, OnboardingGate.Checking -> BikepartTheme {
                 GoogleAccountRoute(null, access, model, showBack = false)
             }
+        }
+    }
+}
+
+/** A previously ready workspace can be checking again. This non-sensitive
+ * surface replaces the entire shop immediately; no stale pixels or actions.
+ */
+@Composable
+internal fun ShopWorkspaceRecheckSurface() {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
+            ShopLoadingIndicator()
+            Text(stringResource(R.string.phone_setup_checking), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
 }
@@ -364,17 +392,19 @@ private fun AuthorizedShopApp(
         if (!mayOpen(screen)) return
         if (backStack.any { it in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm) }) discardCameraDraft()
         model.error.value = null
-        destination = screen
-        route = screen
-        backStack.clear()
-        backStack.add(screen)
+        Snapshot.withMutableSnapshot {
+            destination = screen
+            route = screen
+            backStack.clear()
+            backStack.add(screen)
+        }
     }
     fun navigateTo(targetRoute: Screen) {
         if (!mayOpen(targetRoute)) return
         model.error.value = null
-        route = targetRoute
-        if (backStack.lastOrNull() != targetRoute) {
-            backStack.add(targetRoute)
+        Snapshot.withMutableSnapshot {
+            route = targetRoute
+            if (backStack.lastOrNull() != targetRoute) backStack.add(targetRoute)
         }
     }
     fun openHistoryReceipt(cartId: String) {
@@ -463,8 +493,9 @@ private fun AuthorizedShopApp(
     var templateId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedCategoryId by rememberSaveable { mutableStateOf("") }
     val catalog = catalogPayload?.let { decodeCatalog(it) }
-    val template = state?.templates?.find { it.id == templateId }
+    val template = if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) state?.templates?.find { it.id == templateId } else null
     fun beginCatalog(draft: CatalogDraft, target: Screen, id: String? = null) {
+        if (!mayOpen(target)) return
         discardCameraDraft()
         formSession++; catalogPayload = draft.encode(); templateId = id; navigateTo(target)
     }
@@ -508,13 +539,15 @@ private fun AuthorizedShopApp(
         templateId = recovered.templateId
         catalogPayload = recovered.initialCatalog
         formSession++
-        destination = if (screen == Screen.TemplateForm) Screen.More else Screen.Stock
-        backStack.clear()
-        backStack.add(destination)
-        if (screen == Screen.Edit) backStack.add(Screen.Detail)
-        if (screen == Screen.TemplateForm) backStack.add(Screen.Templates)
-        route = screen
-        backStack.add(screen)
+        Snapshot.withMutableSnapshot {
+            destination = if (screen == Screen.TemplateForm) Screen.More else Screen.Stock
+            backStack.clear()
+            backStack.add(destination)
+            if (screen == Screen.Edit) backStack.add(Screen.Detail)
+            if (screen == Screen.TemplateForm) backStack.add(Screen.Templates)
+            route = screen
+            backStack.add(screen)
+        }
         model.error.value = null
         timber.log.Timber.d("step=product_camera outcome=recovered")
     }
@@ -523,8 +556,10 @@ private fun AuthorizedShopApp(
         if (route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) discardCameraDraft()
         if (route is Screen.Scan) {
             if (backStack.getOrNull(backStack.lastIndex - 1) == scanReturn) {
-                backStack.removeLastOrNull()
-                route = scanReturn
+                Snapshot.withMutableSnapshot {
+                    backStack.removeLastOrNull()
+                    route = scanReturn
+                }
                 model.error.value = null
             } else {
                 navigateTo(scanReturn)
@@ -565,11 +600,11 @@ private fun AuthorizedShopApp(
             is Screen.CategoryDetail -> Screen.Categories
             else -> destination
         }
-        if (backStack.size > 1) {
-            backStack.removeLastOrNull()
-        }
         model.error.value = null
-        route = backStack.lastOrNull() ?: target
+        Snapshot.withMutableSnapshot {
+            if (backStack.size > 1) backStack.removeLastOrNull()
+            route = backStack.lastOrNull() ?: target
+        }
     }
     fun newCart() { model.write(ShopPermission.Checkout, { selectedId = createSaleDraft() }, { newCartId = selectedId; model.openCart(selectedId); destination = Screen.Carts; navigateTo(Screen.Cart) }) }
     fun formStateKey(screen: Screen) = "form:$formSession:$screen:$selectedId:$catalogPayload"
@@ -586,6 +621,10 @@ private fun AuthorizedShopApp(
         stockHealth = health?.name
         stockQuery = query
         selectTab(Screen.Stock)
+    }
+    fun selectPrimaryTab(screen: Screen) {
+        if (!shouldSelectPrimaryTab(route, destination, screen)) return
+        if (screen == Screen.Stock) openStock(null) else selectTab(screen)
     }
     BackHandler(route !in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More)) { if (!busy) back() }
     val selectedCart = state?.carts?.find { it.id == selectedId }
@@ -616,9 +655,7 @@ private fun AuthorizedShopApp(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (route in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More) && !useRail) {
-                        ShopBottomBar(membership, destination, busy) { screen ->
-                            if (screen == Screen.Stock) openStock(null) else selectTab(screen)
-                        }
+                        ShopBottomBar(membership, destination, busy, ::selectPrimaryTab)
                     }
                 },
             ) { padding ->
@@ -634,7 +671,7 @@ private fun AuthorizedShopApp(
                                 NavigationRailItem(
                                     selected = selected,
                                     enabled = !busy,
-                                    onClick = { if (item.screen == Screen.Stock) openStock(null) else selectTab(item.screen) },
+                                    onClick = { selectPrimaryTab(item.screen) },
                                     icon = { Icon(shopIconVector(if (selected) item.filled else item.outlined), null) },
                                     label = { DestinationLabel(stringResource(item.label)) },
                                 )
@@ -707,7 +744,7 @@ private fun AuthorizedShopApp(
                                 onChange = { model.error.value = null },
                                 recoveredCameraDraft = recoveredCameraDraft,
                                 persistCameraDraft = if (cameraWorkspaceKey != null && membership.role == ShopRole.Admin &&
-                                    route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) { form, pendingName, replacement ->
+                                    mayOpen(route) && route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) { form, pendingName, replacement ->
                                     val mode = when (route) {
                                         Screen.Edit -> ProductFormMode.Edit
                                         Screen.TemplateForm -> ProductFormMode.Template
@@ -726,7 +763,8 @@ private fun AuthorizedShopApp(
                                         ok
                                     }
                                 } else null,
-                                onSave = { mode, input ->
+                                onSave = save@ { mode, input ->
+                                    if (mode == ProductFormMode.Template && !BuildConfig.PRODUCT_TEMPLATES_ENABLED) return@save
                                     // Never revive a Create that might already have committed if the process dies after Save.
                                     cameraRecovery.clear(keepPhotos = true)
                                     recoveredCameraDraft = null
@@ -821,8 +859,9 @@ private fun AuthorizedShopApp(
                             ) {
                                 ShopNavigationDisplay(
                                     backStack = backStack,
-                                    onBack = { if (backStack.size > 1) back() },
+                                    onBack = { if (!busy && backStack.size > 1) back() },
                                     modifier = Modifier.fillMaxSize(),
+                                    motionAllowed = !busy,
                                     content = { key ->
                                     if (!mayOpen(key) || key == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))) {
                                         return@ShopNavigationDisplay
@@ -898,7 +937,8 @@ private fun AuthorizedShopApp(
                                                     navigateTo(Screen.Cart)
                                                 },
                                                 onDeleteCarts = { versions ->
-                                                    model.write({
+                                                    // Match the Checkout-authorized draft editor deletion; keep version checks in Room.
+                                                    model.write(ShopPermission.Checkout, {
                                                         versions.forEach { (id, version) -> discardCart(id, version) }
                                                     })
                                                 },
@@ -1144,7 +1184,8 @@ private fun AuthorizedShopApp(
                                                 },
                                                 copy = { beginCatalog(it, Screen.Create) },
                                                 cart = cartDraft?.cart,
-                                                link = { code, target, revision, done ->
+                                                link = link@ { code, target, revision, done ->
+                                                    if (!BuildConfig.PRODUCT_TEMPLATES_ENABLED && target.kind == BarcodeTargetKind.Template) return@link
                                                     model.write(ShopPermission.EditProducts, {
                                                         linkBarcode(
                                                             code,
@@ -1169,13 +1210,12 @@ private fun AuthorizedShopApp(
                                                 },
                                                 onSelect = ::receive,
                                                 onUseTemplate = {
-                                                    beginCatalog(
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) beginCatalog(
                                                         shop.prefillTemplate(
                                                             it
                                                         ), Screen.Create
                                                     )
                                                 },
-                                                onCreate = { navigateTo(Screen.Create) },
                                             )
                                         }
 
@@ -1195,13 +1235,12 @@ private fun AuthorizedShopApp(
                                                     navigateTo(Screen.Detail)
                                                 },
                                                 onUseTemplate = {
-                                                    beginCatalog(
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) beginCatalog(
                                                         shop.prefillTemplate(
                                                             it
                                                         ), Screen.Create
                                                     )
                                                 },
-                                                onCreate = { navigateTo(Screen.Create) },
                                             )
                                         }
                                         is Screen.Arrival -> {
@@ -1242,7 +1281,7 @@ private fun AuthorizedShopApp(
                                                 customerSuggestions = customerSuggestions,
                                                 selectCustomerContact = model::selectCustomerContact,
                                                 step = model::stepCart,
-                                                pause = ::back,
+                                                removeProduct = model::removeCartProduct,
                                                 addProduct = { navigateTo(Screen.CartProducts) },
                                                 retry = { model.retryCart() },
                                                 reload = model::reloadCart,
@@ -1256,23 +1295,6 @@ private fun AuthorizedShopApp(
                                                             model.error.value = null
                                                             navigateTo(Screen.Checkout)
                                                         }
-                                                    }
-                                                },
-                                                discard = {
-                                                    cartDraft?.let { draft ->
-                                                        model.write(
-                                                            ShopPermission.Checkout,
-                                                            {
-                                                                discardCart(
-                                                                    draft.cart.id,
-                                                                    draft.cart.editVersion
-                                                                )
-                                                            },
-                                                            {
-                                                                newCartId =
-                                                                    ""; selectTab(Screen.Carts)
-                                                            },
-                                                        )
                                                     }
                                                 },
                                             )
@@ -1405,7 +1427,7 @@ private fun AuthorizedShopApp(
                                                         it; navigateTo(Screen.TemplateDetail)
                                                 },
                                                 onUse = {
-                                                    beginCatalog(
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) beginCatalog(
                                                         shop.prefillTemplate(it),
                                                         Screen.Create
                                                     )
@@ -1428,7 +1450,7 @@ private fun AuthorizedShopApp(
                                                     }
                                                 },
                                                 onUse = {
-                                                    template?.let {
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) template?.let {
                                                         beginCatalog(
                                                             shop.prefillTemplate(
                                                                 it.id
@@ -1437,7 +1459,7 @@ private fun AuthorizedShopApp(
                                                     }
                                                 },
                                                 onRetire = {
-                                                    template?.let { selected ->
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) template?.let { selected ->
                                                         model.write(ShopPermission.EditProducts, {
                                                             retireTemplate(
                                                                 selected.id
@@ -1507,7 +1529,7 @@ private fun AuthorizedShopApp(
                                                     }
                                                 },
                                                 onMakeTemplate = {
-                                                    product?.let {
+                                                    if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) product?.let {
                                                         beginCatalog(
                                                             shop.copyCatalog(
                                                                 it.id
