@@ -11,6 +11,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -28,6 +30,9 @@ import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
 import com.nadim.bikepart.ui.components.PhotoLoader
+import com.nadim.bikepart.ui.components.ShopMenuAction
+import com.nadim.bikepart.ui.components.ShopOverflowMenu
+import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
@@ -66,7 +71,20 @@ internal fun ProductDetailRoute(
                 title = stringResource(R.string.title_product_details),
                 showBack = true,
                 enabled = !busy,
-                actions = { ProductEditAction(product, busy, onEdit) },
+                actions = {
+                    ProductEditAction(product, busy, onEdit)
+                    if (product?.availableForSelection == true && membership.allows(Screen.Edit)) key(product.id, membership) {
+                        ShopOverflowMenu(
+                            label = stringResource(R.string.product_more_actions),
+                            actions = listOf(
+                                ShopMenuAction(stringResource(R.string.scanner_copy_catalog), R.drawable.ic_add, onClick = onCopy),
+                                ShopMenuAction(stringResource(R.string.product_create_template), R.drawable.ic_template, onClick = onMakeTemplate),
+                                ShopMenuAction(stringResource(R.string.product_manage_fields), R.drawable.ic_settings, onClick = onManageFields),
+                            ),
+                            enabled = !busy, wrapText = true,
+                        )
+                    }
+                },
             )
         },
     ) { padding ->
@@ -75,46 +93,49 @@ internal fun ProductDetailRoute(
                 ProductDetails(
                     shop = shop,
                     product = product,
-                    onManage = onManageFields,
                     loadPhoto = loadPhoto,
                     busy = busy,
-                    onCopy = onCopy,
-                    onTemplate = onMakeTemplate,
                     onCorrection = onCorrection,
                     onArchive = onArchive,
                     onDelete = onDelete,
                     onRestore = onRestore,
                     onReceive = onReceive,
                     onLabels = onLabels,
-                    correctionHistory = {
-                        if (membership?.role == ShopRole.Admin && generation != null) {
-                            key(membership, generation, shop.datasetId, product.id) {
-                                PagedStockHistory(
-                                    observe = { stockHistory.corrections(product.id, it) },
-                                    title = R.string.correction_history,
-                                    newerLabel = R.string.correction_history_newer,
-                                    olderLabel = R.string.correction_history_older,
-                                    rows = { CorrectionHistory(it) },
-                                )
+                    threshold = {
+                        if (product.availableForSelection && membership.allows(Screen.Edit)) {
+                            ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
+                        }
+                    },
+                    history = {
+                        val canReviewStock = membership?.role == ShopRole.Admin && generation != null
+                        val canReviewSales = salesSession != null && membership.allows(Screen.Sales) &&
+                            salesSession.member == membership
+                        if (canReviewStock || canReviewSales) {
+                            ShopSectionHeader(stringResource(R.string.product_history_section))
+                            Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                                if (canReviewStock) key(membership, generation, shop.datasetId, product.id) {
+                                    PagedStockHistory(
+                                        observe = { stockHistory.corrections(product.id, it) },
+                                        title = R.string.correction_history,
+                                        newerLabel = R.string.correction_history_newer,
+                                        olderLabel = R.string.correction_history_older,
+                                        rows = { CorrectionHistory(it) },
+                                    )
+                                    PagedStockHistory(
+                                        observe = { stockHistory.arrivals(product.id, it) },
+                                        title = R.string.arrival_history,
+                                        newerLabel = R.string.arrival_history_newer,
+                                        olderLabel = R.string.arrival_history_older,
+                                        rows = { ArrivalHistory(it) },
+                                    )
+                                }
+                                if (canReviewSales) key(salesSession, product.id) {
+                                    SaleStockHistory(requireNotNull(salesSession), product.id)
+                                }
                             }
                         }
                     },
                 )
-                if (product.availableForSelection && LocalShopMembership.current.allows(Screen.Edit)) {
-                    ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
-                }
-                if (salesSession != null) key(salesSession, product.id) { SaleStockHistory(salesSession, product.id) }
-                if (membership?.role == ShopRole.Admin && generation != null) {
-                    key(membership, generation, shop.datasetId, product.id) {
-                        PagedStockHistory(
-                            observe = { stockHistory.arrivals(product.id, it) },
-                            title = R.string.arrival_history,
-                            newerLabel = R.string.arrival_history_newer,
-                            olderLabel = R.string.arrival_history_older,
-                            rows = { ArrivalHistory(it) },
-                        )
-                    }
-                }
             }
         }
     }

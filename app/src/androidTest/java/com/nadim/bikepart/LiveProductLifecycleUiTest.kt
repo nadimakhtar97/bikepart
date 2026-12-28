@@ -94,10 +94,9 @@ class LiveProductLifecycleUiTest(
             ProductEditAction(item, false) {}
             ProductDetails(
                 shop = shop.copy(products = listOf(item)), product = item,
-                onManage = {}, loadPhoto = { null }, busy = false,
-                onCopy = {}, onTemplate = {}, onCorrection = {}, onArchive = {},
+                loadPhoto = { null }, busy = false,
+                onCorrection = {}, onArchive = {},
                 onReceive = {}, onLabels = {},
-                correctionHistory = {},
             )
         }
     }
@@ -138,7 +137,8 @@ class LiveProductLifecycleUiTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { _, _ -> }, add = {}, retry = {}, reload = {},
+                edit = {}, editPhone = {}, step = { _, _ -> }, retry = {}, reload = {},
+                removeProduct = {},
             )
         }
         compose.onNodeWithText(product.title).assertExists()
@@ -154,7 +154,8 @@ class LiveProductLifecycleUiTest(
         show {
             CartEditor(
                 shop, cart, CartDraft(cart), false, null,
-                edit = {}, editPhone = {}, step = { id, delta -> if (delta == -1) removed = id }, add = {}, retry = {}, reload = {},
+                edit = {}, editPhone = {}, step = { id, delta -> if (delta == -1) removed = id }, retry = {}, reload = {},
+                removeProduct = {},
             )
         }
         compose.onNodeWithText(product.title).assertExists()

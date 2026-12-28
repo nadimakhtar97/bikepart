@@ -66,6 +66,8 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             click("Stock")
             click(title)
             await("Edit details")
+            compose.onNodeWithTag("productDetailsGallery").performScrollTo().performTouchInput { swipeLeft() }
+            await("2 / 3")
             clickDescription("View photo 2")
             await("2 / 3")
             compose.onNodeWithContentDescription("Delete photo").assertDoesNotExist()

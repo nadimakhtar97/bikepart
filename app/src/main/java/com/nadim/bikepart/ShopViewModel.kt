@@ -720,8 +720,17 @@ class ShopViewModel @Inject internal constructor(
 
     fun stepCart(productId: String, delta: Int) {
         val current = cartDraft.value?.quantities?.get(productId)?.toLongOrNull() ?: return
-        if (current <= 0 || (delta != -1 && delta != 1) || (current == Long.MAX_VALUE && delta > 0)) return
+        if (current <= 0 || (delta != -1 && delta != 1)) return
+        // Recheck buffered quantity and current stock on every tap, including before recomposition.
+        if (delta > 0 && state.value?.products?.find { it.id == productId }?.canIncreaseDraftQuantity(current) != true) return
         editCart(productId = productId, quantity = (current + delta).toString())
+    }
+
+    /** Remove only this draft line through the existing authorized autosave and stale/retry path. */
+    fun removeCartProduct(productId: String) {
+        val quantity = cartDraft.value?.quantities?.get(productId)?.toLongOrNull() ?: return
+        if (quantity <= 0) return
+        editCart(productId = productId, quantity = "0")
     }
 
     fun editCart(customer: String? = null, productId: String? = null, quantity: String? = null,

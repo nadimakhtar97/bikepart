@@ -159,6 +159,13 @@
     <string name="product_edit_details">Edit details</string>
     <string name="product_catalog_incomplete">Catalog incomplete · complete required fields when editing. Stock and selling price remain available.</string>
     <string name="product_correct_stock">Correct stock</string>
+    <string name="product_correct_stock_supporting">Physical count, damaged or lost pieces</string>
+    <string name="product_more_actions">More product actions</string>
+    <string name="product_history_section">Stock activity</string>
+    <string name="product_history_expanded">Expanded</string>
+    <string name="product_history_collapsed">Collapsed</string>
+    <string name="product_history_loading">Loading history…</string>
+    <string name="product_history_empty">No records yet.</string>
     <string name="product_physical_count_supporting">Enter the total pieces counted</string>
     <string name="product_damage_supporting">Remove damaged pieces from stock</string>
     <string name="product_loss_supporting">Remove lost pieces from stock</string>
@@ -294,11 +301,12 @@
     <string name="cart_pieces_label">Pieces</string>
     <string name="cart_invalid_quantity">Enter a positive whole-piece quantity.</string>
     <string name="cart_saved_line_total">Saved line total: ₹%s</string>
-    <string name="cart_actions">Draft actions</string>
     <string name="cart_details">Details</string>
     <string name="cart_hide_details">Hide details</string>
     <string name="cart_increase_quantity">Increase quantity of %1$s</string>
     <string name="cart_decrease_quantity">Decrease quantity of %1$s</string>
+    <string name="cart_product_actions">Actions for %1$s</string>
+    <string name="cart_remove_product">Remove product</string>
     <string name="cart_quantity_nonnegative">Item quantity must be a nonnegative whole number within the supported limit</string>
     <plurals name="cart_stock_maximum">
         <item quantity="one">Current stock allows up to %1$s piece</item>
@@ -312,11 +320,7 @@
     <string name="cart_add_products">Add items</string>
     <string name="cart_add_products_supporting">Search or scan another product</string>
     <string name="cart_checkout">Checkout</string>
-    <string name="cart_save_return">Save and return to drafts</string>
     <string name="cart_discard">Delete draft</string>
-    <string name="cart_discard_stock_note">This deletes the draft. Stock stays unchanged.</string>
-    <string name="cart_discard_confirm">Delete</string>
-    <string name="cart_keep">Keep draft</string>
     <string name="cart_product_picker_search">Search products for draft</string>
     <string name="cart_no_matching">No matching products</string>
     <string name="cart_selected_product">Selected product</string>
@@ -388,7 +392,6 @@
     <string name="manual_search_products">Search products manually</string>
     <string name="manual_scan_catalog">Scan catalog details</string>
     <string name="manual_scan_receiving">Scan for receiving</string>
-    <string name="manual_continue_product">Continue new product</string>
     <string name="manual_no_matching_title">No matching products</string>
     <string name="manual_no_matching_desc">Try a title, SKU, fitment or location.</string>
     <string name="manual_show_more">Show more results</string>
