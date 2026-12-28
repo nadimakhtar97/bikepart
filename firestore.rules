@@ -82,6 +82,9 @@ service cloud.firestore {
       match /checkoutActivationChallenges/{challengeId} {
         allow read, write: if false;
       }
+      match /primaryStockCommits/{operationId} {
+        allow read, write: if false;
+      }
 
       match /members/{uid} {
         allow get: if admin(shopId) || (request.auth != null && request.auth.uid == uid);

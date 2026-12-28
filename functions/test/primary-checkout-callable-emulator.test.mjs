@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { randomUUID, generateKeyPairSync, sign } from 'node:crypto'
+import { randomUUID, generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
-import { enrollmentProofBytes, activationProofBytes } from '../src/primary-checkout-authority.mjs'
+import { enrollmentProofBytes, activationProofBytes, authorityProofBytes } from '../src/primary-checkout-authority.mjs'
 
 const projectId='demo-bikepart-permissions',shopId='primary-checkout-callable-shop'
 assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/)
@@ -28,7 +28,7 @@ async function call(action,actor,data){
   })
   return {status:r.status,payload:await r.json()}
 }
-test('real callable Auth: owner enrolls; admin selects preparation and empty baseline activation require correct installation proof',async()=>{
+test('real callable Auth: owner enrolls; admin selects preparation, activation and exactly-once ordered sale publication require correct installation proof',async()=>{
   const [owner,admin,staff]=await Promise.all([actor('owner'),actor('admin'),actor('staff')])
   await shop.collection('sync').doc('live').set({schemaVersion:2,minimumClientProtocol:2,datasetId:scope.datasetId,epoch:scope.liveEpoch,state:'active'})
   const first=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),second=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
@@ -80,6 +80,48 @@ test('real callable Auth: owner enrolls; admin selects preparation and empty bas
   assert.equal(active.payload.result.lastConfirmedSequence,0)
   assert.deepEqual((await call('FinishActivation',owner,proof(first.privateKey))).payload.result,active.payload.result)
   assert.equal((await call('BeginActivation',owner,{scope})).status,400)
+  // Stock and accepted product are seeded explicitly by the local test only;
+  // the real primary opening/arrival writer is a subsequent phase.
+  const productId=randomUUID(),stock=shop.collection('stockBalances').doc(productId),deviceId=randomUUID()
+  const sku='BP-'+productId.toUpperCase(),saleId=randomUUID()
+  await stock.set({schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,authorityEpoch:1,
+    onHand:'10',revision:0,operationId:randomUUID()})
+  await shop.collection('liveGenerations').doc(scope.liveEpoch).collection('publicHeads').doc('products-'+productId)
+    .set({deleted:false,fields:{sku,archived:false}})
+  const sale={schemaVersion:1,kind:'sale',cashierUid:owner.uid,saleId,cartId:saleId,cartNumber:'1',customer:'Synthetic',
+    recordedAt:'12345',totalRupees:'50',cashRupees:'100',changeRupees:'50',originDeviceId:deviceId,originLabel:'Counter',
+    deviceId,lines:[{productId,sku,title:'Part',category:'Synthetic',description:'',fitment:'',
+      quantity:'2',quotedPriceRupees:'25',previousBalance:'10',resultingBalance:'8',movement:'-2'}]}
+  const makeSale=(body=sale,sequence=1,key=first.privateKey)=>{
+    const payload=JSON.stringify(body),envelope={purpose:'publish-stock',scope,authorityEpoch:1,
+      installationId:challenge.installationId,actorUid:owner.uid,operationId:body.saleId,sequence,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),key).toString('base64url')}
+  }
+  assert.equal((await call('PublishSale',owner,makeSale(sale,2))).status,400)
+  assert.equal((await call('PublishSale',owner,makeSale(sale,1,second.privateKey))).status,403)
+  const request=makeSale()
+  const [one,two]=await Promise.all([call('PublishSale',owner,request),call('PublishSale',owner,request)])
+  assert.equal(one.status,200);assert.equal(two.status,200)
+  assert.deepEqual(one.payload.result,two.payload.result)
+  assert.equal((await stock.get()).data().onHand,'8')
+  assert.equal((await shop.collection('sales').doc(saleId).get()).data().payloadJson,request.payload)
+  assert.equal((await shop.collection('primaryStockCommits').get()).size,1)
+  assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,1)
+  assert.equal((await call('PublishSale',owner,makeSale({...sale,customer:'changed'}))).status,400)
+  assert.equal((await stock.get()).data().onHand,'8')
+  // A competing signed operation for the same sequence cannot both consume stock.
+  const nextSale=()=>{const id=randomUUID();return {...sale,saleId:id,cartId:id,
+    lines:[{...sale.lines[0],previousBalance:'8',resultingBalance:'6'}]}}
+  const competitors=[makeSale(nextSale(),2),makeSale(nextSale(),2)]
+  const results=await Promise.all(competitors.map(req=>call('PublishSale',owner,req)))
+  assert.deepEqual(results.map(x=>x.status).sort(),[200,400])
+  assert.equal((await stock.get()).data().onHand,'6')
+  assert.equal((await shop.collection('primaryStockCommits').get()).size,2)
+  assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,2)
+  assert.deepEqual((await call('PublishSale',owner,request)).payload.result,one.payload.result)
+  assert.equal((await stock.get()).data().onHand,'6')
   await shop.collection('members').doc(owner.uid).update({active:false})
   assert.equal((await call('AuthorityStatus',owner,{scope})).status,403)
+  assert.equal((await call('PublishSale',owner,request)).status,403)
 })
