@@ -1655,4 +1655,6 @@
     <string name="managed_reconcile_confirm">Verify and recover</string>
     <string name="managed_reconcile_confirm_message">The selected file matches exactly. Copy it to the approved account and switch the verified location? No source copy will be deleted.</string>
     <string name="managed_reconcile_success">Photo location verified and recovered.</string>
+    <string name="managed_backup_snapshot_too_large">This business snapshot exceeds the currently supported backup size. Your shop is unchanged.</string>
+    <string name="managed_photo_backup_waiting">Wait for all product photo edits and metadata to sync before capturing a portable backup.</string>
 </resources>

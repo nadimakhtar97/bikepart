@@ -62,7 +62,8 @@ internal object RestoreValidation {
             // Retain our own input; never extract remote paths or execute backup-provided DDL.
             val copy = File(directory, "capture.zip")
             archive.copyTo(copy)
-            val contents = LocalBackup.readForRestore(context, copy)
+            val blobs = File(directory, "blobs").apply { mkdirs() }
+            val contents = LocalBackup.readForRestore(context, copy, blobs)
             val schema = ZipFile(copy).use { zip -> JSONObject(zip.getInputStream(zip.getEntry("schema.json")).bufferedReader(Charsets.UTF_8).readText()) }
             val version = schema.getInt("roomVersion")
             require(version == SHOP_SCHEMA_VERSION) {
@@ -131,8 +132,6 @@ internal object RestoreValidation {
                     db.setTransactionSuccessful()
                 } finally { db.endTransaction() }
             }
-            val blobs = File(directory, "blobs").apply { mkdirs() }
-            contents.blobs.forEach { (hash, bytes) -> File(blobs, hash).writeBytes(bytes) }
             // Room opens and validates the isolated copy against the current schema.
             beforeOpen()
             val database = Shop.openDatabase(context, path.absolutePath)

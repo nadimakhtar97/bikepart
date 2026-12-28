@@ -81,6 +81,28 @@ internal class ProductPhotos(private val directory: File, private val context: a
         verifiedBytes(File(directory, reference.sha256), reference)
     }
 
+    /** Verify an immutable local cache file without holding the photo in RAM.
+     * Caller must close the returned stream; remote backup independently hashes
+     * the bytes again before committing a pin. No path leaves app storage. */
+    suspend fun openVerifiedStream(reference: PhotoReference): InputStream? = withContext(Dispatchers.IO) {
+        val file = File(directory, reference.sha256)
+        if (!file.isFile || file.length() != reference.sizeBytes) return@withContext null
+        val digest = MessageDigest.getInstance("SHA-256")
+        var count = 0L
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val read = input.read(buffer)
+                if (read < 0) break
+                count += read; if (count > reference.sizeBytes) return@withContext null
+                digest.update(buffer, 0, read)
+            }
+        }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        if (count != reference.sizeBytes || hash != reference.sha256) null else file.inputStream()
+    }
+
     private fun verifiedBytes(file: File, reference: PhotoReference): ByteArray? {
         if (!file.isFile || file.length() != reference.sizeBytes) return null
         val bytes = file.inputStream().use { it.readNBytes(reference.sizeBytes.toInt() + 1) }
