@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.nadim.bikepart.shop.availableForSelection
+import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.BarcodeTarget
 import com.nadim.bikepart.shop.BarcodeTargetKind
@@ -35,6 +36,7 @@ internal fun BarcodeLinker(shop: ShopSnapshot, code: String, busy: Boolean,
     var confirmedRevision by rememberSaveable(code) { mutableStateOf<Long?>(null) }
     var limit by rememberSaveable(code, query) { mutableIntStateOf(30) }
     val selected = selectedId?.let { BarcodeTarget(BarcodeTargetKind.valueOf(selectedKind), it) }
+        ?.takeIf { BuildConfig.PRODUCT_TEMPLATES_ENABLED || it.kind != BarcodeTargetKind.Template }
     val owner = shop.barcodeAliases.find { it.namespace == "external" && it.code == code }
     val conflict = owner != null && selected != null && owner.target != selected
     ShopSection(stringResource(R.string.barcode_link_section)) {
@@ -46,7 +48,7 @@ internal fun BarcodeLinker(shop: ShopSnapshot, code: String, busy: Boolean,
             stringResource(R.string.barcode_find_target), enabled = !busy
         )
         val products = shop.products.filter { it.availableForSelection && (it.title.contains(query, true) || it.sku.contains(query, true)) }
-        val templates = shop.templates.filter { !it.retired && it.catalog.title.contains(query, true) }
+        val templates = if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) shop.templates.filter { !it.retired && it.catalog.title.contains(query, true) } else emptyList()
         val targets = products.map { BarcodeTarget(BarcodeTargetKind.Product, it.id) to stringResource(R.string.product, it.title) } +
             templates.map { BarcodeTarget(BarcodeTargetKind.Template, it.id) to stringResource(R.string.template, it.catalog.title) }
         if (targets.isNotEmpty()) ShopListGroup {
@@ -91,14 +93,17 @@ internal fun BarcodeLinker(shop: ShopSnapshot, code: String, busy: Boolean,
             }
         }
         if (targets.size > limit) ShopSecondaryButton(onClick = { limit += 30 }, enabled = !busy) { Text(stringResource(R.string.barcode_show_more)) }
-        if (targets.isEmpty()) Text(stringResource(R.string.barcode_no_targets))
+        if (targets.isEmpty()) Text(stringResource(if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) R.string.barcode_no_targets else R.string.barcode_no_product_targets))
         selected?.takeIf { target ->
-            target.kind != BarcodeTargetKind.Product || products.any { it.id == target.id }
+            when (target.kind) {
+                BarcodeTargetKind.Product -> products.any { it.id == target.id }
+                BarcodeTargetKind.Template -> BuildConfig.PRODUCT_TEMPLATES_ENABLED && templates.any { it.id == target.id }
+            }
         }?.let { target ->
             Text(stringResource(R.string.selected_target, shop.barcodeTargetLabel(target)))
             if (conflict) Text(stringResource(R.string.conflict_this_barcode_already_belongs_to, shop.barcodeTargetLabel(requireNotNull(owner).target), shop.barcodeTargetLabel(target)))
             ShopPrimaryButton(if (conflict) stringResource(R.string.barcode_confirm_reassignment) else stringResource(R.string.barcode_save_link), enabled = !busy) {
-                save(target, confirmedRevision)
+                if (BuildConfig.PRODUCT_TEMPLATES_ENABLED || target.kind == BarcodeTargetKind.Product) save(target, confirmedRevision)
             }
         }
         ShopSecondaryButton(onClick = cancel, enabled = !busy, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.barcode_cancel_link)) }
@@ -109,7 +114,8 @@ internal fun BarcodeLinker(shop: ShopSnapshot, code: String, busy: Boolean,
 internal fun ShopSnapshot.barcodeTargetLabel(target: BarcodeTarget): String = when (target.kind) {
     BarcodeTargetKind.Product -> products.find { it.id == target.id }?.title
         ?: stringResource(R.string.product_unavailable)
-    BarcodeTargetKind.Template -> templates.find { it.id == target.id }?.let {
+    BarcodeTargetKind.Template -> if (!BuildConfig.PRODUCT_TEMPLATES_ENABLED) stringResource(R.string.product_template_disabled_target)
+        else templates.find { it.id == target.id }?.let {
         stringResource(R.string.template, it.catalog.title)
     } ?: stringResource(R.string.template_unavailable)
 }
