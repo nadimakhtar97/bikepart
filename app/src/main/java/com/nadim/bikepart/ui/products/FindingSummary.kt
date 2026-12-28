@@ -33,7 +33,7 @@ internal fun FindingSummary(shop: ShopSnapshot, product: Product) {
         }
         if (assignedRows.isNotEmpty()) ShopListGroup {
             assignedRows.forEachIndexed { index, label ->
-                ShopListRow(label, position = ShopListPosition(index, assignedRows.size), minHeight = 56.dp)
+                ShopListRow(label, position = ShopListPosition(index, assignedRows.size), minHeight = 56.dp, wrapText = true)
             }
         }
         if (product.locationIds.isEmpty()) Text(stringResource(R.string.no_finding_locations_assigned), style = MaterialTheme.typography.bodyMedium)

@@ -1,11 +1,22 @@
 package com.nadim.bikepart.ui.catalog
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +28,11 @@ import androidx.compose.ui.res.stringResource
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.LookupNames
+import com.nadim.bikepart.shop.AttributeOption
+import com.nadim.bikepart.shop.CategoryAttribute
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.shop.ProductField
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.ui.theme.ShopSpacing
@@ -40,6 +56,14 @@ internal class CategoryFieldActions(
     val replace: (String, AttributeSetup, () -> Unit) -> Unit,
 )
 
+/** Keep the exact displayed target and warning conditions until explicit confirmation. */
+private data class PendingRetirement(
+    val member: ShopMembership?,
+    val field: CategoryAttribute,
+    val option: AttributeOption? = null,
+    val lastRequiredOption: Boolean = false,
+)
+
 @Composable
 internal fun CategoryFieldManagement(
     shop: ShopSnapshot,
@@ -48,6 +72,7 @@ internal fun CategoryFieldManagement(
     error: ShopError?,
     onChange: () -> Unit,
     actions: CategoryFieldActions,
+    editable: Boolean = LocalShopMembership.current?.allows(ShopPermission.EditProducts) == true,
 ) {
     val category = shop.categories.firstOrNull { it.id == categoryId }
     if (category == null) {
@@ -60,6 +85,21 @@ internal fun CategoryFieldManagement(
     }
 
     val fields = shop.attributes.filter { it.categoryId == categoryId && it.productId == null }
+    val member = LocalShopMembership.current
+    val canManage = !category.deleted && editable
+    var pending by remember(categoryId, member) { mutableStateOf<PendingRetirement?>(null) }
+    val confirmable = pending?.takeIf { target ->
+        canManage && target.member == member && !target.field.retired && target.field in fields &&
+            (target.option == null || (!target.option.retired && target.option in shop.options &&
+                target.option.definitionId == target.field.id &&
+                target.lastRequiredOption == (target.field.required &&
+                    shop.options.count { it.definitionId == target.field.id && !it.retired } == 1)))
+    }
+    // Close rather than confirm an obsolete action if another device, permission change,
+    // or prior write invalidates the target or changes the last-option warning.
+    LaunchedEffect(pending, confirmable) { if (pending != null && confirmable == null) pending = null }
+    val currentConfirmable by rememberUpdatedState(confirmable.takeUnless { busy })
+    val currentActions by rememberUpdatedState(actions)
     ShopPageHeader(category.name, stringResource(R.string.shared_fields_and_choice_options_for))
     ShopSectionHeader(
         stringResource(R.string.category_fields),
@@ -70,13 +110,13 @@ internal fun CategoryFieldManagement(
         Text(stringResource(R.string.category_lifecycle_read_only), style = MaterialTheme.typography.bodyMedium)
     }
 
-    var creating by rememberSaveable(categoryId, category.deleted) { mutableStateOf(false) }
-    if (!category.deleted) ShopSecondaryButton(
+    var creating by rememberSaveable(categoryId, canManage) { mutableStateOf(false) }
+    if (canManage) ShopSecondaryButton(
         onClick = { creating = !creating },
         enabled = !busy,
         modifier = Modifier.heightIn(min = ShopSpacing.touchTarget),
     ) { Text(if (creating) stringResource(R.string.cancel) else stringResource(R.string.catalog_add_category_field)) }
-    if (creating && !category.deleted) {
+    if (creating && canManage) {
         ShopSection(stringResource(R.string.new_category_field)) {
             FieldCreator(
                 categoryId,
@@ -113,7 +153,7 @@ internal fun CategoryFieldManagement(
                             stringResource(R.string.retired_retained_for_existing_product_details),
                             style = MaterialTheme.typography.bodyMedium
                         )
-                    } else if (!category.deleted) {
+                    } else if (canManage) {
                         var replacing by rememberSaveable(field.id) { mutableStateOf(false) }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
@@ -124,7 +164,7 @@ internal fun CategoryFieldManagement(
                                 enabled = !busy,
                             ) { Text(if (field.required) stringResource(R.string.field_make_optional) else stringResource(R.string.field_make_required)) }
                             ShopSecondaryButton(
-                                onClick = { actions.retire(field.id) },
+                                onClick = { pending = PendingRetirement(member, field) },
                                 enabled = !busy,
                             ) { Text(stringResource(R.string.catalog_retire_field)) }
                             ShopSecondaryButton(
@@ -154,6 +194,19 @@ internal fun CategoryFieldManagement(
                             supporting = stringResource(R.string.options_belong_to, field.name),
                         )
                         val options = shop.options.filter { it.definitionId == field.id }
+                        val activeCount = options.count { !it.retired }
+                        if (!field.retired && !category.deleted && field.required && activeCount == 0) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ) {
+                                Text(stringResource(R.string.category_no_active_required_options),
+                                    modifier = Modifier.padding(ShopSpacing.small),
+                                    style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
                         if (options.isNotEmpty()) ShopListGroup {
                             options.forEachIndexed { index, option ->
                                 ShopListRow(
@@ -161,12 +214,11 @@ internal fun CategoryFieldManagement(
                                     position = ShopListPosition(index, options.size),
                                     supporting = if (option.retired) stringResource(R.string.retired_kept_for_existing_product_values) else null,
                                     icon = R.drawable.ic_category,
-                                    enabled = !busy && !category.deleted && !option.retired && !field.retired,
-                                    actionLabel = if (category.deleted || option.retired || field.retired) option.name else stringResource(R.string.retire_option_2, option.name),
-                                    onClick = if (category.deleted || option.retired || field.retired) null else ({
-                                        actions.retireOption(
-                                            option.id
-                                        )
+                                    enabled = !busy && canManage && !option.retired && !field.retired,
+                                    actionLabel = if (!canManage || option.retired || field.retired) option.name else stringResource(R.string.retire_option_2, option.name),
+                                    onClick = if (!canManage || option.retired || field.retired) null else ({
+                                        pending = PendingRetirement(member, field, option,
+                                            lastRequiredOption = field.required && activeCount == 1)
                                     }),
                                 )
                             }
@@ -174,7 +226,7 @@ internal fun CategoryFieldManagement(
                             stringResource(R.string.no_options_yet),
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        if (!category.deleted && !field.retired) {
+                        if (canManage && !field.retired) {
                             var optionName by rememberSaveable(field.id) { mutableStateOf("") }
                             val optionError =
                                 error?.takeIf { it.definitionId == field.id && it.field == ProductField.DefinitionName }
@@ -195,6 +247,35 @@ internal fun CategoryFieldManagement(
                     }
                 }
             }
-        }    }
+        }
+    }
 
+    confirmable?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(stringResource(R.string.category_mark_inactive_title,
+                target.option?.name ?: target.field.name)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    Text(stringResource(if (target.option == null) R.string.category_retire_field_note
+                        else R.string.category_retire_option_note))
+                    if (target.lastRequiredOption) Text(
+                        stringResource(R.string.category_last_required_option_warning),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    if (pending == target && currentConfirmable == target) {
+                        pending = null
+                        if (target.option == null) currentActions.retire(target.field.id)
+                        else currentActions.retireOption(target.option.id)
+                    }
+                }) { Text(stringResource(R.string.category_confirm_inactive)) }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
 }

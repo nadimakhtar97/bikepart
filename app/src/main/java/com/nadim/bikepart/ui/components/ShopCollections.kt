@@ -20,6 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.SegmentedListItem
@@ -41,6 +43,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,6 +126,7 @@ internal fun ShopListRow(
     counterRow: Boolean = false,
     emphasizeMeta: Boolean = false,
     wrapText: Boolean = false,
+    accessibilityState: String? = null,
 ) {
     val metaStyle = if (emphasizeMeta) {
         MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
@@ -201,6 +205,7 @@ internal fun ShopListRow(
                 }
                 longClickLabel?.let { onLongClick(label = it, action = null) }
                 role?.let { this.role = it }
+                accessibilityState?.let { stateDescription = it }
             }
         val shapes = position.shapes()
         val colors = shopSegmentedListColors()
@@ -278,6 +283,8 @@ internal data class ShopMenuAction(
     val label: String,
     val icon: Int,
     val enabled: Boolean = true,
+    val dividerBefore: Boolean = false,
+    val destructive: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -287,6 +294,7 @@ internal fun ShopOverflowMenu(
     actions: List<ShopMenuAction>,
     enabled: Boolean = true,
     triggerColor: Color? = null,
+    wrapText: Boolean = false,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     Box {
@@ -305,9 +313,12 @@ internal fun ShopOverflowMenu(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             actions.forEach { action ->
+                if (action.dividerBefore) HorizontalDivider()
                 DropdownMenuItem(
-                    text = { Text(action.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    text = { Text(action.label, maxLines = if (wrapText) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis) },
                     enabled = enabled && action.enabled,
+                    colors = if (action.destructive) MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error,
+                        leadingIconColor = MaterialTheme.colorScheme.error) else MenuDefaults.itemColors(),
                     leadingIcon = { Icon(painterResource(action.icon), contentDescription = null) },
                     onClick = {
                         expanded = false
