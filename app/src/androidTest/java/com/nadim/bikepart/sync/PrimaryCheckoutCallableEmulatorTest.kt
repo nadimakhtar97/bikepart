@@ -187,6 +187,55 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals(8L, ownerClient.status().lastConfirmedSequence)
                 verifySecondaryRequestTransport(localShop, scope, signer, elevated, category, ownerClient, root, staffUid,
                     staff, functionPort, alias, ownerUid, ownerTransport)
+                // The real product form includes product-owned custom fields.
+                seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "admin", "permissions" to emptyList<String>()))
+                val fieldId = UUID.randomUUID().toString()
+                val optionId = UUID.randomUUID().toString()
+                val draft = com.nadim.bikepart.shop.CatalogDraft("Synthetic custom opening", category.id, "Synthetic",
+                    attributes = mapOf(fieldId to com.nadim.bikepart.shop.AttributeValue.Choices(setOf(optionId))),
+                    customFields = listOf(com.nadim.bikepart.shop.DraftField(fieldId, "Variant",
+                        com.nadim.bikepart.shop.AttributeType.SingleChoice, true, "",
+                        listOf(com.nadim.bikepart.shop.AttributeOption(optionId, fieldId, "Synthetic choice")))))
+                val operation = UUID.randomUUID().toString()
+                val connection = PrimaryCheckoutConnection(ownerClient,
+                    SecondaryCheckoutClient(scope, ownerUid, ownerTransport), signer)
+                val catalogRouter = PrimaryCatalogRouter(signer) { connection }
+                val failedRouter = PrimaryCatalogRouter(signer) { throw PrimaryCheckoutFailure("retry") }
+                assertTrue(runCatching { failedRouter.execute(localShop, elevated, ShopAccess.Status.Verified, true, { true }) { _, _, _ ->
+                    error("online failure must never become a local catalog write")
+                } }.isFailure)
+                assertTrue(localShop.pendingPrimaryLedger().isEmpty())
+                val id = catalogRouter.execute(localShop, elevated, ShopAccess.Status.Offline, false, { true }) { verifiedScope, device, active ->
+                    localShop.createFromCatalogAsPrimary(verifiedScope, device, elevated, operation, draft, "4", "28",
+                        buyingPriceRupees = "13", sessionCurrent = active)
+                }
+                assertEquals(operation, id)
+                assertEquals(id, catalogRouter.execute(localShop, elevated, ShopAccess.Status.Verified, true, { true }) { verifiedScope, device, active ->
+                    localShop.createFromCatalogAsPrimary(verifiedScope, device, elevated, operation, draft, "4", "28",
+                        buyingPriceRupees = "13", sessionCurrent = active)
+                })
+                assertTrue(runCatching { localShop.createFromCatalogAsPrimary(scope, signer, elevated, operation,
+                    draft, "5", "28", buyingPriceRupees = "13") { true } }.isFailure)
+                val catalogOpening = localShop.pendingPrimaryLedger().single()
+                assertEquals(id, catalogOpening.operationId)
+                val changes = JSONObject(catalogOpening.payload).getJSONObject("catalog").getJSONArray("changes")
+                assertEquals(3, changes.length())
+                val snapshot = localShop.snapshot()
+                val actual = snapshot.products.single { it.id == id }
+                assertEquals(4L, actual.quantity)
+                val custom = snapshot.attributes.single { it.productId == id }
+                assertEquals(com.nadim.bikepart.shop.AttributeType.SingleChoice, custom.type)
+                assertEquals(1, actual.attributes.size)
+                assertEquals(setOf(custom.id), actual.attributes.keys)
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                assertEquals("4", serverString("$root/stockBalances/$id", "onHand"))
+                assertEquals("Variant", serverString("$generation/publicHeads/attributes-${custom.id}", "fields.name"))
+                assertEquals("Synthetic custom opening", serverString("$generation/publicHeads/products-$id", "fields.title"))
+                assertTrue(!localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                assertTrue(runCatching { catalogRouter.execute(localShop, elevated, ShopAccess.Status.Verified, true, { true }) { verifiedScope, device, active ->
+                    localShop.archiveProductAsPrimary(verifiedScope, device, elevated, UUID.randomUUID().toString(), id, active)
+                } }.isFailure)
+                assertTrue(!localShop.snapshot().products.single { it.id == id }.archived)
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }

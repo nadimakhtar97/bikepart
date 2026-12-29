@@ -195,6 +195,22 @@ internal class ShopRepository @Inject constructor(
         return if (online) withRemoteSubmissions(shop, ::current) { route() } else route()
     }
 
+    internal suspend fun <T> routePrimaryCatalog(shop: Shop, member: ShopMembership,
+        access: com.nadim.bikepart.sync.ShopAccess.Status, actorCurrent: () -> Boolean,
+        action: suspend (com.nadim.bikepart.sync.PrimaryCheckoutScope, com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner, () -> Boolean) -> T): T {
+        check(session.primaryCheckoutEnabled)
+        fun current() = isCurrent(shop) && actorCurrent()
+        check(current())
+        val online = connectivity.isValidated()
+        val router = com.nadim.bikepart.sync.PrimaryCatalogRouter(session.primaryCheckoutDevice()) {
+            val dataset = shop.datasetId()
+            val marker = session.liveMarker(dataset)
+            if (marker == null || !current()) null else session.primaryCheckoutConnection(dataset, marker, member, ::current)
+        }
+        suspend fun route() = router.execute(shop, member, access, online, ::current, action)
+        return if (online) withRemoteSubmissions(shop, ::current) { route() } else route()
+    }
+
     internal suspend fun cancelPrimaryStockRequest(shop: Shop, requestId: String, member: ShopMembership,
         access: com.nadim.bikepart.sync.ShopAccess.Status, actorCurrent: () -> Boolean) {
         check(session.primaryCheckoutEnabled)

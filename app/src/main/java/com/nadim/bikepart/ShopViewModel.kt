@@ -1355,15 +1355,45 @@ class ShopViewModel @Inject internal constructor(
         writeAuthorized(true, { writeCatalog(actor) { action(actor) } }, done, {})
     }
 
+    /** Primary catalog form/lifecycle mutations bypass the ordinary metadata
+     * outbox. The stock ledger owns their complete authoritative operation. */
+    internal fun writePrimaryCatalog(action: suspend Shop.(ShopMembership, com.nadim.bikepart.sync.PrimaryCheckoutScope,
+        com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner, () -> Boolean) -> Unit, done: () -> Unit = {}) {
+        val actor = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
+        val current = readyShop.value ?: return
+        val revision = accessRevision
+        writeAuthorized(true, {
+            val activeShop = this
+            shopRepository.routePrimaryCatalog(activeShop, actor, checkoutAccessStatus(), {
+                revision == accessRevision && readyShop.value === current && access.value.membership == actor
+            }) { scope, signer, active -> action(activeShop, actor, scope, signer, active) }
+        }, done, {})
+    }
+
+    internal fun archiveProduct(id: String) {
+        if (!primaryCheckoutEnabled) {
+            write(ShopPermission.EditProducts, { archiveProduct(id) })
+            return
+        }
+        val operation = java.util.UUID.randomUUID().toString()
+        writePrimaryCatalog({ actor, scope, signer, active -> archiveProductAsPrimary(scope, signer, actor, operation, id, active) })
+    }
+
     // Lifecycle methods own their catalog transaction and durable intent.
     internal fun deleteProduct(id: String) {
         val member = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
-        writeAuthorized(true, { deleteProduct(id, member) }, {}, {})
+        if (primaryCheckoutEnabled) {
+            val operation = java.util.UUID.randomUUID().toString()
+            writePrimaryCatalog({ actor, scope, signer, active -> deleteProductAsPrimary(scope, signer, actor, operation, id, active) })
+        } else writeAuthorized(true, { deleteProduct(id, member) }, {}, {})
     }
 
     internal fun restoreProduct(id: String) {
         val member = _access.value.membership?.takeIf { it.role == ShopRole.Admin } ?: return
-        writeAuthorized(true, { restoreProduct(id, member) }, {}, {})
+        if (primaryCheckoutEnabled) {
+            val operation = java.util.UUID.randomUUID().toString()
+            writePrimaryCatalog({ actor, scope, signer, active -> restoreProductAsPrimary(scope, signer, actor, operation, id, active) })
+        } else writeAuthorized(true, { restoreProduct(id, member) }, {}, {})
     }
 
     internal fun changeAppearance(appearance: Appearance) =
@@ -1506,6 +1536,7 @@ class ShopViewModel @Inject internal constructor(
                 error.value = ShopError(context.getString(when (e.reason) {
                     "primary-offline-secondary" -> R.string.primary_checkout_secondary_offline
                     "primary-stock-offline-secondary" -> R.string.primary_stock_secondary_offline
+                    "primary-catalog-secondary" -> R.string.primary_catalog_secondary
                     "stock-changed" -> R.string.primary_stock_review_changed
                     "secondary-stock-price-edit-separate" -> R.string.primary_stock_price_separate
                     "secondary-stock-cost-unavailable" -> R.string.primary_stock_cost_unavailable

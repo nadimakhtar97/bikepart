@@ -764,7 +764,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     private suspend fun createProductInternal(title: String, categoryId: String, description: String,
         openingPieces: String, priceRupees: String, allowSimilar: Boolean, attributes: Map<String, AttributeValue>,
         modelIds: Set<String>, locationIds: Set<String>, photo: PhotoChange, buyingPriceRupees: String,
-        photoActorUid: String?, operationId: String?, primary: PrimaryCheckoutContext?): String {
+        photoActorUid: String?, operationId: String?, primary: PrimaryCheckoutContext?, deferPrimaryCatalog: Boolean = false): String {
         val mode = currentManagedMode()
         val imported = (photo as? PhotoChange.Import)?.let { importProductPhoto(it, mode) }
         return activeTransaction {
@@ -807,7 +807,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val recordedAt = System.currentTimeMillis()
             dao.insertBalance(BalanceRow(id, quantity))
             if (quantity > 0) dao.insertOpening(OpeningRow(id, quantity, recordedAt, buyingPrice))
-            if (primary != null) {
+            if (primary != null && !deferPrimaryCatalog) {
                 val fields = intended.copy(attributes = values.associate { it.definitionId to decodeValue(it) }).liveProductFields()
                     .put("openingStock", JSONObject().put("quantity", quantity.toString()).put("recordedAtMillis", recordedAt.toString()))
                 appendPrimaryCatalog(primary, requireNotNull(authority), id, id, "create-product", fields, inputDigest)
@@ -1218,7 +1218,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     suspend fun createFromCatalog(catalog: CatalogDraft, openingPieces: String, priceRupees: String,
         allowSimilar: Boolean = false, locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep,
-        additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0", photoActorUid: String? = null): String {
+        additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0", photoActorUid: String? = null): String =
+        createFromCatalogInternal(catalog, openingPieces, priceRupees, allowSimilar, locationIds, photo, additionalPhotos,
+            buyingPriceRupees, photoActorUid, null, null)
+
+    internal suspend fun createFromCatalogAsPrimary(scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, operationId: String, catalog: CatalogDraft, openingPieces: String, priceRupees: String,
+        allowSimilar: Boolean = false, locationIds: Set<String> = emptySet(), photo: PhotoChange = PhotoChange.Keep,
+        additionalPhotos: List<PhotoChange.Import> = emptyList(), buyingPriceRupees: String = "0",
+        sessionCurrent: () -> Boolean): String = createFromCatalogInternal(catalog, openingPieces, priceRupees, allowSimilar,
+            locationIds, photo, additionalPhotos, buyingPriceRupees, member.uid.takeIf { member.role == ShopRole.Admin },
+            operationId, PrimaryCheckoutContext(scope, device, member, sessionCurrent))
+
+    private suspend fun createFromCatalogInternal(catalog: CatalogDraft, openingPieces: String, priceRupees: String,
+        allowSimilar: Boolean, locationIds: Set<String>, photo: PhotoChange, additionalPhotos: List<PhotoChange.Import>,
+        buyingPriceRupees: String, photoActorUid: String?, operationId: String?, primary: PrimaryCheckoutContext?): String {
         val mode = currentManagedMode()
         val imported = (photo as? PhotoChange.Import)?.let { importProductPhoto(it, mode) }
         val importedAdditional = additionalPhotos.map { importProductPhoto(it, mode) }
@@ -1229,11 +1243,32 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 PhotoChange.Remove -> null
                 is PhotoChange.Import -> imported
             })
+            val authority = primary?.let { requirePrimaryStockAuthority(it, ShopPermission.EditProducts) }
+            val inputDigest = if (primary != null) LocalBackup.hash(canonicalLiveJson(JSONObject()
+                .put("catalog", JSONObject(entered.encode())).put("opening", parseWhole(context, openingPieces, ProductField.OpeningStock).toString())
+                .put("price", parseWhole(context, priceRupees, ProductField.SellingPrice).toString())
+                .put("cost", parseWhole(context, buyingPriceRupees, ProductField.PurchaseCost).toString())
+                .put("locations", org.json.JSONArray(locationIds.sorted())).put("allowSimilar", allowSimilar)
+                .put("additionalPhotos", org.json.JSONArray(importedAdditional.map { reference ->
+                    JSONObject().put("hash", reference.sha256).put("size", reference.sizeBytes.toString())
+                }))).encodeToByteArray()) else null
+            if (primary != null) {
+                val stableId = requireNotNull(operationId)
+                dao.primaryLedgerOperation(stableId)?.let { row ->
+                    requirePrimaryReplay(primary, requireNotNull(authority), stableId, "catalog-stock")
+                    check(row.localInputSha256 == inputDigest && row.productId == stableId &&
+                        JSONObject(row.payload).getJSONObject("catalog").getString("kind") == "create-product")
+                    return@activeTransaction stableId
+                }
+            }
             validateCatalog(entered)
             val draft = entered.independent()
             val customIds = draft.customFields.map { it.id }.toSet()
-            val id = createProduct(draft.title, draft.categoryId, draft.description, openingPieces, priceRupees,
+            val id = if (primary == null) createProduct(draft.title, draft.categoryId, draft.description, openingPieces, priceRupees,
                 allowSimilar, draft.attributes.filterKeys { it !in customIds }, draft.modelIds, locationIds, buyingPriceRupees = buyingPriceRupees)
+            else createProductInternal(draft.title, draft.categoryId, draft.description, openingPieces, priceRupees,
+                allowSimilar, draft.attributes.filterKeys { it !in customIds }, draft.modelIds, locationIds, PhotoChange.Keep,
+                buyingPriceRupees, photoActorUid, requireNotNull(operationId), primary, deferPrimaryCatalog = true)
             for (field in draft.customFields) {
                 dao.insertAttribute(field.row(draft.categoryId, id))
                 field.options.forEach { dao.insertOption(OptionRow(it.id, field.id, it.name, LookupNames.key(it.name))) }
@@ -1246,6 +1281,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 dao.putPhoto(ProductPhotoRow(id, reference.sha256, reference.sizeBytes, position))
             }
             if (references.isNotEmpty()) queuePhotoChange(id, photoActorUid, mode)
+            if (primary != null) {
+                val row = requireNotNull(dao.product(id))
+                val quantity = dao.checkoutBalances(listOf(id)).single().quantity
+                val opening = dao.openings(id).singleOrNull()
+                check((quantity > 0L) == (opening != null))
+                val fields = Product(id, row.sku, row.title, row.categoryId, row.description, row.priceRupees, quantity,
+                    attributes = values.associate { it.definitionId to decodeValue(it) }, modelIds = draft.modelIds,
+                    locationIds = locationIds).liveProductFields().put("openingStock", JSONObject()
+                    .put("quantity", quantity.toString()).put("recordedAtMillis", (opening?.recordedAt ?: System.currentTimeMillis()).toString()))
+                appendPrimaryCatalog(primary, requireNotNull(authority), id, id, "create-product", fields, inputDigest,
+                    primaryCatalogCustomChanges(draft, id))
+                if (primary.member.role == ShopRole.Admin)
+                    dao.queuePrimaryOpeningCosts(id, primary.member.uid, id, quantity, row.buyingPriceRupees)
+                if (!primary.sessionCurrent()) throw CancellationException("Primary catalog form session changed")
+            }
             id
         }
     }
@@ -2890,9 +2940,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         .put("after", after.toString()).put("recordedAt", recordedAt.toString())
 
     private suspend fun appendPrimaryCatalog(primary: PrimaryCheckoutContext, authority: PrimaryLocalAuthorityRow,
-        operationId: String, productId: String, kind: String, fields: JSONObject, inputDigest: String? = null) {
+        operationId: String, productId: String, kind: String, fields: JSONObject, inputDigest: String? = null,
+        extraChanges: List<JSONObject> = emptyList()) {
         val catalog = dao.capturePrimaryCatalog(authority.datasetId, authority.liveEpoch, primary.member.uid,
-            operationId, kind, productId, fields)
+            operationId, kind, productId, fields, extraChanges)
         val body = canonicalLiveJson(JSONObject().put("schemaVersion", 1).put("kind", "catalog-stock")
             .put("actorUid", primary.member.uid).put("operationId", operationId).put("catalog", catalog))
         appendPrimaryJournal(primary, authority, operationId, "catalog-stock", body, productId, inputDigest)
