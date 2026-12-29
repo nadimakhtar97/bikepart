@@ -1697,3 +1697,95 @@ test('a sealed primary can be replaced at the same global baseline without rewri
   assert.equal(p.db.rows.get(p.stock).onHand,'11');assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,2)
   assert.equal((await finish(p.f.other.privateKey)).lastConfirmedSequence,2) // lost activation response after movement
 })
+
+function replaceAuthorityFixture(p,confirmed){
+  const scope=p.f.scope,old=p.record.authorityEpoch,newKey=p.f.other.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  p.db.rows.set(p.base+'/checkoutAuthorityTransitions/'+old,{schemaVersion:1,mode:'normal',state:'retired',datasetId:scope.datasetId,
+    liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,authorityEpoch:old,installationId:p.f.device.installationId,
+    drainId:randomUUID(),requestedBy:'admin',requestedAt:1,sealedBy:'owner',sealedAt:2,sealedSequence:confirmed})
+  p.db.rows.set(p.authority,{...p.db.rows.get(p.authority),state:'active',authorityEpoch:old+1,
+    primaryInstallationId:readDeviceKey(newKey).installationId,publicKeySpki:newKey,lastConfirmedSequence:confirmed})
+}
+test('a historical confirmed checkout remains origin-readable with original receipt and cannot mutate stock or authorize another actor',async()=>{
+  const p=mediatedSaleFixture(),old=p.record.authorityEpoch
+  await p.call(p.make('submit'));await p.call(p.make('claim','owner'));await p.publish()
+  replaceAuthorityFixture(p,1)
+  p.db.rows.set(p.authority,{...p.db.rows.get(p.authority),lastConfirmedSequence:2})
+  p.db.rows.set(p.stock,{...p.db.rows.get(p.stock),authorityEpoch:old+1,revision:2,onHand:'7',operationId:randomUUID()})
+  const before=structuredClone(p.db.rows),status=await p.call(p.make('status'))
+  assert.equal(status.state,'confirmed');assert.equal(status.authorityEpoch,old)
+  assert.equal(status.receipt.sequence,1);assert.equal(status.receipt.stockHeads[0].onHand,'7')
+  assert.equal(status.receipt.stockHeads[0].authorityEpoch,old)
+  assert.deepEqual(p.db.rows,before)
+  await assert.rejects(p.call(p.make('status','owner')))
+  await assert.rejects(p.call(p.make('submit')))
+  await assert.rejects(p.call(p.make('claim','owner')))
+  await assert.rejects(p.call(p.make('cancel')))
+  assert.deepEqual(p.db.rows,before)
+  const attempt=p.make('submit',p.staff,randomUUID())
+  attempt.envelope.authorityEpoch=old+1
+  attempt.signature=sign('sha256',authority.secondaryRequestProofBytes(attempt.envelope),p.secondary.privateKey).toString('base64url')
+  assert.equal((await p.call(attempt)).rejectionReason,'cart-already-sold')
+  const query=p.make('status',p.staff,attempt.envelope.requestId)
+  query.envelope.authorityEpoch=old+1
+  query.signature=sign('sha256',authority.secondaryRequestProofBytes(query.envelope),p.secondary.privateKey).toString('base64url')
+  const terminal=await p.call(query)
+  assert.equal(terminal.terminal.sequence,1);assert.equal(terminal.receipt,undefined)
+  assert.equal(p.db.rows.get(p.stock).onHand,'7')
+})
+test('historical confirmed stock request verifies old selected key via the sealed transition and stays read-only',async()=>{
+  const p=mediatedMovementFixture()
+  await p.call(p.submit);await p.call(p.make('claim','owner'));const confirmation=await p.publish()
+  replaceAuthorityFixture(p,1)
+  const before=structuredClone(p.db.rows),status=await p.call(p.make('status'))
+  assert.equal(status.state,'confirmed');assert.deepEqual(status.confirmation,{operationId:p.requestId,sequence:1,payloadSha256:confirmation.payloadSha256})
+  await assert.rejects(p.call(p.make('claim','owner')))
+  await assert.rejects(p.call(p.make('submit')))
+  await assert.rejects(p.call(p.make('status','owner')))
+  assert.deepEqual(p.db.rows,before)
+})
+test('only an ordinary cancelled/rejected prior-epoch cart may submit again; unknown lost outcome is never automatically retried',async()=>{
+  for(const unknown of [false,true]){
+    const p=secondaryRequestFixture(),old=p.record.authorityEpoch
+    await p.call(p.make('submit'));await p.call(p.make('cancel'))
+    if(unknown){
+      const path=p.base+'/primaryCheckoutRequests/'+p.requestId
+      p.db.rows.set(path,{...p.db.rows.get(path),state:'rejected',rejectionReason:'primary-lost-review',unknownOutcome:true})
+    }
+    replaceAuthorityFixture(p,0)
+    const attempt=p.make('submit',p.staff,randomUUID())
+    attempt.envelope.authorityEpoch=old+1
+    attempt.signature=sign('sha256',authority.secondaryRequestProofBytes(attempt.envelope),p.secondary.privateKey).toString('base64url')
+    if(unknown)await assert.rejects(p.call(attempt))
+    else assert.equal((await p.call(attempt)).state,'pending')
+  }
+})
+test('an uncertain old submission may be released only by read-only exact signed proof of non-admission',async()=>{
+  const p=secondaryRequestFixture(),submit=p.make('submit')
+  const old=p.record.authorityEpoch
+  const proof=p.make('status',p.staff,p.requestId,submit.payload)
+  await assert.rejects(p.call(proof)) // old active writer can still admit
+  p.db.rows.set(p.authority,{...p.db.rows.get(p.authority),state:'draining'})
+  assert.equal((await p.call(proof)).rejectionReason,'never-admitted')
+  await assert.rejects(p.call(submit))
+  replaceAuthorityFixture(p,0)
+  const before=structuredClone(p.db.rows)
+  const result=await p.call(proof)
+  assert.equal(result.authorityEpoch,old);assert.equal(result.rejectionReason,'never-admitted')
+  assert.equal(result.payloadSha256,submit.envelope.payloadSha256)
+  assert.equal(result.cartId,p.cartId);assert.deepEqual(p.db.rows,before)
+  await assert.rejects(p.call(submit)) // original old submission can no longer arrive
+  p.db.rows.set(p.base+'/primaryCartTerminals/'+p.cartId,{schemaVersion:1})
+  await assert.rejects(p.call(proof)) // cannot prove cart was never sold
+})
+test('uncertain old stock operation non-admission is origin-signed and never creates a stock write',async()=>{
+  const p=secondaryStockFixture(),submit=p.make('submit'),proof=p.make('status',p.staff,p.requestId,submit.payload)
+  await assert.rejects(p.call(proof))
+  replaceAuthorityFixture(p,0)
+  const before=structuredClone(p.db.rows)
+  assert.equal((await p.call(proof)).rejectionReason,'never-admitted')
+  assert.deepEqual(p.db.rows,before)
+  await assert.rejects(p.call(submit))
+  p.db.rows.set(p.base+'/stockOperations/'+p.requestId,{schemaVersion:1})
+  await assert.rejects(p.call(proof))
+})

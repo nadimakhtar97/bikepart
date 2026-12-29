@@ -86,6 +86,15 @@ class PrimaryFreshSetupProjectionTest {
                 assertEquals(size.toLong(), setup.downloadStock(shop, client.status()) { true })
                 assertEquals(251, snapshotCalls) // 250 successful pages, one interrupted request
                 shop.requirePrimarySetupStock(scope, 1L, size.toLong())
+                val rebindStarted = android.os.SystemClock.elapsedRealtime()
+                val replacement = com.nadim.bikepart.sync.PrimaryAuthorityStatus("preparing", "b".repeat(64), 2L, size.toLong())
+                assertTrue(runCatching { shop.rebindPrimaryFollower(scope, replacement.copy(lastConfirmedSequence = size.toLong()-1), member) { true } }.isFailure)
+                shop.rebindPrimaryFollower(scope, replacement, member) { true }
+                assertEquals(size.toLong(), shop.primaryProjectionSequence(scope, 2L))
+                shop.requirePrimarySetupStock(scope, 2L, size.toLong())
+                assertEquals(251, snapshotCalls)
+                assertTrue(runCatching { shop.primaryProjectionSequence(scope, 1L) }.isFailure)
+                android.util.Log.i("PrimarySetupScale", "rebind_products=$size elapsedMs=${android.os.SystemClock.elapsedRealtime()-rebindStarted}")
                 val db = Shop.openDatabase(context, name)
                 try {
                     val rows = db.dao().checkoutBalances(listOf(id(1), id(200), id(size)))
@@ -222,6 +231,28 @@ class PrimaryFreshSetupProjectionTest {
             }
         } finally { context.deleteDatabase(name) }
         Unit
+    }
+
+    @Test fun partialReceiptHeadWithoutCursorRestartsOnlyReadOnlyProjectionAfterHandoff() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "primary-partial-rebind-" + UUID.randomUUID() + ".db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val product = shop.createProduct("Synthetic part", shop.snapshot().categories.first().id, "", "5", "10")
+                val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+                val db = Shop.openDatabase(context, name)
+                try {
+                    db.dao().putPrimaryStockProjection(com.nadim.bikepart.shop.PrimaryStockProjectionRow(product,
+                        scope.projectId, scope.shopId, scope.datasetId, scope.liveEpoch, scope.checkoutFence, 1L, 2L, 5L,
+                        UUID.randomUUID().toString()))
+                } finally { db.close() }
+                shop.rebindPrimaryFollower(scope, com.nadim.bikepart.sync.PrimaryAuthorityStatus("preparing", "b".repeat(64), 2L, 3L), member) { true }
+                assertEquals(5L, shop.snapshot().products.single().quantity)
+                assertEquals(null, shop.primaryStockSnapshotProgress(scope, 2L))
+                val reopened = Shop.openDatabase(context, name)
+                try { assertTrue(reopened.dao().primaryStockProjections(listOf(product)).isEmpty()) } finally { reopened.close() }
+            }
+        } finally { context.deleteDatabase(name) }
     }
 
 }

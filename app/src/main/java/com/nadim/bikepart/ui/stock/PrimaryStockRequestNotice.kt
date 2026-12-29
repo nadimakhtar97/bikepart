@@ -23,10 +23,13 @@ internal fun PrimaryStockRequestNotice(request: PrimaryStockNotice, busy: Boolea
         "claimed" -> R.string.primary_checkout_processing
         "confirmed" -> if (lifecycle) R.string.primary_catalog_request_confirmed else R.string.primary_stock_confirmed
         "cancelled" -> R.string.primary_checkout_cancelled
-        else -> if (lifecycle) R.string.primary_catalog_request_rejected else R.string.primary_stock_rejected
+        else -> if (request.rejectionReason == "primary-lost-review") R.string.primary_request_lost_review
+            else if (lifecycle) R.string.primary_catalog_request_rejected else R.string.primary_stock_rejected
     }
     val detail = when (request.rejectionReason) {
         "stock-changed" -> R.string.primary_stock_review_changed
+        "primary-lost-review" -> R.string.primary_stock_lost_review_detail
+        "never-admitted" -> R.string.primary_request_never_admitted
         "permission-denied" -> R.string.primary_stock_permission_denied
         "product-unavailable" -> R.string.primary_stock_product_unavailable
         "insufficient-stock" -> R.string.primary_checkout_insufficient_stock

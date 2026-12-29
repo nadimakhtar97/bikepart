@@ -1201,20 +1201,35 @@ async function verifiedAlreadySoldTerminal(tx,shop,row,scope,authority){
     shop.collection('sales').doc(row.cartId),shop.collection('primaryStockCommits').doc(row.cartId))
   const terminal=terminalSnap.data(),sale=saleSnap.data(),commit=commitSnap.data()
   if(!terminal||terminal.schemaVersion!==1||terminal.cartId!==row.cartId||terminal.saleId!==row.cartId||
-    terminal.datasetId!==scope.datasetId||terminal.liveEpoch!==scope.liveEpoch||terminal.authorityEpoch!==row.authorityEpoch||
+    terminal.datasetId!==scope.datasetId||terminal.liveEpoch!==scope.liveEpoch||!positive(terminal.authorityEpoch)||terminal.authorityEpoch>row.authorityEpoch||
     !hashHex(terminal.payloadSha256)||!sale||sale.schemaVersion!==1||sale.operationId!==row.cartId||
     sale.outcome!=='confirmed'||sale.actorUid!==terminal.actorUid||sale.datasetId!==scope.datasetId||
-    sale.liveEpoch!==scope.liveEpoch||sale.authorityEpoch!==row.authorityEpoch||sale.payloadSha256!==terminal.payloadSha256||
+    sale.liveEpoch!==scope.liveEpoch||sale.authorityEpoch!==terminal.authorityEpoch||sale.payloadSha256!==terminal.payloadSha256||
     !positive(sale.sequence)||sale.sequence>authority.lastConfirmedSequence||typeof sale.payloadJson!=='string'||
     createHash('sha256').update(sale.payloadJson,'utf8').digest('hex')!==sale.payloadSha256||
     !commit||commit.schemaVersion!==1||commit.operationId!==row.cartId||commit.outcome!=='confirmed'||
     commit.datasetId!==scope.datasetId||commit.liveEpoch!==scope.liveEpoch||commit.checkoutFence!==scope.checkoutFence||
-    commit.authorityEpoch!==row.authorityEpoch||commit.sequence!==sale.sequence||commit.payloadSha256!==sale.payloadSha256)changed()
+    commit.authorityEpoch!==terminal.authorityEpoch||commit.sequence!==sale.sequence||commit.payloadSha256!==sale.payloadSha256)changed()
   return {saleId:row.cartId,sequence:sale.sequence,payloadSha256:sale.payloadSha256}
 }
 function sameRequestScope(row,scope,epoch){
   return row?.schemaVersion===1&&row.datasetId===scope.datasetId&&row.liveEpoch===scope.liveEpoch&&
     row.checkoutFence===scope.checkoutFence&&row.authorityEpoch===epoch
+}
+
+/** Historical request queries are origin-only. Old epochs cannot submit,
+ * claim, cancel or publish. Even the new primary may not impersonate the
+ * previous executor when reading an old cashier's request. */
+function historicalRequestStatus(authority,scope,epoch,action){
+  if(authority?.schemaVersion!==1||authority.datasetId!==scope.datasetId||authority.liveEpoch!==scope.liveEpoch||
+    !positive(authority.authorityEpoch)||epoch>authority.authorityEpoch||!nonnegative(authority.lastConfirmedSequence)||
+    !['preparing','active','draining','retired','recovery-required'].includes(authority.state))changed()
+  const historical=epoch!==authority.authorityEpoch||!['active','draining'].includes(authority.state)
+  if(historical&&action!=='status')changed()
+  return historical
+}
+function requireHistoricalTerminal(row,authority,epoch){
+  if((epoch<authority.authorityEpoch||authority.state==='retired')&&!['confirmed','cancelled','rejected'].includes(row.state))changed()
 }
 
 /** All transitions are transactional. A pending request has no stock effect;
@@ -1226,8 +1241,9 @@ export async function processSecondaryCheckoutRequest(options,request){
   const uid=await verifiedUid(options),envelope=request.envelope
   const proof=secondaryRequestProofBytes(envelope),scope=envelope.scope,action=envelope.action
   if(uid!==envelope.actorUid||createHash('sha256').update(request.payload,'utf8').digest('hex')!==envelope.payloadSha256)deny()
-  const cart=action==='submit'?validateSecondaryCart(request.payload):null
-  if(action==='reject'?!secondaryRequestRejectionReasons.has(request.payload):action!=='submit'&&request.payload!=='')deny()
+  const statusProof=action==='status'&&request.payload!==''
+  const cart=action==='submit'||statusProof?validateSecondaryCart(request.payload):null
+  if(action==='reject'?!secondaryRequestRejectionReasons.has(request.payload):action!=='submit'&&!statusProof&&request.payload!=='')deny()
   const shop=shopFor(options,scope),requestRef=shop.collection('primaryCheckoutRequests').doc(envelope.requestId)
   return options.db.runTransaction(async tx=>{
     const [live,member,authoritySnap,deviceSnap,stored]=await tx.getAll(shop.collection('sync').doc('live'),
@@ -1236,9 +1252,8 @@ export async function processSecondaryCheckoutRequest(options,request){
     const authority=authoritySnap.data(),row=stored.data(),device=deviceSnap.data()
     requireAuthorityScope(options.config,live.data(),scope)
     requireCheckoutMember(member.data())
-    if(authority?.schemaVersion!==1||!['active','draining'].includes(authority.state)||authority.datasetId!==scope.datasetId||
-      authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==envelope.authorityEpoch)changed()
-    const isPrimary=envelope.installationId===authority.primaryInstallationId
+    const historical=historicalRequestStatus(authority,scope,envelope.authorityEpoch,action)
+    const isPrimary=!historical&&envelope.installationId===authority.primaryInstallationId
     // Primary execution may use any current checkout-authorized user on the
     // selected phone. Other installations are bound to their enrolled actor.
     const encodedKey=isPrimary?authority.publicKeySpki:device?.publicKeySpki
@@ -1301,10 +1316,15 @@ export async function processSecondaryCheckoutRequest(options,request){
       }
       const pointer=pointerSnap.data()
       if(pointer){
-        if(!sameRequestScope(pointer,scope,envelope.authorityEpoch)||pointer.cartId!==cart.cartId||!uuid(pointer.requestId))changed()
+        if(!positive(pointer.authorityEpoch)||pointer.authorityEpoch>envelope.authorityEpoch||
+          !sameRequestScope(pointer,scope,pointer.authorityEpoch)||pointer.cartId!==cart.cartId||!uuid(pointer.requestId))changed()
         const previous=(await tx.get(shop.collection('primaryCheckoutRequests').doc(pointer.requestId))).data()
-        if(!sameRequestScope(previous,scope,envelope.authorityEpoch)||previous.cartId!==cart.cartId||
-          !['cancelled','rejected'].includes(previous.state))changed()
+        if(!sameRequestScope(previous,scope,pointer.authorityEpoch)||previous.cartId!==cart.cartId||
+          !['cancelled','rejected'].includes(previous.state)||previous.rejectionReason==='primary-lost-review'||previous.unknownOutcome===true)changed()
+        if(pointer.authorityEpoch<envelope.authorityEpoch){
+          const priorCart=validateSecondaryCart(previous.payload)
+          if(priorCart.originDeviceId!==cart.originDeviceId||priorCart.cartNumber!==cart.cartNumber||priorCart.cartId!==cart.cartId)changed()
+        }
       }
       const next={schemaVersion:1,requestId:envelope.requestId,cartId:cart.cartId,cashierUid:uid,
         originInstallationId:installationId,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
@@ -1317,10 +1337,25 @@ export async function processSecondaryCheckoutRequest(options,request){
       writeCheckoutWake(tx,shop,scope,envelope.authorityEpoch)
       return requestResult(next)
     }
+    if(statusProof){
+      if((!historical&&authority.state!=='draining')||isPrimary)deny()
+      if(!row){
+        const generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+        const collisions=await tx.getAll(shop.collection('primaryCheckoutCartRequests').doc(cart.cartId),
+          shop.collection('sales').doc(cart.cartId),shop.collection('stockOperations').doc(cart.cartId),
+          shop.collection('primaryCartTerminals').doc(cart.cartId),shop.collection('primaryStockCommits').doc(cart.cartId),
+          shop.collection('primaryStockRequests').doc(envelope.requestId),generation.collection('results').doc(envelope.requestId))
+        if(collisions.some(s=>s.exists))changed()
+        return {requestId:envelope.requestId,cartId:cart.cartId,state:'rejected',authorityEpoch:envelope.authorityEpoch,
+          payloadSha256:envelope.payloadSha256,rejectionReason:'never-admitted'}
+      }
+      if(row.payload!==request.payload||row.payloadSha256!==envelope.payloadSha256)changed()
+    }
     if(!sameRequestScope(row,scope,envelope.authorityEpoch)||row.requestId!==envelope.requestId)changed()
     const isOrigin=row.cashierUid===uid&&row.originInstallationId===installationId
     if(action==='status'){
-      if(!isOrigin&&!isPrimary)deny()
+      if(!isOrigin&&!isPrimary||historical&&!isOrigin)deny()
+      if(historical)requireHistoricalTerminal(row,authority,envelope.authorityEpoch)
       const result=requestResult(row,isPrimary)
       if(row.state==='confirmed'){
         const sale=(await tx.get(shop.collection('sales').doc(row.cartId))).data()
@@ -1339,11 +1374,13 @@ export async function processSecondaryCheckoutRequest(options,request){
           const head=snap.data()
           if(!exactShape(head,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
             head.schemaVersion!==1||head.datasetId!==scope.datasetId||head.liveEpoch!==scope.liveEpoch||
-            head.authorityEpoch!==envelope.authorityEpoch||!positive(head.revision)||
+            !positive(head.authorityEpoch)||head.authorityEpoch<sale.authorityEpoch||head.authorityEpoch>authority.authorityEpoch||!positive(head.revision)||
             head.revision<sale.sequence||head.revision>authority.lastConfirmedSequence||!uuid(head.operationId)||
-            (head.revision===sale.sequence&&(head.operationId!==row.cartId||head.onHand!==lines[i].resultingBalance)))changed()
+            (head.revision===sale.sequence&&(head.authorityEpoch!==sale.authorityEpoch||head.operationId!==row.cartId||head.onHand!==lines[i].resultingBalance)))changed()
           decimal(head.onHand)
-          return {productId:lines[i].productId,...head}
+          // Receipt's original epoch remains unchanged; this is read-only
+          // current head evidence normalized to the request's wire scope.
+          return {productId:lines[i].productId,...head,authorityEpoch:row.authorityEpoch}
         })
         result.receipt={payload:sale.payloadJson,payloadSha256:sale.payloadSha256,sequence:sale.sequence,stockHeads:heads}
       }
@@ -1553,7 +1590,16 @@ function verifiedPrivateArrivalCost(record,movement,scope,epoch,sequence,movemen
 }
 async function verifiedStockRequestConfirmation(tx,shop,row,scope,authority){
   if(row.state!=='confirmed'||!positive(row.sequence)||row.sequence>authority.lastConfirmedSequence||
-    !hashHex(row.confirmationSha256)||row.claimedInstallationId!==authority.primaryInstallationId)changed()
+    !hashHex(row.confirmationSha256)||!hashHex(row.claimedInstallationId)||row.authorityEpoch>authority.authorityEpoch)changed()
+  if(row.authorityEpoch===authority.authorityEpoch){
+    if(row.claimedInstallationId!==authority.primaryInstallationId)changed()
+  }else{
+    const transition=(await tx.get(shop.collection('checkoutAuthorityTransitions').doc(String(row.authorityEpoch)))).data()
+    if(!transition||!positive(transition.sealedSequence)||row.sequence>transition.sealedSequence||
+      transition.sealedSequence>authority.lastConfirmedSequence)changed()
+    requireDrainTransition(transition,{authorityEpoch:row.authorityEpoch,primaryInstallationId:row.claimedInstallationId,
+      lastConfirmedSequence:transition.sealedSequence},scope,'retired')
+  }
   const [opSnap,commitSnap]=await tx.getAll(shop.collection('stockOperations').doc(row.requestId),shop.collection('primaryStockCommits').doc(row.requestId))
   const op=opSnap.data(),commit=commitSnap.data()
   if(!op||!commit||op.schemaVersion!==1||commit.schemaVersion!==1||op.outcome!=='confirmed'||commit.outcome!=='confirmed'||
@@ -1607,11 +1653,12 @@ export async function processSecondaryStockRequest(options,request){
   const uid=await verifiedUid(options),envelope=request.envelope,proof=secondaryStockRequestProofBytes(envelope)
   const scope=envelope.scope,action=envelope.action,epoch=envelope.authorityEpoch,id=envelope.requestId
   if(uid!==envelope.actorUid||createHash('sha256').update(request.payload,'utf8').digest('hex')!==envelope.payloadSha256)deny()
-  const submitted=action==='submit'?validateSecondaryStockIntent(request.payload,id):null
+  const statusProof=action==='status'&&request.payload!==''
+  const submitted=action==='submit'||statusProof?validateSecondaryStockIntent(request.payload,id):null
   if(submitted?.kind!=='opening'&&Buffer.byteLength(request.payload,'utf8')>12000)deny()
   if(submitted?.kind==='opening'&&(submitted.catalog.actorUid!==uid||submitted.catalog.datasetId!==scope.datasetId||
     submitted.catalog.epoch!==scope.liveEpoch))deny()
-  if(action==='reject'?!stockRequestRejectionReasons.has(request.payload):action!=='submit'&&request.payload!=='')deny()
+  if(action==='reject'?!stockRequestRejectionReasons.has(request.payload):action!=='submit'&&!statusProof&&request.payload!=='')deny()
   const shop=shopFor(options,scope),requestRef=shop.collection('primaryStockRequests').doc(id)
   const queue=shop.collection('primaryStockQueue').doc(String(epoch)).collection('requests'),queueRef=queue.doc(id)
   return options.db.runTransaction(async tx=>{
@@ -1621,9 +1668,8 @@ export async function processSecondaryStockRequest(options,request){
     const authority=authoritySnap.data(),member=memberSnap.data(),row=stored.data(),device=deviceSnap.data()
     requireAuthorityScope(options.config,live.data(),scope)
     requireActiveMember(member)
-    if(authority?.schemaVersion!==1||!['active','draining'].includes(authority.state)||authority.datasetId!==scope.datasetId||
-      authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==epoch)changed()
-    const isPrimary=envelope.installationId===authority.primaryInstallationId
+    const historical=historicalRequestStatus(authority,scope,epoch,action)
+    const isPrimary=!historical&&envelope.installationId===authority.primaryInstallationId
     const encodedKey=isPrimary?authority.publicKeySpki:device?.publicKeySpki
     if(!isPrimary&&(device?.schemaVersion!==1||device.installationId!==envelope.installationId||device.enrolledUid!==uid||
       device.datasetId!==scope.datasetId||device.liveEpoch!==scope.liveEpoch))deny()
@@ -1669,6 +1715,20 @@ export async function processSecondaryStockRequest(options,request){
       writeCheckoutWake(tx,shop,scope,epoch)
       return stockRequestResult(next)
     }
+    if(statusProof){
+      if((!historical&&authority.state!=='draining')||isPrimary||!canStockIntent(member,submitted))deny()
+      if(!row){
+        const generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+        const collisions=await tx.getAll(shop.collection('stockOperations').doc(id),shop.collection('sales').doc(id),
+          shop.collection('primaryStockCommits').doc(id),shop.collection('primaryCheckoutRequests').doc(id),
+          shop.collection('primaryCheckoutCartRequests').doc(id),generation.collection('cartHeads').doc('carts-'+id),
+          generation.collection('results').doc(id))
+        if(collisions.some(s=>s.exists))changed()
+        return {requestId:id,kind:submitted.kind,state:'rejected',authorityEpoch:epoch,
+          payloadSha256:envelope.payloadSha256,rejectionReason:'never-admitted'}
+      }
+      if(row.payload!==request.payload||row.payloadSha256!==envelope.payloadSha256)changed()
+    }
     if(!sameRequestScope(row,scope,epoch)||row.requestId!==id||typeof row.payload!=='string'||
       createHash('sha256').update(row.payload,'utf8').digest('hex')!==row.payloadSha256)changed()
     const intent=validateSecondaryStockIntent(row.payload,id)
@@ -1677,7 +1737,8 @@ export async function processSecondaryStockRequest(options,request){
     if(isOrigin){if(!canStockIntent(member,intent))deny()}
     else{if(!isPrimary)deny();requireCheckoutMember(member)}
     if(action==='status'){
-      if(!isOrigin&&!isPrimary)deny()
+      if(!isOrigin&&!isPrimary||historical&&!isOrigin)deny()
+      if(historical)requireHistoricalTerminal(row,authority,epoch)
       const result=stockRequestResult(row,isPrimary&&row.state==='claimed'&&row.claimedInstallationId===installationId)
       if(row.state==='confirmed')result.confirmation=await verifiedStockRequestConfirmation(tx,shop,row,scope,authority)
       return result

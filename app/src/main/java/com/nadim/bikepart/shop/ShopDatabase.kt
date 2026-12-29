@@ -282,7 +282,7 @@ internal interface ShopDao {
         OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
         OR EXISTS(SELECT 1 FROM online_checkout_receipts) OR EXISTS(SELECT 1 FROM customer_contact_outbox)
         OR EXISTS(SELECT 1 FROM live_sync_outbox WHERE state IN ('awaiting-enrollment','pending','awaiting-result','rejected-awaiting-apply'))
-        OR EXISTS(SELECT 1 FROM secondary_checkout_requests WHERE state NOT IN ('applied','rejected','cancelled')
+        OR EXISTS(SELECT 1 FROM secondary_checkout_requests WHERE state NOT IN ('applied','rejected','cancelled','terminal-closed')
             OR (direction = 'outgoing' AND state = 'rejected' AND rejectionReason = 'cart-already-sold'))
         OR EXISTS(SELECT 1 FROM secondary_stock_requests WHERE state NOT IN ('confirmed','rejected','cancelled'))""")
     suspend fun hasUnresolvedPrimaryReplacementWork(): Boolean
@@ -315,6 +315,29 @@ internal interface ShopDao {
         OR EXISTS(SELECT 1 FROM primary_stock_projection h LEFT JOIN products p ON p.id = h.productId WHERE p.id IS NULL)""")
     suspend fun incompletePrimarySetupStock(project: String, shop: String, dataset: String, epoch: String,
         fence: Long, authorityEpoch: Long, sequence: Long): Boolean
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM primary_stock_projection WHERE projectId != :project OR shopId != :shop
+        OR datasetId != :dataset OR liveEpoch != :epoch OR checkoutFence != :fence OR authorityEpoch != :oldEpoch
+        OR revision < 1 OR revision > :confirmed OR onHand < 0)""")
+    suspend fun invalidPrimaryProjectionFence(project: String, shop: String, dataset: String, epoch: String,
+        fence: Long, oldEpoch: Long, confirmed: Long): Boolean
+    @Query("""SELECT EXISTS(SELECT 1 FROM primary_stock_projection WHERE projectId != :project OR shopId != :shop
+        OR datasetId != :dataset OR liveEpoch != :epoch OR checkoutFence != :fence OR authorityEpoch < 1
+        OR authorityEpoch > :maxEpoch OR revision < 1 OR revision > :confirmed OR onHand < 0)""")
+    suspend fun invalidPrimaryProjectionScope(project: String, shop: String, dataset: String, epoch: String,
+        fence: Long, maxEpoch: Long, confirmed: Long): Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM primary_stock_projection WHERE authorityEpoch < :epoch)")
+    suspend fun hasOlderPrimaryProjectionHeads(epoch: Long): Boolean
+    @Query("UPDATE primary_stock_projection SET authorityEpoch = :nextEpoch WHERE authorityEpoch = :oldEpoch")
+    suspend fun rebindPrimaryProjectionEpoch(oldEpoch: Long, nextEpoch: Long)
+    @Query("DELETE FROM primary_stock_projection")
+    suspend fun clearPrimaryProjectionHeads()
+    @Query("DELETE FROM primary_stock_projection_cursor")
+    suspend fun clearPrimaryProjectionCursor()
+    @Query("DELETE FROM primary_stock_snapshot_progress")
+    suspend fun clearPrimarySnapshotProgress()
+    @Query("DELETE FROM primary_history_cursor")
+    suspend fun clearPrimaryHistoryCursor()
 
     @Query("SELECT * FROM primary_stock_projection WHERE productId IN (:ids)")
     suspend fun primaryStockProjections(ids: List<String>): List<PrimaryStockProjectionRow>
@@ -360,11 +383,11 @@ internal interface ShopDao {
     suspend fun insertSecondaryCheckoutRequest(row: SecondaryCheckoutRequestRow)
     @Update suspend fun updateSecondaryCheckoutRequest(row: SecondaryCheckoutRequestRow)
     @Query("""SELECT EXISTS(SELECT 1 FROM secondary_checkout_requests WHERE cartId = :cartId AND direction = 'outgoing'
-        AND (state IN ('unsent','submit-pending','pending','claimed','confirmed') OR (state = 'rejected' AND rejectionReason = 'cart-already-sold')))""")
+        AND (state IN ('unsent','submit-pending','pending','claimed','confirmed') OR (state = 'rejected' AND rejectionReason IN ('cart-already-sold','primary-lost-review'))))""")
     suspend fun hasFrozenSecondaryCart(cartId: String): Boolean
     @Query("""SELECT * FROM secondary_checkout_requests WHERE cartId = :cartId AND direction = 'outgoing'
         AND actorUid = :actorUid AND (state IN ('unsent','submit-pending','pending','claimed','confirmed')
-        OR (state = 'rejected' AND rejectionReason = 'cart-already-sold')) LIMIT 1""")
+        OR (state = 'rejected' AND rejectionReason IN ('cart-already-sold','primary-lost-review'))) LIMIT 1""")
     suspend fun pendingPrimaryCheckoutForCart(cartId: String, actorUid: String): SecondaryCheckoutRequestRow?
     @Query("""SELECT requestId, cartId, state, rejectionReason FROM secondary_checkout_requests
         WHERE cartId = :cartId AND direction = 'outgoing' AND actorUid = :actorUid
@@ -386,6 +409,20 @@ internal interface ShopDao {
         ORDER BY requestId LIMIT :limit""")
     suspend fun pendingActorSecondaryCheckoutRequests(direction: String, actorUid: String, installationId: String,
         datasetId: String, liveEpoch: String, epoch: Long, fence: Long, limit: Int): List<SecondaryCheckoutRequestRow>
+
+    @Query("""SELECT * FROM secondary_checkout_requests WHERE direction = 'outgoing' AND actorUid = :actorUid
+        AND installationId = :installationId AND projectId = :project AND shopId = :shop
+        AND datasetId = :dataset AND liveEpoch = :liveEpoch AND checkoutFence = :fence AND authorityEpoch < :epoch
+        AND (state IN ('unsent','submit-pending','pending','claimed','confirmed') OR (state = 'rejected' AND rejectionReason = 'cart-already-sold'))
+        ORDER BY requestId LIMIT 20""")
+    suspend fun pendingHistoricalCheckoutRequests(actorUid: String, installationId: String, project: String, shop: String,
+        dataset: String, liveEpoch: String, fence: Long, epoch: Long): List<SecondaryCheckoutRequestRow>
+    @Query("""SELECT * FROM secondary_stock_requests WHERE direction = 'outgoing' AND actorUid = :actorUid
+        AND installationId = :installationId AND projectId = :project AND shopId = :shop
+        AND datasetId = :dataset AND liveEpoch = :liveEpoch AND checkoutFence = :fence AND authorityEpoch < :epoch
+        AND state IN ('unsent','submit-pending','pending','claimed') ORDER BY requestId LIMIT 20""")
+    suspend fun pendingHistoricalStockRequests(actorUid: String, installationId: String, project: String, shop: String,
+        dataset: String, liveEpoch: String, fence: Long, epoch: Long): List<SecondaryStockRequestRow>
 
     @Query("SELECT * FROM secondary_stock_requests WHERE requestId = :requestId")
     suspend fun secondaryStockRequest(requestId: String): SecondaryStockRequestRow?

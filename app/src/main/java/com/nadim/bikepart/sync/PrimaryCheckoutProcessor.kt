@@ -93,11 +93,14 @@ internal class PrimaryCheckoutProcessor(
             }
             return drainPrimary(shop, grant, signer, current)
         }
-        // Do not treat a selected installation that lacks its verified Room
-        // baseline as a secondary. Explicit activation/recovery is required.
-        if (status.state != "active" || status.primaryInstallationId == installationId)
-            return PrimaryCheckoutDrain("not-ready", blockedReason = "authority-not-ready")
-        return drainFollower(shop, requireNotNull(status.authorityEpoch), current)
+        // A selected replacement without its local grant is read-only until
+        // the verified full baseline is available and activation succeeds.
+        val replacement = (status.authorityEpoch ?: 0L) > 1L
+        val canRead = status.state == "active" && (status.primaryInstallationId != installationId || replacement) ||
+            status.state == "draining" && status.primaryInstallationId != installationId ||
+            status.state == "preparing" && replacement
+        if (!canRead) return PrimaryCheckoutDrain("not-ready", blockedReason = "authority-not-ready")
+        return drainFollower(shop, status, current)
     }
 
     private suspend fun finishDraining(shop: Shop, signer: PrimaryCheckoutDeviceSigner, current: () -> Boolean): PrimaryCheckoutDrain {
@@ -245,20 +248,43 @@ internal class PrimaryCheckoutProcessor(
         return PrimaryCheckoutDrain("primary", retry = more, blockedReason = blocked, catchUp = more)
     }
 
-    private suspend fun drainFollower(shop: Shop, epoch: Long, current: () -> Boolean): PrimaryCheckoutDrain {
+    private suspend fun drainFollower(shop: Shop, status: PrimaryAuthorityStatus, current: () -> Boolean): PrimaryCheckoutDrain {
+        val epoch = requireNotNull(status.authorityEpoch)
+        shop.rebindPrimaryFollower(scope, status, member, current)
+        val submitCurrent = status.state == "active" && status.primaryInstallationId != installationId
         var retry = false
         var checkoutPending = false
         var blocked: String? = null
         var catchUp = false
         val signer = device
         if (signer != null && member.allows(ShopPermission.Checkout)) {
+            val old = shop.pendingHistoricalCheckoutRequests(scope, epoch, signer.publicIdentity.installationId, member)
+            for (row in old) {
+                ensureCurrent(current)
+                try {
+                    val result = shop.recoverHistoricalCheckoutRequest(row.requestId, epoch, requests, signer, member, current)
+                    when {
+                        result.state == "confirmed" -> shop.applyConfirmedSecondaryReceipt(result.requestId, scope, signer, member, epoch, current)
+                        result.state == "rejected" && result.rejectionReason == "cart-already-sold" ->
+                            shop.closeSecondaryAlreadySoldCart(result.requestId, scope, signer, member, current)
+                        result.state in setOf("unsent","submit-pending","pending","claimed") -> checkoutPending = true
+                    }
+                } catch (failure: PrimaryCheckoutFailure) {
+                    checkoutPending = true
+                    blocked = "historical-request-review"
+                }
+            }
+            if (old.size == 20) checkoutPending = true
+        }
+        if ((submitCurrent || status.state == "draining") && signer != null && member.allows(ShopPermission.Checkout)) {
             val local = shop.pendingActorSecondaryCheckoutRequests("outgoing", scope, epoch,
                 signer.publicIdentity.installationId, member.uid)
             for (row in local) {
                 ensureCurrent(current)
-                val result = shop.refreshSecondaryCheckoutRequest(row.requestId, requests, signer, member, current)
+                val result = if (submitCurrent) shop.refreshSecondaryCheckoutRequest(row.requestId, requests, signer, member, current)
+                else shop.recoverHistoricalCheckoutRequest(row.requestId, epoch, requests, signer, member, current, drainingCurrent = true)
                 when {
-                    result.state == "confirmed" -> shop.applyConfirmedSecondaryReceipt(result.requestId, scope, signer, member, current)
+                    result.state == "confirmed" -> shop.applyConfirmedSecondaryReceipt(result.requestId, scope, signer, member, sessionCurrent = current)
                     result.state == "rejected" && result.rejectionReason == "cart-already-sold" ->
                         shop.closeSecondaryAlreadySoldCart(result.requestId, scope, signer, member, current)
                     result.state in setOf("unsent", "submit-pending", "pending", "claimed") -> checkoutPending = true
@@ -269,6 +295,21 @@ internal class PrimaryCheckoutProcessor(
         retry = checkoutPending
         val stock = stockRequests
         if (stock != null && signer != null) {
+            val old = shop.pendingHistoricalStockRequests(scope, epoch, signer.publicIdentity.installationId, member)
+            for (row in old) {
+                ensureCurrent(current)
+                if (!canProcessStock(row)) { blocked = "stock-permission-required"; continue }
+                try {
+                    val result = shop.recoverHistoricalStockRequest(row.requestId, epoch, stock, signer, member, current)
+                    if (result.state in setOf("unsent","submit-pending","pending","claimed")) retry = true
+                } catch (failure: PrimaryCheckoutFailure) {
+                    retry = true
+                    blocked = "historical-request-review"
+                }
+            }
+            if (old.size == 20) retry = true
+        }
+        if ((submitCurrent || status.state == "draining") && stock != null && signer != null) {
             val local = shop.pendingActorSecondaryStockRequests("outgoing", scope, epoch, signer.publicIdentity.installationId, member.uid)
             for (row in local) {
                 ensureCurrent(current)
@@ -276,7 +317,8 @@ internal class PrimaryCheckoutProcessor(
                     blocked = "stock-permission-required"
                     continue
                 }
-                val result = shop.refreshSecondaryStockRequest(row.requestId, stock, signer, member, current)
+                val result = if (submitCurrent) shop.refreshSecondaryStockRequest(row.requestId, stock, signer, member, current)
+                else shop.recoverHistoricalStockRequest(row.requestId, epoch, stock, signer, member, current, drainingCurrent = true)
                 if (result.state in setOf("unsent", "submit-pending", "pending", "claimed")) retry = true
             }
             if (local.size == 20 && blocked == null) retry = true

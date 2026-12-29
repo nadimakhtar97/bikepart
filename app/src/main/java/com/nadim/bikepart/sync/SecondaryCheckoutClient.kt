@@ -371,7 +371,7 @@ internal class SecondaryCheckoutClient(
             (expectedCartId == null || expectedCartId == cartId) && (expectedHash == null || expectedHash == hash))
         val reason = if (body.has("rejectionReason")) body.string("rejectionReason") else null
         val receiptHash = if (body.has("receiptSha256")) body.string("receiptSha256") else null
-        require((state == "rejected") == (reason != null) && (reason == null || reason in rejectionReasons))
+        require((state == "rejected") == (reason != null) && (reason == null || reason in rejectionReasons || reason in setOf("never-admitted", "primary-lost-review")))
         require((state == "confirmed") == (receiptHash != null) && (receiptHash == null || requestHash.matches(receiptHash)))
         val rawPayload = if (body.has("payload")) body.string("payload") else null
         val cashier = if (body.has("cashierUid")) body.string("cashierUid") else null
@@ -418,6 +418,16 @@ internal class SecondaryCheckoutClient(
     suspend fun status(device: PrimaryCheckoutDeviceSigner, request: SecondaryCheckoutSummary, asPrimary: Boolean = false): SecondaryCheckoutReply =
         parse(command(device, request.authorityEpoch, "status", request.requestId), request.authorityEpoch,
             request.requestId, request.cartId, request.payloadSha256, asPrimary, status = true)
+
+    /** Read-only status of a previously attempted immutable request. The
+     * server may prove non-admission only after its old epoch is fenced. */
+    suspend fun historicalStatus(device: PrimaryCheckoutDeviceSigner, request: SecondaryCheckoutSummary,
+        exactPayload: String? = null): SecondaryCheckoutReply {
+        if (exactPayload != null) require(secondaryPayloadHash(exactPayload) == request.payloadSha256 &&
+            SecondaryCheckoutCart.read(exactPayload).cartId == request.cartId)
+        return parse(command(device, request.authorityEpoch, "status", request.requestId, exactPayload.orEmpty()),
+            request.authorityEpoch, request.requestId, request.cartId, request.payloadSha256, false, status = true)
+    }
 
     suspend fun list(device: PrimaryCheckoutDeviceSigner, epoch: Long): List<SecondaryCheckoutSummary> {
         val response = command(device, epoch, "list", UUID.randomUUID().toString())

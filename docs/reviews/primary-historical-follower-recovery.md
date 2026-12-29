@@ -1,0 +1,6 @@
+# Existing secondary phones across a primary replacement
+A verified new authority epoch keeps the same global stock sequence. A complete secondary stock projection is re-fenced in one Room transaction, without re-downloading 50,000 products or changing their quantities. An incomplete prior snapshot restarts only its read-only projection. Existing receipts and drafts are not rewritten. The selected replacement can obtain the full baseline while preparing, without admitting a new stock mutation.
+
+Previously admitted requests retain their exact origin, actor, installation and epoch. Old request status is read-only; a missed confirmed receipt preserves the original sale and never deducts from today's stock again. A locally marked attempted request can be released only after the server verifies its exact signed payload was never admitted and that no conflicting sale or operation exists. New requests cannot use the retired epoch. An unknown lost-phone outcome is not an ordinary rejection: a cart remains frozen and the user must review physical goods/payment before closure. The new absolute stock projection alone owns current on-hand.
+
+Normal draining also allows a secondary to read existing request status without starting a new request. No hosted deployment or merge. Lost phone physical reconciliation and final legacy allocation cleanup follow separately.
