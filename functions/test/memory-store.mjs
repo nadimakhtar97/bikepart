@@ -5,7 +5,7 @@ export function memoryStore() {
  const rows=new Map()
  const collection=path=>({doc:key=>doc(`${path}/${key}`),
   limit:size=>({query:true,path,size}),
-  orderBy:field=>{assert.equal(field,'__name__');return {startAt:start=>({endBefore:end=>({limit:size=>({query:true,path,size,start,end})})})}}})
+  orderBy:field=>{assert.equal(field,'__name__');return {limit:size=>({query:true,path,size}),startAfter:after=>({limit:size=>({query:true,path,size,after})}),startAt:start=>({endBefore:end=>({limit:size=>({query:true,path,size,start,end})})})}}})
  const doc=path=>({path,collection:name=>collection(`${path}/${name}`)})
  const snapshot=ref=>({ref,exists:rows.has(ref.path),data:()=>structuredClone(rows.get(ref.path))})
  return {doc,rows,async runTransaction(action) {
@@ -13,6 +13,7 @@ export function memoryStore() {
   const read=ref=>{assert.equal(writes.length,0,'all reads must precede writes');if(ref.query){
     const keys=[...rows.keys()].filter(key=>key.startsWith(ref.path+'/') && !key.slice(ref.path.length+1).includes('/'))
       .filter(key=>ref.start===undefined || (key.slice(ref.path.length+1)>=ref.start && key.slice(ref.path.length+1)<ref.end))
+      .filter(key=>ref.after===undefined || key.slice(ref.path.length+1)>ref.after)
       .sort().slice(0,ref.size)
     return {empty:keys.length===0,docs:keys.map(key=>snapshot(doc(key)))}
    }return snapshot(ref)}

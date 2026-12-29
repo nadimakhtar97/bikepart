@@ -1,7 +1,7 @@
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 import { beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority,
-  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, readPrimaryProjectionPage } from './primary-checkout-authority.mjs'
+  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, readPrimaryProjectionPage, readPrimaryStockSnapshotPage } from './primary-checkout-authority.mjs'
 
 const actions={
   beginEnrollment:{keys:['scope','publicKeySpki'],run:beginPrimaryEnrollment},
@@ -15,6 +15,7 @@ const actions={
   publishCatalog:{keys:['envelope','payload','signature'],run:publishPrimaryCatalog},
   secondaryRequest:{keys:['envelope','payload','signature'],run:processSecondaryCheckoutRequest},
   projectionPage:{keys:['scope','authorityEpoch','afterSequence','limit'],run:readPrimaryProjectionPage},
+  stockSnapshotPage:{keys:['scope','authorityEpoch','snapshotSequence','afterProductId','limit'],run:readPrimaryStockSnapshotPage},
   // Name this endpoint primaryCheckoutAuthorityStatus to avoid exposing raw records.
   authorityStatus:{keys:['scope'],run:readPrimaryAuthorityStatus},
 }
@@ -34,6 +35,12 @@ function parse(action,data){
     typeof value!=='string'||value.length<1||value.length>128))throw new Error('invalid-authority-request')
   if(action==='projectionPage'){
     if(!['authorityEpoch','afterSequence','limit'].every(key=>Number.isSafeInteger(data[key])))throw new Error('invalid-authority-request')
+    return {...data,scope:{...data.scope}}
+  }
+  if(action==='stockSnapshotPage'){
+    if(!Number.isSafeInteger(data.authorityEpoch)||!Number.isSafeInteger(data.limit)||
+      (data.snapshotSequence!==null&&!Number.isSafeInteger(data.snapshotSequence))||
+      (data.afterProductId!==null&&(typeof data.afterProductId!=='string'||data.afterProductId.length>36)))throw new Error('invalid-authority-request')
     return {...data,scope:{...data.scope}}
   }
   for(const key of actions[action].keys.filter(key=>key!=='scope')){

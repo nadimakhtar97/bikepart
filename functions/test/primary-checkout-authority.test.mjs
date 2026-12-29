@@ -712,6 +712,37 @@ test('projection caps each page at 200 distinct products, rejects gaps and retur
   p.db.rows.delete(base+'/primaryStockProjectionFeed/'+epoch+'/entries/'+String(2).padStart(16,'0'))
   await assert.rejects(read(1))
 })
+test('fresh stock snapshot pages by stable product ID and catches late inserts through feed cursor',async()=>{
+  const p=publicationFixture(),base='shops/'+p.config.shopId,scope=p.f.scope,epoch=p.record.authorityEpoch
+  const options={config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'}
+  const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0')
+  const head=(productId,revision,onHand,operationId=randomUUID())=>p.db.rows.set(base+'/stockBalances/'+productId,
+    {schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,authorityEpoch:epoch,onHand,revision,operationId})
+  head(id(10),1,'10');head(id(20),2,'20');head(id(30),3,'30')
+  p.db.rows.set(p.authority,{...p.record,lastConfirmedSequence:3})
+  const read=(snapshotSequence=null,afterProductId=null,limit=2)=>authority.readPrimaryStockSnapshotPage(options,
+    {scope,authorityEpoch:epoch,snapshotSequence,afterProductId,limit})
+  const first=await read()
+  assert.equal(first.snapshotSequence,3);assert.equal(first.done,false);assert.equal(first.nextProductId,id(20))
+  assert.deepEqual(first.stockHeads.map(h=>h.productId),[id(10),id(20)])
+  const operationId=randomUUID()
+  head(id(5),4,'5',operationId)
+  p.db.rows.set(base+'/primaryStockProjectionFeed/'+epoch+'/entries/'+String(4).padStart(16,'0'),
+    {schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
+      authorityEpoch:epoch,sequence:4,operationId,payloadSha256:'b'.repeat(64),kind:'opening',
+      stock:[{productId:id(5),before:'0',after:'5'}]})
+  p.db.rows.set(p.authority,{...p.record,lastConfirmedSequence:4})
+  const second=await read(first.snapshotSequence,first.nextProductId)
+  assert.equal(second.snapshotSequence,3);assert.equal(second.lastConfirmedSequence,4);assert.equal(second.done,true)
+  assert.deepEqual(second.stockHeads.map(h=>h.productId),[id(30)])
+  const incremental=await authority.readPrimaryProjectionPage(options,{scope,authorityEpoch:epoch,afterSequence:3,limit:20})
+  assert.equal(incremental.stockHeads[0].productId,id(5))
+  assert.equal(incremental.stockHeads[0].onHand,'5')
+  await assert.rejects(read(null,id(20)))
+  await assert.rejects(read(5,id(20)))
+  await assert.rejects(read(3,id(20),201))
+})
 test('claimed request rejects changed cashier, quote, customer, cash, revoked permission and request fingerprint',async()=>{
   const p=mediatedSaleFixture()
   await p.call(p.make('submit'))
