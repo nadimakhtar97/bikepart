@@ -165,6 +165,15 @@ internal class DefaultShopSession @Inject constructor(
                 { staged, session, records, current ->
                     privateProductPhotoSync().cacheSetupHeads(staged, session, records, current)
                 }
+            } else null,
+            primaryProjectionFactory = if (primaryCheckoutEnabled) {
+                { verified, member, current ->
+                    val marker = liveMarker(verified.datasetId)
+                    if (marker == null || marker.epoch != verified.epoch || !current()) null
+                    else primaryCheckoutConnection(verified.datasetId, marker, member, current)?.let {
+                        com.nadim.bikepart.sync.PrimaryFreshSetupProjection(it.client, member)
+                    }
+                }
             } else null)
 
     override val outboxActorChanges: Flow<String?> = callbackFlow {

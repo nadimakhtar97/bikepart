@@ -50,6 +50,7 @@ internal class PhoneSetupDownloader(
     private val reader: VerifiedShopReader = VerifiedShopReader(remoteShop, auth),
     private val protocol: ActiveShopProtocol = ActiveShopProtocol(remoteShop, auth),
     private val stagingPhotoCache: (suspend (Shop, LiveSyncSession, List<LiveRecord>, () -> Boolean) -> SetupFailure?)? = null,
+    private val primaryProjectionFactory: (suspend (VerifiedShop, ShopMembership, () -> Boolean) -> PrimaryFreshSetupProjection?)? = null,
 ) {
     private fun current(uid: String, sessionCurrent: () -> Boolean) =
         sessionCurrent() && auth.currentUser?.uid == uid
@@ -91,12 +92,25 @@ internal class PhoneSetupDownloader(
         val session = LiveSyncSession(verified.datasetId, verified.epoch, member)
         val isAdmin = member.role == ShopRole.Admin
         val canReadAllSales = member.allows(ShopPermission.ReadSales)
+        val primary = if (primaryProjectionFactory != null) {
+            try {
+                primaryProjectionFactory.invoke(verified, member, ::ok)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                return SetupResult.Failed(setupFailureFor(e), "primary-setup-proof:" + e.code.name)
+            } catch (_: Exception) {
+                return SetupResult.Failed(SetupFailure.LoadFailed, "primary-setup-proof-failed")
+            } ?: return SetupResult.Failed(SetupFailure.NotReady, "primary-setup-proof-missing")
+        } else null
+        suspend fun catalogRevision(): Long? = if (primary == null) protocol.stockBaseline(session, ::ok)
+            else protocol.primarySetupCatalogBaseline(session, ::ok)
 
         // Head revision under the verified marker. 0 with activation evidence is a
         // legitimate seeded shop (stockBaseline accepts it); null is not-ready.
         onStage(SetupStage.Baseline)
         val publicTarget = try {
-            protocol.stockBaseline(session) { ok() }
+            catalogRevision()
         } catch (e: FirebaseFirestoreException) {
             return SetupResult.Failed(setupFailureFor(e), "baseline:" + e.code.name)
         } ?: return SetupResult.Failed(SetupFailure.NotReady, "no-baseline")
@@ -128,10 +142,10 @@ internal class PhoneSetupDownloader(
         if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-commits")
 
         onStage(SetupStage.StockBalances)
-        val balances = readBalances(verified.datasetId, uid, sessionCurrent)
+        val balances = if (primary != null) emptyMap() else readBalances(verified.datasetId, uid, sessionCurrent)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "balances")
         onStage(SetupStage.Sales)
-        val sales = try {
+        val sales = if (primary != null) emptyList() else try {
             readSales(member, canReadAllSales, verified.datasetId, uid, sessionCurrent)
         } catch (e: FirebaseFirestoreException) {
             if (!isAdmin && e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
@@ -151,7 +165,7 @@ internal class PhoneSetupDownloader(
         // (head-coverage check below) — never by assuming unreadable history
         // is empty.
         onStage(SetupStage.Operations)
-        val operations = if (isAdmin) {
+        val operations = if (primary != null) emptyMap() else if (isAdmin) {
             readOperations(verified.datasetId, uid, sessionCurrent)
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "operations")
         } else when (val own = readOwnHeadOperations(member, balances.values, sales, verified.datasetId, uid, sessionCurrent)) {
@@ -194,6 +208,34 @@ internal class PhoneSetupDownloader(
                 }
             }
             if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-catalog")
+
+            if (primary != null) {
+                // No legacy balance, sales or operation collection reads are
+                // permitted in this mode. Stock comes from authoritative
+                // pages, history is independently scoped to the current actor.
+                onStage(SetupStage.StockBalances)
+                val proof = primary.load(staged, ::ok)
+                if (member.allows(ShopPermission.Checkout)) {
+                    val contacts = CustomerContactSync(remoteShop, auth).read(session, ::ok)
+                        ?: return SetupResult.Failed(SetupFailure.LoadFailed, "customer-contacts")
+                    if (!staged.applyCustomerContacts(contacts, session, ::ok))
+                        return SetupResult.Failed(SetupFailure.SessionChanged, "customer-contacts")
+                }
+                if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "before-primary-activation")
+                onStage(SetupStage.StagedValidation)
+                target.activateTrustedPrimarySetup(staged, proof, member, publicTarget, privateTarget,
+                    verifyImmediatelyBeforeFlip = {
+                        onStage(SetupStage.Recheck)
+                        check(ok() && reader.verifiedShop(member, ::ok) == verified) { "setup-session-changed" }
+                        check(catalogRevision() == publicTarget && (!isAdmin ||
+                            readAudienceRevision(base, "private") == privateTarget)) { "catalog-changed-during-setup" }
+                        primary.recheck(staged, proof, ::ok)
+                        check(ok()) { "setup-session-changed" }
+                        onStage(SetupStage.Activation)
+                    })
+                return SetupResult.Ready
+            }
+
 
             // STOP rule: every catalog product must have a balance head or an
             // opening initialization. Missing data is never invented as zero.
@@ -299,7 +341,7 @@ internal class PhoneSetupDownloader(
                 return SetupResult.Failed(SetupFailure.SessionChanged, "recheck-changed")
             }
             if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "before-activate")
-            if (protocol.stockBaseline(session) { ok() } != publicTarget ||
+            if (catalogRevision() != publicTarget ||
                 (isAdmin && readAudienceRevision(base, "private") != privateTarget)
             ) {
                 return SetupResult.Failed(SetupFailure.LoadFailed, "catalog-changed-during-setup")
@@ -327,7 +369,7 @@ internal class PhoneSetupDownloader(
     /** Production staging factory: fresh Room DB file whose state carries the verified dataset. */
     suspend fun productionStagedShop(datasetId: String): Shop {
         val name = "phone-setup-stage-${java.util.UUID.randomUUID()}.db"
-        val shop = Shop.open(context, name)
+        val shop = Shop.open(context, name, primarySharedRuntime = primaryProjectionFactory != null)
         // initialize() minted a random placeholder dataset; swap it for the verified
         // identity before any apply (stageLiveCommit/applyConfirmed* require equality).
         shop.retargetDatasetForSetup(datasetId)
@@ -425,29 +467,38 @@ internal class PhoneSetupDownloader(
             return null
         }
         if (!current(uid, sessionCurrent)) return reject(SetupReadReason.SessionChanged)
-        val snap = try {
-            base.collection("${audience}Heads").get(Source.SERVER).awaitResult()
-        } catch (e: FirebaseFirestoreException) {
-            rejected(e.setupReadReason())
-            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
-                e.isRetryableOutboxError()) return null
-            throw e
-        }
+        val collection = base.collection("${audience}Heads")
         val out = mutableListOf<SetupCatalogHead>()
-        for (doc in snap.documents) {
+        var lastId: String? = null
+        while (true) {
             if (!current(uid, sessionCurrent)) return reject(SetupReadReason.SessionChanged)
-            val record = try {
-                readHeadRecord(doc, rejected)
-            } catch (_: Exception) {
-                return null
-            } ?: return null
-            val kind = record.recordKey.substringBefore('-')
-            val privateRecord = kind == "productCosts" || kind == "openingCosts" || kind == "productPhotos"
-            if (kind == "carts" || privateRecord != (audience == "private")) {
-                return reject(SetupReadReason.WrongAudience)
+            val ordered = collection.orderBy(com.google.firebase.firestore.FieldPath.documentId()).limit(200)
+            val query = lastId?.let { ordered.startAfter(it) } ?: ordered
+            val snap = try {
+                query.get(Source.SERVER).awaitResult()
+            } catch (e: FirebaseFirestoreException) {
+                rejected(e.setupReadReason())
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED || e.isRetryableOutboxError()) return null
+                throw e
             }
-            val seeded = doc.get("recordedAtMillis") is Long || doc.getBoolean("legacyUnversioned") == true
-            out += SetupCatalogHead(record, seeded)
+            for (doc in snap.documents) {
+                if (lastId?.let { doc.id <= it } == true) return reject(SetupReadReason.InvalidKey)
+                lastId = doc.id
+                if (!current(uid, sessionCurrent)) return reject(SetupReadReason.SessionChanged)
+                val record = try {
+                    readHeadRecord(doc, rejected)
+                } catch (_: Exception) {
+                    return null
+                } ?: return null
+                val kind = record.recordKey.substringBefore('-')
+                val privateRecord = kind == "productCosts" || kind == "openingCosts" || kind == "productPhotos"
+                if (kind == "carts" || privateRecord != (audience == "private")) {
+                    return reject(SetupReadReason.WrongAudience)
+                }
+                val seeded = doc.get("recordedAtMillis") is Long || doc.getBoolean("legacyUnversioned") == true
+                out += SetupCatalogHead(record, seeded)
+            }
+            if (snap.documents.size < 200) break
         }
         return out
     }
