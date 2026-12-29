@@ -59,6 +59,10 @@ internal abstract class TestShopModule {
 internal class TestShopSession @Inject constructor() : ShopSession, ValidatedConnectivity {
     var photoReceiver: PrivateProductPhotoSync? = null
     override var managedPhotosEnabled: Boolean = false
+    override var primaryCheckoutEnabled: Boolean = false
+    var primaryCheckoutRunner: com.nadim.bikepart.sync.PrimaryCheckoutDrainRunner? = null
+    override fun primaryCheckoutRunner(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean) = primaryCheckoutRunner
     var managedPhotoFactory: (suspend (String, ShopMembership, () -> Boolean) -> com.nadim.bikepart.sync.ManagedPhotoSync?)? = null
     override suspend fun managedPhotoSync(datasetId: String, member: ShopMembership, current: () -> Boolean) =
         managedPhotoFactory?.invoke(datasetId, member, current)

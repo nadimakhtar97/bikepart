@@ -58,6 +58,11 @@ internal class OutboxSyncScheduler @Inject constructor(
             // Room emits committed changes. A new generation emits an initial snapshot, even if empty.
             coroutineScope {
                 launch { shop.observeStockSyncOutbox().distinctUntilChanged().collect { enqueue() } }
+                if (session.primaryCheckoutEnabled) launch {
+                    shop.observePrimaryDrainWork().distinctUntilChanged().filter { (journal, requests) ->
+                        journal.isNotEmpty() || requests.isNotEmpty()
+                    }.collect { enqueue() }
+                }
                 launch { shop.observeLiveProductOutbox().filter { it.isNotEmpty() }.collect { enqueue() } }
                 launch { shop.observeCustomerContactOutbox().filter { it.isNotEmpty() }.collect { enqueue() } }
                 launch { shop.observePendingPhotoManifests().filter { it.isNotEmpty() }.collect { enqueue() } }

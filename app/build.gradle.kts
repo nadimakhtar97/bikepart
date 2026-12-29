@@ -69,6 +69,7 @@ android {
 
         buildConfigField("boolean", "CONNECTED_STAGING", "false")
         buildConfigField("boolean", "MANAGED_PHOTO_SYNC", "false")
+        buildConfigField("boolean", "PRIMARY_CHECKOUT_RUNTIME", "false")
         buildConfigField("boolean", "PRODUCT_TEMPLATES_ENABLED", "false")
         buildConfigField("String", "STAGING_APP_ID", "\"\"")
         testInstrumentationRunner = "com.nadim.bikepart.ShopTestRunner"

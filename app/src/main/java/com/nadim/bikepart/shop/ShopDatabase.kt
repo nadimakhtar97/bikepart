@@ -264,6 +264,8 @@ internal interface ShopDao {
     suspend fun primaryCatalogRows(productId: String): List<PrimaryStockLedgerRow>
     @Query("SELECT * FROM primary_stock_ledger WHERE acknowledged = 0 ORDER BY sequence LIMIT :limit")
     suspend fun pendingPrimaryLedger(limit: Int): List<PrimaryStockLedgerRow>
+    @Query("SELECT operationId FROM primary_stock_ledger WHERE acknowledged = 0 ORDER BY sequence LIMIT 200")
+    fun observePendingPrimaryLedgerIds(): Flow<List<String>>
     @Query("UPDATE primary_stock_ledger SET acknowledged = 1 WHERE operationId = :operationId")
     suspend fun markPrimaryLedgerAcknowledged(operationId: String)
 
@@ -292,6 +294,10 @@ internal interface ShopDao {
         ('unsent','submit-pending','pending','claimed','local-sale','local-rejected','confirmed') OR (state = 'rejected' AND rejectionReason = 'cart-already-sold'))
         ORDER BY requestId LIMIT :limit""")
     suspend fun pendingSecondaryCheckoutRequests(direction: String, limit: Int): List<SecondaryCheckoutRequestRow>
+    @Query("""SELECT requestId || ':' || state FROM secondary_checkout_requests WHERE state IN
+        ('unsent','submit-pending','pending','claimed','local-sale','local-rejected','confirmed')
+        OR (state = 'rejected' AND rejectionReason = 'cart-already-sold') ORDER BY requestId LIMIT 200""")
+    fun observePendingPrimaryRequestStates(): Flow<List<String>>
     @Query("""SELECT * FROM secondary_checkout_requests WHERE direction = :direction AND actorUid = :actorUid
         AND installationId = :installationId AND datasetId = :datasetId AND liveEpoch = :liveEpoch
         AND authorityEpoch = :epoch AND checkoutFence = :fence AND (state IN

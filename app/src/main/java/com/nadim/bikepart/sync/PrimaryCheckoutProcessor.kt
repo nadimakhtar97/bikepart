@@ -13,14 +13,19 @@ internal data class PrimaryCheckoutDrain(
     val state: String,
     val retry: Boolean = false,
     val blockedReason: String? = null,
+    val catchUp: Boolean = false,
 )
+
+internal fun interface PrimaryCheckoutDrainRunner {
+    suspend fun drainOnce(shop: Shop, current: () -> Boolean): PrimaryCheckoutDrain
+}
 
 internal class PrimaryCheckoutProcessor(
     private val client: PrimaryCheckoutClient,
     private val requests: SecondaryCheckoutClient,
     private val device: PrimaryCheckoutDeviceSigner?,
     private val member: ShopMembership,
-) {
+) : PrimaryCheckoutDrainRunner {
     private val scope = client.scope
     private val installationId get() = device?.publicIdentity?.installationId
 
@@ -33,7 +38,7 @@ internal class PrimaryCheckoutProcessor(
      * Reachable primary processes requests automatically; a secondary pass
      * can submit/recover its own intent but never exercises stock authority.
      */
-    suspend fun drainOnce(shop: Shop, current: () -> Boolean): PrimaryCheckoutDrain {
+    override suspend fun drainOnce(shop: Shop, current: () -> Boolean): PrimaryCheckoutDrain {
         ensureCurrent(current)
         check(shop.datasetId() == scope.datasetId)
         val status = client.status()
@@ -79,7 +84,7 @@ internal class PrimaryCheckoutProcessor(
                 journalBudget--
             }
         }
-        if (!publishFirst()) return PrimaryCheckoutDrain("primary", retry = blocked == null, blockedReason = blocked)
+        if (!publishFirst()) return PrimaryCheckoutDrain("primary", retry = blocked == null, blockedReason = blocked, catchUp = blocked == null)
         if (!member.allows(ShopPermission.Checkout)) return PrimaryCheckoutDrain("primary")
         val epoch = grant.authorityEpoch
         val local = shop.pendingActorSecondaryCheckoutRequests("incoming", scope, epoch, grant.installationId, member.uid)
@@ -97,12 +102,12 @@ internal class PrimaryCheckoutProcessor(
         }
         // Recover existing durable claims before asking the server for more.
         for (row in local) if (!complete(row))
-            return PrimaryCheckoutDrain("primary", retry = blocked == null, blockedReason = blocked)
-        if (local.size == 20) return PrimaryCheckoutDrain("primary", retry = true)
+            return PrimaryCheckoutDrain("primary", retry = blocked == null, blockedReason = blocked, catchUp = blocked == null)
+        if (local.size == 20) return PrimaryCheckoutDrain("primary", retry = true, catchUp = true)
         val queue = requests.list(signer, epoch)
         for (request in queue) {
             ensureCurrent(current)
-            if (journalBudget == 0) return PrimaryCheckoutDrain("primary", retry = true, blockedReason = blocked)
+            if (journalBudget == 0) return PrimaryCheckoutDrain("primary", retry = true, blockedReason = blocked, catchUp = true)
             val existing = shop.secondaryCheckoutRequest(request.requestId)
             if (existing != null && existing.actorUid != member.uid) {
                 blocked = "original-actor-required"
@@ -119,14 +124,15 @@ internal class PrimaryCheckoutProcessor(
                 blocked = "request-unavailable"
                 continue
             }
-            if (!complete(claimed)) return PrimaryCheckoutDrain("primary", retry = blocked == null, blockedReason = blocked)
+            if (!complete(claimed)) return PrimaryCheckoutDrain("primary", retry = blocked == null, blockedReason = blocked, catchUp = blocked == null)
         }
         Timber.d("step=primary_drain outcome=processed")
-        return PrimaryCheckoutDrain("primary", retry = queue.size == 20 && blocked == null, blockedReason = blocked)
+        return PrimaryCheckoutDrain("primary", retry = queue.size == 20 && blocked == null, blockedReason = blocked, catchUp = queue.size == 20 && blocked == null)
     }
 
     private suspend fun drainFollower(shop: Shop, epoch: Long, current: () -> Boolean): PrimaryCheckoutDrain {
         var retry = false
+        var catchUp = false
         val signer = device
         if (signer != null && member.allows(ShopPermission.Checkout)) {
             val local = shop.pendingActorSecondaryCheckoutRequests("outgoing", scope, epoch,
@@ -150,25 +156,25 @@ internal class PrimaryCheckoutProcessor(
         if (snapshot?.finished == false || (snapshot == null && shop.primaryProjectionSequence(scope, epoch) == 0L)) {
             val page = client.stockSnapshotPage(epoch, snapshot?.snapshotSequence, snapshot?.lastProductId)
             val progress = shop.applyPrimaryStockSnapshotPage(page, current)
-            retry = retry || !progress.finished || page.lastConfirmedSequence > page.snapshotSequence
+            catchUp = !progress.finished || page.lastConfirmedSequence > page.snapshotSequence
         } else {
             val after = shop.primaryProjectionSequence(scope, epoch)
             val page = client.projectionPage(epoch, after)
             val next = shop.applyPrimaryProjectionPage(page, current)
-            retry = retry || next < page.lastConfirmedSequence
+            catchUp = next < page.lastConfirmedSequence
         }
         // Settle checkout requests first. A still-frozen cart can otherwise
         // block the entire immutable history page and must not be closed by it.
-        if (!retry) {
+        if (!retry && !catchUp) {
             ensureCurrent(current)
             val after = shop.primaryHistorySequence(scope, epoch, member)
             val audience = primaryHistoryAudience(member)
             val page = client.historyPage(epoch, after, if (after == 0L) null else audience)
             val next = shop.applyPrimaryHistoryPage(page, member, current)
-            retry = next < page.lastConfirmedSequence
+            catchUp = next < page.lastConfirmedSequence
         }
         Timber.d("step=primary_follower_drain outcome=processed")
-        return PrimaryCheckoutDrain("follower", retry = retry)
+        return PrimaryCheckoutDrain("follower", retry = retry || catchUp, catchUp = catchUp)
     }
 
     private fun ensureCurrent(current: () -> Boolean) {
