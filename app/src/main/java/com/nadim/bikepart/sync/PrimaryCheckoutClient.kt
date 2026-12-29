@@ -132,29 +132,35 @@ internal class PrimaryCheckoutClient(
         return confirmed.strictString("installationId").also { require(it == key.installationId) }
     }
 
-    /** Caller proves the exact local baseline before contacting the selected
-     * activation and rechecks it before installing the device-local grant. */
-    suspend fun activate(device: PrimaryCheckoutDeviceSigner, expected: PrimaryAuthorityStatus? = null): PrimaryAuthorityStatus {
+    /** Begin does not enable checkout. The exact returned challenge and local
+     * baseline must be durably recorded before signing FinishActivation. */
+    suspend fun beginActivation(device: PrimaryCheckoutDeviceSigner, expected: PrimaryAuthorityStatus): PrimaryActivationChallenge {
         val installation = device.publicIdentity.installationId
-        val current = status()
-        val epoch = requireNotNull(current.authorityEpoch)
-        val baseline = requireNotNull(current.lastConfirmedSequence)
-        require(current.primaryInstallationId == installation && epoch > 0L && (epoch != 1L || baseline == 0L))
-        require(expected == null || expected.primaryInstallationId == installation && expected.authorityEpoch == epoch &&
-            expected.lastConfirmedSequence == baseline && expected.state in setOf("preparing", "active"))
-        if (current.state == "active") return current
-        require(current.state == "preparing")
+        val epoch = requireNotNull(expected.authorityEpoch)
+        val baseline = requireNotNull(expected.lastConfirmedSequence)
+        require(expected.state == "preparing" && expected.primaryInstallationId == installation && epoch > 0L &&
+            (epoch != 1L || baseline == 0L))
         val reply = transport.call("BeginActivation", JSONObject().put("scope", scope.json()))
-        reply.exact("challengeId", "scope", "actorUid", "installationId", "authorityEpoch", "baselineSequence", "nonce", "expiresAt")
+        reply.exact("challengeId", "scope", "actorUid", "installationId", "authorityEpoch", "baselineSequence",
+            "publicRevision", "privateRevision", "audienceKey", "nonce", "expiresAt")
         val challenge = PrimaryActivationChallenge(reply.strictString("challengeId"), reply.getJSONObject("scope").scope(),
             reply.strictString("actorUid"), reply.strictString("installationId"), reply.strictLong("authorityEpoch"),
-            reply.strictLong("baselineSequence"), reply.strictString("nonce"), reply.strictLong("expiresAt"))
+            reply.strictLong("baselineSequence"), reply.strictLong("publicRevision"), reply.strictLong("privateRevision"),
+            reply.strictString("audienceKey"), reply.strictString("nonce"), reply.strictLong("expiresAt"))
+        challenge.canonicalBytes()
         require(challenge.scope == scope && challenge.actorUid == actorUid && challenge.installationId == installation &&
             challenge.authorityEpoch == epoch && challenge.baselineSequence == baseline)
+        return challenge
+    }
+
+    suspend fun finishActivation(device: PrimaryCheckoutDeviceSigner, challenge: PrimaryActivationChallenge): PrimaryAuthorityStatus {
+        challenge.canonicalBytes()
+        val installation = device.publicIdentity.installationId
+        require(challenge.scope == scope && challenge.actorUid == actorUid && challenge.installationId == installation)
         return transport.call("FinishActivation", JSONObject().put("scope", scope.json())
             .put("challengeId", challenge.challengeId).put("signature", device.signActivation(challenge))).status().also {
             require(it.state == "active" && it.primaryInstallationId == installation &&
-                it.authorityEpoch == epoch && it.lastConfirmedSequence == baseline)
+                it.authorityEpoch == challenge.authorityEpoch && it.lastConfirmedSequence == challenge.baselineSequence)
         }
     }
 

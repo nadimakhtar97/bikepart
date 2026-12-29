@@ -1987,10 +1987,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             return@activeTransaction
         }
         requirePrimaryActivationBaseline(scope, status, member)
+        // Synthetic local-only ledger fixtures may bind deliberately; a real
+        // shared installation must have its own durable activation intent.
+        if (primarySharedRuntime || member != null) requirePendingPrimaryActivation(scope, status, requireNotNull(member))
         dao.putPrimaryAuthority(PrimaryLocalAuthorityRow(projectId = scope.projectId, shopId = scope.shopId,
             datasetId = scope.datasetId, liveEpoch = scope.liveEpoch, checkoutFence = scope.checkoutFence,
             authorityEpoch = epoch, installationId = device.publicIdentity.installationId,
             lastLocalSequence = confirmed, lastConfirmedSequence = confirmed))
+        dao.clearPrimaryActivationPending()
         if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
         advanceRevision()
     }
@@ -2010,9 +2014,25 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
+    private suspend fun primaryActivationCatalog(scope: PrimaryCheckoutScope, member: ShopMembership): Pair<Long, Long> =
+        (dao.liveSyncCheckpoint(scope.liveEpoch, "public")?.appliedRevision ?: 0L) to
+            (if (member.role == ShopRole.Admin) dao.liveSyncCheckpoint(scope.liveEpoch, "private")?.appliedRevision ?: 0L else 0L)
+
+    private suspend fun requirePendingPrimaryActivation(scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus, member: ShopMembership) {
+        val pending = requireNotNull(dao.primaryActivationPending()) { "activation-proof-missing" }
+        check(pending.scope() == scope && pending.actorUid == member.uid && pending.installationId == status.primaryInstallationId &&
+            pending.authorityEpoch == status.authorityEpoch && pending.baselineSequence == status.lastConfirmedSequence &&
+            pending.audienceKey == primaryHistoryAudience(member) && member.allows(ShopPermission.Checkout))
+        val catalog = primaryActivationCatalog(scope, member)
+        check(catalog.first >= pending.publicRevision && catalog.second >= pending.privateRevision)
+    }
+
     internal suspend fun canActivatePrimaryBaseline(scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus,
         member: ShopMembership): Boolean = try {
-        activeTransaction { requirePrimaryActivationBaseline(scope, status, member) }
+        activeTransaction {
+            requirePrimaryActivationBaseline(scope, status, member)
+            if (status.state == "active") requirePendingPrimaryActivation(scope, status, member)
+        }
         true
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { false }
@@ -2020,15 +2040,44 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     /** Bind only the exact verified empty first baseline or complete replacement
      * projection, both before and after the signed activation round trip. */
     internal suspend fun activatePrimaryCheckout(scope: PrimaryCheckoutScope, client: PrimaryCheckoutClient,
-        device: PrimaryCheckoutDeviceSigner, member: ShopMembership? = null, sessionCurrent: () -> Boolean) {
-        require(client.scope == scope && (member == null || client.actorUid == member.uid))
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean) {
+        require(client.scope == scope && client.actorUid == member.uid && member.allows(ShopPermission.Checkout))
         val prepared = client.status()
         activeTransaction {
             check(prepared.primaryInstallationId == device.publicIdentity.installationId)
             requirePrimaryActivationBaseline(scope, prepared, member)
+            if (prepared.state == "active") requirePendingPrimaryActivation(scope, prepared, member)
             if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
         }
-        val status = client.activate(device, prepared)
+        if (prepared.state == "active") {
+            // Lost response recovery is permitted only in the same verified
+            // Room database that durably captured its pending challenge.
+            acceptVerifiedPrimaryAuthority(scope, prepared, device, member, sessionCurrent)
+            return
+        }
+        val challenge = client.beginActivation(device, prepared)
+        activeTransaction {
+            if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
+            requirePrimaryActivationBaseline(scope, prepared, member)
+            val catalog = primaryActivationCatalog(scope, member)
+            if (catalog.first != challenge.publicRevision || catalog.second != challenge.privateRevision ||
+                challenge.audienceKey != primaryHistoryAudience(member))
+                throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("authority-catalog-waiting")
+            val pending = PrimaryActivationPendingRow(projectId = scope.projectId, shopId = scope.shopId, datasetId = scope.datasetId,
+                liveEpoch = scope.liveEpoch, checkoutFence = scope.checkoutFence, authorityEpoch = challenge.authorityEpoch,
+                installationId = challenge.installationId, actorUid = challenge.actorUid, baselineSequence = challenge.baselineSequence,
+                publicRevision = challenge.publicRevision, privateRevision = challenge.privateRevision, audienceKey = challenge.audienceKey,
+                challengeId = challenge.challengeId)
+            dao.primaryActivationPending()?.let { prior ->
+                check(prior.scope() == scope && prior.actorUid == member.uid && prior.installationId == pending.installationId &&
+                    prior.authorityEpoch == pending.authorityEpoch && prior.baselineSequence == pending.baselineSequence &&
+                    prior.audienceKey == pending.audienceKey)
+            }
+            dao.putPrimaryActivationPending(pending)
+            if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
+            advanceRevision()
+        }
+        val status = client.finishActivation(device, challenge)
         acceptVerifiedPrimaryAuthority(scope, status, device, member, sessionCurrent)
     }
 
@@ -3893,7 +3942,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      */
     internal suspend fun isUnsetLocalSeed(): Boolean = activeTransaction {
         val state = dao.state() ?: return@activeTransaction true
-        val queued = dao.primaryAuthority() != null || dao.pendingPrimaryLedger(1).isNotEmpty() ||
+        val queued = dao.primaryAuthority() != null || dao.primaryActivationPending() != null || dao.pendingPrimaryLedger(1).isNotEmpty() ||
             dao.pendingSecondaryCheckoutRequests("outgoing", 1).isNotEmpty() ||
             dao.pendingSecondaryCheckoutRequests("incoming", 1).isNotEmpty() ||
             dao.customerContactOutbox().isNotEmpty() || dao.stockSyncOutbox().isNotEmpty() ||

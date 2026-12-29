@@ -1789,3 +1789,21 @@ test('uncertain old stock operation non-admission is origin-signed and never cre
   p.db.rows.set(p.base+'/stockOperations/'+p.requestId,{schemaVersion:1})
   await assert.rejects(p.call(proof))
 })
+
+test('activation signs the current catalog revisions and exact role audience; changed metadata or grants require a new proof',async()=>{
+  const e=await activationFixture(),scope=e.f.scope,root=e.base+'/liveGenerations/'+scope.liveEpoch+'/head/'
+  e.db.rows.set(root+'public',{revision:3})
+  const prior=await e.start()
+  assert.equal(prior.publicRevision,3);assert.equal(prior.privateRevision,0)
+  assert.match(prior.audienceKey,/^[a-f0-9]{64}$/)
+  e.db.rows.set(root+'public',{revision:4})
+  await assert.rejects(e.finish(prior))
+  assert.equal(e.db.rows.get(e.path).state,'preparing')
+  const changedCatalog=await e.start()
+  assert.equal(changedCatalog.publicRevision,4)
+  e.db.rows.set(e.base+'/members/owner',{active:true,role:'owner',permissions:['receiveStock']})
+  await assert.rejects(e.finish(changedCatalog))
+  const latest=await e.start()
+  assert.notEqual(latest.audienceKey,changedCatalog.audienceKey)
+  assert.equal((await e.finish(latest)).state,'active')
+})

@@ -418,15 +418,17 @@ async function requireEmptyStockBaseline(tx,shop,scope){
  * first authority. The signed request commits to the unique prepared epoch.
  */
 export function activationProofBytes(challenge){
-  if(!exactShape(challenge,['challengeId','scope','actorUid','installationId','authorityEpoch','baselineSequence','nonce','expiresAt'])||
+  if(!exactShape(challenge,['challengeId','scope','actorUid','installationId','authorityEpoch','baselineSequence','publicRevision','privateRevision','audienceKey','nonce','expiresAt'])||
     !uuid(challenge.challengeId)||!validScope(challenge.scope)||!userId(challenge.actorUid)||
     !hashHex(challenge.installationId)||!positive(challenge.authorityEpoch)||!nonnegative(challenge.baselineSequence)||
-    (challenge.authorityEpoch===1&&challenge.baselineSequence!==0)||
+    (challenge.authorityEpoch===1&&challenge.baselineSequence!==0)||!nonnegative(challenge.publicRevision)||
+    !nonnegative(challenge.privateRevision)||!hashHex(challenge.audienceKey)||
     !hashHex(challenge.nonce)||!nonnegative(challenge.expiresAt))deny()
   const s=challenge.scope
   return Buffer.from(JSON.stringify(['bikepart-primary-activation-v1',challenge.challengeId,
     s.projectId,s.shopId,s.datasetId,s.liveEpoch,s.checkoutFence,challenge.actorUid,
-    challenge.installationId,challenge.authorityEpoch,challenge.baselineSequence,challenge.nonce,challenge.expiresAt]),'utf8')
+    challenge.installationId,challenge.authorityEpoch,challenge.baselineSequence,challenge.publicRevision,challenge.privateRevision,
+    challenge.audienceKey,challenge.nonce,challenge.expiresAt]),'utf8')
 }
 function requirePreparedAuthority(record,scope){
   if(record?.schemaVersion!==1||!['preparing','active'].includes(record.state)||
@@ -449,6 +451,26 @@ async function requirePreparedBaseline(tx,shop,scope,record){
   if(record.authorityEpoch===1)await requireEmptyStockBaseline(tx,shop,scope)
   else await requireReplacementBaseline(tx,shop,scope,record)
 }
+function activationAudience(uid,member){
+  const known=new Set(['editProducts','receiveStock','correctStock','checkout','readSales'])
+  const granted=[...new Set(member.permissions.filter(permission=>known.has(permission)))].sort()
+  return createHash('sha256').update(canonical({uid,role:member.role,permissions:granted})).digest('hex')
+}
+/** Pin catalog metadata to the same durable stock baseline. A stale existing
+ * secondary must catch up its product metadata before becoming a writer. */
+async function activationCatalogBaseline(tx,shop,scope,uid,member){
+  const generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+  const refs=[generation.collection('head').doc('public')]
+  if(member.role==='admin')refs.push(generation.collection('head').doc('private'))
+  const heads=await tx.getAll(...refs)
+  const read=snap=>{
+    if(!snap?.exists)return 0
+    const revision=snap.data()?.revision
+    if(!nonnegative(revision))changed()
+    return revision
+  }
+  return {publicRevision:read(heads[0]),privateRevision:read(heads[1]),audienceKey:activationAudience(uid,member)}
+}
 export async function beginPrimaryActivation(options,request){
   if(!exactShape(request,['scope']))deny()
   const uid=await verifiedUid(options),shop=shopFor(options,request.scope)
@@ -461,9 +483,10 @@ export async function beginPrimaryActivation(options,request){
     requirePreparedAuthority(record,request.scope)
     if(record.state!=='preparing')changed()
     await requirePreparedBaseline(tx,shop,request.scope,record)
+    const catalog=await activationCatalogBaseline(tx,shop,request.scope,uid,member.data())
     const challenge={challengeId:randomUUID(),scope:{...request.scope},actorUid:uid,
       installationId:record.primaryInstallationId,authorityEpoch:record.authorityEpoch,baselineSequence:record.lastConfirmedSequence,
-      nonce:randomBytes(32).toString('hex'),expiresAt:time(options)+ENROLLMENT_TTL_MILLIS}
+      ...catalog,nonce:randomBytes(32).toString('hex'),expiresAt:time(options)+ENROLLMENT_TTL_MILLIS}
     tx.create(shop.collection('checkoutActivationChallenges').doc(challenge.challengeId),
       {schemaVersion:1,challenge,state:'pending'})
     return challenge
@@ -489,6 +512,7 @@ export async function finishPrimaryActivation(options,request){
     if(!bytes.equals(activationProofBytes({...challenge,scope:request.scope})))changed()
     const {publicKey}=readDeviceKey(record.publicKeySpki)
     if(!verify('sha256',bytes,{key:publicKey,dsaEncoding:'der'},decodeCanonical(request.signature,72)))deny()
+    if(challenge.audienceKey!==activationAudience(uid,member.data()))changed()
     if(saved.state==='consumed'){
       if(record.state!=='active'||record.lastConfirmedSequence<challenge.baselineSequence)changed()
       if(record.authorityEpoch>1)await requireReplacementBaseline(tx,shop,request.scope,record,challenge.baselineSequence)
@@ -496,6 +520,9 @@ export async function finishPrimaryActivation(options,request){
     }
     if(record.state!=='preparing'||challenge.baselineSequence!==record.lastConfirmedSequence)changed()
     await requirePreparedBaseline(tx,shop,request.scope,record)
+    const catalog=await activationCatalogBaseline(tx,shop,request.scope,uid,member.data())
+    if(catalog.publicRevision!==challenge.publicRevision||catalog.privateRevision!==challenge.privateRevision||
+      catalog.audienceKey!==challenge.audienceKey)changed()
     const active={...record,state:'active'}
     tx.update(authorityRef,{state:'active'})
     tx.update(challengeRef,{state:'consumed'})

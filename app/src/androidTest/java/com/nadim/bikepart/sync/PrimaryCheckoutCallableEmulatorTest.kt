@@ -279,12 +279,26 @@ class PrimaryCheckoutCallableEmulatorTest {
         ownerApp: FirebaseApp, owner: FirebaseAuth, oldSigner: PrimaryCheckoutDeviceSigner, alias: String, productId: String) {
         val prior = client.status()
         val oldEpoch = requireNotNull(prior.authorityEpoch)
-        val beforeSequence = requireNotNull(prior.lastConfirmedSequence)
+        val priorSequence = requireNotNull(prior.lastConfirmedSequence)
         val replacement = PrimaryCheckoutDeviceKeyStore(alias + "-replacement").createForEnrollment()
         val epoch = oldEpoch + 1
         seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "owner", "permissions" to listOf("receiveStock", "correctStock")))
         val member = ShopMembership(ownerUid, ShopRole.Owner, setOf(ShopPermission.ReceiveStock, ShopPermission.CorrectStock))
+        // The checkout Owner has one unconfirmed signed stock movement.
+        // A different authenticated Admin starts the transfer but cannot
+        // re-sign the owner's immutable local journal entry.
+        localShop.receiveStockAsPrimary(scope, oldSigner, member, UUID.randomUUID().toString(), productId, "1", "0") { true }
+        assertEquals(priorSequence + 1, localShop.pendingPrimaryLedger().single().sequence)
         assertEquals("draining", admin.requestDrain(prior).state)
+        val adminMember = ShopMembership(admin.actorUid, ShopRole.Admin, emptySet())
+        val noExecutorRequests = SecondaryCheckoutClient(scope, admin.actorUid, PrimaryCheckoutTransport { _, _ ->
+            error("Wrong actor must be blocked before issuing any queue action")
+        })
+        val wrongActor = PrimaryCheckoutProcessor(admin, noExecutorRequests, oldSigner, adminMember)
+        val blocked = wrongActor.drainOnce(localShop) { true }
+        assertEquals("original-actor-required", blocked.blockedReason)
+        assertEquals(priorSequence, client.status().lastConfirmedSequence)
+        assertEquals(priorSequence + 1, localShop.pendingPrimaryLedger().single().sequence)
         val processor = PrimaryCheckoutProcessor(client, SecondaryCheckoutClient(scope, ownerUid, transport), oldSigner, member,
             SecondaryStockRequestClient(scope, ownerUid, transport))
         var lostSealResponse = false
@@ -305,6 +319,7 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertEquals("retired", client.status().state)
         assertEquals("sealed", localShop.primaryLocalAuthority()?.drainState)
         assertTrue(requireNotNull(localShop.primaryLocalAuthority()).blocked)
+        val beforeSequence = priorSequence + 1
         assertEquals(beforeSequence, client.status().lastConfirmedSequence)
         assertEquals(replacement.publicIdentity.installationId, client.enroll(replacement))
         val prepared = admin.prepare(replacement.publicIdentity.installationId)
@@ -356,6 +371,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertTrue(runCatching { target.activatePrimaryCheckout(scope, lost, replacement, member) { true } }.isFailure)
                 assertNull(target.primaryLocalAuthority())
                 assertEquals("active", client.status().state)
+                assertTrue(setup.inspect(target, true) { true }.mayActivate)
                 assertTrue(setup.activate(target) { true }.localReady)
                 val grant = requireNotNull(target.primaryLocalAuthority())
                 assertEquals(beforeSequence, grant.lastLocalSequence)
@@ -368,6 +384,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals(beforeSequence + 1, client.status().lastConfirmedSequence)
             }
         } finally { context.deleteDatabase(targetName) }
+        verifyNoSilentReactivation(scope, client, replacement, member, downloader)
         val projection = client.projectionPage(epoch, beforeSequence)
         assertEquals(beforeSequence + 1, projection.nextSequence)
         assertEquals(before + 1, projection.heads.single().onHand)
@@ -384,6 +401,29 @@ class PrimaryCheckoutCallableEmulatorTest {
             cursor = history.nextSequence; audience = history.audienceKey
         }
         assertTrue(sawOriginal && sawReplacement)
+    }
+
+    private suspend fun verifyNoSilentReactivation(scope: PrimaryCheckoutScope, client: PrimaryCheckoutClient,
+        selected: PrimaryCheckoutDeviceSigner, member: ShopMembership, downloader: PhoneSetupDownloader) {
+        val name = "synthetic-wiped-primary-" + UUID.randomUUID() + ".db"
+        try {
+            val before = client.status()
+            // Simulate loss of only the local Room workspace while retaining
+            // the signing key. Never reconstruct stock authority from server
+            // quantities; unknown unsynced sales require physical recovery.
+            Shop.open(context, name, primarySharedRuntime = true).use { fresh ->
+                assertEquals(SetupResult.Ready, downloader.setup(fresh, member, { true },
+                    { error("Strict setup staging only") }, VerifiedShop(scope.datasetId, scope.liveEpoch),
+                    validateAndActivate = { _, _ -> error("No portable restore") }))
+            }
+            Shop.open(context, name, primarySharedRuntime = true).use { fresh ->
+                val setup = PrimaryDeviceSetup(member, { selected }, { error("Existing key") }) { client }
+                assertTrue(!setup.inspect(fresh, true) { true }.mayActivate)
+                assertTrue(runCatching { fresh.activatePrimaryCheckout(scope, client, selected, member) { true } }.isFailure)
+                assertNull(fresh.primaryLocalAuthority())
+                assertEquals(before, client.status())
+            }
+        } finally { context.deleteDatabase(name) }
     }
 
     /** Keep a real secondary open across the old primary's normal retirement.
@@ -1070,7 +1110,7 @@ class PrimaryCheckoutCallableEmulatorTest {
             if (action == "FinishActivation") throw PrimaryCheckoutFailure("retry")
             result
         })
-        assertTrue(runCatching { localShop.activatePrimaryCheckout(scope, lostActivation, signer) { true } }.isFailure)
+        assertTrue(runCatching { localShop.activatePrimaryCheckout(scope, lostActivation, signer, ownerMember) { true } }.isFailure)
         assertTrue(!localShop.hasLocalPrimaryAuthority())
         assertEquals("active", ownerClient.status().state)
         val selectedOwner = ownerSetup.inspect(localShop, true) { true }

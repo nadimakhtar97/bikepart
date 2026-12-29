@@ -56,6 +56,7 @@ internal fun SyncStatusRoute(
     onSelectPrimaryDevice: (String) -> Unit = {},
     onActivatePrimaryDevice: () -> Unit = {},
     onDrainPrimaryDevice: (com.nadim.bikepart.sync.PrimaryAuthorityStatus) -> Unit = {},
+    primarySetupBlockedReason: String? = null,
     accessRechecking: Boolean = false,
     requestDashboard: com.nadim.bikepart.sync.PrimaryRequestDashboard? = null,
     onCancelDashboardRequest: (com.nadim.bikepart.sync.PrimaryRequestDashboardItem) -> Unit = {},
@@ -76,7 +77,7 @@ internal fun SyncStatusRoute(
             if (adminCards) PhotoSyncCard(photoStatus, shop.managedPhotoMode, shop.managedPhotoPendingCount)
             if (primaryCheckoutEnabled) {
                 PrimaryDeviceControls(primarySetup, primarySetupVerifiedAccess, busy,
-                    primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice, onDrainPrimaryDevice)
+                    primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice, onDrainPrimaryDevice, primarySetupBlockedReason)
                 PrimaryRequestsCard(requestDashboard?.takeIf { it.member == member && it.datasetId == shop.datasetId },
                     primarySetupVerifiedAccess, busy, onCancelDashboardRequest)
             } else OfflineCheckoutControls(

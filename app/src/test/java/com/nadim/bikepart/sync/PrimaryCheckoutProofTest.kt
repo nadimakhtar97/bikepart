@@ -63,9 +63,9 @@ class PrimaryCheckoutProofTest {
     @Test
     fun activationChallengeCanonicalBytesMatchServerProtocol() {
         val challenge = PrimaryActivationChallenge(
-            "00000000-0000-0000-0000-000000000004", scope, "owner", "a".repeat(64), 1L, 0L, "c".repeat(64), 301000L,
+            "00000000-0000-0000-0000-000000000004", scope, "owner", "a".repeat(64), 1L, 0L, 3L, 0L, "b".repeat(64), "c".repeat(64), 301000L,
         )
-        val expected = """["bikepart-primary-activation-v1","00000000-0000-0000-0000-000000000004","demo-bikepart-permissions","test-shop","00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002",7,"owner","${"a".repeat(64)}",1,0,"${"c".repeat(64)}",301000]"""
+        val expected = """["bikepart-primary-activation-v1","00000000-0000-0000-0000-000000000004","demo-bikepart-permissions","test-shop","00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002",7,"owner","${"a".repeat(64)}",1,0,3,0,"${"b".repeat(64)}","${"c".repeat(64)}",301000]"""
         assertEquals(expected, challenge.canonicalBytes().decodeToString())
     }
 

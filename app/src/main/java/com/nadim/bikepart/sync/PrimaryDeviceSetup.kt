@@ -12,11 +12,13 @@ internal data class PrimaryDeviceSetupState(
     val localReady: Boolean,
     val localGrantPresent: Boolean,
     val replacementBaselineReady: Boolean = false,
+    val activationRecoveryReady: Boolean = false,
 ) {
     val selectedHere get() = deviceCode != null && remote?.primaryInstallationId == deviceCode
     val mayActivate get() = selectedHere && !localGrantPresent && remote?.let { status ->
-        status.state in setOf("preparing", "active") && ((status.authorityEpoch == 1L && status.lastConfirmedSequence == 0L) ||
-            (status.authorityEpoch ?: 0L) > 1L && replacementBaselineReady)
+        if (status.state == "active") activationRecoveryReady else status.state == "preparing" &&
+            ((status.authorityEpoch == 1L && status.lastConfirmedSequence == 0L) ||
+                (status.authorityEpoch ?: 0L) > 1L && replacementBaselineReady)
         } == true
 }
 
@@ -65,9 +67,11 @@ internal class PrimaryDeviceSetup(
                 status.lastConfirmedSequence?.let { it <= grant.lastLocalSequence } == true)) &&
             member.allows(ShopPermission.Checkout)
         requireCurrent(current)
-        val replacementReady = selected && grant == null && scope != null && status != null &&
-            (status.authorityEpoch ?: 0L) > 1L && shop.canActivatePrimaryBaseline(scope, status, member)
-        return PrimaryDeviceSetupState(scope ?: grant?.scope(), code, enrolled || selected || localReady, status, localReady, grant != null, replacementReady)
+        val baselineReady = selected && grant == null && scope != null && status != null &&
+            shop.canActivatePrimaryBaseline(scope, status, member)
+        val replacementReady = baselineReady && (status?.authorityEpoch ?: 0L) > 1L
+        val recoveryReady = baselineReady && status?.state == "active"
+        return PrimaryDeviceSetupState(scope ?: grant?.scope(), code, enrolled || selected || localReady, status, localReady, grant != null, replacementReady, recoveryReady)
     }
 
     suspend fun inspect(shop: Shop, online: Boolean, current: () -> Boolean): PrimaryDeviceSetupState {
