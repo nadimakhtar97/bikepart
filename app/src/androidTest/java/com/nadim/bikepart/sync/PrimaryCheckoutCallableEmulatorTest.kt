@@ -210,9 +210,8 @@ class PrimaryCheckoutCallableEmulatorTest {
         signer: PrimaryCheckoutDeviceSigner, elevated: ShopMembership, category: com.nadim.bikepart.shop.Category,
         ownerClient: PrimaryCheckoutClient, root: String, staffUid: String, staff: FirebaseAuth, functionPort: Int,
         alias: String, ownerUid: String, ownerTransport: PrimaryCheckoutHttpTransport) {
-        // Transport-only secondary acceptance. The next phase will
-        // execute claimed checkout in Room; here a synthetic signed
-        // receipt verifies actual large/status transport and identity.
+        // Real claim and primary Room execution. The secondary's verified
+        // receipt is persisted; its business history projection follows.
         val transportProduct = localShop.createProductAsPrimary(scope, signer, elevated, UUID.randomUUID().toString(),
             "Synthetic transport part", category.id, "", "5", "25") { true }
         assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
@@ -267,21 +266,27 @@ class PrimaryCheckoutCallableEmulatorTest {
             assertEquals(claimed, localShop.secondaryCheckoutRequest(requestId))
             assertTrue(runCatching { secondaryShop.cancelSecondaryCheckoutRequest(requestId, secondary, staffSigner, staffMember) { true } }.isFailure)
             assertTrue(runCatching { secondaryShop.saveCart(cartId, version, "Changed", mapOf(transportProduct to "1")) }.isFailure)
-            val salePayload = JSONObject().put("schemaVersion", 1).put("kind", "sale")
-                .put("cashierUid", staffUid).put("saleId", cartSnapshot.cartId).put("cartId", cartSnapshot.cartId)
-                .put("cartNumber", cartSnapshot.cartNumber.toString()).put("customer", cartSnapshot.customer).put("recordedAt", "12345")
-                .put("totalRupees", "50").put("cashRupees", "100").put("changeRupees", "50")
-                .put("originDeviceId", cartSnapshot.originDeviceId).put("originLabel", cartSnapshot.originLabel)
-                .put("deviceId", UUID.randomUUID().toString()).put("draftDisplay", requireNotNull(cartSnapshot.draftDisplay).json())
-                .put("secondaryRequest", JSONObject().put("requestId", requestId).put("payloadSha256", submitted.payloadSha256))
-                .put("lines", JSONArray().put(JSONObject().put("productId", transportProduct)
-                    .put("sku", "BP-" + transportProduct.uppercase(java.util.Locale.ROOT))
-                    .put("title", "Synthetic transport part").put("category", category.name).put("description", "").put("fitment", "")
-                    .put("quantity", "2").put("quotedPriceRupees", "25").put("previousBalance", "5")
-                    .put("resultingBalance", "3").put("movement", "-2"))).toString()
-            val proof = PrimaryStockProof(scope, 1L, signer.publicIdentity.installationId, ownerUid,
-                cartSnapshot.cartId, 10L, secondaryPayloadHash(salePayload))
-            ownerClient.publishStockOperation("sale", proof, salePayload, signer.signStock(proof))
+            // Actual primary Room execution now replaces the synthetic signed
+            // receipt fixture. A lost publication reply must preserve the exact row.
+            val executed = localShop.executeClaimedSecondaryCheckout(requestId, scope, signer, elevated) { true }
+            assertEquals("local-sale", executed.state)
+            val salePayload = requireNotNull(executed.receiptPayload)
+            assertEquals(3L, localShop.snapshot().products.single { it.id == transportProduct }.quantity)
+            val sale = localShop.receipt(cartSnapshot.cartId)!!
+            assertEquals(staffUid, sale.cashierUid)
+            assertEquals(cartSnapshot.draftDisplay?.ordinal, sale.displayNumber)
+            val pending = localShop.pendingPrimaryLedger().single()
+            assertEquals(salePayload, pending.payload)
+            assertEquals(ownerUid, pending.actorUid)
+            val lostReceipt = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
+                ownerTransport.call(action, data).also { throw PrimaryCheckoutFailure("retry") }
+            })
+            assertTrue(runCatching { localShop.publishNextPrimaryStock(scope, lostReceipt) { true } }.isFailure)
+            assertEquals("local-sale", localShop.secondaryCheckoutRequest(requestId)?.state)
+            assertEquals(pending, localShop.pendingPrimaryLedger().single())
+            assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+            assertEquals("applied", localShop.secondaryCheckoutRequest(requestId)?.state)
+            assertTrue(localShop.pendingPrimaryLedger().isEmpty())
             val recovered = secondaryShop.refreshSecondaryCheckoutRequest(requestId, secondary, staffSigner, staffMember) { true }
             assertEquals("confirmed", recovered.state)
             assertEquals(salePayload, recovered.receiptPayload)

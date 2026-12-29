@@ -2034,6 +2034,17 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (row.acknowledged) return@activeTransaction sequence <= authority.lastConfirmedSequence
         if (sequence != authority.lastConfirmedSequence + 1 || sequence > authority.lastLocalSequence)
             return@activeTransaction false
+        if (row.kind == "sale") {
+            val sale = JSONObject(row.payload)
+            sale.optJSONObject("secondaryRequest")?.let { reference ->
+                val request = requireNotNull(dao.secondaryCheckoutRequest(reference.getString("requestId")))
+                check(request.direction == "incoming" && request.state == "local-sale" && request.scope() == scope &&
+                    request.authorityEpoch == authorityEpoch && request.installationId == authority.installationId &&
+                    request.actorUid == row.actorUid && request.cartId == operationId && request.payloadSha256 == reference.getString("payloadSha256") &&
+                    request.receiptSha256 == row.payloadSha256 && request.receiptPayload == row.payload)
+                dao.updateSecondaryCheckoutRequest(request.copy(state = "applied"))
+            }
+        }
         dao.markPrimaryLedgerAcknowledged(operationId)
         dao.putPrimaryAuthority(authority.copy(lastConfirmedSequence = sequence))
         if (!sessionCurrent()) throw CancellationException("Primary publication session changed")
@@ -2141,14 +2152,22 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             throw ForeignCartCheckout(context.getString(R.string.cart_origin_checkout_only))
         }
         val lines = if (primary) dao.checkoutCartLines(cartId) else dao.cartLines().filter { it.cartId == cartId }
+        return prepareCheckoutSnapshot(cart, lines, parseWhole(context, cashReceived, ProductField.CashReceived), saleId, offline, primary)
+    }
+
+    /** No writes: shared stock/receipt construction for local and verified claimed carts. */
+    private suspend fun prepareCheckoutSnapshot(cart: CartRow, lines: List<CartLineRow>, cash: Long,
+        saleId: String, offline: Pair<String, String>?, primary: Boolean): PreparedCheckout {
+        val cartId = cart.id
         if (primary) require(lines.size <= 200)
         require(lines.isNotEmpty()) { context.getString(R.string.add_products_before_checkout) }
         val total = lines.fold(0L) { sum, line -> Math.addExact(sum, Math.multiplyExact(line.quantity, line.quotedPriceRupees)) }
-        val cash = parseWhole(context, cashReceived, ProductField.CashReceived)
         if (cash < total) throw ShopValidation(ProductField.CashReceived, context.getString(R.string.cash_received_must_cover_the_whole))
         val ids = lines.map { it.productId }
         val products = (if (primary) dao.checkoutProducts(ids) else dao.products()).associateBy { it.id }
-        require(lines.none { products.getValue(it.productId).deleted }) { context.getString(R.string.product_lifecycle_cart_deleted) }
+        require(lines.none { products.getValue(it.productId).deleted || primary && products.getValue(it.productId).archived }) {
+            context.getString(R.string.product_lifecycle_cart_deleted)
+        }
         val balances = (if (primary) dao.checkoutBalances(ids) else dao.balances()).associateBy { it.productId }
         val allocations = if (primary) emptyMap() else dao.offlineAllocations().associateBy { it.productId }
         val shortages = lines.mapNotNull { line ->
@@ -2253,7 +2272,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 if (primary != null) {
                     val row = requireNotNull(dao.primaryLedgerOperation(existing.id))
                     check(row.actorUid == primary.member.uid && row.authorityEpoch == authority?.authorityEpoch &&
-                        row.installationId == primary.device.publicIdentity.installationId)
+                        row.installationId == primary.device.publicIdentity.installationId &&
+                        JSONObject(row.payload).optJSONObject("secondaryRequest") == null)
                     check(primary.sessionCurrent())
                 }
                 return@activeTransaction existing.displaySale(dao.receiptLines(existing.id))
@@ -2262,10 +2282,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         check(dao.stockSyncOutbox().none { it.operationId == cartId && it.kind == ONLINE_CHECKOUT_ATTEMPT }) {
             context.getString(R.string.online_checkout_pending)
         }
-        val (preparedSale, snapshots, allocations, cartOriginDeviceId, cart, lines) = prepareCheckout(cartId, expectedVersion, cashReceived,
+        val prepared = prepareCheckout(cartId, expectedVersion, cashReceived,
             if (primary == null) UUID.randomUUID().toString() else cartId, offline, primary != null)
-        val sale = if (primary == null) preparedSale else preparedSale.copy(
-            originDeviceId = cartOriginDeviceId, originLabel = cart.originLabel)
+        if (primary != null) return@activeTransaction commitPrimaryPreparedCheckout(prepared, primary, requireNotNull(authority))
+        val (sale, snapshots, allocations, cartOriginDeviceId, cart, lines) = prepared
         dao.insertSale(sale)
         dao.insertSaleLines(snapshots)
         if (offline != null) {
@@ -2278,24 +2298,139 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         snapshots.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
         val actor = actorUid ?: offline?.second
         recordCompletedContact(sale, cart.customerAddress, actor)
-        if (primary != null) {
-            val payload = primaryCheckoutPayload(sale, snapshots, cartOriginDeviceId, primary.member.uid).toString()
-            appendPrimaryJournal(primary, requireNotNull(authority), sale.id, "sale", payload)
-        } else actor?.let { actor ->
+        actor?.let { actor ->
             enqueueStockSync(sale.id, "__sale__", actor, "sale", sale.revision,
                 checkoutPayload(sale, snapshots, offline?.first, cartOriginDeviceId))
         }
         // Removing the open cart is its completion; the unique sale retains its identity forever.
         dao.deleteCart(cartId)
         dao.markLiveCartTerminal(cartId, sale.revision)
-        if (actor != null && primary == null) {
+        if (actor != null) {
             dao.queueLiveCartEdit(cartId, cart.number, cart.customer, lines, cart.originDeviceId, cart.originLabel,
                 cart.editVersion, true, actor, UUID.randomUUID().toString(), groups = setOf("terminal"))
         }
-        reduceOverstockedCarts(snapshots.associate { it.productId to it.resultingBalance }, primary != null)
+        reduceOverstockedCarts(snapshots.associate { it.productId to it.resultingBalance })
         advanceRevision()
-        if (primary != null && !primary.sessionCurrent()) throw kotlinx.coroutines.CancellationException("Primary checkout session changed")
         sale.displaySale(snapshots)
+    }
+
+    /** One atomic stock writer for both a local cart and an exact claimed
+     * secondary snapshot. Keep original cashier distinct from executor. */
+    private suspend fun commitPrimaryPreparedCheckout(prepared: PreparedCheckout, primary: PrimaryCheckoutContext,
+        authority: PrimaryLocalAuthorityRow, request: SecondaryCheckoutRequestRow? = null): Sale {
+        val (preparedSale, snapshots, _, cartOrigin, cart, _) = prepared
+        val sale = preparedSale.copy(originDeviceId = cartOrigin, originLabel = cart.originLabel,
+            cashierUid = request?.cashierUid ?: primary.member.uid)
+        dao.insertSale(sale)
+        dao.insertSaleLines(snapshots)
+        snapshots.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }
+        // The secondary queues its own contact after a confirmed receipt. Do
+        // not publish its original cashier's request under executor credentials.
+        recordCompletedContact(sale, cart.customerAddress, if (request == null) primary.member.uid else null)
+        val body = primaryCheckoutPayload(sale, snapshots, cartOrigin, sale.cashierUid)
+        request?.let {
+            body.put("secondaryRequest", JSONObject().put("requestId", it.requestId).put("payloadSha256", it.payloadSha256))
+        }
+        val payload = body.toString()
+        appendPrimaryJournal(primary, authority, sale.id, "sale", payload)
+        if (request != null) {
+            checkSecondaryReceiptSnapshot(request, payload)
+            dao.updateSecondaryCheckoutRequest(request.copy(state = "local-sale", receiptSha256 = secondaryPayloadHash(payload),
+                receiptPayload = payload))
+        }
+        dao.deleteCart(cart.id)
+        dao.markLiveCartTerminal(cart.id, sale.revision)
+        reduceOverstockedCarts(snapshots.associate { it.productId to it.resultingBalance }, primary = true)
+        advanceRevision()
+        if (!primary.sessionCurrent()) throw CancellationException("Primary checkout session changed")
+        return sale.displaySale(snapshots)
+    }
+
+    private suspend fun requireIncomingClaim(requestId: String, primary: PrimaryCheckoutContext,
+        authority: PrimaryLocalAuthorityRow): SecondaryCheckoutRequestRow {
+        val row = requireNotNull(dao.secondaryCheckoutRequest(requestId))
+        check(row.direction == "incoming" && row.scope() == primary.scope && row.authorityEpoch == authority.authorityEpoch &&
+            row.installationId == authority.installationId && row.actorUid == primary.member.uid &&
+            row.originInstallationId != authority.installationId && secondaryPayloadHash(row.payload) == row.payloadSha256)
+        return row
+    }
+
+    /** Only a persisted server claim can authorize a foreign-origin cart. No
+     * stock decision happens at claim time. Known rejection is local and durable;
+     * unknown exceptions retain the claim for recovery rather than cancel it. */
+    internal suspend fun executeClaimedSecondaryCheckout(requestId: String, scope: PrimaryCheckoutScope,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryCheckoutRequestRow =
+        activeTransaction {
+            val primary = PrimaryCheckoutContext(scope, device, member, sessionCurrent)
+            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
+            val row = requireIncomingClaim(requestId, primary, authority)
+            if (row.state != "claimed") return@activeTransaction row
+            suspend fun reject(reason: String): SecondaryCheckoutRequestRow {
+                if (!sessionCurrent()) throw CancellationException("Primary request session changed")
+                return row.copy(state = "local-rejected", rejectionReason = reason).also {
+                    dao.updateSecondaryCheckoutRequest(it); advanceRevision()
+                }
+            }
+            val snapshot = SecondaryCheckoutCart.read(row.payload)
+            check(snapshot.cartId == row.cartId)
+            val existing = dao.saleForCart(row.cartId)
+            if (existing != null) {
+                // A local primary checkout or an earlier request already won
+                // the cart identity. Do not manufacture a second sale.
+                return@activeTransaction reject("cart-already-sold")
+            }
+            if (snapshot.originDeviceId == dao.localOriginDeviceId() ||
+                dao.hasOtherOriginCartNumber(snapshot.originDeviceId, snapshot.cartNumber, snapshot.cartId))
+                return@activeTransaction reject("cart-changed")
+            val localCart = dao.cart(snapshot.cartId)
+            if (localCart != null && (localCart.originDeviceId != snapshot.originDeviceId || localCart.number != snapshot.cartNumber))
+                return@activeTransaction reject("cart-changed")
+            val display = snapshot.draftDisplay?.let { DraftNumberRow(snapshot.cartId, snapshot.originDeviceId, it.day, it.ordinal) }
+            val currentDisplay = dao.draftNumber(snapshot.cartId)
+            if (currentDisplay != null && currentDisplay != display) return@activeTransaction reject("cart-changed")
+            if (display != null && dao.hasOtherDraftDisplay(display.origin, display.day, requireNotNull(display.ordinal), display.cartId))
+                return@activeTransaction reject("cart-changed")
+            val ids = snapshot.lines.map { it.productId }
+            val products = dao.checkoutProducts(ids)
+            if (products.size != ids.size || products.any { it.deleted || it.archived })
+                return@activeTransaction reject("product-unavailable")
+            val cart = CartRow(snapshot.cartId, snapshot.cartNumber, snapshot.customer, snapshot.editVersion,
+                originDeviceId = snapshot.originDeviceId, originLabel = snapshot.originLabel,
+                customerPhone = snapshot.customerPhone, customerAddress = snapshot.customerAddress)
+            val lines = snapshot.lines.map { CartLineRow(snapshot.cartId, it.productId, it.quantity, it.quotedPriceRupees) }
+            val prepared = try {
+                prepareCheckoutSnapshot(cart, lines, snapshot.cashRupees, row.cartId, null, primary = true)
+            } catch (_: CheckoutShortage) {
+                return@activeTransaction reject("insufficient-stock")
+            }
+            if (display != null && currentDisplay == null) {
+                check(dao.importDraftNumber(display) != -1L)
+            }
+            commitPrimaryPreparedCheckout(prepared, primary, authority, row)
+            requireNotNull(dao.secondaryCheckoutRequest(requestId))
+        }
+
+    /** Reject only a durable local no-sale result, from the original executor.
+     * Any missing reply keeps that result retryable; never skip a ledger sale. */
+    internal suspend fun publishPrimaryCheckoutRejection(requestId: String, client: SecondaryCheckoutClient,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryCheckoutRequestRow {
+        require(client.actorUid == member.uid)
+        val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
+        val before = activeTransaction {
+            requireIncomingClaim(requestId, primary, requirePrimaryStockAuthority(primary, ShopPermission.Checkout))
+        }
+        if (before.state == "rejected") return before
+        check(before.state == "local-rejected")
+        val reason = requireNotNull(before.rejectionReason)
+        val response = client.reject(device, before.summary(), reason)
+        return activeTransaction {
+            val row = requireIncomingClaim(requestId, primary, requirePrimaryStockAuthority(primary, ShopPermission.Checkout))
+            check(response.summary.rejectionReason == reason && response.summary.payloadSha256 == row.payloadSha256)
+            if (row.state == "rejected") return@activeTransaction row
+            check(row == before)
+            if (!sessionCurrent()) throw CancellationException("Primary request session changed")
+            row.copy(state = "rejected").also { dao.updateSecondaryCheckoutRequest(it); advanceRevision() }
+        }
     }
 
     private suspend fun SaleRow.displaySale(lines: List<SaleLineRow>): Sale =

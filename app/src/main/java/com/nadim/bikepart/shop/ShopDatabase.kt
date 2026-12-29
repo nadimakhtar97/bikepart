@@ -89,7 +89,8 @@ internal data class SaleRow(@PrimaryKey val id: String, val cartId: String, val 
     val cashRupees: Long, val changeRupees: Long,
     @ColumnInfo(defaultValue = "''") val originDeviceId: String = "",
     @ColumnInfo(defaultValue = "''") val originLabel: String = "",
-    @ColumnInfo(defaultValue = "''") val customerPhone: String = "")
+    @ColumnInfo(defaultValue = "''") val customerPhone: String = "",
+    @ColumnInfo(defaultValue = "''") val cashierUid: String = "")
 
 // Receipt snapshots and their stock movements have no update/delete API.
 @Entity(tableName = "sale_lines", primaryKeys = ["saleId", "productId"], foreignKeys = [ForeignKey(entity = SaleRow::class, parentColumns = ["id"], childColumns = ["saleId"], onDelete = ForeignKey.RESTRICT), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
@@ -323,6 +324,12 @@ internal interface ShopDao {
     @Query("SELECT * FROM stock_arrivals WHERE operationId = :id") suspend fun arrival(id: String): ArrivalRow?
     @Insert suspend fun insertArrival(row: ArrivalRow)
     @Query("SELECT * FROM sales ORDER BY revision DESC") suspend fun sales(): List<SaleRow>
+    @Query("""SELECT EXISTS(SELECT 1 FROM carts WHERE originDeviceId = :origin AND number = :number AND id != :cartId)
+        OR EXISTS(SELECT 1 FROM sales WHERE originDeviceId = :origin AND cartNumber = :number AND cartId != :cartId)""")
+    suspend fun hasOtherOriginCartNumber(origin: String, number: Long, cartId: String): Boolean
+    @Query("""SELECT EXISTS(SELECT 1 FROM draft_numbers WHERE origin = :origin AND day = :day
+        AND ordinal = :ordinal AND cartId != :cartId)""")
+    suspend fun hasOtherDraftDisplay(origin: String, day: String, ordinal: Long, cartId: String): Boolean
     @Query("SELECT * FROM sales WHERE cartId = :cartId") suspend fun saleForCart(cartId: String): SaleRow?
     @Query("""
         SELECT sales.* FROM sales JOIN offline_sale_queue ON sales.id = offline_sale_queue.saleId

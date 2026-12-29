@@ -455,6 +455,96 @@ class PrimaryCheckoutLedgerTest {
         }
     }
 
+    @Test fun twoClaimedRequestsCompeteForOnePieceOnlyOneReceiptAndDurableRejection() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Last synthetic piece", shop.snapshot().categories.first().id, "", "1", "25")
+            val device = signer()
+            val scope = bind(shop, context, name, device)
+            suspend fun claim(cashier: String, cartId: String = UUID.randomUUID().toString()): String {
+                val origin = signer().publicIdentity.installationId
+                val cart = SecondaryCheckoutCart(cartId, 3L, 1L, UUID.randomUUID().toString(), "Secondary",
+                    "Customer", "", "", 50L, listOf(com.nadim.bikepart.sync.SecondaryCheckoutLine(product, 1L, 25L)),
+                    com.nadim.bikepart.sync.SecondaryDraftDisplay("2026-12-29", 3L))
+                val payload = cart.payload()
+                val hash = com.nadim.bikepart.sync.secondaryPayloadHash(payload)
+                val summary = SecondaryCheckoutSummary(UUID.randomUUID().toString(), cartId, "pending", 1L, hash)
+                val client = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ ->
+                    JSONObject().put("requestId", summary.requestId).put("cartId", cartId).put("state", "claimed")
+                        .put("authorityEpoch", 1L).put("payloadSha256", hash).put("payload", payload)
+                        .put("cashierUid", cashier).put("originInstallationId", origin)
+                })
+                return shop.claimSecondaryCheckoutRequest(summary, client, device, owner) { true }.requestId
+            }
+            val first = claim("cashier-a")
+            val second = claim("cashier-b")
+            val results = coroutineScope {
+                listOf(async { shop.executeClaimedSecondaryCheckout(first, scope, device, owner) { true } },
+                    async { shop.executeClaimedSecondaryCheckout(second, scope, device, owner) { true } }).map { it.await() }
+            }
+            assertEquals(setOf("local-sale", "local-rejected"), results.map { it.state }.toSet())
+            val sold = results.single { it.state == "local-sale" }
+            val rejected = results.single { it.state == "local-rejected" }
+            assertEquals("insufficient-stock", rejected.rejectionReason)
+            assertEquals(0L, shop.snapshot().products.single().quantity)
+            val receipt = shop.salesForTest().single()
+            assertEquals(sold.cartId, receipt.id)
+            assertEquals(sold.cashierUid, receipt.cashierUid)
+            assertEquals(3L, receipt.displayNumber)
+            val journal = shop.pendingPrimaryLedger().single()
+            assertEquals(owner.uid, journal.actorUid)
+            val sale = JSONObject(journal.payload)
+            assertEquals(sold.cashierUid, sale.getString("cashierUid"))
+            assertEquals(sold.requestId, sale.getJSONObject("secondaryRequest").getString("requestId"))
+            assertTrue(shop.stockSyncOutbox().isEmpty())
+            val backup = java.io.File(context.cacheDir, "mediated-backup-${UUID.randomUUID()}")
+            try {
+                val contents = LocalBackup.read(context, shop.captureLocalBackup(backup).file)
+                assertEquals(sold.cashierUid, contents.tables.getValue("sales").records.single()["cashierUid"])
+            } finally { backup.deleteRecursively() }
+            Shop.open(context, name).use { reopened ->
+                assertEquals(sold, reopened.executeClaimedSecondaryCheckout(sold.requestId, scope, device, owner) { true })
+                assertEquals(rejected, reopened.executeClaimedSecondaryCheckout(rejected.requestId, scope, device, owner) { true })
+                assertEquals(1, reopened.salesForTest().size)
+                val client = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ ->
+                    JSONObject().put("requestId", rejected.requestId).put("cartId", rejected.cartId).put("state", "rejected")
+                        .put("rejectionReason", "insufficient-stock").put("authorityEpoch", 1L).put("payloadSha256", rejected.payloadSha256)
+                })
+                assertEquals("rejected", reopened.publishPrimaryCheckoutRejection(rejected.requestId, client, device, owner) { true }.state)
+                assertTrue(reopened.acknowledgePrimaryLedger(scope, 1L, journal.sequence, journal.operationId, journal.payloadSha256))
+                assertEquals("applied", reopened.secondaryCheckoutRequest(sold.requestId)?.state)
+            }
+        }
+    }
+
+    @Test fun directPrimaryReceiptWinsSameCartAndClaimNeverCreatesAnotherSale() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Last synthetic piece", shop.snapshot().categories.first().id, "", "1", "25")
+            val device = signer()
+            val scope = bind(shop, context, name, device)
+            val cartId = shop.createCart()
+            val version = shop.saveCart(cartId, 0L, "", mapOf(product to "1"))
+            shop.checkoutAsPrimary(scope, device, owner, cartId, version, "50") { true }
+            val cart = SecondaryCheckoutCart(cartId, 1L, 1L, UUID.randomUUID().toString(), "Secondary",
+                "", "", "", 50L, listOf(com.nadim.bikepart.sync.SecondaryCheckoutLine(product, 1L, 25L)))
+            val payload = cart.payload()
+            val hash = com.nadim.bikepart.sync.secondaryPayloadHash(payload)
+            val summary = SecondaryCheckoutSummary(UUID.randomUUID().toString(), cartId, "pending", 1L, hash)
+            val otherKey = signer().publicIdentity.installationId
+            val client = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ ->
+                JSONObject().put("requestId", summary.requestId).put("cartId", cartId).put("state", "claimed")
+                    .put("authorityEpoch", 1L).put("payloadSha256", hash).put("payload", payload)
+                    .put("cashierUid", "secondary-cashier").put("originInstallationId", otherKey)
+            })
+            val claimed = shop.claimSecondaryCheckoutRequest(summary, client, device, owner) { true }
+            val rejected = shop.executeClaimedSecondaryCheckout(claimed.requestId, scope, device, owner) { true }
+            assertEquals("cart-already-sold", rejected.rejectionReason)
+            assertEquals("local-rejected", rejected.state)
+            assertEquals(owner.uid, shop.salesForTest().single().cashierUid)
+            assertEquals(1, shop.pendingPrimaryLedger().size)
+            assertEquals(0L, shop.snapshot().products.single().quantity)
+        }
+    }
+
     @Test fun firstActivationRejectsNonemptyRoomEvenWithoutLegacyQueue() = runBlocking {
         withShop { shop, _, _ ->
             val device = signer()
