@@ -39,7 +39,7 @@ test('authority records cannot be written by a client, and presence freezes dire
   await ref.set(head)
   const authority={schemaVersion:1,state:'preparing',datasetId:f.datasetId,liveEpoch:f.epoch,authorityEpoch:1,
     primaryInstallationId:'a'.repeat(64),publicKeySpki:'opaque-test-only',lastConfirmedSequence:0}
-  for(const path of ['checkoutAuthority/current','checkoutInstallations/'+randomUUID(),'checkoutEnrollmentChallenges/'+randomUUID(),'checkoutActivationChallenges/'+randomUUID(),'primaryCartTerminals/'+randomUUID(),'primaryStockCommits/'+randomUUID(),'primaryStockProjectionFeed/1/entries/0000000000000001','primaryCheckoutRequests/'+randomUUID(),'primaryCheckoutCartRequests/'+randomUUID(),'primaryCheckoutQueue/1/requests/'+randomUUID()])
+  for(const path of ['checkoutAuthority/current','checkoutInstallations/'+randomUUID(),'checkoutEnrollmentChallenges/'+randomUUID(),'checkoutActivationChallenges/'+randomUUID(),'primaryCartTerminals/'+randomUUID(),'primaryStockCommits/'+randomUUID(),'primaryStockProjectionFeed/1/entries/0000000000000001','primaryCheckoutRequests/'+randomUUID(),'primaryCheckoutCartRequests/'+randomUUID(),'primaryCheckoutQueue/1/requests/'+randomUUID(),'primaryStockRequests/'+randomUUID(),'primaryStockQueue/1/requests/'+randomUUID()])
     await commit(admin.idToken,f.shopId,[[path,authority]],403)
   const privateFeedPath=shop+'/primaryStockProjectionFeed/1/entries/0000000000000001'
   await db.doc(privateFeedPath).set({sequence:1,private:'synthetic evidence'})

@@ -94,6 +94,12 @@ service cloud.firestore {
       match /primaryCheckoutQueue/{epoch}/requests/{requestId} {
         allow read, write: if false;
       }
+      match /primaryStockRequests/{requestId} {
+        allow read, write: if false;
+      }
+      match /primaryStockQueue/{epoch}/requests/{requestId} {
+        allow read, write: if false;
+      }
       // Non-personal server-owned wake hint. Members may attach a listener
       // before the first signal exists; it never grants stock authority.
       match /primaryCheckoutSignals/{record} {

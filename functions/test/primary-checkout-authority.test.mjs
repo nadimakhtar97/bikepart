@@ -959,3 +959,79 @@ test('mediated receipt retains the exact original daily draft display label',asy
   await p.publish(p.signed(sale))
   assert.deepEqual(JSON.parse((await p.call(p.make('status'))).receipt.payload).draftDisplay,draftDisplay)
 })
+
+function secondaryStockFixture(){
+  const p=secondaryRequestFixture()
+  const productId=randomUUID(),requestId=randomUUID()
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['checkout','receiveStock','correctStock']})
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['receiveStock','correctStock']})
+  const arrival={schemaVersion:1,kind:'arrival',operationId:requestId,productId,quantity:'3'}
+  const correction={schemaVersion:1,kind:'correction',operationId:requestId,productId,quantity:'6',
+    expectedBalance:'10',correctionKind:'PhysicalCount',reason:'Synthetic counted stock'}
+  const make=(action,uid=p.staff,id=requestId,payload=action==='submit'?JSON.stringify(arrival):'',key=uid==='owner'?p.f.keys:p.secondary,
+    install=uid==='owner'?p.f.device.installationId:p.installationId)=>{
+    const envelope={action,scope:p.f.scope,authorityEpoch:p.record.authorityEpoch,installationId:install,actorUid:uid,
+      requestId:id,payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authority.secondaryStockRequestProofBytes(envelope),key.privateKey).toString('base64url')}
+  }
+  const call=(request,uid=request.envelope.actorUid)=>authority.processSecondaryStockRequest({config:p.config,db:p.db,
+    auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid,aud:p.config.projectId})},idToken:uid},request)
+  return {...p,requestId,productId,arrival,correction,make,call}
+}
+
+test('secondary stock command is immutable and submission never changes stock or sequence',async()=>{
+  const p=secondaryStockFixture(),submit=p.make('submit')
+  const result=await p.call(submit)
+  assert.equal(result.state,'pending')
+  assert.equal(result.kind,'arrival')
+  assert.equal(result.requestId,p.requestId)
+  assert.equal(result.payload,undefined)
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+  assert.equal([...p.db.rows.keys()].some(key=>key.includes('/stockBalances/')||key.includes('/stockOperations/')),false)
+  const before=structuredClone(p.db.rows)
+  assert.deepEqual(await p.call(submit),result)
+  await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...p.arrival,quantity:'4'}))))
+  await assert.rejects(p.call(p.make('submit',p.staff,randomUUID()))) // operation ID must match request ID
+  await assert.rejects(p.call({...p.make('submit'),signature:p.make('submit').signature+'x'}))
+  assert.deepEqual(p.db.rows,before)
+})
+
+test('stock proof is domain separated and only the selected key can claim or list',async()=>{
+  const p=secondaryStockFixture(),submit=p.make('submit')
+  const checkoutSignature=sign('sha256',authority.secondaryRequestProofBytes(submit.envelope),p.secondary.privateKey).toString('base64url')
+  await assert.rejects(p.call({...submit,signature:checkoutSignature}))
+  await p.call(submit)
+  await assert.rejects(p.call(p.make('claim')))
+  await assert.rejects(p.call(p.make('claim','owner',p.requestId,'',p.secondary,p.installationId)))
+  const listed=await p.call(p.make('list','owner',randomUUID()))
+  assert.equal(listed.requests.length,1)
+  assert.equal(listed.requests[0].payload,undefined)
+  const claim=await p.call(p.make('claim','owner'))
+  assert.equal(claim.state,'claimed')
+  assert.equal(claim.payload,submit.payload)
+  assert.equal(claim.requesterUid,p.staff)
+  assert.deepEqual(await p.call(p.make('claim','owner')),claim)
+  await assert.rejects(p.call(p.make('cancel')))
+  assert.equal((await p.call(p.make('status'))).state,'claimed')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+  await p.call(p.make('reject','owner',p.requestId,'stock-changed'))
+  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
+})
+
+test('correction is exact and stock permission is rechecked before claiming; private cost cannot leak',async()=>{
+  const p=secondaryStockFixture()
+  await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...p.arrival,unitCostRupees:'20'}))))
+  await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...p.correction,expectedBalance:undefined}))))
+  const correction=p.make('submit',p.staff,p.requestId,JSON.stringify(p.correction))
+  await p.call(correction)
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['receiveStock']})
+  await assert.rejects(p.call(p.make('claim','owner')))
+  assert.equal((await p.call(p.make('status'))).state,'pending')
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['correctStock']})
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['checkout','receiveStock']})
+  const denied=await p.call(p.make('claim','owner'))
+  assert.equal(denied.state,'rejected')
+  assert.equal(denied.rejectionReason,'permission-denied')
+  assert.equal(denied.payload,undefined)
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+})
