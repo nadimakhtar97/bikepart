@@ -21,6 +21,7 @@ import com.nadim.bikepart.sync.SecondaryCheckoutReply
 import com.nadim.bikepart.sync.SecondaryStockIntent
 import com.nadim.bikepart.sync.SecondaryStockRequestClient
 import com.nadim.bikepart.sync.SecondaryStockReply
+import com.nadim.bikepart.sync.SecondaryStockSummary
 import com.nadim.bikepart.sync.SecondaryReceiptProjection
 import com.nadim.bikepart.sync.SecondarySoldTerminal
 import com.nadim.bikepart.sync.PrimaryStockProjection
@@ -1531,6 +1532,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         quantity: String, reason: String, actorUid: String?, primary: PrimaryCheckoutContext?) = activeTransaction {
         val authority = if (primary == null) { requireLegacyStockWriter(); null }
             else requirePrimaryStockAuthority(primary, ShopPermission.CorrectStock)
+        if (primary != null) check(dao.secondaryStockRequest(operationId) == null) { "Stock request owns this operation identity" }
         require(operationId.isNotBlank()) { context.getString(R.string.a_correction_operation_identity_is_required) }
         val amount = parseWhole(context, quantity, ProductField.CorrectionQuantity)
         if (kind != CorrectionKind.PhysicalCount && amount == 0L) throw ShopValidation(ProductField.CorrectionQuantity, context.getString(R.string.enter_a_positive_whole_quantity_to))
@@ -1591,6 +1593,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         primary: PrimaryCheckoutContext?) = activeTransaction {
         val authority = if (primary == null) { requireLegacyStockWriter(); null }
             else requirePrimaryStockAuthority(primary, ShopPermission.ReceiveStock)
+        if (primary != null) check(dao.secondaryStockRequest(operationId) == null) { "Stock request owns this operation identity" }
         require(operationId.isNotBlank()) { context.getString(R.string.an_arrival_operation_identity_is_required) }
         val quantity = parseWhole(context, pieces, ProductField.ArrivalQuantity)
         if (quantity == 0L) throw ShopValidation(ProductField.ArrivalQuantity, context.getString(R.string.enter_a_positive_whole_piece_quantity))
@@ -2501,6 +2504,170 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         page.nextSequence
     }
 
+    private fun stockRequestPermission(kind: String): ShopPermission = when (kind) {
+        "arrival" -> ShopPermission.ReceiveStock
+        "correction" -> ShopPermission.CorrectStock
+        else -> error("Unknown stock request kind")
+    }
+
+    private suspend fun requireIncomingStockClaim(requestId: String, primary: PrimaryCheckoutContext,
+        authority: PrimaryLocalAuthorityRow): SecondaryStockRequestRow {
+        val row = requireNotNull(dao.secondaryStockRequest(requestId))
+        check(row.direction == "incoming" && row.scope() == primary.scope && row.authorityEpoch == authority.authorityEpoch &&
+            row.installationId == authority.installationId && row.actorUid == primary.member.uid &&
+            row.originInstallationId != authority.installationId && secondaryPayloadHash(row.payload) == row.payloadSha256 &&
+            primary.member.allows(ShopPermission.Checkout))
+        val intent = SecondaryStockIntent.read(row.payload)
+        check(intent.operationId == row.requestId && intent.productId == row.productId && intent.kind == row.kind &&
+            canCaptureStockIntent(primary.member, intent))
+        return row
+    }
+
+    /** A server claim never changes stock. Persist the exact approved bytes
+     * and original requester before execution; lost claim replies can reclaim. */
+    internal suspend fun claimSecondaryStockRequest(request: SecondaryStockSummary, client: SecondaryStockRequestClient,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow {
+        require(client.actorUid == member.uid && member.allows(ShopPermission.Checkout))
+        val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
+        val previous = activeTransaction {
+            val authority = requirePrimaryStockAuthority(primary, stockRequestPermission(request.kind))
+            check(authority.authorityEpoch == request.authorityEpoch)
+            dao.secondaryStockRequest(request.requestId)?.let {
+                requireIncomingStockClaim(request.requestId, primary, authority).also { saved ->
+                    check(saved.payloadSha256 == request.payloadSha256 && saved.kind == request.kind)
+                }
+            }
+        }
+        if (previous != null) return previous
+        val claim = client.claim(device, request)
+        if (claim.summary.state == "rejected" && claim.summary.rejectionReason == "permission-denied")
+            throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("request-permission-revoked")
+        return activeTransaction {
+            val authority = requirePrimaryStockAuthority(primary, stockRequestPermission(request.kind))
+            val intent = requireNotNull(claim.intent)
+            val payload = requireNotNull(claim.rawPayload)
+            val origin = requireNotNull(claim.originInstallationId)
+            check(authority.authorityEpoch == claim.summary.authorityEpoch && origin != authority.installationId &&
+                secondaryPayloadHash(payload) == request.payloadSha256 && canCaptureStockIntent(member, intent))
+            val next = SecondaryStockRequestRow(request.requestId, intent.kind, intent.productId, "incoming", client.scope.projectId,
+                client.scope.shopId, client.scope.datasetId, client.scope.liveEpoch, client.scope.checkoutFence, authority.authorityEpoch,
+                authority.installationId, member.uid, requireNotNull(claim.requesterUid), origin, payload, request.payloadSha256, "claimed")
+            dao.secondaryStockRequest(request.requestId)?.let { existing ->
+                check(existing.copy(state = "claimed", rejectionReason = null, confirmationSha256 = null, confirmationSequence = null) == next)
+                return@activeTransaction existing
+            }
+            if (!sessionCurrent()) throw CancellationException("Primary stock claim session changed")
+            dao.insertSecondaryStockRequest(next)
+            advanceRevision()
+            next
+        }
+    }
+
+    /** The selected primary is the sole stock writer. Commit the movement,
+     * signed journal and request state in the same Room transaction. A stale
+     * count is a durable rejection, never a restoration of already sold units. */
+    internal suspend fun executeClaimedSecondaryStockRequest(requestId: String, scope: PrimaryCheckoutScope,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow = activeTransaction {
+        val row = requireNotNull(dao.secondaryStockRequest(requestId))
+        val primary = PrimaryCheckoutContext(scope, device, member, sessionCurrent)
+        val authority = requirePrimaryStockAuthority(primary, stockRequestPermission(row.kind))
+        requireIncomingStockClaim(requestId, primary, authority)
+        if (row.state != "claimed") {
+            if (row.state in setOf("local-movement", "confirmed")) {
+                val ledger = requireNotNull(dao.primaryLedgerOperation(requestId))
+                check(ledger.payloadSha256 == row.confirmationSha256 && ledger.sequence == row.confirmationSequence &&
+                    ledger.actorUid == row.actorUid && ledger.acknowledged == (row.state == "confirmed"))
+            } else check(row.state in setOf("local-rejected", "rejected") && dao.primaryLedgerOperation(requestId) == null)
+            return@activeTransaction row
+        }
+        suspend fun reject(reason: String): SecondaryStockRequestRow {
+            if (!sessionCurrent()) throw CancellationException("Primary stock request session changed")
+            return row.copy(state = "local-rejected", rejectionReason = reason).also {
+                dao.updateSecondaryStockRequest(it); advanceRevision()
+            }
+        }
+        check(dao.primaryLedgerOperation(requestId) == null && dao.arrival(requestId) == null && dao.correction(requestId) == null &&
+            dao.cart(requestId) == null && dao.saleForCart(requestId) == null)
+        val intent = SecondaryStockIntent.read(row.payload)
+        val product = dao.product(intent.productId)
+        if (product == null || product.deleted || product.archived) return@activeTransaction reject("product-unavailable")
+        val balance = dao.checkoutBalances(listOf(intent.productId)).singleOrNull()
+            ?: return@activeTransaction reject("product-unavailable")
+        val before = balance.quantity
+        val after = when (intent) {
+            is SecondaryStockIntent.Arrival -> try { Math.addExact(before, intent.quantity) }
+                catch (_: ArithmeticException) { return@activeTransaction reject("stock-changed") }
+            is SecondaryStockIntent.Correction -> {
+                if (before != intent.expectedBalance) return@activeTransaction reject("stock-changed")
+                if (intent.correctionKind == CorrectionKind.PhysicalCount) intent.quantity else {
+                    if (intent.quantity > before) return@activeTransaction reject("insufficient-stock")
+                    Math.subtractExact(before, intent.quantity)
+                }
+            }
+        }
+        val recorded = System.currentTimeMillis()
+        val revision = Math.addExact(requireNotNull(dao.state()).revision, 1L)
+        val sequence = Math.addExact(authority.lastLocalSequence, 1L)
+        val payload = primaryMovementPayload(intent.kind, row.requesterUid, requestId, intent.productId,
+            intent.quantity, before, after, recorded)
+            .put("secondaryRequest", JSONObject().put("requestId", requestId).put("payloadSha256", row.payloadSha256))
+        when (intent) {
+            is SecondaryStockIntent.Arrival -> {
+                val verifiedCost = intent.unitCostRupees
+                dao.insertArrival(ArrivalRow(requestId, intent.productId, intent.quantity, verifiedCost ?: 0L, before, after, recorded,
+                    revision, authorityEpoch = authority.authorityEpoch, authoritySequence = sequence, historyCostVerified = verifiedCost != null))
+                // An omitted private cost is unknown, not a new zero price.
+                if (verifiedCost != null) {
+                    payload.put("unitCostRupees", verifiedCost.toString())
+                    if (verifiedCost != product.buyingPriceRupees) {
+                        dao.updateProduct(product.copy(buyingPriceRupees = verifiedCost))
+                        dao.queuePrimaryArrivalMetadata(intent.productId, member.uid, requestId, null, verifiedCost)
+                    }
+                }
+            }
+            is SecondaryStockIntent.Correction -> {
+                val difference = Math.subtractExact(after, before)
+                dao.insertCorrection(CorrectionRow(requestId, intent.productId, intent.correctionKind.name, intent.quantity,
+                    intent.reason, before, after, difference.takeIf { it != 0L }, recorded, revision, authority.authorityEpoch, sequence))
+                payload.put("correctionKind", intent.correctionKind.name).put("reason", intent.reason)
+                if (after < before) reduceOverstockedCarts(mapOf(intent.productId to after), true)
+            }
+        }
+        dao.updateBalance(balance.copy(quantity = after))
+        appendPrimaryJournal(primary, authority, requestId, intent.kind, payload.toString(), intent.productId)
+        val ledger = requireNotNull(dao.primaryLedgerOperation(requestId))
+        val next = row.copy(state = "local-movement", confirmationSha256 = ledger.payloadSha256, confirmationSequence = sequence)
+        dao.updateSecondaryStockRequest(next)
+        advanceRevision()
+        if (!sessionCurrent()) throw CancellationException("Primary stock request session changed")
+        next
+    }
+
+    /** Only a known durable no-movement result can be rejected on the server. */
+    internal suspend fun publishPrimaryStockRejection(requestId: String, client: SecondaryStockRequestClient,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow {
+        require(client.actorUid == member.uid)
+        val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
+        suspend fun load(): SecondaryStockRequestRow {
+            val row = requireNotNull(dao.secondaryStockRequest(requestId))
+            return requireIncomingStockClaim(requestId, primary, requirePrimaryStockAuthority(primary, stockRequestPermission(row.kind)))
+        }
+        val before = activeTransaction { load() }
+        if (before.state == "rejected") return before
+        check(before.state == "local-rejected")
+        val reason = requireNotNull(before.rejectionReason)
+        val response = client.reject(device, before.summary(), reason)
+        return activeTransaction {
+            val row = load()
+            check(response.summary.state == "rejected" && response.summary.rejectionReason == reason &&
+                response.summary.payloadSha256 == row.payloadSha256 && dao.primaryLedgerOperation(requestId) == null)
+            if (row.state == "rejected") return@activeTransaction row
+            check(row == before)
+            if (!sessionCurrent()) throw CancellationException("Primary stock request session changed")
+            row.copy(state = "rejected").also { dao.updateSecondaryStockRequest(it); advanceRevision() }
+        }
+    }
+
     /** Claim is server-owned and durable. A crash before this local insert can
      * reclaim the same request; a crash afterwards reloads this exact snapshot. */
     internal suspend fun claimSecondaryCheckoutRequest(request: SecondaryCheckoutSummary, client: SecondaryCheckoutClient,
@@ -2599,6 +2766,18 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     request.actorUid == row.actorUid && request.cartId == operationId && request.payloadSha256 == reference.getString("payloadSha256") &&
                     request.receiptSha256 == row.payloadSha256 && request.receiptPayload == row.payload)
                 dao.updateSecondaryCheckoutRequest(request.copy(state = "applied"))
+            }
+        }
+        if (row.kind in setOf("arrival", "correction")) {
+            val movement = JSONObject(row.payload)
+            movement.optJSONObject("secondaryRequest")?.let { reference ->
+                val request = requireNotNull(dao.secondaryStockRequest(reference.getString("requestId")))
+                check(request.requestId == operationId && request.direction == "incoming" && request.state == "local-movement" &&
+                    request.scope() == scope && request.authorityEpoch == authorityEpoch && request.installationId == authority.installationId &&
+                    request.actorUid == row.actorUid && request.requesterUid == movement.getString("actorUid") && request.kind == row.kind &&
+                    request.payloadSha256 == reference.getString("payloadSha256") && request.confirmationSha256 == payloadSha256 &&
+                    request.confirmationSequence == sequence)
+                dao.updateSecondaryStockRequest(request.copy(state = "confirmed"))
             }
         }
         dao.markPrimaryLedgerAcknowledged(operationId)
