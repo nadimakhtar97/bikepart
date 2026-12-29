@@ -251,7 +251,7 @@ internal interface ShopDao {
         OR EXISTS(SELECT 1 FROM carts) OR EXISTS(SELECT 1 FROM stock_sync_outbox)
         OR EXISTS(SELECT 1 FROM stock_sync_heads) OR EXISTS(SELECT 1 FROM online_checkout_receipts)
         OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
-        OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests) OR EXISTS(SELECT 1 FROM primary_stock_projection) OR EXISTS(SELECT 1 FROM primary_stock_projection_cursor) OR EXISTS(SELECT 1 FROM primary_stock_snapshot_progress) OR EXISTS(SELECT 1 FROM primary_history_cursor)""")
+        OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests) OR EXISTS(SELECT 1 FROM secondary_stock_requests) OR EXISTS(SELECT 1 FROM primary_stock_projection) OR EXISTS(SELECT 1 FROM primary_stock_projection_cursor) OR EXISTS(SELECT 1 FROM primary_stock_snapshot_progress) OR EXISTS(SELECT 1 FROM primary_history_cursor)""")
     suspend fun hasNonemptyPrimaryBaseline(): Boolean
     @Query("SELECT * FROM primary_local_authority WHERE id = 1")
     suspend fun primaryAuthority(): PrimaryLocalAuthorityRow?
@@ -314,6 +314,22 @@ internal interface ShopDao {
         ORDER BY requestId LIMIT :limit""")
     suspend fun pendingActorSecondaryCheckoutRequests(direction: String, actorUid: String, installationId: String,
         datasetId: String, liveEpoch: String, epoch: Long, fence: Long, limit: Int): List<SecondaryCheckoutRequestRow>
+
+    @Query("SELECT * FROM secondary_stock_requests WHERE requestId = :requestId")
+    suspend fun secondaryStockRequest(requestId: String): SecondaryStockRequestRow?
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSecondaryStockRequest(row: SecondaryStockRequestRow)
+    @Update suspend fun updateSecondaryStockRequest(row: SecondaryStockRequestRow)
+    @Query("""SELECT * FROM secondary_stock_requests WHERE direction = :direction AND actorUid = :actorUid
+        AND installationId = :installationId AND datasetId = :datasetId AND liveEpoch = :liveEpoch
+        AND authorityEpoch = :epoch AND checkoutFence = :fence
+        AND state IN ('unsent','submit-pending','pending','claimed','local-movement','local-rejected')
+        ORDER BY requestId LIMIT :limit""")
+    suspend fun pendingActorSecondaryStockRequests(direction: String, actorUid: String, installationId: String,
+        datasetId: String, liveEpoch: String, epoch: Long, fence: Long, limit: Int): List<SecondaryStockRequestRow>
+    @Query("""SELECT requestId || ':' || state FROM secondary_stock_requests WHERE state IN
+        ('unsent','submit-pending','pending','claimed','local-movement','local-rejected') ORDER BY requestId""")
+    fun observePendingPrimaryStockRequestStates(): Flow<List<String>>
 
     @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
     @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
@@ -641,7 +657,7 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
 
 internal const val SHOP_SCHEMA_VERSION = 1
 
-@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, PrimaryStockProjectionRow::class, PrimaryStockProjectionCursorRow::class, PrimaryStockSnapshotProgressRow::class, PrimaryHistoryCursorRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, SecondaryStockRequestRow::class, PrimaryStockProjectionRow::class, PrimaryStockProjectionCursorRow::class, PrimaryStockSnapshotProgressRow::class, PrimaryHistoryCursorRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])
