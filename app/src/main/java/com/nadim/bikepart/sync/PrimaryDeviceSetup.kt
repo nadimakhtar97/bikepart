@@ -11,13 +11,16 @@ internal data class PrimaryDeviceSetupState(
     val remote: PrimaryAuthorityStatus?,
     val localReady: Boolean,
     val localGrantPresent: Boolean,
+    val replacementBaselineReady: Boolean = false,
 ) {
     val selectedHere get() = deviceCode != null && remote?.primaryInstallationId == deviceCode
-    val mayActivate get() = selectedHere && !localGrantPresent && remote?.authorityEpoch == 1L &&
-        remote.lastConfirmedSequence == 0L && remote.state in setOf("preparing", "active")
+    val mayActivate get() = selectedHere && !localGrantPresent && remote?.let { status ->
+        status.state in setOf("preparing", "active") && ((status.authorityEpoch == 1L && status.lastConfirmedSequence == 0L) ||
+            (status.authorityEpoch ?: 0L) > 1L && replacementBaselineReady)
+        } == true
 }
 
-internal enum class PrimaryDeviceSetupAction { Inspect, Enroll, Select, Activate }
+internal enum class PrimaryDeviceSetupAction { Inspect, Enroll, Select, Activate, Drain }
 
 /** Enrollment proves a device, not a sale permission. Stock-only staff can
  * submit inventory requests, but selection/activation still require checkout. */
@@ -62,7 +65,9 @@ internal class PrimaryDeviceSetup(
                 status.lastConfirmedSequence?.let { it <= grant.lastLocalSequence } == true)) &&
             member.allows(ShopPermission.Checkout)
         requireCurrent(current)
-        return PrimaryDeviceSetupState(scope ?: grant?.scope(), code, enrolled || selected || localReady, status, localReady, grant != null)
+        val replacementReady = selected && grant == null && scope != null && status != null &&
+            (status.authorityEpoch ?: 0L) > 1L && shop.canActivatePrimaryBaseline(scope, status, member)
+        return PrimaryDeviceSetupState(scope ?: grant?.scope(), code, enrolled || selected || localReady, status, localReady, grant != null, replacementReady)
     }
 
     suspend fun inspect(shop: Shop, online: Boolean, current: () -> Boolean): PrimaryDeviceSetupState {
@@ -93,11 +98,24 @@ internal class PrimaryDeviceSetup(
         return state(shop, existing(), verified.scope, status, false, current)
     }
 
+    suspend fun drain(shop: Shop, expected: PrimaryAuthorityStatus, current: () -> Boolean): PrimaryDeviceSetupState {
+        if (member.role != ShopRole.Admin) throw PrimaryCheckoutFailure("authority-denied")
+        val verified = client(shop, current)
+        val actual = verified.status()
+        if (actual.primaryInstallationId != expected.primaryInstallationId || actual.authorityEpoch != expected.authorityEpoch ||
+            actual.state !in setOf("active", "draining") || expected.state != "active")
+            throw PrimaryCheckoutFailure("authority-session-changed")
+        requireCurrent(current)
+        val status = verified.requestDrain(actual)
+        Timber.d("step=primary_device_setup outcome=draining")
+        return state(shop, existing(), verified.scope, status, false, current)
+    }
+
     suspend fun activate(shop: Shop, current: () -> Boolean): PrimaryDeviceSetupState {
         if (!member.allows(ShopPermission.Checkout)) throw PrimaryCheckoutFailure("authority-denied")
         val verified = client(shop, current)
         val signer = existing() ?: throw PrimaryCheckoutFailure("authority-device-not-enrolled")
-        shop.activatePrimaryCheckout(verified.scope, verified, signer, current)
+        shop.activatePrimaryCheckout(verified.scope, verified, signer, member, current)
         Timber.d("step=primary_device_setup outcome=activated")
         return state(shop, signer, verified.scope, verified.status(), true, current)
     }

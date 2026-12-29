@@ -278,6 +278,15 @@ internal interface ShopDao {
         OR EXISTS(SELECT 1 FROM secondary_stock_requests WHERE direction = 'incoming' AND state NOT IN ('confirmed','rejected'))""")
     suspend fun hasUnfinishedPrimaryClaims(): Boolean
 
+    @Query("""SELECT EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM stock_sync_outbox)
+        OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
+        OR EXISTS(SELECT 1 FROM online_checkout_receipts) OR EXISTS(SELECT 1 FROM customer_contact_outbox)
+        OR EXISTS(SELECT 1 FROM live_sync_outbox WHERE state IN ('awaiting-enrollment','pending','awaiting-result','rejected-awaiting-apply'))
+        OR EXISTS(SELECT 1 FROM secondary_checkout_requests WHERE state NOT IN ('applied','rejected','cancelled')
+            OR (direction = 'outgoing' AND state = 'rejected' AND rejectionReason = 'cart-already-sold'))
+        OR EXISTS(SELECT 1 FROM secondary_stock_requests WHERE state NOT IN ('confirmed','rejected','cancelled'))""")
+    suspend fun hasUnresolvedPrimaryReplacementWork(): Boolean
+
     @Query("SELECT * FROM primary_local_authority WHERE id = 1")
     suspend fun primaryAuthority(): PrimaryLocalAuthorityRow?
     @Upsert suspend fun putPrimaryAuthority(row: PrimaryLocalAuthorityRow)
@@ -302,7 +311,7 @@ internal interface ShopDao {
         WHERE b.productId IS NULL OR h.productId IS NULL OR b.quantity != h.onHand
           OR h.projectId != :project OR h.shopId != :shop OR h.datasetId != :dataset
           OR h.liveEpoch != :epoch OR h.checkoutFence != :fence OR h.authorityEpoch != :authorityEpoch
-          OR h.revision < 1 OR h.revision > :sequence OR h.onHand < 0 OR ((p.archived = 1 OR p.deleted = 1) AND h.onHand != 0))
+          OR h.revision < 1 OR h.revision > :sequence OR h.onHand < 0 OR (p.archived = 1 AND h.onHand != 0))
         OR EXISTS(SELECT 1 FROM primary_stock_projection h LEFT JOIN products p ON p.id = h.productId WHERE p.id IS NULL)""")
     suspend fun incompletePrimarySetupStock(project: String, shop: String, dataset: String, epoch: String,
         fence: Long, authorityEpoch: Long, sequence: Long): Boolean

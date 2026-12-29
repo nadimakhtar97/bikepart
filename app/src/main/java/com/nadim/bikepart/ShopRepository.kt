@@ -251,7 +251,8 @@ internal class ShopRepository @Inject constructor(
     /** Setup uses the same verified scope and current Room generation as checkout. */
     internal suspend fun primaryDeviceSetup(shop: Shop, member: ShopMembership,
         access: com.nadim.bikepart.sync.ShopAccess.Status, action: com.nadim.bikepart.sync.PrimaryDeviceSetupAction,
-        installationId: String?, actorCurrent: () -> Boolean): com.nadim.bikepart.sync.PrimaryDeviceSetupState = withContext(Dispatchers.IO) {
+        installationId: String?, actorCurrent: () -> Boolean,
+        expectedAuthority: com.nadim.bikepart.sync.PrimaryAuthorityStatus? = null): com.nadim.bikepart.sync.PrimaryDeviceSetupState = withContext(Dispatchers.IO) {
         check(session.primaryCheckoutEnabled)
         fun current() = isCurrent(shop) && actorCurrent()
         check(current())
@@ -269,6 +270,7 @@ internal class ShopRepository @Inject constructor(
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Enroll -> setup.enroll(shop, ::current)
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select -> setup.select(shop, requireNotNull(installationId), ::current)
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Activate -> setup.activate(shop, ::current)
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Drain -> setup.drain(shop, requireNotNull(expectedAuthority), ::current)
         }
     }
 

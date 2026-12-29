@@ -389,7 +389,8 @@ class ShopViewModel @Inject internal constructor(
         }
     }
 
-    internal fun changePrimaryDeviceSetup(action: com.nadim.bikepart.sync.PrimaryDeviceSetupAction, installationId: String? = null) {
+    internal fun changePrimaryDeviceSetup(action: com.nadim.bikepart.sync.PrimaryDeviceSetupAction, installationId: String? = null,
+        expectedAuthority: com.nadim.bikepart.sync.PrimaryAuthorityStatus? = null) {
         if (!primaryCheckoutEnabled || action == com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Inspect) return
         val current = readyShop.value ?: return
         val account = access.value
@@ -397,7 +398,7 @@ class ShopViewModel @Inject internal constructor(
         val revision = accessRevision
         if (account.status != ShopAccess.Status.Verified || !workspaceServerVerified.value) return
         val permitted = when (action) {
-            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select -> member.role == ShopRole.Admin
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select, com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Drain -> member.role == ShopRole.Admin
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Enroll -> member.mayRegisterPrimaryDevice()
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Activate -> member.allows(ShopPermission.Checkout)
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Inspect -> false
@@ -407,7 +408,7 @@ class ShopViewModel @Inject internal constructor(
         primaryDeviceSetupError.value = null
         writeAuthorized(true, {
             fun active() = readyShop.value === current && revision == accessRevision && access.value == account && workspaceServerVerified.value
-            val next = shopRepository.primaryDeviceSetup(this, member, checkoutAccessStatus(), action, installationId, ::active)
+            val next = shopRepository.primaryDeviceSetup(this, member, checkoutAccessStatus(), action, installationId, ::active, expectedAuthority)
             if (active()) publishPrimaryDeviceSetup(next)
         }, { syncCoordinator.scheduleOutboxRecovery() }, {
             primaryDeviceSetupError.value = context.getString(R.string.primary_setup_action_failed)

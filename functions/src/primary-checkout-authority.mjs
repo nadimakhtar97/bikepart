@@ -245,17 +245,24 @@ export async function preparePrimaryAuthority(options,request){
       device.datasetId!==request.scope.datasetId||device.liveEpoch!==request.scope.liveEpoch||
       !userId(device.enrolledUid)||readDeviceKey(device.publicKeySpki).installationId!==device.installationId)deny()
     requireCheckoutMember((await tx.get(shop.collection('members').doc(device.enrolledUid))).data())
-    const next={schemaVersion:1,state:'preparing',datasetId:request.scope.datasetId,liveEpoch:request.scope.liveEpoch,
-      authorityEpoch:1,primaryInstallationId:device.installationId,publicKeySpki:device.publicKeySpki,lastConfirmedSequence:0}
-    const prior=current.data()
+    const scope=request.scope,prior=current.data()
+    let authorityEpoch=1,lastConfirmedSequence=0
     if(prior){
-      // Only the exact still-preparing first assignment can return idempotently.
-      // Active, draining, retired, corrupt or lost records need separate recovery.
-      if(!exactShape(prior,Object.keys(next))||Object.keys(next).some(key=>prior[key]!==next[key]))changed()
-      return prior
-    }
-    await requireEmptyStockBaseline(tx,shop,request.scope)
-    tx.create(authorityRef,next)
+      if(prior.state==='preparing'){
+        requirePreparedAuthority(prior,scope)
+        if(prior.primaryInstallationId!==device.installationId||prior.publicKeySpki!==device.publicKeySpki)changed()
+        await requirePreparedBaseline(tx,shop,scope,prior)
+        return prior
+      }
+      requireDrainAuthority(prior,scope,prior.authorityEpoch,prior.primaryInstallationId)
+      if(prior.state!=='retired'||prior.primaryInstallationId===device.installationId||!positive(prior.authorityEpoch+1))changed()
+      const transition=(await tx.get(shop.collection('checkoutAuthorityTransitions').doc(String(prior.authorityEpoch)))).data()
+      requireDrainTransition(transition,prior,scope,'retired')
+      authorityEpoch=prior.authorityEpoch+1;lastConfirmedSequence=prior.lastConfirmedSequence
+    }else await requireEmptyStockBaseline(tx,shop,scope)
+    const next={schemaVersion:1,state:'preparing',datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+      authorityEpoch,primaryInstallationId:device.installationId,publicKeySpki:device.publicKeySpki,lastConfirmedSequence}
+    if(prior)tx.set(authorityRef,next);else tx.create(authorityRef,next)
     writeCheckoutWake(tx,shop,request.scope,next.authorityEpoch)
     return next
   })
@@ -411,20 +418,36 @@ async function requireEmptyStockBaseline(tx,shop,scope){
  * first authority. The signed request commits to the unique prepared epoch.
  */
 export function activationProofBytes(challenge){
-  if(!exactShape(challenge,['challengeId','scope','actorUid','installationId','authorityEpoch','nonce','expiresAt'])||
+  if(!exactShape(challenge,['challengeId','scope','actorUid','installationId','authorityEpoch','baselineSequence','nonce','expiresAt'])||
     !uuid(challenge.challengeId)||!validScope(challenge.scope)||!userId(challenge.actorUid)||
-    !hashHex(challenge.installationId)||challenge.authorityEpoch!==1||
+    !hashHex(challenge.installationId)||!positive(challenge.authorityEpoch)||!nonnegative(challenge.baselineSequence)||
+    (challenge.authorityEpoch===1&&challenge.baselineSequence!==0)||
     !hashHex(challenge.nonce)||!nonnegative(challenge.expiresAt))deny()
   const s=challenge.scope
   return Buffer.from(JSON.stringify(['bikepart-primary-activation-v1',challenge.challengeId,
     s.projectId,s.shopId,s.datasetId,s.liveEpoch,s.checkoutFence,challenge.actorUid,
-    challenge.installationId,challenge.authorityEpoch,challenge.nonce,challenge.expiresAt]),'utf8')
+    challenge.installationId,challenge.authorityEpoch,challenge.baselineSequence,challenge.nonce,challenge.expiresAt]),'utf8')
 }
-function requireFirstAuthority(record,scope){
+function requirePreparedAuthority(record,scope){
   if(record?.schemaVersion!==1||!['preparing','active'].includes(record.state)||
-    record.datasetId!==scope.datasetId||record.liveEpoch!==scope.liveEpoch||
-    record.authorityEpoch!==1||record.lastConfirmedSequence!==0||
-    readDeviceKey(record.publicKeySpki).installationId!==record.primaryInstallationId)changed()
+    record.datasetId!==scope.datasetId||record.liveEpoch!==scope.liveEpoch||!positive(record.authorityEpoch)||
+    !nonnegative(record.lastConfirmedSequence)||readDeviceKey(record.publicKeySpki).installationId!==record.primaryInstallationId)changed()
+  if(record.state==='preparing'&&record.authorityEpoch===1&&record.lastConfirmedSequence!==0)changed()
+}
+async function requireReplacementBaseline(tx,shop,scope,record,baseline=record.lastConfirmedSequence){
+  if(record.authorityEpoch<=1||!nonnegative(baseline))changed()
+  const previous=(await tx.get(shop.collection('checkoutAuthorityTransitions').doc(String(record.authorityEpoch-1)))).data()
+  if(previous?.schemaVersion!==1||previous.mode!=='normal'||previous.state!=='retired'||previous.datasetId!==scope.datasetId||previous.liveEpoch!==scope.liveEpoch||
+    previous.checkoutFence!==scope.checkoutFence||previous.authorityEpoch!==record.authorityEpoch-1||
+    !hashHex(previous.installationId)||previous.installationId===record.primaryInstallationId||!uuid(previous.drainId)||
+    !userId(previous.requestedBy)||!nonnegative(previous.requestedAt)||!userId(previous.sealedBy)||!nonnegative(previous.sealedAt)||
+    previous.sealedSequence!==baseline)changed()
+}
+async function requirePreparedBaseline(tx,shop,scope,record){
+  requirePreparedAuthority(record,scope)
+  if(record.state!=='preparing')changed()
+  if(record.authorityEpoch===1)await requireEmptyStockBaseline(tx,shop,scope)
+  else await requireReplacementBaseline(tx,shop,scope,record)
 }
 export async function beginPrimaryActivation(options,request){
   if(!exactShape(request,['scope']))deny()
@@ -435,11 +458,11 @@ export async function beginPrimaryActivation(options,request){
     requireAuthorityScope(options.config,live.data(),request.scope)
     requireCheckoutMember(member.data())
     const record=snapshot.data()
-    requireFirstAuthority(record,request.scope)
+    requirePreparedAuthority(record,request.scope)
     if(record.state!=='preparing')changed()
-    await requireEmptyStockBaseline(tx,shop,request.scope)
+    await requirePreparedBaseline(tx,shop,request.scope,record)
     const challenge={challengeId:randomUUID(),scope:{...request.scope},actorUid:uid,
-      installationId:record.primaryInstallationId,authorityEpoch:record.authorityEpoch,
+      installationId:record.primaryInstallationId,authorityEpoch:record.authorityEpoch,baselineSequence:record.lastConfirmedSequence,
       nonce:randomBytes(32).toString('hex'),expiresAt:time(options)+ENROLLMENT_TTL_MILLIS}
     tx.create(shop.collection('checkoutActivationChallenges').doc(challenge.challengeId),
       {schemaVersion:1,challenge,state:'pending'})
@@ -457,7 +480,7 @@ export async function finishPrimaryActivation(options,request){
     requireAuthorityScope(options.config,live.data(),request.scope)
     requireCheckoutMember(member.data())
     const record=authoritySnapshot.data(),saved=snapshot.data(),challenge=saved?.challenge
-    requireFirstAuthority(record,request.scope)
+    requirePreparedAuthority(record,request.scope)
     if(saved?.schemaVersion!==1||!['pending','consumed'].includes(saved.state)||
       challenge?.actorUid!==uid||challenge.challengeId!==request.challengeId||
       challenge.installationId!==record.primaryInstallationId||challenge.authorityEpoch!==record.authorityEpoch||
@@ -467,11 +490,12 @@ export async function finishPrimaryActivation(options,request){
     const {publicKey}=readDeviceKey(record.publicKeySpki)
     if(!verify('sha256',bytes,{key:publicKey,dsaEncoding:'der'},decodeCanonical(request.signature,72)))deny()
     if(saved.state==='consumed'){
-      if(record.state!=='active')changed()
+      if(record.state!=='active'||record.lastConfirmedSequence<challenge.baselineSequence)changed()
+      if(record.authorityEpoch>1)await requireReplacementBaseline(tx,shop,request.scope,record,challenge.baselineSequence)
       return primaryAuthorityStatus(record)
     }
-    if(record.state!=='preparing')changed()
-    await requireEmptyStockBaseline(tx,shop,request.scope)
+    if(record.state!=='preparing'||challenge.baselineSequence!==record.lastConfirmedSequence)changed()
+    await requirePreparedBaseline(tx,shop,request.scope,record)
     const active={...record,state:'active'}
     tx.update(authorityRef,{state:'active'})
     tx.update(challengeRef,{state:'consumed'})
@@ -998,9 +1022,10 @@ export async function readPrimaryProjectionPage(options,request){
     requireAuthorityScope(options.config,live.data(),scope)
     requireActiveMember(member.data())
     const authority=authoritySnap.data(),epoch=request.authorityEpoch,after=request.afterSequence
-    if(authority?.schemaVersion!==1||!['active','draining'].includes(authority.state)||authority.datasetId!==scope.datasetId||
+    if(authority?.schemaVersion!==1||!['active','draining','preparing'].includes(authority.state)||authority.datasetId!==scope.datasetId||
       authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==epoch||!nonnegative(authority.lastConfirmedSequence)||
       after>authority.lastConfirmedSequence)changed()
+    if(authority.state==='preparing')await requireReplacementBaseline(tx,shop,scope,authority)
     const through=Math.min(authority.lastConfirmedSequence,after+request.limit)
     const refs=Array.from({length:through-after},(_,i)=>projectionRef(shop,after+i+1))
     const snapshots=refs.length?await tx.getAll(...refs):[]
@@ -1057,8 +1082,9 @@ export async function readPrimaryStockSnapshotPage(options,request){
       shop.collection('members').doc(uid),shop.collection('checkoutAuthority').doc('current'))
     requireAuthorityScope(options.config,live.data(),scope);requireActiveMember(member.data())
     const authority=authoritySnap.data(),epoch=request.authorityEpoch
-    if(authority?.schemaVersion!==1||!['active','draining'].includes(authority.state)||authority.datasetId!==scope.datasetId||
+    if(authority?.schemaVersion!==1||!['active','draining','preparing'].includes(authority.state)||authority.datasetId!==scope.datasetId||
       authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==epoch||!nonnegative(authority.lastConfirmedSequence))changed()
+    if(authority.state==='preparing')await requireReplacementBaseline(tx,shop,scope,authority)
     const start=request.snapshotSequence??authority.lastConfirmedSequence
     if(start>authority.lastConfirmedSequence)changed()
     let query=shop.collection('stockBalances').orderBy('__name__')
@@ -1094,9 +1120,10 @@ export async function readPrimaryHistoryPage(options,request){
     requireAuthorityScope(options.config,live.data(),scope)
     const member=memberSnap.data();requireActiveMember(member)
     const status=authoritySnap.data(),epoch=request.authorityEpoch,after=request.afterSequence
-    if(status?.schemaVersion!==1||!['active','draining'].includes(status.state)||status.datasetId!==scope.datasetId||
+    if(status?.schemaVersion!==1||!['active','draining','preparing'].includes(status.state)||status.datasetId!==scope.datasetId||
       status.liveEpoch!==scope.liveEpoch||status.authorityEpoch!==epoch||!nonnegative(status.lastConfirmedSequence)||
       after>status.lastConfirmedSequence)changed()
+    if(status.state==='preparing')await requireReplacementBaseline(tx,shop,scope,status)
     // Match the effective Android ShopPermission grants; unknown names
     // (including old empty placeholders) do not grant data access.
     const knownPermissions=new Set(['editProducts','receiveStock','correctStock','checkout','readSales'])

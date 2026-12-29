@@ -115,17 +115,18 @@ internal data class PrimaryEnrollmentChallenge(
 /** Separate activation domain; enrollment signatures cannot activate stock authority. */
 internal data class PrimaryActivationChallenge(
     val challengeId: String, val scope: PrimaryCheckoutScope, val actorUid: String,
-    val installationId: String, val authorityEpoch: Long, val nonce: String, val expiresAt: Long,
+    val installationId: String, val authorityEpoch: Long, val baselineSequence: Long, val nonce: String, val expiresAt: Long,
 ) {
     fun canonicalBytes(): ByteArray {
         scope.validate()
         require(authorityUuid.matches(challengeId) && authorityIdentifier.matches(actorUid))
         require(authorityHash.matches(installationId) && authorityHash.matches(nonce))
-        require(authorityEpoch == 1L && expiresAt in 0..MAX_WIRE_INTEGER)
+        require(authorityEpoch in 1..MAX_WIRE_INTEGER && baselineSequence in 0..MAX_WIRE_INTEGER &&
+            (authorityEpoch != 1L || baselineSequence == 0L) && expiresAt in 0..MAX_WIRE_INTEGER)
         return listOf(
             "bikepart-primary-activation-v1", challengeId, scope.projectId, scope.shopId,
             scope.datasetId, scope.liveEpoch, scope.checkoutFence, actorUid, installationId,
-            authorityEpoch, nonce, expiresAt,
+            authorityEpoch, baselineSequence, nonce, expiresAt,
         ).joinToString(",", "[", "]") { value ->
             if (value is String) "\"$value\"" else value.toString()
         }.encodeToByteArray()

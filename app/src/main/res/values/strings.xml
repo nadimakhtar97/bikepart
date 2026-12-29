@@ -1767,6 +1767,14 @@
     <string name="primary_setup_refresh">Refresh primary status</string>
     <string name="primary_setup_confirm_select">Select this registered counter phone: %1$s. Only this phone can sell offline. Its user will activate checkout after selection.</string>
     <string name="primary_setup_confirm">Confirm selection</string>
+    <string name="primary_setup_draining">Closing the old primary phone</string>
+    <string name="primary_setup_retired">Old primary phone closed</string>
+    <string name="primary_setup_recovery_required">Lost-phone recovery required</string>
+    <string name="primary_setup_start_drain">Replace primary phone</string>
+    <string name="primary_setup_drain_confirmation">Keep the old primary phone connected and signed in. New requests will stop immediately. Once the old phone finishes syncing its pending work, it will permanently stop selling. You can select a new phone only after that is confirmed.</string>
+    <string name="primary_setup_confirm_drain">Start closing old phone</string>
+    <string name="primary_setup_draining_help">Keep the old phone connected until this status says it is closed. If it is offline, its existing local authority cannot be remotely removed.</string>
+    <string name="primary_setup_retired_help">The old phone is closed. Register and select a different phone, verify its stock and activate it.</string>
     <string name="primary_setup_action_failed">Setup reply was not confirmed. Review the current status before retrying.</string>
     <string name="primary_stock_submit">Submit stock change</string>
     <string name="primary_stock_form_help">Only the primary phone changes stock. On another phone, this sends a request and waits for confirmation.</string>

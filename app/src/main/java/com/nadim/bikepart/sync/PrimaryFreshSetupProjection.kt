@@ -26,7 +26,7 @@ internal class PrimaryFreshSetupProjection(
 
     suspend fun downloadStock(staged: Shop, initial: PrimaryAuthorityStatus, current: () -> Boolean): Long {
         checkCurrent(current)
-        check(initial.state == "active")
+        check(initial.state == "active" || initial.state == "preparing" && requireNotNull(initial.authorityEpoch) > 1L)
         val epoch = requireNotNull(initial.authorityEpoch)
         var expected = requireNotNull(initial.lastConfirmedSequence)
         var progress = staged.primaryStockSnapshotProgress(scope, epoch)
@@ -65,7 +65,7 @@ internal class PrimaryFreshSetupProjection(
         val initial = client.status()
         val audience = primaryHistoryAudience(member)
         check(expected == null || expected.matches(scope, initial, audience)) { "primary-setup-identity-changed" }
-        if (initial.state in setOf("unconfigured", "preparing")) {
+        if (initial.state == "unconfigured" || initial.state == "preparing" && initial.authorityEpoch == 1L) {
             // A fresh empty shop may enroll its first primary. Existing
             // stock or nonzero confirmed sequence requires recovery, never
             // empty activation or guessed stock.
@@ -73,7 +73,7 @@ internal class PrimaryFreshSetupProjection(
             staged.requireEmptyPrimarySetup(scope)
             return PrimarySetupProof(scope, initial, audience).also { recheck(staged, it, current) }
         }
-        check(initial.state == "active")
+        check(initial.state == "active" || initial.state == "preparing" && requireNotNull(initial.authorityEpoch) > 1L)
         val epoch = requireNotNull(initial.authorityEpoch)
         val sequence = downloadStock(staged, initial, current)
         staged.requirePrimarySetupAudience(scope, epoch, member)
@@ -98,9 +98,9 @@ internal class PrimaryFreshSetupProjection(
         check(proof.scope == scope && proof.audience == primaryHistoryAudience(member))
         check(client.status() == proof.status)
         checkCurrent(current)
-        when (proof.status.state) {
-            "unconfigured", "preparing" -> staged.requireEmptyPrimarySetup(scope)
-            "active" -> {
+        when {
+            proof.status.state == "unconfigured" || proof.status.state == "preparing" && proof.status.authorityEpoch == 1L -> staged.requireEmptyPrimarySetup(scope)
+            proof.status.state == "active" || proof.status.state == "preparing" && requireNotNull(proof.status.authorityEpoch) > 1L -> {
                 val epoch = requireNotNull(proof.status.authorityEpoch)
                 val sequence = requireNotNull(proof.status.lastConfirmedSequence)
                 staged.requirePrimarySetupAudience(scope, epoch, member)

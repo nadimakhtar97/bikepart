@@ -74,4 +74,50 @@ class PrimaryDeviceSetupUiTest {
         compose.onNodeWithText("Select primary phone").assertDoesNotExist()
         compose.onNodeWithText("Offline checkout stock").assertDoesNotExist()
     }
+    @Test fun normalReplacementRequiresAdminConfirmationAndAConfirmedRetiredState() {
+        val member = mutableStateOf(ShopMembership("owner", ShopRole.Owner, emptySet()))
+        val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "shop", "dataset", "epoch", 0L)
+        val oldCode = "a".repeat(64)
+        val newCode = "b".repeat(64)
+        val active = PrimaryAuthorityStatus("active", oldCode, 1L, 52L)
+        val state = mutableStateOf(PrimaryDeviceSetupState(scope, newCode, true, active, false, false))
+        val online = mutableStateOf(true)
+        var drain: PrimaryAuthorityStatus? = null
+        var selected: String? = null
+        val shop = ShopSnapshot(emptyList(), emptyList(), 0L, Appearance.Light)
+        compose.setContent {
+            BikepartTheme(Appearance.Light) {
+                CompositionLocalProvider(LocalShopMembership provides member.value) {
+                    SyncStatusRoute(shop, StockSyncOverview(), ProductPhotoSyncStatus.Ready, false, "old-code",
+                        { _, _, _, _, _ -> error("Legacy allocation must be hidden") }, {}, { _, _, _ -> }, { _, _, _ -> },
+                        primaryCheckoutEnabled = true, primarySetup = state.value, primarySetupVerifiedAccess = online.value,
+                        onDrainPrimaryDevice = { drain = it }, onSelectPrimaryDevice = { selected = it })
+                }
+            }
+        }
+        compose.onNodeWithText("Replace primary phone").assertDoesNotExist()
+        compose.onNodeWithText("Select primary phone").assertDoesNotExist()
+        compose.runOnIdle { member.value = TestShopSession.admin }
+        compose.onNodeWithText("Replace primary phone").performScrollTo().performClick()
+        compose.onNodeWithText("Start closing old phone").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(null, drain)
+        compose.onNodeWithText("Replace primary phone").performScrollTo().performClick()
+        compose.onNodeWithText("Start closing old phone").performClick()
+        assertEquals(active, drain)
+        compose.runOnIdle { state.value = state.value.copy(remote = active.copy(state = "draining")) }
+        compose.onNodeWithText("Closing the old primary phone").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Select primary phone").assertDoesNotExist()
+        compose.onNodeWithText("Replace primary phone").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(remote = active.copy(state = "retired")) }
+        compose.onNodeWithText("Old primary phone closed").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { online.value = false }
+        compose.onNodeWithText("Select primary phone").assertDoesNotExist()
+        compose.runOnIdle { online.value = true }
+        compose.onNodeWithText("Use this phone").performScrollTo().performClick()
+        compose.onNodeWithText("Select primary phone").performScrollTo().performClick()
+        compose.onNodeWithText("Confirm selection").performClick()
+        assertEquals(newCode, selected)
+    }
+
 }
