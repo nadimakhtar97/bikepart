@@ -1435,3 +1435,122 @@ test('a direct primary catalog operation cannot steal a pending checkout operati
   assert.equal(p.db.rows.has(p.stock),false)
   assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
 })
+
+function mediatedOpeningFixture(){
+  const p=secondaryStockFixture(),scope=p.f.scope,generation=p.base+'/liveGenerations/'+scope.liveEpoch
+  const categoryId=randomUUID(),category='categories-'+categoryId,productId=p.requestId,key='products-'+productId
+  const now=Date.now()-1000,stamp={editedAtMillis:'1000',counter:'0',actorId:'owner',operationId:randomUUID()}
+  p.db.rows.set(generation+'/publicHeads/'+category,{recordKey:category,deleted:false,fields:{name:'Synthetic category',position:'0'},
+    stamps:{name:stamp,position:stamp},dependencies:[]})
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'admin',permissions:[]})
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:[]})
+  const catalog={schemaVersion:2,datasetId:scope.datasetId,epoch:scope.liveEpoch,operationId:p.requestId,
+    actorUid:p.staff,deviceId:p.installationId,kind:'create-product',editedAtMillis:String(now),counter:'0',
+    changes:[{audience:'public',recordKey:key,fields:{title:'Synthetic delegated opening',sku:'BP-'+productId.toUpperCase(),
+      description:'',priceRupees:'25',threshold:null,archived:false,categoryAttributes:{categoryId,attributes:{}},
+      openingStock:{quantity:'10',recordedAtMillis:String(now)}},dependencies:[category]}]}
+  const intent={schemaVersion:1,kind:'opening',operationId:p.requestId,productId,catalog,unitCostRupees:'0'}
+  const signCatalog=(body,sequence=1)=>{
+    const payload=JSON.stringify(body),envelope={...p.envelope,operationId:body.operationId,sequence,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),p.f.keys.privateKey).toString('base64url')}
+  }
+  const publishCatalog=request=>authority.publishPrimaryCatalog({config:p.config,db:p.db,
+    auth:{app:{options:{projectId:scope.projectId}},verifyIdToken:async()=>({uid:'owner',aud:scope.projectId})},idToken:'owner'},request)
+  return {...p,productId,key,generation,catalog,intent,signCatalog,publishCatalog,stock:p.base+'/stockBalances/'+productId}
+}
+test('secondary Admin opening preserves exact catalog and private zero cost in one primary transaction',async()=>{
+  const p=mediatedOpeningFixture()
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(p.intent)))
+  assert.equal(submitted.kind,'opening')
+  assert.equal(p.db.rows.has(p.stock),false)
+  const claim=await p.call(p.make('claim','owner'))
+  assert.deepEqual(JSON.parse(claim.payload),(({unitCostRupees,...publicIntent})=>publicIntent)(p.intent))
+  const body={schemaVersion:1,kind:'catalog-stock',actorUid:p.staff,operationId:p.requestId,catalog:p.catalog,
+    secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.payloadSha256,executionPayloadSha256:claim.executionPayloadSha256}}
+  const forged=structuredClone(body);forged.catalog.changes[0].fields.openingStock.quantity='11'
+  await assert.rejects(p.publishCatalog(p.signCatalog(forged)))
+  const request=p.signCatalog(body),result=await p.publishCatalog(request)
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.get(p.generation+'/publicHeads/'+p.key).fields.title,'Synthetic delegated opening')
+  assert.equal(p.db.rows.get(p.generation+'/privateHeads/productCosts-'+p.productId).fields.buyingPrice,'0')
+  assert.equal(p.db.rows.get(p.generation+'/privateHeads/openingCosts-'+p.productId).fields.buyingPrice,'0')
+  assert.equal(p.db.rows.get(p.base+'/stockOperations/'+p.requestId).actorUid,p.staff)
+  assert.equal(p.db.rows.get(p.base+'/stockOperations/'+p.requestId).executorUid,'owner')
+  const after=structuredClone(p.db.rows)
+  assert.deepEqual(await p.publishCatalog(request),result)
+  assert.deepEqual(p.db.rows,after)
+  assert.equal((await p.call(p.make('status',p.staff))).state,'confirmed')
+})
+
+test('secondary opening requires exact original actor/scope and Admin-only private price',async()=>{
+  const p=mediatedOpeningFixture(),raw=p.intent
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['editProducts']})
+  await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(raw))))
+  const {unitCostRupees,...publicIntent}=raw
+  for(const catalog of [{...p.catalog,actorUid:'owner'},{...p.catalog,epoch:randomUUID()},
+    {...p.catalog,datasetId:randomUUID()}]){
+    await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...publicIntent,catalog}))))
+  }
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(publicIntent)))
+  const claim=await p.call(p.make('claim','owner'))
+  assert.equal(claim.executionPayloadSha256,undefined)
+  const body={schemaVersion:1,kind:'catalog-stock',actorUid:p.staff,operationId:p.requestId,catalog:p.catalog,
+    secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.payloadSha256}}
+  await p.publishCatalog(p.signCatalog(body))
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.has(p.generation+'/privateHeads/productCosts-'+p.productId),false)
+  assert.equal((await p.call(p.make('status',p.staff))).state,'confirmed')
+})
+
+test('zero opening stock retains current Admin price but creates no historical opening cost',async()=>{
+  const p=mediatedOpeningFixture()
+  p.catalog.changes[0].fields.openingStock.quantity='0'
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(p.intent)))
+  const claim=await p.call(p.make('claim','owner'))
+  const body={schemaVersion:1,kind:'catalog-stock',actorUid:p.staff,operationId:p.requestId,catalog:p.catalog,
+    secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.payloadSha256,executionPayloadSha256:claim.executionPayloadSha256}}
+  const request=p.signCatalog(body)
+  await p.publishCatalog(request)
+  assert.equal(p.db.rows.get(p.stock).onHand,'0')
+  assert.equal(p.db.rows.get(p.generation+'/privateHeads/productCosts-'+p.productId).fields.buyingPrice,'0')
+  assert.equal(p.db.rows.has(p.generation+'/privateHeads/openingCosts-'+p.productId),false)
+  const path=p.base+'/primaryStockPrivateCosts/'+p.requestId
+  p.db.rows.set(path,{...p.db.rows.get(path),requesterUid:'wrong'})
+  await assert.rejects(p.call(p.make('status',p.staff)))
+  await assert.rejects(p.publishCatalog(request))
+})
+
+test('missing opening dependency rolls back public stock and private costs together',async()=>{
+  const p=mediatedOpeningFixture(),category=p.catalog.changes[0].dependencies[0]
+  p.db.rows.delete(p.generation+'/publicHeads/'+category)
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(p.intent)))
+  const claim=await p.call(p.make('claim','owner'))
+  const body={schemaVersion:1,kind:'catalog-stock',actorUid:p.staff,operationId:p.requestId,catalog:p.catalog,
+    secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.payloadSha256,executionPayloadSha256:claim.executionPayloadSha256}}
+  const before=structuredClone(p.db.rows)
+  await assert.rejects(p.publishCatalog(p.signCatalog(body)))
+  assert.deepEqual(p.db.rows,before)
+})
+
+test('secondary opening can include its own custom fields but not unrelated shared metadata',async()=>{
+  const p=mediatedOpeningFixture(),def=randomUUID(),option=randomUUID(),product=p.catalog.changes[0],
+    categoryId=product.fields.categoryAttributes.categoryId
+  product.fields.categoryAttributes.attributes={[def]:{choices:[option]}}
+  product.dependencies.push('attributes-'+def,'options-'+option)
+  p.catalog.changes.push({audience:'public',recordKey:'attributes-'+def,
+    fields:{owner:{categoryId,productId:p.productId},name:'Variant',type:'SingleChoice',required:true,unit:'',retired:false},
+    dependencies:['categories-'+categoryId,'products-'+p.productId]},
+  {audience:'public',recordKey:'options-'+option,fields:{definitionId:def,name:'A',retired:false},dependencies:['attributes-'+def]})
+  const forged=structuredClone(p.intent)
+  forged.catalog.changes[1].fields.owner.productId=null
+  await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(forged))))
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(p.intent)))
+  const claim=await p.call(p.make('claim','owner'))
+  const body={schemaVersion:1,kind:'catalog-stock',actorUid:p.staff,operationId:p.requestId,catalog:p.catalog,
+    secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.payloadSha256,executionPayloadSha256:claim.executionPayloadSha256}}
+  await p.publishCatalog(p.signCatalog(body))
+  assert.equal(p.db.rows.get(p.generation+'/publicHeads/attributes-'+def).fields.owner.productId,p.productId)
+  assert.deepEqual(p.db.rows.get(p.generation+'/publicHeads/'+p.key).fields.categoryAttributes.attributes[def],{choices:[option]})
+  assert.equal(p.db.rows.get(p.generation+'/privateHeads/productCosts-'+p.productId).fields.buyingPrice,'0')
+})
