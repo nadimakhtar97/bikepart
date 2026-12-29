@@ -88,15 +88,17 @@ internal class ShopSyncCoordinator @Inject constructor(
     }
 
     suspend fun observe(readyShop: StateFlow<Shop?>, access: StateFlow<ShopAccess>, accessRevision: () -> Long,
-        setup: StateFlow<com.nadim.bikepart.sync.PhoneSetup?> = kotlinx.coroutines.flow.MutableStateFlow(com.nadim.bikepart.sync.PhoneSetup.Ready)) {
-        combine(readyShop, access, setup) { shop, account, phoneSetup -> Triple(shop, account, phoneSetup) }
-            .collectLatest { (shop, account, phoneSetup) ->
+        setup: StateFlow<com.nadim.bikepart.sync.PhoneSetup?> = kotlinx.coroutines.flow.MutableStateFlow(com.nadim.bikepart.sync.PhoneSetup.Ready),
+        serverProof: StateFlow<Boolean> = MutableStateFlow(true)) {
+        combine(readyShop, access, setup, serverProof) { shop, account, phoneSetup, proof -> Triple(shop, account, phoneSetup) to proof }
+            .collectLatest { (state, proof) ->
+            val (shop, account, phoneSetup) = state
             if (shop == null || phoneSetup != com.nadim.bikepart.sync.PhoneSetup.Ready) return@collectLatest // #156: no sync before setup Ready
             val revision = accessRevision()
             fun active() = repository.isCurrent(shop) && readyShop.value === shop &&
-                access.value == account && accessRevision() == revision
+                access.value == account && accessRevision() == revision && serverProof.value == proof
             val member = account.membership
-            val verified = account.status == ShopAccess.Status.Verified
+            val verified = account.status == ShopAccess.Status.Verified && proof
             coroutineScope {
                 shop.confirmLegacyPhotoMode(false)
                 _managedPhotoMode.value = null
@@ -131,7 +133,7 @@ internal class ShopSyncCoordinator @Inject constructor(
                         repository.withRemoteSubmissions(shop, ::active) { receiver.listen(shop, shop.datasetId(), member, ::active) }
                     }
                 }
-                if (account.uid != null) launch {
+                if (account.uid != null && verified) launch {
                     observeSync("outbox") {
                         combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
                             shop.observePublicCatalogProgress().distinctUntilChanged(),
@@ -142,7 +144,7 @@ internal class ShopSyncCoordinator @Inject constructor(
                             }
                     }
                 }
-                if (account.uid != null) launch { observeLiveOverview(shop, account.uid, ::active) }
+                if (account.uid != null) launch { observeLiveOverview(shop, account.uid, verified, ::active) }
             }
         }
     }
@@ -171,14 +173,14 @@ internal class ShopSyncCoordinator @Inject constructor(
         }
     }
 
-    private suspend fun observeLiveOverview(shop: Shop, actorUid: String, active: () -> Boolean) {
+    private suspend fun observeLiveOverview(shop: Shop, actorUid: String, verified: Boolean, active: () -> Boolean) {
         val held = shop.observeHeldLiveProductIntents()
         held.combine(shop.snapshots.map { it.datasetId }.distinctUntilChanged()) { count, datasetId ->
             count to datasetId
         }.collectLatest { (_, datasetId) ->
             if (!active()) return@collectLatest
             val marker = try {
-                session.liveMarker(datasetId)
+                if (verified) session.liveMarker(datasetId) else null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

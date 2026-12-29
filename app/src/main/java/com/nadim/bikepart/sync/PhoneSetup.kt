@@ -61,6 +61,15 @@ internal class PhoneSetupSession {
     private var attempted = false
     private var mismatch = false
     private var requireServerProof = false
+    private var readyIdentity: VerifiedShop? = null
+    private var identityChanged = false
+
+    /** Only an actual matching server read in this exact grant/Room generation
+     * allows the visible workspace to survive verification in the background. */
+    fun mayKeepReady(datasetId: String?): Boolean = datasetId != null &&
+        readyIdentity?.datasetId == datasetId && !requireServerProof && !mismatch && !identityChanged
+
+    fun invalidateProof() { requireServerProof = true }
 
     /**
      * A verified membership can outlive connectivity to the marker transaction.
@@ -78,6 +87,11 @@ internal class PhoneSetupSession {
         if (member.uid != account.uid || !active()) return null
         val cached = account.status == ShopAccess.Status.Offline
         if (!cached && account.status != ShopAccess.Status.Verified) return null
+        // Read the local identity before the server call. A definitive negative
+        // response must not leave the old workspace active across more Room I/O.
+        val local = shop.datasetId()
+        val unset = shop.isUnsetLocalSeed()
+        if (!active()) return null
         var offline = cached && !retry
         var denied = false
         val verified = if (offline) null else try {
@@ -93,12 +107,14 @@ internal class PhoneSetupSession {
         if (!active()) return null
         // A later disconnect cannot undo a negative server response for this grant.
         if (!offline) requireServerProof = verified == null
-        val local = shop.datasetId()
-        val unset = shop.isUnsetLocalSeed()
-        val proof = offline && !requireServerProof && shop.wasPreviouslySetUp()
+        if (verified != null && readyIdentity != null && verified != readyIdentity) identityChanged = true
+        val proof = offline && !requireServerProof && !identityChanged &&
+            (mayKeepReady(local) || shop.wasPreviouslySetUp())
         if (!active()) return null
-        val setup = classify(local, unset, proof, verified)
+        val setup = if (identityChanged) PhoneSetup.BlockedDifferentDataset else classify(local, unset, proof, verified)
+        if (setup == PhoneSetup.Ready && verified != null) readyIdentity = verified
         val failure = when {
+            identityChanged -> SetupFailure.SessionChanged
             setup != PhoneSetup.NeedsSetup || verified != null -> null
             denied -> SetupFailure.NoShopAccess
             offline -> SetupFailure.Offline
@@ -106,7 +122,7 @@ internal class PhoneSetupSession {
         }
         val step = "step=access"
         when {
-            setup == PhoneSetup.BlockedDifferentDataset -> Timber.w("$step outcome=blocked reason=dataset_mismatch")
+            setup == PhoneSetup.BlockedDifferentDataset -> Timber.w("$step outcome=blocked reason=${if (identityChanged) "identity_changed" else "dataset_mismatch"}")
             denied -> Timber.w("$step outcome=blocked reason=denied")
             offline && setup == PhoneSetup.Ready -> Timber.d("$step outcome=ready reason=offline")
             offline -> Timber.d("$step outcome=blocked reason=offline")

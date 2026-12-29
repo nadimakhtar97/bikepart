@@ -77,11 +77,11 @@ internal fun PhoneSetupRoute(model: ShopViewModel) {
                 }
                 SetupGate.BlockedDifferentDataset -> {
                     Text(
-                        stringResource(R.string.phone_setup_blocked_title),
+                        stringResource(if (failure == SetupFailure.SessionChanged) R.string.phone_setup_identity_changed_title else R.string.phone_setup_blocked_title),
                         style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
-                    Text(stringResource(R.string.phone_setup_blocked_body), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(if (failure == SetupFailure.SessionChanged) R.string.phone_setup_identity_changed_body else R.string.phone_setup_blocked_body), style = MaterialTheme.typography.bodyMedium)
                     ShopSecondaryButton(enabled = !busy && !signingOut, modifier = Modifier.fillMaxWidth(), onClick = model::retryPhoneSetup) {
                         Text(stringResource(R.string.phone_setup_retry))
                     }
