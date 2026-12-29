@@ -1807,3 +1807,101 @@ test('activation signs the current catalog revisions and exact role audience; ch
   assert.notEqual(latest.audienceKey,changedCatalog.audienceKey)
   assert.equal((await e.finish(latest)).state,'active')
 })
+test('lost primary requires explicit physical retirement and full audited counts before a replacement can activate',async()=>{
+  const p=movementFixture(),scope=p.f.scope,epoch=p.record.authorityEpoch,installationId=p.f.device.installationId
+  p.db.rows.set(p.base+'/members/admin',{active:true,role:'admin',permissions:[]})
+  const options=uid=>({config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid,aud:p.config.projectId})},idToken:uid})
+  await p.publish(p.request());assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  const second=randomUUID(),secondStock=p.base+'/stockBalances/'+second
+  p.db.rows.set(secondStock,{schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,authorityEpoch:epoch,onHand:'4',revision:1,operationId:randomUUID()})
+  p.db.rows.set(p.base+'/liveGenerations/'+scope.liveEpoch+'/publicHeads/products-'+second,{deleted:true,fields:{sku:'BP-'+second.toUpperCase(),archived:false}})
+  const cartId=randomUUID(),requestId=randomUUID(),queued=p.base+'/primaryCheckoutQueue/'+epoch+'/requests/'+requestId
+  const requestPath=p.base+'/primaryCheckoutRequests/'+requestId
+  p.db.rows.set(queued,{requestId,state:'claimed'})
+  p.db.rows.set(requestPath,{schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
+    authorityEpoch:epoch,requestId,cartId,state:'claimed',payload:'synthetic immutable request'})
+  const declaration={scope,authorityEpoch:epoch,installationId,physicalRetirementAcknowledged:true,unsyncedSalesAcknowledged:true}
+  await assert.rejects(authority.declarePrimaryLost(options('owner'),declaration))
+  await assert.rejects(authority.declarePrimaryLost(options('admin'),{...declaration,physicalRetirementAcknowledged:false}))
+  const lost=await authority.declarePrimaryLost(options('admin'),declaration)
+  assert.equal(lost.state,'counting');assert.deepEqual(await authority.declarePrimaryLost(options('admin'),declaration),lost)
+  assert.equal(p.db.rows.get(p.authority).state,'recovery-required')
+  await assert.rejects(p.publish(p.request(p.correction,2)))
+  const recovery={scope,authorityEpoch:epoch,recoveryId:lost.recoveryId},admin=options('admin')
+  await assert.rejects(authority.beginLostRecoveryVerification(admin,recovery))
+  assert.equal((await authority.resolveLostRecoveryRequests(admin,recovery)).resolved,1)
+  assert.equal(p.db.rows.get(requestPath).rejectionReason,'primary-lost-review');assert.equal(p.db.rows.get(requestPath).unknownOutcome,true)
+  assert.equal(p.db.rows.has(p.base+'/sales/'+cartId),false)
+  const productId=p.sale.lines[0].productId
+  const count={productId,quantity:'11',expectedCountVersion:null,requestId:randomUUID()}
+  const applied=await authority.recordLostRecoveryCounts(admin,{...recovery,counts:[count]})
+  assert.equal(applied.lastConfirmedSequence,2);assert.equal(applied.countedProducts,1)
+  assert.deepEqual(await authority.recordLostRecoveryCounts(admin,{...recovery,counts:[count]}),applied)
+  assert.equal(p.db.rows.get(p.stock).onHand,'11')
+  await assert.rejects(authority.recordLostRecoveryCounts(admin,{...recovery,counts:[{...count,quantity:'12'}]}))
+  await authority.beginLostRecoveryVerification(admin,recovery)
+  const incomplete=await authority.verifyLostRecoveryPage(admin,recovery)
+  assert.equal(incomplete.state,'counting');assert.deepEqual(incomplete.missingProductIds,[second])
+  assert.equal(p.db.rows.get(p.authority).state,'recovery-required')
+  const recount={productId,quantity:'12',expectedCountVersion:1,requestId:randomUUID()}
+  const unchanged={productId:second,quantity:'4',expectedCountVersion:null,requestId:randomUUID()}
+  const final=await authority.recordLostRecoveryCounts(admin,{...recovery,counts:[recount,unchanged]})
+  assert.equal(final.countedProducts,2);assert.equal(final.lastConfirmedSequence,3)
+  const list=await authority.readLostRecoveryCountPage(admin,{...recovery,afterProductId:null,limit:100})
+  assert.equal(list.products.find(x=>x.productId===productId).countVersion,2)
+  assert.equal(list.products.find(x=>x.productId===second).deleted,true);assert.equal(list.products.find(x=>x.productId===second).onHand,'4')
+  await authority.beginLostRecoveryVerification(admin,recovery)
+  await assert.rejects(authority.recordLostRecoveryCounts(admin,{...recovery,counts:[{...recount,requestId:randomUUID(),expectedCountVersion:2}]}))
+  assert.equal((await authority.verifyLostRecoveryPage(admin,recovery)).scanPhase,'catalog')
+  const verified=await authority.verifyLostRecoveryPage(admin,recovery)
+  assert.equal(verified.state,'retired');assert.equal(verified.verifiedStock,2);assert.equal(verified.verifiedCatalog,2)
+  assert.deepEqual(await authority.verifyLostRecoveryPage(admin,recovery),verified)
+  const resumed=await authority.readLostRecoveryStatus(admin,{...recovery,recoveryId:null})
+  assert.equal(resumed.recoveryId,recovery.recoveryId);assert.equal(resumed.state,'retired')
+
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,3)
+  const newKey=p.f.other.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  const enrollment=await authority.beginPrimaryEnrollment(options('owner'),{scope,publicKeySpki:newKey})
+  const enrolled=await authority.finishPrimaryEnrollment(options('owner'),{scope,challengeId:enrollment.challengeId,
+    signature:sign('sha256',authority.enrollmentProofBytes(enrollment),p.f.other.privateKey).toString('base64url')})
+  const next=await authority.preparePrimaryAuthority(admin,{scope,installationId:enrolled.installationId})
+  assert.equal(next.authorityEpoch,epoch+1);assert.equal(next.lastConfirmedSequence,3);assert.equal(next.state,'preparing')
+  const history=await authority.readPrimaryHistoryPage(admin,{scope,authorityEpoch:epoch+1,afterSequence:0,limit:20,audienceKey:null})
+  assert.deepEqual(history.entries.map(e=>e.kind),['arrival','correction','correction'])
+  assert.ok(history.entries.every(e=>e.authorityEpoch===epoch));assert.equal(JSON.parse(history.entries[2].payload).after,'12')
+  assert.equal(p.db.rows.has(p.base+'/sales/'+cartId),false)
+})
+test('recovery verifies full catalog and stock in durable bounded pages without rewriting unchanged heads',async()=>{
+  const p=publicationFixture(),scope=p.f.scope,epoch=p.record.authorityEpoch,base='shops/'+p.config.shopId
+  p.db.rows.set(base+'/members/admin',{active:true,role:'admin',permissions:[]})
+  p.db.rows.set(p.authority,{...p.record,lastConfirmedSequence:1})
+  const options={config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid:'admin',aud:p.config.projectId})},idToken:'admin'}
+  const counts=[]
+  for(let i=1;i<=205;i++){
+    const productId='00000000-0000-4000-8000-'+String(i).padStart(12,'0'),archived=i===205,quantity=archived?'0':'1'
+    p.db.rows.set(base+'/stockBalances/'+productId,{schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+      authorityEpoch:epoch,onHand:quantity,revision:1,operationId:randomUUID()})
+    p.db.rows.set(base+'/liveGenerations/'+scope.liveEpoch+'/publicHeads/products-'+productId,
+      {deleted:archived,fields:{sku:'BP-'+productId.toUpperCase(),archived,title:'Synthetic part '+i}})
+    counts.push({productId,quantity,expectedCountVersion:null,requestId:randomUUID()})
+  }
+  const before=structuredClone([...p.db.rows].filter(([key])=>key.includes('/stockBalances/')))
+  const lost=await authority.declarePrimaryLost(options,{scope,authorityEpoch:epoch,installationId:p.f.device.installationId,
+    physicalRetirementAcknowledged:true,unsyncedSalesAcknowledged:true})
+  const recovery={scope,authorityEpoch:epoch,recoveryId:lost.recoveryId}
+  await assert.rejects(authority.recordLostRecoveryCounts(options,{...recovery,counts:counts.slice(0,41)}))
+  await assert.rejects(authority.recordLostRecoveryCounts(options,{...recovery,counts:[{...counts.at(-1),quantity:'1'}]}))
+  for(let i=0;i<counts.length;i+=40)await authority.recordLostRecoveryCounts(options,{...recovery,counts:counts.slice(i,i+40)})
+  let afterProductId=null,total=0
+  while(true){const page=await authority.readLostRecoveryCountPage(options,{...recovery,afterProductId,limit:100});total+=page.products.length
+    assert.ok(page.products.length<=100);if(page.done)break;afterProductId=page.nextProductId}
+  assert.equal(total,205)
+  await authority.beginLostRecoveryVerification(options,recovery)
+  let pages=0,result
+  do{result=await authority.verifyLostRecoveryPage(options,recovery);pages++;assert.ok(pages<=6)}while(result.state==='verifying')
+  assert.equal(pages,6);assert.equal(result.state,'retired');assert.equal(result.verifiedStock,205);assert.equal(result.verifiedCatalog,205)
+  assert.equal(result.lastConfirmedSequence,1)
+  assert.deepEqual([...p.db.rows].filter(([key])=>key.includes('/stockBalances/')),before)
+})

@@ -190,8 +190,10 @@ class PrimaryCheckoutCallableEmulatorTest {
                 val id = verifyRichCatalogOpening(localShop, scope, signer, elevated, category.id, ownerClient, ownerTransport, ownerUid, root, generation)
                 verifyRetainedDeletedProduct(localShop, scope, signer, elevated, category.id, ownerClient, root)
                 verifyFreshFollower(localShop, scope, root, staffUid, staff, staffApp, firestorePort, functionPort)
-                verifyHistoricalFollowerHandoff(localShop, scope, root, ownerUid, ownerClient, adminClient, ownerTransport,
+                val replaced = verifyHistoricalFollowerHandoff(localShop, scope, root, ownerUid, ownerClient, adminClient, ownerTransport,
                     ownerApp, owner, signer, alias, id, elevated, staffUid, staffApp, staff, functionPort)
+                try { verifyLostPrimaryRecovery(scope, root, ownerUid, ownerClient, adminClient, ownerApp, owner, alias, replaced) }
+                finally { context.deleteDatabase(replaced.name) }
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }
@@ -199,7 +201,7 @@ class PrimaryCheckoutCallableEmulatorTest {
             localShop.close()
             context.deleteDatabase(dbName)
             KeyStore.getInstance("AndroidKeyStore").apply {
-                load(null); deleteEntry(alias); deleteEntry(alias + "-staff"); deleteEntry(alias + "-other"); deleteEntry(alias + "-replacement")
+                load(null); deleteEntry(alias); deleteEntry(alias + "-staff"); deleteEntry(alias + "-other"); deleteEntry(alias + "-replacement"); deleteEntry(alias + "-lost-replacement")
             }
             ownerApp.delete()
             adminApp.delete()
@@ -272,11 +274,14 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertEquals("2", serverString("$root/stockBalances/$retained", "onHand"))
     }
 
+    private data class ReplacementFixture(val name: String, val signer: PrimaryCheckoutDeviceSigner,
+        val member: ShopMembership, val productId: String)
+
     /** Real normal handoff: old local seal, verified replacement setup, activation
      * and a new signed stock mutation with the global sequence preserved. */
     private suspend fun verifyCrossEpochFeed(localShop: Shop, scope: PrimaryCheckoutScope, root: String,
         ownerUid: String, client: PrimaryCheckoutClient, admin: PrimaryCheckoutClient, transport: PrimaryCheckoutTransport,
-        ownerApp: FirebaseApp, owner: FirebaseAuth, oldSigner: PrimaryCheckoutDeviceSigner, alias: String, productId: String) {
+        ownerApp: FirebaseApp, owner: FirebaseAuth, oldSigner: PrimaryCheckoutDeviceSigner, alias: String, productId: String): ReplacementFixture {
         val prior = client.status()
         val oldEpoch = requireNotNull(prior.authorityEpoch)
         val priorSequence = requireNotNull(prior.lastConfirmedSequence)
@@ -383,7 +388,8 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals(before + 1, target.snapshot().products.single { it.id == productId }.quantity)
                 assertEquals(beforeSequence + 1, client.status().lastConfirmedSequence)
             }
-        } finally { context.deleteDatabase(targetName) }
+        } catch (failure: Throwable) { context.deleteDatabase(targetName); throw failure }
+        try {
         verifyNoSilentReactivation(scope, client, replacement, member, downloader)
         val projection = client.projectionPage(epoch, beforeSequence)
         assertEquals(beforeSequence + 1, projection.nextSequence)
@@ -401,6 +407,8 @@ class PrimaryCheckoutCallableEmulatorTest {
             cursor = history.nextSequence; audience = history.audienceKey
         }
         assertTrue(sawOriginal && sawReplacement)
+        return ReplacementFixture(targetName, replacement, member, productId)
+        } catch (failure: Throwable) { context.deleteDatabase(targetName); throw failure }
     }
 
     private suspend fun verifyNoSilentReactivation(scope: PrimaryCheckoutScope, client: PrimaryCheckoutClient,
@@ -433,7 +441,7 @@ class PrimaryCheckoutCallableEmulatorTest {
     private suspend fun verifyHistoricalFollowerHandoff(localShop: Shop, scope: PrimaryCheckoutScope, root: String,
         ownerUid: String, ownerClient: PrimaryCheckoutClient, admin: PrimaryCheckoutClient, ownerTransport: PrimaryCheckoutHttpTransport,
         ownerApp: FirebaseApp, owner: FirebaseAuth, signer: PrimaryCheckoutDeviceSigner, alias: String, productId: String,
-        elevated: ShopMembership, staffUid: String, staffApp: FirebaseApp, staff: FirebaseAuth, functionPort: Int) {
+        elevated: ShopMembership, staffUid: String, staffApp: FirebaseApp, staff: FirebaseAuth, functionPort: Int): ReplacementFixture {
         val staffMember = ShopMembership(staffUid, ShopRole.Staff, setOf(ShopPermission.Checkout))
         seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff", "permissions" to listOf("checkout")))
         val staffTransport = PrimaryCheckoutHttpTransport(staff, staffUid, project, functionPort)
@@ -452,6 +460,8 @@ class PrimaryCheckoutCallableEmulatorTest {
         val uncertainId = UUID.randomUUID().toString()
         var oldCart = ""
         var uncertainCart = ""
+        var replaced: ReplacementFixture? = null
+        var completed = false
         try {
             Shop.open(context, name, primarySharedRuntime = true).use { target ->
                 assertEquals(SetupResult.Ready, downloader.setup(target, staffMember, { true },
@@ -479,7 +489,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertTrue(runCatching { follower.submitSecondaryCheckoutRequest(uncertainId, noNetwork, staffSigner, staffMember) { true } }.isFailure)
                 assertEquals("submit-pending", follower.secondaryCheckoutRequest(uncertainId)?.state)
             }
-            verifyCrossEpochFeed(localShop, scope, root, ownerUid, ownerClient, admin, ownerTransport, ownerApp, owner, signer, alias, productId)
+            replaced = verifyCrossEpochFeed(localShop, scope, root, ownerUid, ownerClient, admin, ownerTransport, ownerApp, owner, signer, alias, productId)
             val newStatus = staffClient.status()
             assertEquals(epoch + 1, newStatus.authorityEpoch)
             Shop.open(context, name, primarySharedRuntime = true).use { follower ->
@@ -502,7 +512,145 @@ class PrimaryCheckoutCallableEmulatorTest {
                 follower.saveCart(uncertainCart, snapshot.editVersion, "Reviewed after verified non-admission", mapOf(productId to "1"))
                 assertNull(follower.receipt(uncertainCart))
             }
-        } finally { context.deleteDatabase(name) }
+            completed = true
+            return requireNotNull(replaced)
+        } finally {
+            context.deleteDatabase(name)
+            if (!completed) replaced?.let { context.deleteDatabase(it.name) }
+        }
+    }
+
+    /** Actual local Auth/Firestore/Functions through the Android recovery wire.
+     * A count is not a sale. Missing counts keep checkout frozen, retries
+     * preserve the exact audited result, and the replacement gets the verified
+     * counted baseline rather than blindly reusing a lost phone's quantities. */
+    private suspend fun verifyLostPrimaryRecovery(scope: PrimaryCheckoutScope, root: String, ownerUid: String,
+        ownerClient: PrimaryCheckoutClient, admin: PrimaryCheckoutClient, ownerApp: FirebaseApp, owner: FirebaseAuth,
+        alias: String, replaced: ReplacementFixture) {
+        // Real device-local sequence: get to 3 units, sync a sale (cloud 2),
+        // then complete one sale offline (physical 1) and never contact
+        // the old phone until the replacement has been activated.
+        var missingSaleId = ""
+        var syncedSaleId = ""
+        Shop.open(context, replaced.name, primarySharedRuntime = true).use { old ->
+            old.correctStockAsPrimary(scope, replaced.signer, replaced.member, UUID.randomUUID().toString(),
+                replaced.productId, CorrectionKind.PhysicalCount, "3", "Synthetic three physical units") { true }
+            assertTrue(old.publishNextPrimaryStock(scope, ownerClient) { true })
+            val router = PrimaryCheckoutRouter(replaced.signer) { error("Offline checkout must not contact Firebase") }
+            suspend fun sell(): String {
+                val cart = old.createDailyDraft()
+                val version = old.saveCart(cart, 0L, "Synthetic", mapOf(replaced.productId to "1"))
+                val sold = router.checkout(old, cart, version, "100", replaced.member, ShopAccess.Status.Offline, false) { true }
+                return (sold as PrimaryCheckoutOutcome.Confirmed).sale.id
+            }
+            syncedSaleId = sell()
+            assertTrue(old.publishNextPrimaryStock(scope, ownerClient) { true })
+            assertEquals("2", serverString("$root/stockBalances/${replaced.productId}", "onHand"))
+            missingSaleId = sell()
+            assertEquals(1L, old.snapshot().products.single { it.id == replaced.productId }.quantity)
+            assertEquals(missingSaleId, old.pendingPrimaryLedger().single().operationId)
+            assertTrue(old.receipt(missingSaleId) != null)
+        }
+        val before = admin.status()
+        val recovery = admin.lostRecovery()
+        assertTrue(runCatching { ownerClient.lostRecovery().declareLost(before, true, true) }.isFailure)
+        assertTrue(runCatching { recovery.declareLost(before, false, true) }.isFailure)
+        var lost = recovery.declareLost(before, true, true)
+        assertEquals("counting", lost.state)
+        assertEquals("recovery-required", admin.status().state)
+        assertEquals(lost, recovery.discover(admin.status()))
+        assertTrue(recovery.resolveRequests(lost).done)
+        val products = mutableListOf<PrimaryLostCountProduct>()
+        var cursor: String? = null
+        do {
+            val page = recovery.countPage(lost, cursor, 2)
+            products.addAll(page.products)
+            cursor = page.nextProductId
+        } while (!page.done)
+        assertTrue(products.size >= 2)
+        val changed = products.single { it.productId == replaced.productId }
+        assertEquals(2L, changed.onHand)
+        assertTrue(!changed.archived && !changed.deleted)
+        val skipped = products.first { it.productId != changed.productId }
+        fun input(product: PrimaryLostCountProduct) = PrimaryLostCountInput(product.productId,
+            if (product.productId == changed.productId) product.onHand - 1 else product.onHand,
+            UUID.randomUUID().toString(), null)
+        val counts = products.filterNot { it.productId == skipped.productId }.map(::input)
+        for (batch in counts.chunked(40)) {
+            val saved = recovery.recordCounts(lost, batch)
+            assertEquals(saved, recovery.recordCounts(lost, batch))
+        }
+        lost = recovery.beginVerification(lost)
+        assertEquals("verifying", lost.state)
+        lost = recovery.verifyPage(lost)
+        assertEquals("counting", lost.state)
+        assertTrue(skipped.productId in lost.missingProductIds)
+        assertEquals("recovery-required", admin.status().state)
+        recovery.recordCounts(lost, listOf(input(skipped)))
+        lost = recovery.beginVerification(lost)
+        while (lost.state == "verifying") lost = recovery.verifyPage(lost)
+        assertEquals("retired", lost.state)
+        assertEquals(products.size.toLong(), lost.verifiedStock)
+        assertEquals(products.size.toLong(), lost.verifiedCatalog)
+        assertEquals(requireNotNull(before.lastConfirmedSequence) + 1, lost.lastConfirmedSequence)
+        assertEquals(lost, recovery.verifyPage(lost))
+        assertEquals(lost.copy(missingProductIds = emptyList()), recovery.discover(admin.status()))
+
+        val replacement = PrimaryCheckoutDeviceKeyStore(alias + "-lost-replacement").createForEnrollment()
+        ownerClient.enroll(replacement)
+        val next = admin.prepare(replacement.publicIdentity.installationId)
+        assertEquals("preparing", next.state)
+        assertEquals(requireNotNull(before.authorityEpoch) + 1, next.authorityEpoch)
+        assertEquals(lost.lastConfirmedSequence, next.lastConfirmedSequence)
+        val member = ShopMembership(ownerUid, ShopRole.Owner, setOf(ShopPermission.ReceiveStock, ShopPermission.CorrectStock))
+        val targetName = "lost-primary-replacement-" + UUID.randomUUID() + ".db"
+        val downloader = PhoneSetupDownloader(context, FirebaseFirestore.getInstance(ownerApp).collection("shops").document(shop), owner,
+            primaryProjectionFactory = { verified, actor, current ->
+                check(verified == VerifiedShop(scope.datasetId, scope.liveEpoch) && actor == member && current())
+                PrimaryFreshSetupProjection(ownerClient, actor)
+            })
+        try {
+            Shop.open(context, targetName, primarySharedRuntime = true).use { target ->
+                assertEquals(SetupResult.Ready, downloader.setup(target, member, { true },
+                    { error("Lost replacement must use strict staging") }, VerifiedShop(scope.datasetId, scope.liveEpoch),
+                    validateAndActivate = { _, _ -> error("No portable restore") }))
+            }
+            Shop.open(context, targetName, primarySharedRuntime = true).use { target ->
+                val expected = products.associate { it.productId to if (it.productId == changed.productId) it.onHand - 1 else it.onHand }
+                assertEquals(expected, target.snapshot().products.associate { it.id to it.quantity })
+                target.activatePrimaryCheckout(scope, ownerClient, replacement, member) { true }
+                val grant = requireNotNull(target.primaryLocalAuthority())
+                assertEquals(lost.lastConfirmedSequence, grant.lastLocalSequence)
+                assertEquals(lost.lastConfirmedSequence, grant.lastConfirmedSequence)
+                assertEquals(next.authorityEpoch, grant.authorityEpoch)
+                assertEquals("active", admin.status().state)
+                assertEquals(1L, target.snapshot().products.single { it.id == replaced.productId }.quantity)
+                assertTrue(target.receipt(syncedSaleId) != null)
+                assertNull(target.receipt(missingSaleId))
+            }
+            // The old phone now reconnects, but its unconfirmed signed sale
+            // cannot debit the counted replacement stock or create a receipt.
+            Shop.open(context, replaced.name, primarySharedRuntime = true).use { old ->
+                val pending = old.pendingPrimaryLedger().single()
+                assertEquals(missingSaleId, pending.operationId)
+                assertTrue(runCatching { old.publishNextPrimaryStock(scope, ownerClient) { true } }.isFailure)
+                assertEquals(pending, old.pendingPrimaryLedger().single())
+                val unusedRequests = SecondaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { _, _ ->
+                    error("Fenced old writer must not list or claim requests")
+                })
+                val oldWorker = PrimaryCheckoutProcessor(ownerClient, unusedRequests, replaced.signer, replaced.member)
+                assertEquals("blocked", oldWorker.drainOnce(old) { true }.state)
+                assertTrue(requireNotNull(old.primaryLocalAuthority()).blocked)
+            }
+            assertEquals("1", serverString("$root/stockBalances/${replaced.productId}", "onHand"))
+            assertTrue(runCatching { serverString("$root/sales/$missingSaleId", "actorUid") }.isFailure)
+            val history = ownerClient.historyPage(requireNotNull(next.authorityEpoch), requireNotNull(before.lastConfirmedSequence),
+                primaryHistoryAudience(member))
+            val correction = history.entries.single()
+            assertEquals("correction", correction.kind)
+            assertEquals("2", JSONObject(requireNotNull(correction.payload)).getString("before"))
+            assertEquals("1", JSONObject(requireNotNull(correction.payload)).getString("after"))
+        } finally { context.deleteDatabase(targetName) }
     }
 
     private suspend fun verifyFreshFollower(localShop: Shop, scope: PrimaryCheckoutScope, root: String,

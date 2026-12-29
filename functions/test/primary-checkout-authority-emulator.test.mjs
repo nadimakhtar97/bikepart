@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { initializeApp, deleteApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
-import { processSecondaryStockRequest, processSecondaryCheckoutRequest, readDeviceKey, secondaryStockRequestProofBytes, secondaryRequestProofBytes, publishPrimaryMovement, authorityProofBytes, readPrimaryHistoryPage, requestPrimaryDrain, beginPrimarySeal, finishPrimarySeal, sealProofBytes } from '../src/primary-checkout-authority.mjs'
+import { processSecondaryStockRequest, processSecondaryCheckoutRequest, readDeviceKey, secondaryStockRequestProofBytes, secondaryRequestProofBytes, publishPrimaryMovement, authorityProofBytes, readPrimaryHistoryPage, requestPrimaryDrain, beginPrimarySeal, finishPrimarySeal, sealProofBytes, declarePrimaryLost, readLostRecoveryStatus, resolveLostRecoveryRequests, recordLostRecoveryCounts, readLostRecoveryCountPage, beginLostRecoveryVerification, verifyLostRecoveryPage } from '../src/primary-checkout-authority.mjs'
 import { fixture, db, project } from './helpers.mjs'
 import { processRequest } from '../src/process-request.mjs'
 
@@ -270,5 +270,43 @@ test('real Auth and Firestore drain retires the selected signing key only after 
     const transition=shop.collection('checkoutAuthorityTransitions').doc('1')
     assert.equal((await transition.get()).data().sealedSequence,0)
     assert.equal((await fetch(api+'/'+transition.path,{headers:{Authorization:'Bearer '+admin.idToken}})).status,403)
+  }finally{await deleteApp(authApp)}
+})
+
+
+test('real Auth and Firestore lost recovery verifies both catalog and stock across multiple pages before retirement',async()=>{
+  const f=await fixture(),admin=await user(),owner=await user(),shop=db.doc('shops/'+f.shopId)
+  const authApp=initializeApp({projectId:project},randomUUID()),verifier=getAuth(authApp)
+  try{
+    const scope={projectId:project,shopId:f.shopId,datasetId:f.datasetId,liveEpoch:f.epoch,checkoutFence:0},epoch=1
+    const key=generateKeyPairSync('ec',{namedCurve:'prime256v1'}).publicKey.export({type:'spki',format:'der'}).toString('base64url')
+    const installationId=readDeviceKey(key).installationId
+    await shop.collection('members').doc(admin.localId).set({active:true,role:'admin',permissions:[]})
+    await shop.collection('members').doc(owner.localId).set({active:true,role:'owner',permissions:[]})
+    await shop.collection('checkoutAuthority').doc('current').set({schemaVersion:1,state:'active',datasetId:f.datasetId,
+      liveEpoch:f.epoch,authorityEpoch:epoch,primaryInstallationId:installationId,publicKeySpki:key,lastConfirmedSequence:1})
+    const counts=[],batch=db.batch()
+    for(let i=1;i<=101;i++){
+      const productId='00000000-0000-4000-8000-'+String(i).padStart(12,'0')
+      batch.set(shop.collection('stockBalances').doc(productId),{schemaVersion:1,datasetId:f.datasetId,liveEpoch:f.epoch,
+        authorityEpoch:epoch,onHand:'1',revision:1,operationId:randomUUID()})
+      batch.set(f.base.collection('publicHeads').doc('products-'+productId),{deleted:false,fields:{sku:'BP-'+productId.toUpperCase(),archived:false,title:'Synthetic part '+i}})
+      counts.push({productId,quantity:i===1?'0':'1',requestId:randomUUID(),expectedCountVersion:null})
+    }
+    await batch.commit()
+    const options=account=>({config:{projectId:project,shopId:f.shopId},db,auth:verifier,idToken:account.idToken})
+    const declaration={scope,authorityEpoch:epoch,installationId,physicalRetirementAcknowledged:true,unsyncedSalesAcknowledged:true}
+    await assert.rejects(declarePrimaryLost(options(owner),declaration))
+    const lost=await declarePrimaryLost(options(admin),declaration),recovery={scope,authorityEpoch:epoch,recoveryId:lost.recoveryId}
+    for(let i=0;i<counts.length;i+=40)await recordLostRecoveryCounts(options(admin),{...recovery,counts:counts.slice(i,i+40)})
+    await beginLostRecoveryVerification(options(admin),recovery)
+    let pages=0,result
+    do{result=await verifyLostRecoveryPage(options(admin),recovery);pages++;assert.ok(pages<=4)}while(result.state==='verifying')
+    assert.equal(result.state,'retired');assert.equal(pages,4);assert.equal(result.verifiedStock,101);assert.equal(result.verifiedCatalog,101)
+    assert.equal(result.lastConfirmedSequence,2)
+    const count=shop.collection('checkoutAuthorityTransitions').doc('1').collection('counts').doc(counts[0].productId)
+    assert.equal((await count.get()).data().actualQuantity,'0')
+    assert.equal((await fetch(api+'/'+count.path,{headers:{Authorization:'Bearer '+admin.idToken}})).status,403)
+    assert.equal((await shop.collection('stockBalances').doc(counts[1].productId).get()).data().revision,1)
   }finally{await deleteApp(authApp)}
 })

@@ -12,6 +12,7 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.allowsStockRequest
 import com.nadim.bikepart.sync.mayRegisterPrimaryDevice
 import com.nadim.bikepart.sync.ShopPermission
@@ -272,6 +273,21 @@ internal class ShopRepository @Inject constructor(
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Activate -> setup.activate(shop, ::current)
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Drain -> setup.drain(shop, requireNotNull(expectedAuthority), ::current)
         }
+    }
+
+    internal suspend fun primaryLostRecovery(shop: Shop, member: ShopMembership,
+        access: com.nadim.bikepart.sync.ShopAccess.Status, previous: com.nadim.bikepart.sync.PrimaryLostRecoveryUiState?,
+        action: com.nadim.bikepart.sync.PrimaryLostRecoveryAction, actorCurrent: () -> Boolean,
+        publish: (com.nadim.bikepart.sync.PrimaryLostRecoveryUiState) -> Unit) = withContext(Dispatchers.IO) {
+        check(session.primaryCheckoutEnabled && member.role == ShopRole.Admin &&
+            access == com.nadim.bikepart.sync.ShopAccess.Status.Verified && connectivity.isValidated())
+        fun current() = isCurrent(shop) && actorCurrent()
+        check(current())
+        val dataset = shop.datasetId()
+        val marker = requireNotNull(session.liveMarker(dataset))
+        val client = requireNotNull(session.primaryCheckoutConnection(dataset, marker, member, ::current)).client
+        check(current() && client.actorUid == member.uid)
+        com.nadim.bikepart.sync.PrimaryLostRecoveryController(client, member).execute(previous, action, ::current, publish)
     }
 
     /** Cancel a captured but unclaimed intent only. An uncertain or already

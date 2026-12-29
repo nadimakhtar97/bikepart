@@ -1050,6 +1050,9 @@ private fun AuthorizedShopApp(
                                             val primarySetupError by model.primaryDeviceSetupError.collectAsStateWithLifecycle()
                                             val accessRechecking by model.setupBusy.collectAsStateWithLifecycle()
                                             val requestDashboard by model.primaryRequestDashboard.collectAsStateWithLifecycle()
+                                            val lostRecovery by model.primaryLostRecovery.collectAsStateWithLifecycle()
+                                            val lostRecoveryBusy by model.primaryLostRecoveryBusy.collectAsStateWithLifecycle()
+                                            val lostRecoveryFailed by model.primaryLostRecoveryFailed.collectAsStateWithLifecycle()
                                             LaunchedEffect(primaryCheckoutEnabled, checkoutAccess, remoteAccessVerified, primaryCheckoutStatus?.state, busy) {
                                                 if (primaryCheckoutEnabled && !busy) model.refreshPrimaryDeviceSetup()
                                             }
@@ -1069,7 +1072,9 @@ private fun AuthorizedShopApp(
                                                 onSelectPrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select, it) },
                                                 onActivatePrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Activate) },
                                                 onDrainPrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Drain, expectedAuthority = it) },
-                                                primarySetupBlockedReason = primaryCheckoutStatus?.blockedReason)
+                                                primarySetupBlockedReason = primaryCheckoutStatus?.blockedReason,
+                                                lostRecovery = lostRecovery, lostRecoveryBusy = lostRecoveryBusy,
+                                                lostRecoveryFailed = lostRecoveryFailed, onLostRecovery = model::changePrimaryLostRecovery)
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()
