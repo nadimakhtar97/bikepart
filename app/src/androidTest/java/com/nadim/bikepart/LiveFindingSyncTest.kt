@@ -83,11 +83,15 @@ class LiveFindingSyncTest {
                 val f = Fixture(source, receiver, name, receiverName, session, auth, remote, root, product)
                 f.console("categories-$category", JSONObject().put("name", "Synthetic live category").put("position", "0"))
                 await("accepted category") { f.head("categories-$category").exists() }
-                f.console("products-$productId", JSONObject().put("sku", product.sku).put("title", product.title).put("description", product.description)
+                seedAcceptedProductFixture("$root/liveGenerations/${session.epoch}", session, "products-$productId",
+                    JSONObject().put("sku", product.sku).put("title", product.title).put("description", product.description)
                     .put("priceRupees", "80").put("threshold", JSONObject.NULL).put("archived", false)
-                    .put("categoryAttributes", JSONObject().put("categoryId", category).put("attributes", JSONObject()).put("historicalAttributes", JSONArray())))
+                    .put("categoryAttributes", JSONObject().put("categoryId", category).put("attributes", JSONObject()).put("historicalAttributes", JSONArray())),
+                    category, 2L) { url, body -> request(url, body) }
                 await("accepted product") { f.head("products-$productId").exists() }
-                val acceptedAt = requireNotNull(f.head("products-$productId").getString("stamps.title.editedAtMillis")).toLong()
+                val acceptedAt = maxOf(
+                    requireNotNull(f.head("products-$productId").getString("stamps.title.editedAtMillis")).toLong(),
+                    requireNotNull(f.head("categories-$category").getString("stamps.name.editedAtMillis")).toLong())
                 await("device edit clock after seed") { System.currentTimeMillis() > acceptedAt }
                 assertTrue(f.drain.enrollExistingProductEdits(source, session) { true })
                 val receiverListener = launch { LiveShopSync(remote, auth).listen(receiver, session) { true } }
@@ -106,17 +110,6 @@ class LiveFindingSyncTest {
     @Test fun localLookupsAndFindingCreationRetirementAndClearsReachSecondRoom() = runBlocking { fixture {
         val (make, model, location) = localGraph()
         select(model, location)
-        val created = source.writeCatalog(session.member.uid) { createProduct("Synthetic stocked finding creation", product.categoryId, "", "3", "90",
-            modelIds = setOf(model), locationIds = setOf(location)) }
-        val operation = rows().single()[0]
-        drainAll()
-        await("new finding product plus immutable opening stock") { receiver.snapshot().products.any { it.id == created && it.quantity == 3L && it.modelIds == setOf(model) && it.locationIds == setOf(location) } }
-        assertEquals("applied", base.collection("results").document(operation).get(Source.SERVER).awaitResult().getString("status"))
-        // This Staff actor cannot read private immutable stock-operation records.
-        // Verify the synthetic fixture via the Admin emulator boundary instead.
-        val opening = readAdmin("$root/stockOperations/$operation").getJSONObject("fields")
-        assertEquals("opening", opening.getJSONObject("kind").getString("stringValue"))
-        assertEquals("3", opening.getJSONObject("quantity").getString("integerValue"))
         source.writeCatalog(session.member.uid) { retireMake(make); retireModel(model); retireLocation(location) }
         drainAll()
         await("lookup retirements retained") { receiver.snapshot().let { s -> s.makes.single { it.id == make }.retired && s.models.single { it.id == model }.retired && s.locations.single { it.id == location }.retired } }
@@ -125,7 +118,7 @@ class LiveFindingSyncTest {
         source.writeCatalog(session.member.uid) { editProduct(product.id, product.title, product.categoryId, product.description, modelIds = emptySet(), locationIds = emptySet()) }
         drainAll()
         await("explicit empty sets reach receiver") { receiver.snapshot().products.single { it.id == product.id }.let { it.modelIds.isEmpty() && it.locationIds.isEmpty() } }
-        assertEquals(3L, receiver.snapshot().products.single { it.id == created }.quantity)
+        assertEquals(0L, receiver.snapshot().products.single { it.id == product.id }.quantity)
     } }
 
     @Test fun consoleReverseParentsRenameRetirementAndClearSetsReachSecondRoom() = runBlocking { fixture {
@@ -157,38 +150,17 @@ class LiveFindingSyncTest {
         await("console location clear") { receiver.snapshot().products.single().locationIds.isEmpty() }
     } }
 
-    @Test fun completeFindingCreationGraphCommitsOnceAndReplayKeepsOpeningIdentity() = runBlocking { fixture {
-        val created = source.writeCatalog(session.member.uid) {
-            val make = createMake("Synthetic atomic make")
-            val model = createModel(make, "Synthetic atomic model")
-            val shelf = createLocation("Synthetic atomic bin")
-            createProduct("Synthetic atomic finding part", createCategory("Synthetic atomic category"), "", "4", "100",
-                modelIds = setOf(model), locationIds = setOf(shelf))
+    @Test fun existingProductAndNewFindingGraphCommitWithoutStockWriter() = runBlocking { fixture {
+        val location = source.writeCatalog(session.member.uid) {
+            val shelf = createLocation("Synthetic new location with existing product")
+            editProduct(product.id, product.title, product.categoryId, product.description, locationIds = setOf(shelf))
+            shelf
         }
-        val original = rows().single()
-        val body = JSONObject(original[1])
-        val queued = source.liveProductOutbox(session).single()
-        assertEquals("create-product", body.getString("kind"))
-        assertEquals(5, body.getJSONArray("changes").length())
         drainAll()
-        await("complete new graph visible in second Room") { receiver.snapshot().products.any { it.id == created && it.quantity == 4L && it.modelIds.size == 1 && it.locationIds.size == 1 } }
-        val result = base.collection("results").document(original[0]).get(Source.SERVER).awaitResult()
-        assertEquals("applied", result.getString("status"))
-        val revision = result.getLong("revisions.public")
-        // Actual immutable request already exists. Replay its exact original operation/body.
-        base.collection("requests").document(original[0]).get(Source.SERVER).awaitResult().let { request ->
-            val wire = requireNotNull(request.data)
-            assertEquals(original[0], wire["operationId"])
-            assertEquals(body.getString("editedAtMillis"), wire["editedAtMillis"])
+        await("location and product metadata visible together") {
+            receiver.snapshot().products.single { it.id == product.id }.locationIds == setOf(location)
         }
-        // Recreate only the lost local acknowledgment, retaining the exact durable
-        // queue row. The uploader must reuse the existing request/result, not reseed stock.
-        val db = Shop.openDatabase(context, name)
-        try { db.dao().enqueueLiveSync(queued) } finally { db.close() }
-        drainAll()
-        assertEquals(revision, base.collection("results").document(original[0]).get(Source.SERVER).awaitResult().getLong("revisions.public"))
-        assertEquals("4", readAdmin("$root/stockOperations/${original[0]}").getJSONObject("fields").getJSONObject("quantity").getString("integerValue"))
-        assertEquals(4L, receiver.snapshot().products.single { it.id == created }.quantity)
+        assertEquals(0L, receiver.snapshot().products.single { it.id == product.id }.quantity)
     } }
 
     @Test fun olderOfflineSetSurvivesReopenThenLosesToNewerConsoleSetWithoutRestamping() = runBlocking { fixture {

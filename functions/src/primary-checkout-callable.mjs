@@ -111,7 +111,8 @@ export function primaryCheckoutCallableHandler(options,action){
   return async request=>{
     try{
       const idToken=authToken(request),data=parse(action,request.data)
-      const result=await actions[action].run({...options,idToken,expectedAuthenticatedUid:request.auth.uid},data)
+      const trustedOptions=typeof options==='function'?options():options
+      const result=await actions[action].run({...trustedOptions,idToken,expectedAuthenticatedUid:request.auth.uid},data)
       logger.info('step='+step+' outcome=verified')
       return result
     }catch(error){
@@ -121,10 +122,10 @@ export function primaryCheckoutCallableHandler(options,action){
     }
   }
 }
-export function makePrimaryCheckoutCallables(options){
+export function makePrimaryCheckoutCallables(options,{serviceAccount}={}){
   return Object.fromEntries(Object.keys(actions).map(action=>[
     'primaryCheckout'+action[0].toUpperCase()+action.slice(1),
-    onCall({region:'asia-south2',memory:'256MiB',timeoutSeconds:30,maxInstances:4,concurrency:4},
+    onCall({region:'asia-south2',memory:'256MiB',timeoutSeconds:30,maxInstances:4,concurrency:4,...(serviceAccount?{serviceAccount}:{})},
       primaryCheckoutCallableHandler(options,action))
   ]))
 }

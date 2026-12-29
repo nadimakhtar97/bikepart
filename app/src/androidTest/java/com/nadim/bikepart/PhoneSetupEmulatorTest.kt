@@ -48,9 +48,9 @@ import org.junit.Test
 /**
  * #156 Task 8: fresh-phone setup against Firestore+Auth emulators.
  *
- * Seeds a migrated-style shop (publicHeads + head revision 0 with activation
+ * Seeds a historical baseline fixture (publicHeads + head revision 0 with activation
  * evidence, stockBalances, one confirmed sale, one confirmed arrival) the way
- * `live-sync-migrate.mjs` writes it, then proves:
+ * a retired fixture shape used only for marker failure tests, then proves:
  * 1. a reset phone restores the known product/title/stock and the permitted receipt;
  * 2. interruption (session drop mid-apply) leaves the placeholder active and a
  *    retry then succeeds exactly once (idempotent, no duplicates);

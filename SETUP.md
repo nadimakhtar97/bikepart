@@ -120,14 +120,16 @@ install. Connect only the test emulator for this Gradle command.
   -Pandroid.testInstrumentationRunnerArguments.offlineDebug=true
 ```
 
-To connect the default Debug clients, forward both ports and start the local
-suite with synthetic data. The [integration tests](tools/firestore/README.md)
+To connect Debug clients, forward Auth, Firestore and Functions ports and start the local suite with synthetic data. The final primary runtime requires the explicit `-PprimaryCheckoutEmulator=true` build option. Default Debug identity remains emulator-only. The [integration tests](tools/firestore/README.md)
 also create named clients with their own explicit demo project and port arguments.
 
 ```sh
 adb -s emulator-5554 reverse tcp:9099 tcp:9099
 adb -s emulator-5554 reverse tcp:8080 tcp:8080
-firebase emulators:start --only auth,firestore --project demo-bikepart-ci
+adb -s emulator-5554 reverse tcp:5001 tcp:5001
+firebase emulators:start --config firebase.primary-checkout-dev.json --project demo-bikepart-ci
+# For primary checkout and fresh shared setup, build explicitly:
+./gradlew -PprimaryCheckoutEmulator=true :app:assembleDebug
 ```
 
 [Pull request checks](.github/workflows/pr-checks.yml) run on PRs to `develop` and
@@ -139,8 +141,8 @@ After the new workflow passes on a test PR, a maintainer can consider requiring
 With the suite running, repeat the instrumentation command above with
 `onlineDebug=true` in place of `offlineDebug=true`. The online check uses
 anonymous Auth and expects the local rules to deny a read outside the shop.
-After testing, remove the two forwards with `adb -s emulator-5554 reverse
---remove tcp:9099` and `adb -s emulator-5554 reverse --remove tcp:8080`.
+After testing, remove all three forwards with `adb -s emulator-5554 reverse
+--remove tcp:9099`, `adb -s emulator-5554 reverse --remove tcp:8080` and `adb -s emulator-5554 reverse --remove tcp:5001`.
 
 ## PR test APKs on a phone
 

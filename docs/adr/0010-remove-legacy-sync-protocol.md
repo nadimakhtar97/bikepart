@@ -1,5 +1,7 @@
 # Remove the legacy v1 sync protocol
 
+> Historical decision for the earlier catalog/price migration. The old migration/erase CLI and direct stock paths are now retired under [ADR 0012](0012-primary-checkout-authority.md). Do not run the earlier operator commands.
+
 - Decision date: 2026-12-12
 - Status: accepted.
 - Supersedes in part [ADR 0009](0009-automatic-live-sync.md).

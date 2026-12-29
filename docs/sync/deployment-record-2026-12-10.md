@@ -1,5 +1,7 @@
 # Backend deployment record — 2026-12-10 (pre-activation)
 
+> Historical evidence only. This predates the current strict primary checkout authority and is not an active rollout or stock-write guide. See [ADR 0012](../adr/0012-primary-checkout-authority.md).
+
 > Superseded in part: the v1 legacy-intent conversion mode and its `legacy-intents-settled` gate were removed by [ADR 0010](../adr/0010-remove-legacy-sync-protocol.md). This page remains the 2026-12-10 deployment record.
 
 **Scope: rules, indexes and Cloud Functions deployed. v2 live sync is NOT activated.**

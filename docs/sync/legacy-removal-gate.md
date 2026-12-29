@@ -1,5 +1,7 @@
 # Legacy-removal precondition gate (plan Task L0)
 
+> Historical evidence only. This predates the current strict primary checkout authority and is not an active rollout or stock-write guide. See [ADR 0012](../adr/0012-primary-checkout-authority.md).
+
 Recorded: 2026-12-11 23:44 IST by the `orchestrator` worker (kanban card `t_65071c94`,
 "R1 - Legacy sync removal"). Operator / shop owner: Nadim Akhtar.
 

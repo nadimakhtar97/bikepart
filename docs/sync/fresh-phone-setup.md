@@ -39,48 +39,16 @@ Offline Staging cannot connect or download shop data.
 
 ## What setup does and does not restore
 
-Setup restores the verified shop’s catalog, stock balances, confirmed stock
-movements (arrivals/corrections history), and receipts your account is allowed
-to read. It does **not** restore unfinished carts, and it does not make this
-phone the backup phone or give it offline-checkout stock — those remain
-separate steps (see [restore preview](../restore-preview.md) and
-[active phone replacement](../active-phone-replacement.md)). Live sync is not a
-backup: keep automatic backups on, and use a verified Drive restore point if
-setup cannot load complete data.
+A fresh follower gets a verified, paged catalog and stock projection plus the
+history its account may read. It does not need access to another cashier's
+private receipts merely to see current stock. It does not inherit the old
+phone's unfinished carts, device authority or backup writer. A new primary is
+separately enrolled/selected by Admin and must finish verified activation.
+Interrupted setup resumes using durable stage/cursor evidence; no partial shop
+opens. A 50,000-product local synthetic setup has been exercised; hosted transfer
+performance is not inferred from it.
 
-For a shop that was moved to live sync, setup loads both the original catalog
-and the edits made since that move. For example, editing one of two existing
-products does not remove the untouched product from a new phone. If the
-catalog changes during the download, retry setup; no partial catalog opens.
-
-## Staff accounts and “Ask your shop admin to finish setup”
-
-Staff setup works when the account’s own readable records prove the shop:
-the catalog and stock balances every active member may read, plus receipts
-the account may read (for example with the *read sales* permission, or its
-own checkout receipts). Setup checks that every stock balance is accounted
-for by a record this account may read, and the normal restore validation
-re-proves the full stock walk before anything opens.
-
-Some history stays Admin-only by design (the full stock-operation list).
-If your account cannot read every movement behind a balance — for example a
-sale rung up by someone else, without *read sales* — setup stops at
-**“Ask your shop admin to finish setup”**. Nothing was changed and no
-partial shop was opened; this is not a completed setup. What is missing in
-that case is specific: the unreadable stock movements (arrivals,
-corrections, or another person’s sales) behind the current balances. The
-admin finishes setup on this phone (or grants *read sales*), then you retry.
-Unreadable history is never treated as empty, and stock is never invented.
-
-## If setup keeps failing
-
-1. Confirm you signed in with the shop’s Google account (the Admin can check
-   membership under **More → Google account**).
-2. Reconnect the phone and tap **Retry setup**. Retrying is safe: an
-   interrupted download never opens a partial shop and never duplicates
-   records.
-3. If it still fails, ask the shop owner/admin. They can restore from the
-   last verified Drive backup point instead — that path is separate from
-   setup and is described in [restore preview](../restore-preview.md).
-4. Never delete app data on a phone that shows “This phone has unsynced
-   changes” until the owner has reviewed what is only on that phone.
+If setup cannot prove the correct dataset or current access, reconnect and retry
+once. Ask Admin to review authorization or existing unsynced work. Never clear
+a phone containing unsynced records before review. See the
+[primary checkout guide](primary-checkout.md) and [restore preview](../restore-preview.md).

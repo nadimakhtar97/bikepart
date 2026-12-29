@@ -60,12 +60,9 @@ class LegacySurfaceAllowlistTest {
 
     @Test fun noLegacyTooling() {
         assertFalse(File(repoRoot, "tools/firestore/catalog-cutover.mjs").exists())
-        val migrate = File(repoRoot, "tools/firestore/live-sync-migrate.mjs").readText()
-        assertFalse(migrate.contains("--legacy-intents"))
-        assertFalse(migrate.contains("legacyQueues"))
-        assertFalse(migrate.contains("legacyWriters"))
-        assertFalse(migrate.contains("legacyCollections"))
-        assertFalse(migrate.contains("convertedDigest"))
+        assertFalse(File(repoRoot, "tools/firestore/live-sync-migrate.mjs").exists())
+        assertFalse(File(repoRoot, "tools/firestore/live-sync-migrate.test.mjs").exists())
+        assertFalse(File(repoRoot, "tools/firestore/erase-legacy.mjs").exists())
     }
 
     @Test fun schemaNeverEnablesDestructiveFallback() {

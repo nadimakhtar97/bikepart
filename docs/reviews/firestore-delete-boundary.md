@@ -1,5 +1,7 @@
 # A Firestore delete is not a sale reversal
 
+> Historical evidence only. This predates the current strict primary checkout authority and is not an active rollout or stock-write guide. See [ADR 0012](../adr/0012-primary-checkout-authority.md).
+
 The sync guide used “a console document” without saying which collection.
 Someone testing with a sale could think it should vanish from the phone.
 The guide now distinguishes a supported catalog deletion from a removed

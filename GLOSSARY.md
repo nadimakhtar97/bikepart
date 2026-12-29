@@ -87,14 +87,14 @@ A complete shop backup representing one consistent shop state, available for rec
 **Active shop phone**:
 The single phone designated for current shop work and backups. Replacing it requires explicitly activating the replacement and retiring the old installation.
 
-**Offline stock allocation**:
-The quantity of a stocked product held for sales on the designated offline checkout phone. Other phones cannot sell the held units.
+**Primary checkout authority**:
+The one Admin-designated, verified phone that owns the shop’s stock journal and can sell its full verified stock offline. Secondary online phones request a sale from it. No per-product reservations.
 
 **Offline sale review**:
 A completed cash sale awaiting Admin review because the designated phone could not sync it after access changed. The shared stock deduction remains uncommitted until the Admin records the receipt.
 
 **Admin**:
-The shop role with full access, including control over memberships, permissions, and offline stock allocations.
+The shop role with full access, including control over memberships, permissions, and primary device selection/recovery.
 
 **Owner**:
 The shop role that can complete sales and has any additional permissions granted by an Admin.

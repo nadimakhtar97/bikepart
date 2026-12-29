@@ -23,7 +23,7 @@ $dir = "$HOME/.android/bikepart-staging"
 $env:BIKEPART_STAGING_STORE = "$dir/staging.p12"
 $env:BIKEPART_STAGING_PASSWORD = [Net.NetworkCredential]::new('', (Import-Clixml "$dir/password.xml")).Password
 try {
-    .\gradlew.bat --no-configuration-cache -PconnectedStaging=true :app:assembleStaging
+    .\gradlew.bat --no-configuration-cache -PconnectedStaging=true -PprimaryCheckoutStaging=true :app:assembleStaging
     if ($LASTEXITCODE) { throw 'Connected Staging build failed' }
 } finally {
     Remove-Item Env:BIKEPART_STAGING_PASSWORD, Env:BIKEPART_STAGING_STORE
@@ -72,11 +72,10 @@ Use the [Firebase emulators](../../tools/firestore/README.md) while waiting.
 2. For a real staging deployment, confirm the active credentials and
    independently verify the project ID in the Firebase console. Give every
    deploy command the explicit `--project bikepart-staging-97`; never use the repo default.
-   Deploy only the [repository's rules, indexes and Functions](../../firebase.json).
+   Review the [repository rules, indexes and normal Functions](../../firebase.json) and separately prepared [primary checkout package](live-rollout.md). No deployment until the chosen exact source and both codebases are explicitly approved.
 3. Follow the [one-time Staging bootstrap](staging-bootstrap.md) under
    separate approval for an empty shop and its designated test admin.
-   Approve test staff separately. Keep the migration planner read-only.
-   Existing shops follow the [activation checkpoints](live-rollout.md).
+   Approve test staff separately. The old migration planner is retired; incompatible nonempty shops fail closed. No hosted reset is implicit.
 
 ## 3. Verify the connected Android build
 
@@ -84,6 +83,8 @@ Install normal and staging APKs side by side on a test device. Sign in with a
 staging account. Check that staging test data is not accessible from the normal
 build and that the connected staging build rejects a wrong project
 configuration. Do not inspect or copy credentials into Git or test evidence.
+
+Before checkout acceptance, follow the separate [primary checkout drills](primary-connected-staging-drills.md). Source configuration is gated and not deployed by this guide.
 
 ## 4. Verify private product photos on both connected staging phones
 

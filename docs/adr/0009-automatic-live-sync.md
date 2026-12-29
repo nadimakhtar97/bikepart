@@ -48,7 +48,7 @@ Approved business decisions:
 Use a backend-managed v2 dataset/epoch marker, immutable app requests and results,
 audience-separated accepted heads and complete immutable commit batches. A
 Cloud Functions bridge validates app requests and designated console CRUD,
-normalizes hard deletes to durable tombstones, and reconciles missed/duplicate/
+normalizes supported metadata hard deletes to durable tombstones; stock-bearing product hard deletes are rejected, and reconciles missed/duplicate/
 out-of-order notifications. Console timestamps come from the source event, not
 function execution. Mirror tokens are trusted only with a matching full payload
 digest; mirroring cannot overwrite an unprocessed newer console edit.
@@ -75,38 +75,12 @@ unchanged.
 
 ### Financial and cart safety
 
-Stock remains transactional under [ADR 0006](0006-allocate-stock-for-offline-checkout.md).
-Never LWW a stock balance, completed sale, allocation proof or receipt. Preserve
-operation IDs, staged holds, lost-response receipt recovery and permission checks.
-Extend authorized immutable history projections without replaying stock effects.
-
-The approved conservative product-lifecycle barrier is shop-wide: an accepted
-live-to-deleted product transition atomically advances the trusted checkout fence.
-Pending online attempts capture its epoch/revision and must still match at final
-receipt publication. Any deletion therefore requires even unrelated pending online
-checkouts to review/reload and explicitly retry; do not silently renew an in-flight
-attempt. Already-committed receipt recovery and proof-backed completed offline
-sales remain valid. See [the lifecycle contract](../sync/product-lifecycle.md).
-
-Share draft carts but retain checkout authority on their origin installation.
-Cart IDs remain stable; origin plus cart number distinguishes two phones' Cart 1.
-Sharing does not transfer checkout authority. Server checkout verifies the
-accepted cart version/line digest and origin. Receipt commit and terminal cart
-completion are atomic. Completion/discard dominates later draft edits. Offline
-checkout still requires designation, allowance and installation proof. Deleted
-products in saved carts remain explainable and removable but cannot be sold.
-Carts still reserve no stock under [ADR 0005](0005-cap-unfinished-carts-at-on-hand-stock.md).
-
-### Coordination and recovery
-
-Extend the repository, foreground coordinator and existing WorkManager recovery
-boundary from [ADR 0008](0008-coordinate-sync-in-repository-and-workmanager.md),
-including the shared drain mutex and active Room generation guards. Do not add a
-second independent worker. Recheck current actor, membership, dataset, epoch and
-permissions; retain pending work through revocation, process death and restore.
-Foreground sync is near-real-time, background catch-up opportunistic, not a
-continuous execution guarantee. Non-manual status and necessary offline-stock/
-reconciliation controls remain even when manual publication screens retire.
+[ADR 0012](0012-primary-checkout-authority.md) supersedes the original stock and
+checkout decision. Primary Room is the single stock writer. Secondary requests
+remain bound to the original cashier/cart/device and must receive verified terminal
+evidence. No direct stock or product lifecycle mutation may bypass the primary.
+Metadata may converge using LWW, but stock, completed sales and receipts never do.
+A deleted product is not sellable; retries recover the immutable original receipt.
 
 ## Supersession boundaries
 

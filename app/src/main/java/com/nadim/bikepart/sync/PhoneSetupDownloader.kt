@@ -331,7 +331,7 @@ internal class PhoneSetupDownloader(
     }
 
     /**
-     * live-sync-migrate copies Room metadata into public fields and encodes integers
+     * The accepted catalog wire format stores metadata in public fields and encodes integers
      * as Firestore numbers. Check duplicate identities before removing their stamps.
      * Never infer missing business fields or convert arbitrary numeric values.
      */

@@ -6,7 +6,7 @@ Whole-rupee cash is required; Exact amount fills the cart total and Change is
 calculated with checked integer arithmetic. Cash below the total, invalid input
 and overflow leave the saved cart intact. Zero-priced lines remain valid.
 
-Complete cash sale checks every line against stock in one Room transaction.
+In a shared shop, the designated primary checks every line against its verified stock in one Room transaction. Other online phones send a request to it and wait for the confirmed receipt. Only the primary can sell while actually offline; pending access verification is not offline permission.
 Any shortage lists requested and available quantities and saves no sale or
 deduction. Edit cart explicitly reloads the saved cart for correction. A stale
 cart version is rejected, including edits made while checkout is displayed.
