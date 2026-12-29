@@ -151,3 +151,23 @@ internal data class SecondaryCheckoutProof(
         }.encodeToByteArray()
     }
 }
+
+/** Inventory requests use their own domain; a signed cart cannot be replayed
+ * as a stock command even with the same request ID and payload hash. */
+internal data class SecondaryStockRequestProof(
+    val action: String, val scope: PrimaryCheckoutScope, val authorityEpoch: Long,
+    val installationId: String, val actorUid: String, val requestId: String, val payloadSha256: String,
+) {
+    fun canonicalBytes(): ByteArray {
+        scope.validate()
+        require(action in setOf("submit", "status", "claim", "cancel", "reject", "list"))
+        require(authorityEpoch in 1..MAX_WIRE_INTEGER)
+        require(authorityHash.matches(installationId) && authorityHash.matches(payloadSha256))
+        require(authorityIdentifier.matches(actorUid) && authorityUuid.matches(requestId))
+        return listOf("bikepart-secondary-stock-request-v1", action, scope.projectId, scope.shopId,
+            scope.datasetId, scope.liveEpoch, scope.checkoutFence, authorityEpoch, installationId,
+            actorUid, requestId, payloadSha256).joinToString(",", "[", "]") { value ->
+            if (value is String) "\"$value\"" else value.toString()
+        }.encodeToByteArray()
+    }
+}

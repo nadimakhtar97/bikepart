@@ -26,6 +26,14 @@ class PrimaryCheckoutProofTest {
     }
 
     @Test
+    fun stockRequestProofHasAnIndependentDomain() {
+        val proof = SecondaryStockRequestProof("submit", scope, 3, "a".repeat(64), "owner",
+            "00000000-0000-0000-0000-000000000003", "b".repeat(64))
+        val expected = """["bikepart-secondary-stock-request-v1","submit","demo-bikepart-permissions","test-shop","00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002",7,3,"${"a".repeat(64)}","owner","00000000-0000-0000-0000-000000000003","${"b".repeat(64)}"]"""
+        assertEquals(expected, proof.canonicalBytes().decodeToString())
+    }
+
+    @Test
     fun signingBindsDeviceKeyAndPayload() {
         val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val identity = PrimaryCheckoutPublicKey.from(key.public)

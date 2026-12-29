@@ -331,10 +331,53 @@ class PrimaryCheckoutCallableEmulatorTest {
             verifyAutomaticProcessing(localShop, secondaryShop, scope, signer, elevated, ownerClient, ownerTransport,
                 primary, staffSigner, staffMember.copy(permissions = staffMember.permissions + ShopPermission.ReadSales),
                 PrimaryCheckoutClient(scope, staffUid, staffTransport), secondary, transportProduct, root)
+            verifyStockCommandTransport(scope, signer, staffSigner, ownerUid, staffUid, ownerTransport, staffTransport, transportProduct, root)
         } finally {
             secondaryShop.close()
             context.deleteDatabase(secondaryDbName)
         }
+    }
+
+    private suspend fun verifyStockCommandTransport(scope: PrimaryCheckoutScope, primarySigner: PrimaryCheckoutDeviceSigner,
+        staffSigner: PrimaryCheckoutDeviceSigner, ownerUid: String, staffUid: String, ownerTransport: PrimaryCheckoutTransport,
+        staffTransport: PrimaryCheckoutTransport, productId: String, root: String) {
+        seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff", "permissions" to listOf("receiveStock", "correctStock")))
+        val staff = SecondaryStockRequestClient(scope, staffUid, staffTransport)
+        val primary = SecondaryStockRequestClient(scope, ownerUid, ownerTransport)
+        val authority = PrimaryCheckoutClient(scope, ownerUid, ownerTransport)
+        val epoch = requireNotNull(authority.status().authorityEpoch)
+        val intent = SecondaryStockIntent.Arrival(UUID.randomUUID().toString(), productId, 2L)
+        val submitted = staff.submit(staffSigner, epoch, intent)
+        assertEquals("pending", submitted.summary.state)
+        assertEquals(submitted, staff.submit(staffSigner, epoch, intent))
+        assertNull(submitted.rawPayload)
+        assertTrue(runCatching { staff.claim(staffSigner, submitted.summary) }.isFailure)
+        val listed = primary.list(primarySigner, epoch).single()
+        assertEquals(submitted.summary, listed)
+        val claimed = primary.claim(primarySigner, listed)
+        assertEquals(intent, claimed.intent)
+        assertEquals(staffUid, claimed.requesterUid)
+        assertEquals(staffSigner.publicIdentity.installationId, claimed.originInstallationId)
+        assertTrue(runCatching { staff.cancel(staffSigner, submitted.summary) }.isFailure)
+        // Transport proof only, no Android ledger mutation in this phase.
+        // The next phase must commit a real Room movement and request together.
+        val sequence = requireNotNull(authority.status().lastConfirmedSequence) + 1L
+        val payload = JSONObject().put("schemaVersion", 1).put("kind", "arrival").put("actorUid", staffUid)
+            .put("operationId", intent.operationId).put("productId", productId).put("quantity", "2")
+            .put("before", "0").put("after", "2").put("recordedAt", "12345")
+            .put("secondaryRequest", JSONObject().put("requestId", intent.operationId).put("payloadSha256", submitted.summary.payloadSha256)).toString()
+        val proof = PrimaryStockProof(scope, epoch, primarySigner.publicIdentity.installationId, ownerUid,
+            intent.operationId, sequence, secondaryPayloadHash(payload))
+        val confirmation = authority.publishStockOperation("arrival", proof, payload, primarySigner.signStock(proof))
+        assertEquals(confirmation, staff.status(staffSigner, submitted.summary).confirmation)
+        assertTrue(primary.list(primarySigner, epoch).isEmpty())
+        val invalid = SecondaryStockRequestClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
+            staffTransport.call(action, data).also { response ->
+                if (action == "SecondaryStockRequest" && response.has("confirmation"))
+                    response.getJSONObject("confirmation").put("operationId", UUID.randomUUID().toString())
+            }
+        })
+        assertTrue(runCatching { invalid.status(staffSigner, submitted.summary) }.isFailure)
     }
 
     private suspend fun verifyDeviceSetup(localShop: Shop, scope: PrimaryCheckoutScope, alias: String,
