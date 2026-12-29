@@ -844,6 +844,7 @@ export async function readPrimaryStockSnapshotPage(options,request){
     let query=shop.collection('stockBalances').orderBy('__name__')
     if(request.afterProductId!==null)query=query.startAfter(request.afterProductId)
     const page=await tx.get(query.limit(request.limit+1)),docs=page.docs.slice(0,request.limit)
+    if(request.afterProductId===null&&!docs.length&&start!==0)changed()
     let previous=request.afterProductId
     const stockHeads=docs.map(snap=>{
       const productId=snap.id??snap.ref.path.split('/').at(-1),head=snap.data()
