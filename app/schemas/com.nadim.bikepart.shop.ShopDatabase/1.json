@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "6625a3ca29db714e1148db3c917bba69",
+    "identityHash": "bd1eb457adafec4ad309e15a4ccbf3d5",
     "entities": [
       {
         "tableName": "draft_numbers",
@@ -2202,7 +2202,7 @@
       },
       {
         "tableName": "secondary_stock_requests",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`requestId` TEXT NOT NULL, `kind` TEXT NOT NULL, `productId` TEXT NOT NULL, `direction` TEXT NOT NULL, `projectId` TEXT NOT NULL, `shopId` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `liveEpoch` TEXT NOT NULL, `checkoutFence` INTEGER NOT NULL, `authorityEpoch` INTEGER NOT NULL, `installationId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `requesterUid` TEXT NOT NULL, `originInstallationId` TEXT NOT NULL, `payload` TEXT NOT NULL, `payloadSha256` TEXT NOT NULL, `state` TEXT NOT NULL, `rejectionReason` TEXT, `confirmationSha256` TEXT, `confirmationSequence` INTEGER, PRIMARY KEY(`requestId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`requestId` TEXT NOT NULL, `kind` TEXT NOT NULL, `productId` TEXT NOT NULL, `direction` TEXT NOT NULL, `projectId` TEXT NOT NULL, `shopId` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `liveEpoch` TEXT NOT NULL, `checkoutFence` INTEGER NOT NULL, `authorityEpoch` INTEGER NOT NULL, `installationId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `requesterUid` TEXT NOT NULL, `originInstallationId` TEXT NOT NULL, `payload` TEXT NOT NULL, `payloadSha256` TEXT NOT NULL, `state` TEXT NOT NULL, `rejectionReason` TEXT, `confirmationSha256` TEXT, `confirmationSequence` INTEGER, `executionPayloadSha256` TEXT, PRIMARY KEY(`requestId`))",
         "fields": [
           {
             "fieldPath": "requestId",
@@ -2320,6 +2320,11 @@
             "fieldPath": "confirmationSequence",
             "columnName": "confirmationSequence",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "executionPayloadSha256",
+            "columnName": "executionPayloadSha256",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -3615,7 +3620,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6625a3ca29db714e1148db3c917bba69')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bd1eb457adafec4ad309e15a4ccbf3d5')"
     ]
   }
 }

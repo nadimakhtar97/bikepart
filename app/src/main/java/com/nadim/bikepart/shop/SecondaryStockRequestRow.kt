@@ -30,6 +30,9 @@ internal data class SecondaryStockRequestRow(
     val rejectionReason: String? = null,
     val confirmationSha256: String? = null,
     val confirmationSequence: Long? = null,
+    // Original request hash remains the stable signed identity. Only a
+    // mediated private arrival has a distinct redacted execution hash.
+    val executionPayloadSha256: String? = null,
 ) {
     fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
     fun summary() = SecondaryStockSummary(requestId, kind,

@@ -449,6 +449,79 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertTrue(runCatching { invalid.status(staffSigner, submitted.summary) }.isFailure)
         verifyAutomaticStockCommands(primaryShop, follower, scope, primarySigner, staffSigner, executor, member,
             ownerTransport, staffTransport, productId)
+        verifyPrivateStockClaim(primaryShop, follower, followerDbName, scope, primarySigner, staffSigner, executor,
+            member, ownerTransport, staffTransport, productId, root)
+    }
+
+    private suspend fun verifyPrivateStockClaim(primaryShop: Shop, follower: Shop, followerDbName: String,
+        scope: PrimaryCheckoutScope, primarySigner: PrimaryCheckoutDeviceSigner, staffSigner: PrimaryCheckoutDeviceSigner,
+        executor: ShopMembership, member: ShopMembership, ownerTransport: PrimaryCheckoutTransport,
+        staffTransport: PrimaryCheckoutTransport, productId: String, root: String) {
+        seed("$root/members/${executor.uid}", mapOf("active" to true, "role" to "owner",
+            "permissions" to listOf("receiveStock", "correctStock", "editProducts")))
+        seed("$root/members/${member.uid}", mapOf("active" to true, "role" to "admin", "permissions" to emptyList<String>()))
+        val admin = member.copy(role = ShopRole.Admin)
+        val staff = SecondaryStockRequestClient(scope, member.uid, staffTransport)
+        val primary = SecondaryStockRequestClient(scope, executor.uid, ownerTransport)
+        val authority = PrimaryCheckoutClient(scope, executor.uid, ownerTransport)
+        val adminClient = PrimaryCheckoutClient(scope, member.uid, staffTransport)
+        val status = authority.status()
+        val epoch = requireNotNull(status.authorityEpoch)
+        val before = primaryShop.snapshot().products.single { it.id == productId }
+        val intent = SecondaryStockIntent.Arrival(UUID.randomUUID().toString(), productId, 2L, 41L)
+        val row = follower.captureSecondaryStockRequest(scope, status, staffSigner, admin, intent) { true }
+        follower.submitSecondaryStockRequest(row.requestId, staff, staffSigner, admin) { true }
+        val summary = primary.list(primarySigner, epoch).single()
+        assertEquals(row.payloadSha256, summary.payloadSha256)
+        // Claims are immutable even after a lost response. Reject corrupted hashes,
+        // a leaked private cost, and an execution hash on a payload-free reply.
+        for (corrupt in listOf<(JSONObject) -> Unit>(
+            { it.put("executionPayloadSha256", "0".repeat(64)) },
+            { it.put("payload", intent.payload()).put("executionPayloadSha256", row.payloadSha256) },
+            { it.remove("payload"); it.remove("requesterUid"); it.remove("originInstallationId") }
+        )) {
+            val invalid = SecondaryStockRequestClient(scope, executor.uid, PrimaryCheckoutTransport { action, data ->
+                ownerTransport.call(action, data).also(corrupt)
+            })
+            assertTrue(runCatching { invalid.claim(primarySigner, summary) }.isFailure)
+        }
+        val claim = primaryShop.claimSecondaryStockRequest(summary, primary, primarySigner, executor) { true }
+        assertEquals(intent.copy(unitCostRupees = null), SecondaryStockIntent.read(claim.payload))
+        assertEquals(row.payloadSha256, claim.payloadSha256)
+        assertEquals(secondaryPayloadHash(claim.payload), claim.executionPayloadSha256)
+        assertTrue(claim.executionPayloadSha256 != claim.payloadSha256)
+        assertEquals(claim, primaryShop.claimSecondaryStockRequest(summary, primary, primarySigner, executor) { true })
+        val result = primaryShop.executeClaimedSecondaryStockRequest(claim.requestId, scope, primarySigner, executor) { true }
+        assertEquals("local-movement", result.state)
+        val ledger = primaryShop.pendingPrimaryLedger().single()
+        val movement = JSONObject(ledger.payload)
+        assertTrue(!movement.has("unitCostRupees"))
+        assertEquals(secondaryPayloadHash(claim.payload), movement.getJSONObject("secondaryRequest").getString("executionPayloadSha256"))
+        assertEquals(row.payloadSha256, movement.getJSONObject("secondaryRequest").getString("payloadSha256"))
+        assertEquals(before.buyingPriceRupees, primaryShop.snapshot().products.single { it.id == productId }.buyingPriceRupees)
+        assertTrue(!primaryShop.observeArrivalHistory(productId).first().rows.single { it.operationId == row.requestId }.historyCostVerified)
+        assertEquals(before.quantity + 2, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        assertEquals(result, primaryShop.executeClaimedSecondaryStockRequest(claim.requestId, scope, primarySigner, executor) { true })
+        assertTrue(primaryShop.publishNextPrimaryStock(scope, authority) { true })
+        assertTrue(!primaryShop.publishNextPrimaryStock(scope, authority) { true })
+        assertEquals((before.quantity + 2).toString(), serverString("$root/stockBalances/$productId", "onHand"))
+        assertEquals("confirmed", follower.refreshSecondaryStockRequest(row.requestId, staff, staffSigner, admin) { true }.state)
+        suspend fun history(client: PrimaryCheckoutClient): JSONObject {
+            var page = client.historyPage(epoch, 0, null)
+            while (true) {
+                val entry = page.entries.firstOrNull { it.operationId == row.requestId }
+                if (entry != null) return JSONObject(requireNotNull(entry.payload))
+                check(page.nextSequence < page.lastConfirmedSequence)
+                page = client.historyPage(epoch, page.nextSequence, page.audienceKey)
+            }
+        }
+        assertTrue(!history(authority).has("unitCostRupees"))
+        assertEquals("41", history(adminClient).getString("unitCostRupees"))
+        val db = Shop.openDatabase(context, followerDbName)
+        try {
+            assertEquals(row.payload, db.dao().secondaryStockRequest(row.requestId)?.payload)
+            assertNull(db.dao().secondaryStockRequest(row.requestId)?.executionPayloadSha256)
+        } finally { db.close() }
     }
 
     private suspend fun verifyAutomaticStockCommands(primaryShop: Shop, follower: Shop, scope: PrimaryCheckoutScope,

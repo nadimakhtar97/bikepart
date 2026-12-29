@@ -99,7 +99,7 @@ internal data class SecondaryStockSummary(val requestId: String, val kind: Strin
  * durable claim. Confirmation is evidence, never a replacement stock head. */
 internal data class SecondaryStockReply(val summary: SecondaryStockSummary, val rawPayload: String? = null,
     val intent: SecondaryStockIntent? = null, val requesterUid: String? = null, val originInstallationId: String? = null,
-    val confirmation: PrimaryStockConfirmation? = null)
+    val confirmation: PrimaryStockConfirmation? = null, val executionPayloadSha256: String? = null)
 
 internal class SecondaryStockRequestClient(val scope: PrimaryCheckoutScope, val actorUid: String,
     private val transport: PrimaryCheckoutTransport) {
@@ -118,7 +118,7 @@ internal class SecondaryStockRequestClient(val scope: PrimaryCheckoutScope, val 
     private fun parse(body: JSONObject, epoch: Long, expectedId: String? = null, expectedKind: String? = null,
         expectedHash: String? = null, allowPayload: Boolean = false): SecondaryStockReply {
         body.stockKeys(setOf("requestId", "kind", "state", "authorityEpoch", "payloadSha256"),
-            setOf("rejectionReason", "payload", "requesterUid", "originInstallationId", "confirmation"))
+            setOf("rejectionReason", "payload", "requesterUid", "originInstallationId", "confirmation", "executionPayloadSha256"))
         val id = body.stockString("requestId").also(::stockId)
         val kind = body.stockString("kind").also { require(it in stockRequestKinds) }
         val state = body.stockString("state").also { require(it in stockRequestStates) }
@@ -131,10 +131,16 @@ internal class SecondaryStockRequestClient(val scope: PrimaryCheckoutScope, val 
         val requester = if (body.has("requesterUid")) body.stockString("requesterUid") else null
         val origin = if (body.has("originInstallationId")) body.stockString("originInstallationId") else null
         require((raw == null) == (requester == null) && (raw == null) == (origin == null))
+        val executionHash = if (body.has("executionPayloadSha256")) body.stockString("executionPayloadSha256").also {
+            require(raw != null && kind == "arrival" && stockRequestHash.matches(it) && it != hash)
+        } else null
         val intent = raw?.let {
-            require(allowPayload && state == "claimed" && secondaryPayloadHash(it) == hash &&
+            require(allowPayload && state == "claimed" && secondaryPayloadHash(it) == (executionHash ?: hash) &&
                 stockRequestActor.matches(requireNotNull(requester)) && stockRequestHash.matches(requireNotNull(origin)))
-            SecondaryStockIntent.read(it).also { intent -> require(intent.operationId == id && intent.kind == kind) }
+            SecondaryStockIntent.read(it).also { intent ->
+                require(intent.operationId == id && intent.kind == kind)
+                require(intent !is SecondaryStockIntent.Arrival || intent.unitCostRupees == null)
+            }
         }
         val confirmation = if (body.has("confirmation")) body.getJSONObject("confirmation").let {
             it.stockKeys(setOf("operationId", "sequence", "payloadSha256"))
@@ -145,7 +151,7 @@ internal class SecondaryStockRequestClient(val scope: PrimaryCheckoutScope, val 
         } else null
         require((state == "confirmed") == (confirmation != null))
         return SecondaryStockReply(SecondaryStockSummary(id, kind, state, epoch, hash, reason), raw, intent,
-            requester, origin, confirmation)
+            requester, origin, confirmation, executionHash)
     }
 
     suspend fun submit(device: PrimaryCheckoutDeviceSigner, epoch: Long, intent: SecondaryStockIntent): SecondaryStockReply {
