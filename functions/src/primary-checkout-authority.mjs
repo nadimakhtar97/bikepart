@@ -1046,6 +1046,11 @@ export async function processSecondaryCheckoutRequest(options,request){
     if(action==='submit'){
       // A primary local checkout uses the signed Room ledger, not this queue.
       if(isPrimary)deny()
+      // Both request IDs and cart IDs are reserved against the stock command
+      // namespace. Transaction reads make concurrent reservations conflict.
+      const stockReservations=await tx.getAll(...[...new Set([envelope.requestId,cart.cartId])]
+        .map(id=>shop.collection('primaryStockRequests').doc(id)))
+      if(stockReservations.some(snapshot=>snapshot.exists))changed()
       if(row){
         if(!sameRequestScope(row,scope,envelope.authorityEpoch)||row.cashierUid!==uid||
           row.originInstallationId!==installationId||row.payload!==request.payload||
@@ -1215,6 +1220,18 @@ function canStockIntent(member,body){
   if(Object.hasOwn(body,'unitCostRupees')&&member.role!=='admin')return false
   return member.role==='admin'||member.permissions.includes(body.kind==='arrival'?'receiveStock':'correctStock')
 }
+// Server-owned single-field queue class: filter before the bounded query,
+// rather than letting denied requests occupy every slot on the first page.
+// This is routing metadata, not authorization; claim still validates the
+// original signed intent and current requester/executor permissions.
+function stockQueueClass(intent){
+  return intent.kind==='correction'?'correction':Object.hasOwn(intent,'unitCostRupees')?'arrival-admin-cost':'arrival-public'
+}
+function eligibleStockQueueClasses(member){
+  if(member.role==='admin')return ['arrival-public','arrival-admin-cost','correction']
+  return [...(member.permissions.includes('receiveStock')?['arrival-public']:[]),
+    ...(member.permissions.includes('correctStock')?['correction']:[])]
+}
 /** The primary may calculate current resulting balances, but it cannot change
  * the claimed operator, item, requested quantity, cost or correction meaning. */
 function matchesStockIntent(movement,row){
@@ -1280,15 +1297,19 @@ export async function processSecondaryStockRequest(options,request){
     if(action==='list'){
       if(!isPrimary)deny()
       requireCheckoutMember(member)
-      const pending=await tx.get(queue.limit(20))
+      const eligible=eligibleStockQueueClasses(member)
+      if(!eligible.length)return {requests:[]}
+      const pending=await tx.get(queue.where('executorClass','in',eligible).limit(20))
       return {requests:pending.docs.map(doc=>{
         const entry=doc.data()
-        if(!sameRequestScope(entry,scope,epoch)||!['pending','claimed'].includes(entry.state)||!['arrival','correction'].includes(entry.kind))changed()
+        if(!sameRequestScope(entry,scope,epoch)||!['pending','claimed'].includes(entry.state)||!['arrival','correction'].includes(entry.kind)||
+          !eligible.includes(entry.executorClass)||(entry.kind==='correction')!==(entry.executorClass==='correction'))changed()
         return stockRequestResult(entry)
       })}
     }
     if(action==='submit'){
       if(isPrimary||!canStockIntent(member,submitted))deny()
+      if((await tx.get(shop.collection('primaryCheckoutRequests').doc(id))).exists)changed()
       if(row){
         if(!sameRequestScope(row,scope,epoch)||row.requesterUid!==uid||row.originInstallationId!==installationId||
           row.payload!==request.payload||row.payloadSha256!==envelope.payloadSha256)changed()
@@ -1305,7 +1326,7 @@ export async function processSecondaryStockRequest(options,request){
         payload:request.payload,payloadSha256:envelope.payloadSha256,state:'pending'}
       tx.create(requestRef,next)
       const {payload,...summary}=next
-      tx.create(queueRef,summary)
+      tx.create(queueRef,{...summary,executorClass:stockQueueClass(submitted)})
       writeCheckoutWake(tx,shop,scope,epoch)
       return stockRequestResult(next)
     }

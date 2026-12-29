@@ -1122,3 +1122,75 @@ test('stock-only staff can enroll for inventory commands but cannot be designate
   await assert.rejects(e.finish(challenge,{idToken:'staff'}))
   assert.equal(e.db.rows.has(e.base+'/checkoutAuthority/current'),false)
 })
+
+test('bounded stock queue lists eligible work even behind more than a page of permission-blocked requests',async()=>{
+  const p=secondaryStockFixture()
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['receiveStock']})
+  const blocked=[]
+  for(let i=1;i<=25;i++){
+    const id=`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`
+    blocked.push(id)
+    await p.call(p.make('submit',p.staff,id,JSON.stringify({...p.correction,operationId:id})))
+  }
+  const eligible='ffffffff-ffff-4fff-8fff-ffffffffffff'
+  await p.call(p.make('submit',p.staff,eligible,JSON.stringify({...p.arrival,operationId:eligible})))
+  const first=await p.call(p.make('list','owner',randomUUID()))
+  assert.deepEqual(first.requests.map(r=>r.requestId),[eligible])
+  assert.equal(first.requests[0].payload,undefined)
+  await p.call(p.make('claim','owner',eligible))
+  await p.call(p.make('reject','owner',eligible,'stock-changed'))
+  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['correctStock']})
+  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests.map(r=>r.requestId),blocked.slice(0,20))
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:[]})
+  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+})
+
+test('private-cost arrivals do not consume the public arrival page for a non-Admin primary',async()=>{
+  const p=secondaryStockFixture()
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'admin',permissions:[]})
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['receiveStock']})
+  for(let i=1;i<=22;i++){
+    const id=`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`
+    await p.call(p.make('submit',p.staff,id,JSON.stringify({...p.arrival,operationId:id,unitCostRupees:'41'})))
+  }
+  const eligible='ffffffff-ffff-4fff-8fff-ffffffffffff'
+  await p.call(p.make('submit',p.staff,eligible,JSON.stringify({...p.arrival,operationId:eligible})))
+  const result=await p.call(p.make('list','owner',randomUUID()))
+  assert.deepEqual(result.requests.map(r=>r.requestId),[eligible])
+  assert.equal(result.requests[0].payload,undefined)
+  assert.equal(result.requests[0].unitCostRupees,undefined)
+  p.db.rows.set(p.membership,{active:true,role:'admin',permissions:[]})
+  assert.equal((await p.call(p.make('list','owner',randomUUID()))).requests.length,20)
+})
+
+test('checkout and stock request namespaces reject a common request ID before either can be claimed',async()=>{
+  for(const stockFirst of [true,false]){
+    const p=secondaryStockFixture()
+    const payload=JSON.stringify(p.cart),envelope={action:'submit',scope:p.f.scope,authorityEpoch:p.record.authorityEpoch,
+      installationId:p.installationId,actorUid:p.staff,requestId:p.requestId,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    const checkout={envelope,payload,signature:sign('sha256',authority.secondaryRequestProofBytes(envelope),p.secondary.privateKey).toString('base64url')}
+    const checkoutCall=()=>authority.processSecondaryCheckoutRequest({config:p.config,db:p.db,
+      auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid:p.staff,aud:p.config.projectId})},idToken:p.staff},checkout)
+    const stockCall=()=>p.call(p.make('submit'))
+    await (stockFirst?stockCall():checkoutCall())
+    const before=structuredClone(p.db.rows)
+    await assert.rejects(stockFirst?checkoutCall():stockCall())
+    assert.deepEqual(p.db.rows,before)
+  }
+})
+
+
+test('a stock request reserving a cart ID prevents a later checkout from using that cart',async()=>{
+  const p=secondaryStockFixture()
+  await p.call(p.make('submit'))
+  const payload=JSON.stringify({...p.cart,cartId:p.requestId}),envelope={action:'submit',scope:p.f.scope,authorityEpoch:p.record.authorityEpoch,
+    installationId:p.installationId,actorUid:p.staff,requestId:randomUUID(),payloadSha256:createHash('sha256').update(payload).digest('hex')}
+  const checkout={envelope,payload,signature:sign('sha256',authority.secondaryRequestProofBytes(envelope),p.secondary.privateKey).toString('base64url')}
+  const before=structuredClone(p.db.rows)
+  await assert.rejects(authority.processSecondaryCheckoutRequest({config:p.config,db:p.db,
+    auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid:p.staff,aud:p.config.projectId})},idToken:p.staff},checkout))
+  assert.deepEqual(p.db.rows,before)
+})
