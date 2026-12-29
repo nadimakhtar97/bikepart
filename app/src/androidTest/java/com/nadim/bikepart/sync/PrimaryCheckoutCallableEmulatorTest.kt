@@ -322,10 +322,46 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals(2L, reopened.snapshot().products.single().quantity)
                 assertEquals(1, reopened.salesForTest().size)
             }
+            verifyFollowerProjection(localShop, secondaryShop, secondaryDbName, scope,
+                PrimaryCheckoutClient(scope, staffUid, staffTransport), transportProduct)
         } finally {
             secondaryShop.close()
             context.deleteDatabase(secondaryDbName)
         }
+    }
+
+    private suspend fun verifyFollowerProjection(primaryShop: Shop, follower: Shop, dbName: String,
+        scope: PrimaryCheckoutScope, client: PrimaryCheckoutClient, receiptProduct: String) {
+        val first = client.projectionPage(1L, 0L, 2)
+        // The earlier product metadata has not arrived. Do not advance the
+        // cursor or partly apply the page until metadata is available.
+        assertTrue(runCatching { follower.applyPrimaryProjectionPage(first) { true } }.isFailure)
+        assertEquals(0L, follower.primaryProjectionSequence(scope, 1L))
+        assertEquals(2L, follower.snapshot().products.single().quantity)
+        val category = follower.snapshot().categories.first()
+        val primaryProducts = primaryShop.snapshot().products
+        val db = Shop.openDatabase(context, dbName)
+        try {
+            val dao = db.dao()
+            for (product in primaryProducts.filter { it.id != receiptProduct }) {
+                dao.insertProduct(com.nadim.bikepart.shop.ProductRow(product.id, product.sku, product.title, category.id,
+                    product.description, product.priceRupees, archived = product.archived, deleted = product.deleted))
+                dao.insertBalance(com.nadim.bikepart.shop.BalanceRow(product.id, 0L))
+            }
+        } finally { db.close() }
+        var cursor = 0L
+        val last = requireNotNull(client.status().lastConfirmedSequence)
+        while (cursor < last) {
+            val page = client.projectionPage(1L, cursor, 2)
+            val next = follower.applyPrimaryProjectionPage(page) { true }
+            assertTrue(next > cursor)
+            cursor = next
+        }
+        assertEquals(last, follower.primaryProjectionSequence(scope, 1L))
+        assertEquals(last, follower.applyPrimaryProjectionPage(first) { true })
+        assertEquals(primaryProducts.associate { it.id to it.quantity }, follower.snapshot().products.associate { it.id to it.quantity })
+        assertEquals(1, follower.salesForTest().size)
+        assertTrue(runCatching { primaryShop.applyPrimaryProjectionPage(first) { true } }.isFailure)
     }
 
     private fun port(name: String): Int =

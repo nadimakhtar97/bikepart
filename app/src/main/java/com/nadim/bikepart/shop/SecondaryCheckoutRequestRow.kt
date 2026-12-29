@@ -48,3 +48,15 @@ internal data class PrimaryStockProjectionRow(
 ) {
     fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
 }
+
+
+/** Installation-local high-water mark; only advances in the transaction
+ * that applies the entire verified follower stock page. */
+@Entity(tableName = "primary_stock_projection_cursor")
+internal data class PrimaryStockProjectionCursorRow(
+    @PrimaryKey val id: Int = 1, val projectId: String, val shopId: String,
+    val datasetId: String, val liveEpoch: String, val checkoutFence: Long,
+    val authorityEpoch: Long, val sequence: Long,
+) {
+    fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
+}

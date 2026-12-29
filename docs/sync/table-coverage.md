@@ -52,6 +52,7 @@ failure behaviour has been exercised.
 | `primary_stock_ledger` | local-only | — | — | — | — | Durable primary-only signed operation journal, not a v2 LWW table or portable authority. |
 | `secondary_checkout_requests` | local-only | — | — | — | — | Device-bound request intent, claim and exact verified outcome; never portable or rebound to another actor. |
 | `primary_stock_projection` | local-only | — | — | — | — | Last verified primary-epoch stock projection per product, never portable authority. |
+| `primary_stock_projection_cursor` | local-only | — | — | — | — | Atomically applied follower sequence for the active authority epoch. |
 | `offline_allocations` | local-only | — | — | — | — | Local projection of the server allocation. |
 | `offline_sale_queue` | local-only | — | — | — | — | Offline sale queue drained by the legacy stock outbox. |
 | `online_checkout_receipts` | local-only | — | — | — | — | Local online-receipt ledger. |
@@ -62,7 +63,7 @@ failure behaviour has been exercised.
 | `managed_photo_state` | local-only | — | — | — | — | Installation-local verified managed mode and separate photo cursor. |
 | `managed_photo_pending` | local-only | — | — | — | — | Durable ordered edit intent, actor, epoch and recorded stamp. |
 | `managed_photo_accepted` | local-only | — | — | — | — | Accepted managed photo head evidence for local projection; portable product refs/blobs stay in product_photos. |
-| `product_photos` | v2-replicated | `productPhotos-*` | private | `applyLivePrivatePhotos` | `publishProductPhotosHead` | Private manifest of fileId/sha256/sizeBytes; blob verified before the row is replaced. |
+| `product_photos` | v2-replicated | `productPhotos-*` | private | `applyLivePrivatePhotos` | `publishProductPhotosHead` | Private manifest of fileId/sha266/sizeBytes; blob verified before the row is replaced. |
 | `product_templates` | v2-replicated | `templates-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Catalog JSON plus retired. |
 | `products` | v2-replicated | `products-*` + `productCosts-*` | public + private | `projectLiveRecords` + `applyLivePrivateCost` | `queueLiveProductEdit` | Scalars and category graph are public; buyingPrice is a private record. |
 | `sale_lines` | legacy-immutable | — | — | — | — | Part of the Room-authoritative receipt; sales/<cartId> is an immutable remote marker. |
@@ -94,22 +95,22 @@ failure behaviour has been exercised.
 |---|---|
 | v2-replicated | 16 |
 | legacy-immutable | 6 |
-| local-only | 25 |
+| local-only | 26 |
 | contact-replicated | 1 |
-| Total | 48 |
+| Total | 49 |
 
 ## What the automated gate checks
 
 The JVM test `LiveTableCoverageTest` fails when:
 
-1. The schema's tables are not exactly the 48 classified tables (an unclassified table or
+1. The schema's tables are not exactly the 49 classified tables (an unclassified table or
    a stale matrix row is reported).
 2. A v2-replicated row names a record type that the v2 wire vocabulary does not accept,
    or names an apply/publish adapter method that cannot be found in the compiled class or
    its source declaration.
 3. The documentation matrix drifts from the code-backed matrix in table set, bucket,
    record types, audience or adapter method names, or the Counts table stops showing
-   16 / 6 / 25 / 1 / 48.
+   16 / 6 / 26 / 1 / 49.
 
 ## Is `table-coverage` attestable?
 
@@ -121,7 +122,7 @@ deletion and other per-family semantics are covered by their own tests. It also 
 attest deployment, multi-device convergence, backend activation or Drive restore.
 
 The checklist key is described in [rollout-manifest-template.md](rollout-manifest-template.md) as "every table classified, unclassified fails, both directions"; that is a one-line acceptance criterion, not a table list of its own. This page is the matrix and `LiveTableCoverageTest` is the gate. Read literally, this matrix
-satisfies all three at adapter-presence level: the 48 tables are enumerated from the
+satisfies all three at adapter-presence level: the 49 tables are enumerated from the
 exported schema and each is classified, an unclassified or stale table fails
 `everySchemaTableIsClassified`, and every replicated family names a real apply *and* publish
 adapter which `everyV2FamilyHasVerifiedApplyAndPublishAdapters` resolves in compiled code or
@@ -132,7 +133,7 @@ tests named in the anchors and their own cards.
 ## Reconciliation with docs/sync/implementation-status.md
 
 - Added an "Implemented and exercised" bullet naming this matrix and the JVM gate, with
-  the current 48-table classification and the classification-only scope.
+  the current 49-table classification and the classification-only scope.
 - Replaced the "shared cart aggregates" item in "Still required before claiming the plan
   complete" with the implemented and emulator-exercised marker-ACTIVE path and its
   remaining multi-device/deployed-rules/UI limits.
