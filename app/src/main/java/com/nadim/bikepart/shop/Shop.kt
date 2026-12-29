@@ -3811,6 +3811,35 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (changed) advanceRevision()
     }
 
+    /** A deterministic stage can be reused only for the exact catalog and
+     * authority identity. A missing revision-zero checkpoint is not complete. */
+    internal suspend fun requirePrimarySetupStageIdentity(identity: com.nadim.bikepart.sync.PrimarySetupStageIdentity,
+        session: com.nadim.bikepart.sync.LiveSyncSession) = activeTransaction {
+        check(primarySharedRuntime && dao.datasetId() == identity.scope.datasetId &&
+            session.datasetId == identity.scope.datasetId && session.epoch == identity.scope.liveEpoch &&
+            identity.audience == primaryHistoryAudience(session.member) && !dao.hasPrimarySetupLocalWrites())
+        val public = dao.liveSyncCheckpoint(session.epoch, "public")
+        val private = dao.liveSyncCheckpoint(session.epoch, "private")
+        check(public == null || public.appliedRevision == identity.publicRevision)
+        check(private == null || (public != null && session.member.role == ShopRole.Admin && private.appliedRevision == identity.privateRevision))
+        if (session.member.role != ShopRole.Admin) check(!dao.hasPrivateSetupRecords() && dao.productPhotos().isEmpty())
+        if (private != null) for (reference in dao.productPhotos().map { PhotoReference(it.sha256, it.sizeBytes) }.distinct()) {
+            check(photos.read(reference) != null) { "setup-stage-photo-unverified" }
+        }
+        dao.primaryStockSnapshotProgress()?.let { check(it.scope() == identity.scope && it.authorityEpoch == identity.authorityEpoch && public != null) }
+        dao.primaryStockProjectionCursor()?.let { check(it.scope() == identity.scope && it.authorityEpoch == identity.authorityEpoch && public != null) }
+        dao.primaryHistoryCursor()?.let { check(it.scope() == identity.scope && it.authorityEpoch == identity.authorityEpoch &&
+            it.audienceKey == identity.audience && public != null) }
+    }
+
+    internal suspend fun hasExactSetupCatalogCheckpoint(session: com.nadim.bikepart.sync.LiveSyncSession,
+        audience: String, revision: Long): Boolean = activeTransaction {
+        check(primarySharedRuntime && dao.datasetId() == session.datasetId && !dao.hasPrimarySetupLocalWrites())
+        val saved = dao.liveSyncCheckpoint(session.epoch, audience) ?: return@activeTransaction false
+        check(saved.appliedRevision == revision) { "setup-catalog-checkpoint-changed" }
+        true
+    }
+
     /** Apply a complete, server-proven catalog in an isolated strict setup.
      * This never writes current stock or grants authority. The separate stock
      * and history proof must complete before the generation can be activated. */

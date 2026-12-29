@@ -239,6 +239,17 @@ internal class ShopStorage(private val context: Context, val name: String) {
         boundary(RestoreBoundary.Activated)
     }
 
+    /** Only delete the private deterministic fresh-setup workspace, never a
+     * selected generation or the target phone's ordinary database. Caller owns
+     * the per-stage setup lock and has closed every database handle. */
+    fun discardPrimarySetupStage() {
+        check(com.nadim.bikepart.sync.PrimarySetupStageIdentity.ownedName.matches(name) && active == null)
+        if (context.getDatabasePath(name).exists()) check(context.deleteDatabase(name))
+        for (path in listOf(photos(null), backups(null), drive(null), base)) {
+            if (path.exists()) check(path.deleteRecursively())
+        }
+    }
+
     private class Gate {
         val mutex = Mutex()
         val changes = MutableStateFlow(0L)

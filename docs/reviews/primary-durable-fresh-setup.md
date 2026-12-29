@@ -1,0 +1,7 @@
+# Resume an interrupted fresh phone setup
+
+The strict fresh setup uses a private temporary database identified by the verified shop, dataset, live fence, primary state/epoch/installation, the exact account permission grant, and pinned catalog revisions. New sales do not change that identity; a changed account grant, primary or catalog does. A completed public/private catalog checkpoint is saved transactionally and is not fetched or recreated when the exact same setup retries. Durable stock and history cursors resume from the last committed page. Revision zero without a checkpoint is not accepted as completed work.
+
+The target phone remains its untouched placeholder until the final exact membership, catalog and authority proof and the prepared generation validation pass. No checkout authority or local write is copied. If a stage is corrupt or belongs to an older grant, only the explicitly named app-private staging workspace is discarded; ordinary databases and selected generations are never deleted. Successful activation closes and cleans the stage. This does not touch hosted data or the portable restore contract.
+
+The real local Firebase/Android test interrupts the history request after the stock snapshot, verifies the target did not change, then retries the same stage and confirms catalog and stock were not downloaded a second time. It also checks unrelated databases survive stale stage cleanup. A synthetic test verifies exact stage-key identity changes. Runtime remains gated until recovery and final cutover.
