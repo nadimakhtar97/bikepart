@@ -1,0 +1,159 @@
+package com.nadim.bikepart
+
+import android.content.Context
+import androidx.room.withTransaction
+import androidx.test.core.app.ApplicationProvider
+import com.nadim.bikepart.shop.BalanceRow
+import com.nadim.bikepart.shop.ProductRow
+import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.sync.PrimaryCheckoutClient
+import com.nadim.bikepart.sync.PrimaryCheckoutScope
+import com.nadim.bikepart.sync.PrimaryFreshSetupProjection
+import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.primaryHistoryAudience
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PrimaryFreshSetupProjectionTest {
+    private val member = ShopMembership("synthetic-reader", ShopRole.Staff, emptySet())
+    private fun id(index: Int) = "00000000-0000-4000-8000-${index.toString().padStart(12, '0')}"
+    private fun status(sequence: Long, state: String = "active") = JSONObject().put("state", state)
+        .put("primaryInstallationId", "a".repeat(64)).put("authorityEpoch", 1L).put("lastConfirmedSequence", sequence)
+
+    /** A 50k catalog exercises real Room pages, durable cursor resume, a
+     * synthetic transport constrained to the real server's wire contract. */
+    @Test fun fiftyThousandHeadsResumeWithoutWholeCatalogRewrite(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "primary-fresh-scale-" + UUID.randomUUID() + ".db"
+        val size = 50_000
+        try {
+            val start = android.os.SystemClock.elapsedRealtime()
+            val scope = Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val db = Shop.openDatabase(context, name)
+                try {
+                    db.withTransaction {
+                        for (i in 1..size) {
+                            db.dao().insertProduct(ProductRow(id(i), "BP-${id(i)}", "Synthetic part $i", category, "", 10L))
+                            db.dao().insertBalance(BalanceRow(id(i), 0L))
+                        }
+                    }
+                } finally { db.close() }
+                PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+            }
+            var snapshotCalls = 0
+            var interrupt = true
+            val client = PrimaryCheckoutClient(scope, member.uid) { action, data ->
+                when (action) {
+                    "AuthorityStatus" -> status(size.toLong())
+                    "StockSnapshotPage" -> {
+                        val cursor = if (data.isNull("afterProductId")) null else data.getString("afterProductId")
+                        val after = cursor?.takeLast(12)?.toInt() ?: 0
+                        assertEquals(200, data.getInt("limit"))
+                        assertEquals(if (after == 0) null else size.toLong(),
+                            if (data.isNull("snapshotSequence")) null else data.getLong("snapshotSequence"))
+                        snapshotCalls++
+                        if (interrupt && snapshotCalls == 2) throw CancellationException("synthetic interruption")
+                        val end = minOf(size, after + 200)
+                        val heads = JSONArray()
+                        for (i in after+1..end) heads.put(JSONObject().put("schemaVersion", 1)
+                            .put("datasetId", scope.datasetId).put("liveEpoch", scope.liveEpoch).put("authorityEpoch", 1L)
+                            .put("productId", id(i)).put("operationId", id(i)).put("revision", i.toLong())
+                            .put("onHand", (i % 7).toString()))
+                        JSONObject().put("authorityEpoch", 1L).put("snapshotSequence", size.toLong())
+                            .put("lastConfirmedSequence", size.toLong()).put("afterProductId", cursor ?: JSONObject.NULL)
+                            .put("nextProductId", id(end)).put("done", end == size).put("stockHeads", heads)
+                    }
+                    else -> error("Unexpected $action during stock-only setup")
+                }
+            }
+            val setup = PrimaryFreshSetupProjection(client, member)
+            Shop.open(context, name).use { shop ->
+                assertTrue(runCatching { setup.downloadStock(shop, client.status()) { true } }.exceptionOrNull() is CancellationException)
+                assertEquals(id(200), shop.primaryStockSnapshotProgress(scope, 1L)?.lastProductId)
+            }
+            interrupt = false
+            Shop.open(context, name).use { shop ->
+                assertEquals(size.toLong(), setup.downloadStock(shop, client.status()) { true })
+                assertEquals(251, snapshotCalls) // 250 successful pages, one interrupted request
+                shop.requirePrimarySetupStock(scope, 1L, size.toLong())
+                val db = Shop.openDatabase(context, name)
+                try {
+                    val rows = db.dao().checkoutBalances(listOf(id(1), id(200), id(size)))
+                    assertEquals(mapOf(id(1) to 1L, id(200) to 4L, id(size) to 6L),
+                        rows.associate { it.productId to it.quantity })
+                } finally { db.close() }
+            }
+            android.util.Log.i("PrimarySetupScale", "products=$size pages=$snapshotCalls elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
+        } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun missingHeadAndChangedAuthorityNeverBecomeReady() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "primary-fresh-incomplete-" + UUID.randomUUID() + ".db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                shop.createProduct("Synthetic part", category, "", "0", "5")
+                val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+                val client = PrimaryCheckoutClient(scope, member.uid) { action, _ ->
+                    when (action) {
+                        "AuthorityStatus" -> status(0L)
+                        "StockSnapshotPage" -> JSONObject().put("authorityEpoch", 1L).put("snapshotSequence", 0L)
+                            .put("lastConfirmedSequence", 0L).put("afterProductId", JSONObject.NULL)
+                            .put("nextProductId", JSONObject.NULL).put("done", true).put("stockHeads", JSONArray())
+                        else -> error("Missing heads should stop immediately")
+                    }
+                }
+                assertTrue(runCatching { PrimaryFreshSetupProjection(client, member).load(shop) { true } }.isFailure)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun audienceHistoryIsBoundedAndFinalStatusMustMatch() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "primary-fresh-history-" + UUID.randomUUID() + ".db"
+        try {
+            Shop.open(context, name).use { shop ->
+                val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+                val audience = primaryHistoryAudience(member)
+                var historyCalls = 0
+                var wrongAuthority = false
+                val client = PrimaryCheckoutClient(scope, member.uid) { action, data ->
+                    when (action) {
+                        "AuthorityStatus" -> status(1_000L).also { if (wrongAuthority) it.put("primaryInstallationId", "b".repeat(64)) }
+                        "StockSnapshotPage" -> JSONObject().put("authorityEpoch", 1L).put("snapshotSequence", 1_000L)
+                            .put("lastConfirmedSequence", 1_000L).put("afterProductId", JSONObject.NULL)
+                            .put("nextProductId", JSONObject.NULL).put("done", true).put("stockHeads", JSONArray())
+                        "HistoryPage" -> {
+                            val after = data.getLong("afterSequence")
+                            assertEquals(20, data.getInt("limit"))
+                            assertEquals(if (after == 0L) null else audience, if (data.isNull("audienceKey")) null else data.getString("audienceKey"))
+                            historyCalls++
+                            val next = minOf(after + 20L, 1_000L)
+                            val rows = JSONArray()
+                            for (i in after+1..next) rows.put(JSONObject().put("sequence", i).put("kind", "hidden"))
+                            JSONObject().put("authorityEpoch", 1L).put("audienceKey", audience).put("afterSequence", after)
+                                .put("nextSequence", next).put("lastConfirmedSequence", 1_000L).put("entries", rows)
+                        }
+                        else -> error("Unexpected $action")
+                    }
+                }
+                val setup = PrimaryFreshSetupProjection(client, member)
+                val proof = setup.load(shop) { true }
+                assertEquals(50, historyCalls)
+                assertEquals(1_000L, shop.primaryHistorySequence(scope, 1L, member))
+                setup.recheck(shop, proof) { true }
+                wrongAuthority = true
+                assertTrue(runCatching { setup.recheck(shop, proof) { true } }.isFailure)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+}
