@@ -30,6 +30,7 @@ internal data class SecondaryCheckoutRequestRow(
     val receiptSha256: String? = null,
     val receiptPayload: String? = null,
     val receiptProjectionJson: String? = null,
+    val terminalProofJson: String? = null,
 ) {
     fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
     fun summary() = SecondaryCheckoutSummary(requestId, cartId,

@@ -752,6 +752,25 @@ function requestResult(row,includePayload=false){
     ...(row.receiptSha256?{receiptSha256:row.receiptSha256}:{}),
     ...(includePayload?{payload:row.payload,cashierUid:row.cashierUid,originInstallationId:row.originInstallationId}:{})}
 }
+/** A rejection reason alone is not proof that the shared cart sold. Read
+ * the immutable server terminal and receipt commit in the same transaction;
+ * return only non-PII evidence, not another cashier's receipt. */
+async function verifiedAlreadySoldTerminal(tx,shop,row,scope,authority){
+  const [terminalSnap,saleSnap,commitSnap]=await tx.getAll(shop.collection('primaryCartTerminals').doc(row.cartId),
+    shop.collection('sales').doc(row.cartId),shop.collection('primaryStockCommits').doc(row.cartId))
+  const terminal=terminalSnap.data(),sale=saleSnap.data(),commit=commitSnap.data()
+  if(!terminal||terminal.schemaVersion!==1||terminal.cartId!==row.cartId||terminal.saleId!==row.cartId||
+    terminal.datasetId!==scope.datasetId||terminal.liveEpoch!==scope.liveEpoch||terminal.authorityEpoch!==row.authorityEpoch||
+    !hashHex(terminal.payloadSha256)||!sale||sale.schemaVersion!==1||sale.operationId!==row.cartId||
+    sale.outcome!=='confirmed'||sale.actorUid!==terminal.actorUid||sale.datasetId!==scope.datasetId||
+    sale.liveEpoch!==scope.liveEpoch||sale.authorityEpoch!==row.authorityEpoch||sale.payloadSha256!==terminal.payloadSha256||
+    !positive(sale.sequence)||sale.sequence>authority.lastConfirmedSequence||typeof sale.payloadJson!=='string'||
+    createHash('sha256').update(sale.payloadJson,'utf8').digest('hex')!==sale.payloadSha256||
+    !commit||commit.schemaVersion!==1||commit.operationId!==row.cartId||commit.outcome!=='confirmed'||
+    commit.datasetId!==scope.datasetId||commit.liveEpoch!==scope.liveEpoch||commit.checkoutFence!==scope.checkoutFence||
+    commit.authorityEpoch!==row.authorityEpoch||commit.sequence!==sale.sequence||commit.payloadSha256!==sale.payloadSha256)changed()
+  return {saleId:row.cartId,sequence:sale.sequence,payloadSha256:sale.payloadSha256}
+}
 function sameRequestScope(row,scope,epoch){
   return row?.schemaVersion===1&&row.datasetId===scope.datasetId&&row.liveEpoch===scope.liveEpoch&&
     row.checkoutFence===scope.checkoutFence&&row.authorityEpoch===epoch
@@ -865,6 +884,8 @@ export async function processSecondaryCheckoutRequest(options,request){
         })
         result.receipt={payload:sale.payloadJson,payloadSha256:sale.payloadSha256,sequence:sale.sequence,stockHeads:heads}
       }
+      if(row.state==='rejected'&&row.rejectionReason==='cart-already-sold')
+        result.terminal=await verifiedAlreadySoldTerminal(tx,shop,row,scope,authority)
       return result
     }
     if(action==='cancel'){
@@ -891,6 +912,7 @@ export async function processSecondaryCheckoutRequest(options,request){
     if(action==='reject'){
       if(row.state==='rejected'&&row.rejectionReason===request.payload)return requestResult(row)
       if(row.state!=='claimed'||row.claimedInstallationId!==installationId)changed()
+      if(request.payload==='cart-already-sold')await verifiedAlreadySoldTerminal(tx,shop,row,scope,authority)
       // The primary processor must persist a definitive local rejection before
       // calling this command. Never use it after a local commit/unknown outcome.
       tx.update(requestRef,{state:'rejected',rejectionReason:request.payload})

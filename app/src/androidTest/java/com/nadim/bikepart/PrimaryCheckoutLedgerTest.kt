@@ -360,6 +360,46 @@ class PrimaryCheckoutLedgerTest {
         }
     }
 
+    @Test fun alreadySoldDraftClosesOnlyWithVerifiedTerminalAndNeverCreatesForeignReceipt() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Synthetic", shop.snapshot().categories.first().id, "", "5", "25")
+            val device = signer()
+            val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(),
+                UUID.randomUUID().toString(), 0L)
+            val status = PrimaryAuthorityStatus("active", signer().publicIdentity.installationId, 1L, 0L)
+            val cart = shop.createDailyDraft()
+            val version = shop.saveCart(cart, 0, "", mapOf(product to "2"))
+            val id = UUID.randomUUID().toString()
+            val request = shop.captureSecondaryCheckoutRequest(scope, status, device, owner, id, cart, version, "100") { true }
+            fun result(state: String) = JSONObject().put("requestId", id).put("cartId", cart)
+                .put("state", state).put("authorityEpoch", 1L).put("payloadSha256", request.payloadSha256)
+            val pending = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ -> result("pending") })
+            shop.submitSecondaryCheckoutRequest(id, pending, device, owner) { true }
+            val missing = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ ->
+                result("rejected").put("rejectionReason", "cart-already-sold")
+            })
+            assertTrue(runCatching { shop.refreshSecondaryCheckoutRequest(id, missing, device, owner) { true } }.isFailure)
+            assertEquals("pending", shop.secondaryCheckoutRequest(id)?.state)
+            assertTrue(runCatching { shop.discardCart(cart, version) }.isFailure)
+            val confirmed = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ ->
+                result("rejected").put("rejectionReason", "cart-already-sold").put("terminal",
+                    JSONObject().put("saleId", cart).put("sequence", 1L).put("payloadSha256", "a".repeat(64)))
+            })
+            val rejected = shop.refreshSecondaryCheckoutRequest(id, confirmed, device, owner) { true }
+            assertEquals("rejected", rejected.state)
+            assertTrue(runCatching { shop.discardCart(cart, version) }.isFailure)
+            Shop.open(context, name).use { reopened ->
+                assertTrue(runCatching { reopened.closeSecondaryAlreadySoldCart(id, scope, signer(), owner) { true } }.isFailure)
+                assertTrue(runCatching { reopened.closeSecondaryAlreadySoldCart(id, scope, device, owner) { false } }.isFailure)
+                assertEquals("terminal-closed", reopened.closeSecondaryAlreadySoldCart(id, scope, device, owner) { true }.state)
+                assertEquals("terminal-closed", reopened.closeSecondaryAlreadySoldCart(id, scope, device, owner) { true }.state)
+                assertTrue(reopened.snapshot().carts.none { it.id == cart })
+                assertTrue(reopened.salesForTest().isEmpty())
+                assertEquals(5L, reopened.snapshot().products.single().quantity)
+            }
+        }
+    }
+
     @Test fun secondaryIntentSurvivesReopenAndFreezesDraftUntilVerifiedCancellation() = runBlocking {
         withShop { shop, context, name ->
             val product = shop.createProduct("Synthetic part", shop.snapshot().categories.first().id, "", "5", "25")

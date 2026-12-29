@@ -269,6 +269,22 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   assert.equal((await secondaryCall('submit',randomUUID())).status,400)
   assert.deepEqual((await primaryCall('list',randomUUID())).payload.result.requests,[])
   assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,10)
+  const raceCartId=randomUUID(),raceRequestId=randomUUID()
+  const raceCart={...cart,cartId:raceCartId,cartNumber:'23'}
+  assert.equal((await secondaryCall('submit',raceRequestId,JSON.stringify(raceCart))).status,200)
+  assert.equal((await primaryCall('claim',raceRequestId)).status,200)
+  assert.equal((await primaryCall('reject',raceRequestId,'cart-already-sold')).status,400)
+  const direct={...sale,cashierUid:owner.uid,saleId:raceCartId,cartId:raceCartId,cartNumber:raceCart.cartNumber,
+    originDeviceId:raceCart.originDeviceId,originLabel:raceCart.originLabel,customer:raceCart.customer,
+    lines:[{...sale.lines[0],previousBalance:'6',resultingBalance:'4'}]}
+  const signedDirect=makeSale(direct,11)
+  assert.equal((await call('PublishSale',owner,signedDirect)).status,200)
+  const terminal=await secondaryCall('status',raceRequestId)
+  assert.equal(terminal.status,200)
+  assert.equal(terminal.payload.result.rejectionReason,'cart-already-sold')
+  assert.equal(terminal.payload.result.receipt,undefined)
+  assert.deepEqual(terminal.payload.result.terminal,{saleId:raceCartId,sequence:11,payloadSha256:signedDirect.envelope.payloadSha256})
+  assert.equal((await stock.get()).data().onHand,'4')
   await shop.collection('members').doc(owner.uid).update({active:false})
   assert.equal((await call('AuthorityStatus',owner,{scope})).status,403)
   assert.equal((await call('PublishSale',owner,request)).status,403)

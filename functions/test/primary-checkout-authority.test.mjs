@@ -679,11 +679,26 @@ test('direct primary sale on the same shared cart settles secondary attempt with
   assert.equal(result.state,'rejected')
   assert.equal(result.rejectionReason,'cart-already-sold')
   assert.equal(result.receipt,undefined)
+  assert.deepEqual(result.terminal,{saleId:p.cartId,sequence:1,payloadSha256:p.db.rows.get(p.base+'/sales/'+p.cartId).payloadSha256})
   assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
   await assert.rejects(p.publish())
   assert.equal(p.db.rows.get(p.stock).onHand,'8')
 })
 
+test('already-sold rejection cannot close a cart before a matching server sale commits',async()=>{
+  const p=mediatedSaleFixture()
+  await p.call(p.make('submit'))
+  await p.call(p.make('claim','owner'))
+  await assert.rejects(p.call(p.make('reject','owner',p.requestId,'cart-already-sold')))
+  assert.equal((await p.call(p.make('status'))).state,'claimed')
+  const {secondaryRequest,...direct}=p.sale
+  await p.publish(p.signed({...direct,cashierUid:'owner'}))
+  const result=await p.call(p.make('status'))
+  assert.equal(result.state,'rejected')
+  assert.equal(result.terminal.saleId,p.cartId)
+  p.db.rows.delete(p.base+'/primaryCartTerminals/'+p.cartId)
+  await assert.rejects(p.call(p.make('status')))
+})
 test('accepted shared cart snapshot must match checkout; pending and confirmed carts cannot be edited',async()=>{
   const p=mediatedSaleFixture(),base=p.base+'/liveGenerations/'+p.f.scope.liveEpoch
   const key='carts-'+p.cartId
