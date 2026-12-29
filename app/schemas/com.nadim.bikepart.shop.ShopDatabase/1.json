@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "2e84e4c7336bd6a79dc89fb893388dc8",
+    "identityHash": "6625a3ca29db714e1148db3c917bba69",
     "entities": [
       {
         "tableName": "draft_numbers",
@@ -2622,6 +2622,66 @@
         }
       },
       {
+        "tableName": "workspace_access_proof",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `memberUid` TEXT NOT NULL, `role` TEXT NOT NULL, `permissionKey` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `liveEpoch` TEXT NOT NULL, `usable` INTEGER NOT NULL, `identityChanged` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "memberUid",
+            "columnName": "memberUid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "role",
+            "columnName": "role",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "permissionKey",
+            "columnName": "permissionKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "datasetId",
+            "columnName": "datasetId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "liveEpoch",
+            "columnName": "liveEpoch",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "usable",
+            "columnName": "usable",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "identityChanged",
+            "columnName": "identityChanged",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
         "tableName": "product_photo_sync",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`productId` TEXT NOT NULL, `version` INTEGER NOT NULL, `pendingId` TEXT, `actorUid` TEXT, `conflictVersion` INTEGER, `uploads` TEXT NOT NULL, PRIMARY KEY(`productId`), FOREIGN KEY(`productId`) REFERENCES `products`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
@@ -3555,7 +3615,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2e84e4c7336bd6a79dc89fb893388dc8')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6625a3ca29db714e1148db3c917bba69')"
     ]
   }
 }

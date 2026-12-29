@@ -67,10 +67,11 @@ A same-route data update, list refresh, progress update, or active primary-tab
 reselection is not a new destination. Preserve search, scroll and saveable state;
 only explicit programmatic search/filter shortcuts may intentionally reset
 those values. Treat route identity and stack changes as one navigation decision.
-Transient access/phone setup rechecks of a previously verified same workspace
-use a neutral same-theme checking surface, not retained authorized contents.
-Actual sign-out, revocation, different identity/dataset and setup failures remain
-immediate gates. Never animate stale protected pixels across these boundaries,
+Transient exact same-grant rechecks of a previously verified workspace run in
+the background. Preserve search, route, and already authorized local writes;
+new online checkout and remote sync wait for server proof. A new or unknown
+grant still uses the neutral checking surface. Actual sign-out, revocation,
+changed dataset/epoch, Room generation and setup failures remain immediate gates. Never animate stale protected pixels across these boundaries,
 mask a loading error, delay authorization, or change sync/access cadence to make
 an animation look smoother.
 
