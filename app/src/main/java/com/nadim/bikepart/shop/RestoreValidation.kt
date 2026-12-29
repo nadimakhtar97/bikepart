@@ -293,17 +293,19 @@ internal object RestoreValidation {
         }
         val revisions = mutableSetOf<Long>()
         fun revision(value: Long) { require(value in 1..state.revision && revisions.add(value)) { context.getString(R.string.duplicate_or_invalid_business_event_revision) } }
-        data class Movement(val revision: Long, val before: Long, val after: Long, val delta: Long)
+        data class Movement(val revision: Long, val before: Long, val after: Long, val delta: Long,
+            val epoch: Long, val sequence: Long)
         val movements = mutableMapOf<String, MutableList<Movement>>()
-        fun movement(id: String, rev: Long, before: Long, after: Long, delta: Long) {
+        fun movement(id: String, rev: Long, before: Long, after: Long, delta: Long, epoch: Long, sequence: Long) {
+            require((epoch == 0L && sequence == 0L) || (epoch > 0L && sequence > 0L))
             require(before >= 0 && after >= 0 && Math.addExact(before, delta) == after) { context.getString(R.string.stock_movement_does_not_reconcile) }
-            movements.getOrPut(id) { mutableListOf() }.add(Movement(rev, before, after, delta))
+            movements.getOrPut(id) { mutableListOf() }.add(Movement(rev, before, after, delta, epoch, sequence))
         }
         history.arrivals.forEach { row ->
             revision(row.revision)
             require(row.quantity > 0 && row.unitCostRupees >= 0 && row.requestedSellingPriceRupees?.let { it >= 0 } != false) { context.getString(R.string.invalid_stock_arrival_quantity_or_cost) }
             Math.multiplyExact(row.quantity, row.unitCostRupees)
-            movement(row.productId, row.revision, row.previousBalance, row.resultingBalance, row.quantity)
+            movement(row.productId, row.revision, row.previousBalance, row.resultingBalance, row.quantity, row.authorityEpoch, row.authoritySequence)
         }
         history.corrections.forEach { row ->
             revision(row.revision)
@@ -313,7 +315,7 @@ internal object RestoreValidation {
                 else -> { require(row.quantity > 0); -row.quantity }
             }
             require(row.movement == delta.takeIf { it != 0L }) { context.getString(R.string.invalid_correction_movement) }
-            movement(row.productId, row.revision, row.previousBalance, row.resultingBalance, delta)
+            movement(row.productId, row.revision, row.previousBalance, row.resultingBalance, delta, row.authorityEpoch, row.authoritySequence)
         }
         val saleLines = history.saleLines.groupBy { it.saleId }
         sales.forEach { sale ->
@@ -322,7 +324,7 @@ internal object RestoreValidation {
             require(lines.isNotEmpty()) { context.getString(R.string.sale_has_no_receipt_lines) }
             val total = lines.fold(0L) { total, line ->
                 require(line.quantity > 0 && line.quotedPriceRupees >= 0 && line.title.isNotBlank() && line.category.isNotBlank() && line.sku == products.getValue(line.productId).sku && line.movement == -line.quantity) { context.getString(R.string.invalid_sale_snapshot_or_movement) }
-                movement(line.productId, sale.revision, line.previousBalance, line.resultingBalance, line.movement)
+                movement(line.productId, sale.revision, line.previousBalance, line.resultingBalance, line.movement, sale.authorityEpoch, sale.authoritySequence)
                 Math.addExact(total, Math.multiplyExact(line.quantity, line.quotedPriceRupees))
             }
             require(sale.totalRupees == total && sale.cashRupees >= total && sale.changeRupees == Math.subtractExact(sale.cashRupees, total)) { context.getString(R.string.sale_totals_cash_or_change_do) }
@@ -330,7 +332,8 @@ internal object RestoreValidation {
         val openings = dao.allOpenings().associateBy { it.productId }
         openings.values.forEach { require(it.quantity > 0 && it.buyingPriceRupees >= 0) { context.getString(R.string.invalid_opening_stock) } }
         products.values.forEach { product ->
-            val events = movements[product.id].orEmpty().sortedBy { it.revision }
+            val events = movements[product.id].orEmpty().sortedWith(compareBy<Movement> { it.epoch }
+                .thenBy { if (it.epoch == 0L) it.revision else it.sequence })
             var balance = openings[product.id]?.quantity ?: 0L
             events.forEach { event ->
                 // A remote-confirmed event whose `before` differs from the replayed

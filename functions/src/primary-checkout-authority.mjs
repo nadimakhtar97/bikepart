@@ -877,7 +877,11 @@ export async function readPrimaryHistoryPage(options,request){
     if(status?.schemaVersion!==1||!['active','draining'].includes(status.state)||status.datasetId!==scope.datasetId||
       status.liveEpoch!==scope.liveEpoch||status.authorityEpoch!==epoch||!nonnegative(status.lastConfirmedSequence)||
       after>status.lastConfirmedSequence)changed()
-    const audienceKey=createHash('sha256').update(canonical({uid,role:member.role,permissions:[...new Set(member.permissions)].sort()})).digest('hex')
+    // Match the effective Android ShopPermission grants; unknown names
+    // (including old empty placeholders) do not grant data access.
+    const knownPermissions=new Set(['editProducts','receiveStock','correctStock','checkout','readSales'])
+    const granted=[...new Set(member.permissions.filter(permission=>knownPermissions.has(permission)))].sort()
+    const audienceKey=createHash('sha256').update(canonical({uid,role:member.role,permissions:granted})).digest('hex')
     if(request.audienceKey!==null&&request.audienceKey!==audienceKey)changed()
     const end=Math.min(status.lastConfirmedSequence,after+request.limit)
     const refs=Array.from({length:end-after},(_,i)=>projectionRef(shop,epoch,after+i+1))

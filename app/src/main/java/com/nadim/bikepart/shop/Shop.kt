@@ -23,6 +23,8 @@ import com.nadim.bikepart.sync.SecondarySoldTerminal
 import com.nadim.bikepart.sync.PrimaryStockProjection
 import com.nadim.bikepart.sync.PrimaryProjectionPage
 import com.nadim.bikepart.sync.PrimaryStockSnapshotPage
+import com.nadim.bikepart.sync.PrimaryHistoryPage
+import com.nadim.bikepart.sync.primaryHistoryAudience
 import com.nadim.bikepart.sync.secondaryPayloadHash
 import com.nadim.bikepart.sync.DrivePhoto
 import com.nadim.bikepart.sync.LiveClockState
@@ -1547,7 +1549,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val difference = Math.subtractExact(result, balance.quantity)
         val recordedAt = System.currentTimeMillis()
         val revision = Math.addExact(requireNotNull(dao.state()).revision, 1)
-        dao.insertCorrection(CorrectionRow(operationId, productId, kind.name, amount, explanation, balance.quantity, result, difference.takeIf { it != 0L }, recordedAt, revision))
+        dao.insertCorrection(CorrectionRow(operationId, productId, kind.name, amount, explanation, balance.quantity, result, difference.takeIf { it != 0L }, recordedAt, revision, authority?.authorityEpoch ?: 0L,
+            authority?.let { Math.addExact(it.lastLocalSequence, 1L) } ?: 0L))
         dao.updateBalance(balance.copy(quantity = result))
         if (primary != null) {
             check(explanation.encodeToByteArray().size <= 4096 && '\u0000' !in explanation)
@@ -1612,7 +1615,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val recordedAt = System.currentTimeMillis()
         val revision = Math.addExact(requireNotNull(dao.state()).revision, 1)
         dao.insertArrival(ArrivalRow(operationId, productId, quantity, cost, balance.quantity, result,
-            recordedAt, revision, requestedSellingPrice))
+            recordedAt, revision, requestedSellingPrice, authority?.authorityEpoch ?: 0L,
+            authority?.let { Math.addExact(it.lastLocalSequence, 1L) } ?: 0L))
         dao.updateBalance(balance.copy(quantity = result))
         if (primary != null) {
             val payload = primaryMovementPayload("arrival", primary.member.uid, operationId, productId, quantity,
@@ -2065,7 +2069,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val state = requireNotNull(dao.state())
             val sale = SaleRow(row.cartId, row.cartId, snapshot.cartNumber, snapshot.customer, body.amount("recordedAt"),
                 Math.addExact(state.revision, 1), total, cash, cash - total, snapshot.originDeviceId, snapshot.originLabel,
-                snapshot.customerPhone, row.cashierUid)
+                snapshot.customerPhone, row.cashierUid, row.authorityEpoch, projection.sequence)
             dao.insertSale(sale)
             dao.insertSaleLines(lines)
             val projected = applyPrimaryStockHeads(scope, row.authorityEpoch, projection.heads)
@@ -2215,6 +2219,146 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             if (!sessionCurrent()) throw CancellationException("Primary projection session changed")
             page.nextSequence
         }
+
+    internal suspend fun primaryHistorySequence(scope: PrimaryCheckoutScope, epoch: Long, member: ShopMembership): Long =
+        activeTransaction {
+            scope.validate(); require(epoch > 0)
+            check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+            val cursor = dao.primaryHistoryCursor() ?: return@activeTransaction 0L
+            check(cursor.scope() == scope && cursor.authorityEpoch == epoch)
+            if (cursor.audienceKey == primaryHistoryAudience(member)) cursor.sequence else 0L
+        }
+
+    /** History and its cursor commit together. It never updates a current
+     * balance or buying price. A frozen origin request must settle through its
+     * exact request evidence before history may import that cart. */
+    internal suspend fun applyPrimaryHistoryPage(page: PrimaryHistoryPage, member: ShopMembership,
+        sessionCurrent: () -> Boolean): Long = activeTransaction {
+        val scope = page.scope
+        scope.validate()
+        val audience = primaryHistoryAudience(member)
+        check(sessionCurrent() && dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null &&
+            page.authorityEpoch > 0 && page.audienceKey == audience)
+        val cursor = dao.primaryHistoryCursor()
+        if (cursor != null) check(cursor.scope() == scope && cursor.authorityEpoch == page.authorityEpoch)
+        val current = cursor?.sequence?.takeIf { cursor.audienceKey == audience } ?: 0L
+        if (page.nextSequence <= current && cursor?.audienceKey == audience) return@activeTransaction current
+        check(page.afterSequence == current && page.nextSequence in current..page.lastConfirmedSequence &&
+            page.entries.size.toLong() == page.nextSequence - current && page.entries.size <= 20)
+        for ((index, event) in page.entries.withIndex()) {
+            check(event.sequence == current + index + 1)
+            if (event.kind == "catalog" || event.kind == "hidden") {
+                check(event.payload == null && event.operationId == null && event.payloadSha256 == null)
+                continue
+            }
+            val id = requireNotNull(event.operationId)
+            val payload = requireNotNull(event.payload)
+            check(secondaryPayloadHash(payload) == event.payloadSha256)
+            val body = JSONObject(payload)
+            check(body.get("schemaVersion") == 1 && body.getString("kind") == event.kind)
+            fun JSONObject.amount(key: String): Long = (get(key) as String).also {
+                require(it.matches(Regex("0|[1-9][0-9]*")))
+            }.toLong()
+            fun JSONObject.text(key: String): String = get(key) as String
+            if (event.kind == "sale") {
+                val cashier = body.text("cashierUid")
+                check(member.allows(ShopPermission.ReadSales) || (cashier == member.uid && member.allows(ShopPermission.Checkout)))
+                check(body.text("saleId") == id && body.text("cartId") == id)
+                check(!dao.hasFrozenSecondaryCart(id)) { "primary-history-request-pending" }
+                val items = body.getJSONArray("lines")
+                check(items.length() in 1..200)
+                val lines = (0 until items.length()).map { n ->
+                    val item = items.getJSONObject(n)
+                    val product = requireNotNull(dao.product(item.text("productId")))
+                    val quantity = item.amount("quantity")
+                    val before = item.amount("previousBalance")
+                    val after = item.amount("resultingBalance")
+                    check(product.sku == item.text("sku") && quantity > 0 && before >= quantity &&
+                        after == before - quantity && item.text("movement") == (-quantity).toString())
+                    SaleLineRow(id, product.id, product.sku, item.text("title"), item.text("category"),
+                        item.text("description"), item.text("fitment"), quantity, item.amount("quotedPriceRupees"),
+                        before, after, -quantity)
+                }
+                check(lines.map { it.productId }.distinct().size == lines.size)
+                val total = lines.fold(0L) { sum, line -> Math.addExact(sum, Math.multiplyExact(line.quantity, line.quotedPriceRupees)) }
+                val cash = body.amount("cashRupees")
+                check(total == body.amount("totalRupees") && cash >= total && cash - total == body.amount("changeRupees"))
+                val existing = dao.saleForCart(id)
+                val revision = existing?.revision ?: Math.addExact(requireNotNull(dao.state()).revision, 1L)
+                val origin = body.text("originDeviceId")
+                val number = body.amount("cartNumber")
+                check(number > 0 && UUID.fromString(origin).toString() == origin &&
+                    !dao.hasOtherOriginCartNumber(origin, number, id))
+                val sale = SaleRow(id, id, number, body.text("customer"), body.amount("recordedAt"), revision,
+                    total, cash, cash - total, origin, body.text("originLabel"),
+                    if (body.has("customerPhone")) body.text("customerPhone") else "", cashier, page.authorityEpoch, event.sequence)
+                if (body.has("draftDisplay")) {
+                    val display = SecondaryDraftDisplay.read(body.getJSONObject("draftDisplay"))
+                    val label = DraftNumberRow(id, origin, display.day, display.ordinal)
+                    val old = dao.draftNumber(id)
+                    check(!dao.hasOtherDraftDisplay(origin, label.day, display.ordinal, id))
+                    if (old == null) check(dao.importDraftNumber(label) != -1L) else check(old == label)
+                }
+                if (existing != null) {
+                    check(existing == sale && dao.receiptLines(id).sortedBy { it.productId } == lines.sortedBy { it.productId })
+                } else {
+                    dao.cart(id)?.let { check(it.originDeviceId == origin && it.number == number) }
+                    dao.insertSale(sale)
+                    dao.insertSaleLines(lines)
+                    dao.deleteCart(id)
+                    dao.markLiveCartTerminal(id, revision)
+                    advanceRevision()
+                }
+            } else {
+                check(event.kind in setOf("arrival", "correction") && body.text("operationId") == id)
+                val product = body.text("productId")
+                check(dao.product(product) != null)
+                val quantity = body.amount("quantity")
+                val before = body.amount("before")
+                val after = body.amount("after")
+                val recordedAt = body.amount("recordedAt")
+                if (event.kind == "arrival") {
+                    check(quantity > 0 && Math.addExact(before, quantity) == after)
+                    val privateCost = if (body.has("unitCostRupees")) body.amount("unitCostRupees") else null
+                    check(privateCost == null || member.role == ShopRole.Admin)
+                    val old = dao.arrival(id)
+                    val revision = old?.revision ?: Math.addExact(requireNotNull(dao.state()).revision, 1L)
+                    val row = ArrivalRow(id, product, quantity, privateCost ?: 0L, before, after, recordedAt,
+                        revision, null, page.authorityEpoch, event.sequence, privateCost != null)
+                    if (old == null) {
+                        dao.insertArrival(row)
+                        advanceRevision()
+                    } else {
+                        check(old.copy(unitCostRupees = row.unitCostRupees, historyCostVerified = row.historyCostVerified) == row)
+                        if (privateCost != null) {
+                            if (old.historyCostVerified) check(old.unitCostRupees == privateCost)
+                            else check(dao.verifyHistoricalArrivalCost(id, privateCost) == 1)
+                        }
+                    }
+                } else {
+                    val kind = CorrectionKind.valueOf(body.text("correctionKind"))
+                    val reason = body.text("reason")
+                    val movement = Math.subtractExact(after, before)
+                    check(reason.isNotBlank())
+                    when (kind) {
+                        CorrectionKind.PhysicalCount -> check(quantity == after)
+                        CorrectionKind.Damage, CorrectionKind.Loss -> check(quantity > 0 && movement == -quantity)
+                    }
+                    val old = dao.correction(id)
+                    val row = CorrectionRow(id, product, kind.name, quantity, reason, before, after,
+                        movement.takeIf { it != 0L }, recordedAt, old?.revision ?: Math.addExact(requireNotNull(dao.state()).revision, 1L),
+                        page.authorityEpoch, event.sequence)
+                    if (old == null) { dao.insertCorrection(row); advanceRevision() } else check(old == row)
+                }
+            }
+        }
+        dao.putPrimaryHistoryCursor(PrimaryHistoryCursorRow(projectId = scope.projectId, shopId = scope.shopId,
+            datasetId = scope.datasetId, liveEpoch = scope.liveEpoch, checkoutFence = scope.checkoutFence,
+            authorityEpoch = page.authorityEpoch, audienceKey = audience, sequence = page.nextSequence))
+        advanceRevision()
+        if (!sessionCurrent()) throw CancellationException("Primary history session changed")
+        page.nextSequence
+    }
 
     /** Claim is server-owned and durable. A crash before this local insert can
      * reclaim the same request; a crash afterwards reloads this exact snapshot. */
@@ -2567,7 +2711,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         authority: PrimaryLocalAuthorityRow, request: SecondaryCheckoutRequestRow? = null): Sale {
         val (preparedSale, snapshots, _, cartOrigin, cart, _) = prepared
         val sale = preparedSale.copy(originDeviceId = cartOrigin, originLabel = cart.originLabel,
-            cashierUid = request?.cashierUid ?: primary.member.uid)
+            cashierUid = request?.cashierUid ?: primary.member.uid, authorityEpoch = authority.authorityEpoch,
+            authoritySequence = Math.addExact(authority.lastLocalSequence, 1L))
         dao.insertSale(sale)
         dao.insertSaleLines(snapshots)
         snapshots.forEach { dao.updateBalance(BalanceRow(it.productId, it.resultingBalance)) }

@@ -1,5 +1,6 @@
 package com.nadim.bikepart.sync
 
+import com.nadim.bikepart.shop.canonicalLiveJson
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.util.UUID
@@ -204,6 +205,71 @@ internal data class PrimaryStockSnapshotPage(
             }
             require(next == previous)
             return PrimaryStockSnapshotPage(scope, epoch, snapshot, last, after, next, done, heads)
+        }
+    }
+}
+
+/** Authorization-specific cursor. Hidden entries advance the sequence but never
+ * reveal another cashier's receipt. A new permission set starts at zero. */
+internal fun primaryHistoryAudience(member: ShopMembership): String {
+    require(member.role != ShopRole.PendingApproval && requestActor.matches(member.uid))
+    return secondaryPayloadHash(canonicalLiveJson(JSONObject().put("uid", member.uid)
+        .put("role", member.role.wireName).put("permissions", JSONArray(member.permissions.map { it.wireName }.sorted()))))
+}
+
+internal data class PrimaryHistoryEntry(val sequence: Long, val kind: String,
+    val operationId: String? = null, val payload: String? = null, val payloadSha256: String? = null)
+
+internal data class PrimaryHistoryPage(val scope: PrimaryCheckoutScope, val authorityEpoch: Long,
+    val audienceKey: String, val afterSequence: Long, val nextSequence: Long,
+    val lastConfirmedSequence: Long, val entries: List<PrimaryHistoryEntry>) {
+    companion object {
+        fun read(body: JSONObject, scope: PrimaryCheckoutScope, epoch: Long, after: Long,
+            audience: String?, limit: Int): PrimaryHistoryPage {
+            scope.validate()
+            require(epoch in 1..9_007_199_254_740_991L && after >= 0 && limit in 1..20)
+            require(if (audience == null) after == 0L else requestHash.matches(audience))
+            fun JSONObject.wireLong(key: String): Long {
+                val raw = get(key)
+                require(raw is Int || raw is Long)
+                return (raw as Number).toLong().also { require(it in 0..9_007_199_254_740_991L) }
+            }
+            body.keysExactly(setOf("authorityEpoch", "audienceKey", "afterSequence", "nextSequence", "lastConfirmedSequence", "entries"))
+            require(body.wireLong("authorityEpoch") == epoch && body.wireLong("afterSequence") == after)
+            val returnedAudience = body.string("audienceKey")
+            require(requestHash.matches(returnedAudience) && (audience == null || audience == returnedAudience))
+            val next = body.wireLong("nextSequence")
+            val last = body.wireLong("lastConfirmedSequence")
+            require(next in after..last && next - after <= limit && (next > after || next == last))
+            val rows = body.getJSONArray("entries")
+            require(rows.length().toLong() == next - after && rows.toString().encodeToByteArray().size <= 1_048_576)
+            val entries = (0 until rows.length()).map { index ->
+                val row = rows.getJSONObject(index)
+                val sequence = row.wireLong("sequence")
+                require(sequence == after + index + 1)
+                val kind = row.string("kind")
+                when (kind) {
+                    "catalog", "hidden" -> {
+                        row.keysExactly(setOf("sequence", "kind"))
+                        PrimaryHistoryEntry(sequence, kind)
+                    }
+                    "sale", "arrival", "correction" -> {
+                        row.keysExactly(setOf("sequence", "kind", "operationId", "payload", "payloadSha256"))
+                        val id = row.string("operationId").also(::requireRequestId)
+                        val payload = row.string("payload")
+                        val hash = row.string("payloadSha256")
+                        require(requestHash.matches(hash) && secondaryPayloadHash(payload) == hash)
+                        val event = JSONObject(payload)
+                        require(event.get("schemaVersion") == 1 && event.string("kind") == kind &&
+                            event.string(if (kind == "sale") "saleId" else "operationId") == id)
+                        PrimaryHistoryEntry(sequence, kind, id, payload, hash)
+                    }
+                    else -> error("invalid-primary-history")
+                }
+            }
+            val ids = entries.mapNotNull { it.operationId }
+            require(ids.distinct().size == ids.size)
+            return PrimaryHistoryPage(scope, epoch, returnedAudience, after, next, last, entries)
         }
     }
 }

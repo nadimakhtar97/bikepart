@@ -66,7 +66,7 @@ internal data class TemplateRow(@PrimaryKey val id: String, val categoryId: Stri
 
 // A count with no difference retains an audit row and has no movement.
 @Entity(tableName = "stock_corrections", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
-internal data class CorrectionRow(@PrimaryKey val operationId: String, val productId: String, val kind: String, val quantity: Long, val reason: String, val previousBalance: Long, val resultingBalance: Long, val movement: Long?, val recordedAt: Long, val revision: Long)
+internal data class CorrectionRow(@PrimaryKey val operationId: String, val productId: String, val kind: String, val quantity: Long, val reason: String, val previousBalance: Long, val resultingBalance: Long, val movement: Long?, val recordedAt: Long, val revision: Long, @ColumnInfo(defaultValue = "0") val authorityEpoch: Long = 0, @ColumnInfo(defaultValue = "0") val authoritySequence: Long = 0)
 
 @Entity(tableName = "carts", indices = [Index(value = ["originDeviceId", "number"], unique = true)])
 internal data class CartRow(@PrimaryKey val id: String, val number: Long, val customer: String, val editVersion: Long,
@@ -90,7 +90,9 @@ internal data class SaleRow(@PrimaryKey val id: String, val cartId: String, val 
     @ColumnInfo(defaultValue = "''") val originDeviceId: String = "",
     @ColumnInfo(defaultValue = "''") val originLabel: String = "",
     @ColumnInfo(defaultValue = "''") val customerPhone: String = "",
-    @ColumnInfo(defaultValue = "''") val cashierUid: String = "")
+    @ColumnInfo(defaultValue = "''") val cashierUid: String = "",
+    @ColumnInfo(defaultValue = "0") val authorityEpoch: Long = 0,
+    @ColumnInfo(defaultValue = "0") val authoritySequence: Long = 0)
 
 // Receipt snapshots and their stock movements have no update/delete API.
 @Entity(tableName = "sale_lines", primaryKeys = ["saleId", "productId"], foreignKeys = [ForeignKey(entity = SaleRow::class, parentColumns = ["id"], childColumns = ["saleId"], onDelete = ForeignKey.RESTRICT), ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
@@ -249,7 +251,7 @@ internal interface ShopDao {
         OR EXISTS(SELECT 1 FROM carts) OR EXISTS(SELECT 1 FROM stock_sync_outbox)
         OR EXISTS(SELECT 1 FROM stock_sync_heads) OR EXISTS(SELECT 1 FROM online_checkout_receipts)
         OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
-        OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests) OR EXISTS(SELECT 1 FROM primary_stock_projection) OR EXISTS(SELECT 1 FROM primary_stock_projection_cursor) OR EXISTS(SELECT 1 FROM primary_stock_snapshot_progress)""")
+        OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests) OR EXISTS(SELECT 1 FROM primary_stock_projection) OR EXISTS(SELECT 1 FROM primary_stock_projection_cursor) OR EXISTS(SELECT 1 FROM primary_stock_snapshot_progress) OR EXISTS(SELECT 1 FROM primary_history_cursor)""")
     suspend fun hasNonemptyPrimaryBaseline(): Boolean
     @Query("SELECT * FROM primary_local_authority WHERE id = 1")
     suspend fun primaryAuthority(): PrimaryLocalAuthorityRow?
@@ -274,6 +276,9 @@ internal interface ShopDao {
     @Query("SELECT * FROM primary_stock_snapshot_progress WHERE id = 1")
     suspend fun primaryStockSnapshotProgress(): PrimaryStockSnapshotProgressRow?
     @Upsert suspend fun putPrimaryStockSnapshotProgress(row: PrimaryStockSnapshotProgressRow)
+    @Query("SELECT * FROM primary_history_cursor WHERE id = 1")
+    suspend fun primaryHistoryCursor(): PrimaryHistoryCursorRow?
+    @Upsert suspend fun putPrimaryHistoryCursor(row: PrimaryHistoryCursorRow)
 
     @Query("SELECT * FROM secondary_checkout_requests WHERE requestId = :requestId")
     suspend fun secondaryCheckoutRequest(requestId: String): SecondaryCheckoutRequestRow?
@@ -333,6 +338,8 @@ internal interface ShopDao {
     fun observeArrivalPage(productId: String, revision: Long?, operationId: String?, limit: Int): Flow<List<ArrivalRow>>
     @Query("SELECT * FROM stock_arrivals WHERE operationId = :id") suspend fun arrival(id: String): ArrivalRow?
     @Insert suspend fun insertArrival(row: ArrivalRow)
+    @Query("UPDATE stock_arrivals SET unitCostRupees = :cost, historyCostVerified = 1 WHERE operationId = :id AND historyCostVerified = 0")
+    suspend fun verifyHistoricalArrivalCost(id: String, cost: Long): Int
     @Query("SELECT * FROM sales ORDER BY revision DESC") suspend fun sales(): List<SaleRow>
     @Query("""SELECT EXISTS(SELECT 1 FROM carts WHERE originDeviceId = :origin AND number = :number AND id != :cartId)
         OR EXISTS(SELECT 1 FROM sales WHERE originDeviceId = :origin AND cartNumber = :number AND cartId != :cartId)""")
@@ -612,7 +619,7 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
 
 internal const val SHOP_SCHEMA_VERSION = 1
 
-@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, PrimaryStockProjectionRow::class, PrimaryStockProjectionCursorRow::class, PrimaryStockSnapshotProgressRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, PrimaryStockProjectionRow::class, PrimaryStockProjectionCursorRow::class, PrimaryStockSnapshotProgressRow::class, PrimaryHistoryCursorRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])
@@ -626,4 +633,7 @@ internal data class BarcodeAssignmentRow(@PrimaryKey val revision: Long, val nam
 @Entity(tableName = "stock_arrivals", foreignKeys = [ForeignKey(entity = ProductRow::class, parentColumns = ["id"], childColumns = ["productId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("productId")])
 internal data class ArrivalRow(@PrimaryKey val operationId: String, val productId: String, val quantity: Long,
     val unitCostRupees: Long, val previousBalance: Long, val resultingBalance: Long,
-    val recordedAt: Long, val revision: Long, val requestedSellingPriceRupees: Long? = null)
+    val recordedAt: Long, val revision: Long, val requestedSellingPriceRupees: Long? = null,
+    @ColumnInfo(defaultValue = "0") val authorityEpoch: Long = 0,
+    @ColumnInfo(defaultValue = "0") val authoritySequence: Long = 0,
+    @ColumnInfo(defaultValue = "1") val historyCostVerified: Boolean = true)

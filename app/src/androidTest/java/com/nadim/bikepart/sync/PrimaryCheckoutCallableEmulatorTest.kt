@@ -324,6 +324,8 @@ class PrimaryCheckoutCallableEmulatorTest {
             }
             verifyFollowerProjection(localShop, secondaryShop, secondaryDbName, scope,
                 PrimaryCheckoutClient(scope, staffUid, staffTransport), transportProduct)
+            verifyHistory(localShop, secondaryShop, secondaryDbName, scope,
+                PrimaryCheckoutClient(scope, staffUid, staffTransport), staffMember, staffUid, root)
             verifyFreshFollowerSnapshot(localShop, scope, signer, elevated, ownerClient,
                 PrimaryCheckoutClient(scope, staffUid, staffTransport), transportProduct)
         } finally {
@@ -364,6 +366,49 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertEquals(primaryProducts.associate { it.id to it.quantity }, follower.snapshot().products.associate { it.id to it.quantity })
         assertEquals(1, follower.salesForTest().size)
         assertTrue(runCatching { primaryShop.applyPrimaryProjectionPage(first) { true } }.isFailure)
+    }
+
+    private suspend fun verifyHistory(primary: Shop, follower: Shop, dbName: String, scope: PrimaryCheckoutScope,
+        client: PrimaryCheckoutClient, member: ShopMembership, staffUid: String, root: String) {
+        val before = follower.snapshot().products.associate { it.id to it.quantity }
+        val first = client.historyPage(1L, 0L, null, 2)
+        assertTrue(first.entries.isNotEmpty())
+        assertTrue(runCatching { follower.applyPrimaryHistoryPage(first, member) { false } }.isFailure)
+        assertEquals(0L, follower.primaryHistorySequence(scope, 1L, member))
+        assertTrue(runCatching { primary.applyPrimaryHistoryPage(first, member) { true } }.isFailure)
+        var sequence = follower.applyPrimaryHistoryPage(first, member) { true }
+        while (sequence < first.lastConfirmedSequence) {
+            val page = client.historyPage(1L, sequence, first.audienceKey, 2)
+            sequence = follower.applyPrimaryHistoryPage(page, member) { true }
+        }
+        assertEquals(first.lastConfirmedSequence, sequence)
+        assertEquals(1, follower.salesForTest().size)
+        assertEquals(staffUid, follower.salesForTest().single().cashierUid)
+        assertEquals(before, follower.snapshot().products.associate { it.id to it.quantity })
+        assertEquals(sequence, follower.applyPrimaryHistoryPage(first, member) { true })
+        Shop.open(context, dbName).use { reopened ->
+            assertEquals(sequence, reopened.primaryHistorySequence(scope, 1L, member))
+        }
+        val upgraded = member.copy(permissions = member.permissions + ShopPermission.ReadSales)
+        seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff",
+            "permissions" to listOf("checkout", "readSales")))
+        assertTrue(runCatching { client.historyPage(1L, sequence, first.audienceKey, 2) }.isFailure)
+        assertEquals(0L, follower.primaryHistorySequence(scope, 1L, upgraded))
+        assertTrue(runCatching { follower.applyPrimaryHistoryPage(first, upgraded) { true } }.isFailure)
+        var page = client.historyPage(1L, 0L, null, 2)
+        assertTrue(page.audienceKey != first.audienceKey)
+        while (true) {
+            val next = follower.applyPrimaryHistoryPage(page, upgraded) { true }
+            if (next == page.lastConfirmedSequence) break
+            page = client.historyPage(1L, next, page.audienceKey, 2)
+        }
+        assertEquals(primary.salesForTest().map { it.id }.toSet(), follower.salesForTest().map { it.id }.toSet())
+        assertEquals(before, follower.snapshot().products.associate { it.id to it.quantity })
+        val sourceDb = Shop.openDatabase(context, dbName)
+        try {
+            assertTrue(sourceDb.dao().corrections().isNotEmpty())
+            assertTrue(sourceDb.dao().arrivals().all { it.unitCostRupees == 0L })
+        } finally { sourceDb.close() }
     }
 
     private suspend fun verifyFreshFollowerSnapshot(primaryShop: Shop, scope: PrimaryCheckoutScope,
