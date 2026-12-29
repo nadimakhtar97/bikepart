@@ -53,7 +53,7 @@ import kotlinx.coroutines.flow.emptyFlow
 
 /** Opens a handle to the current storage generation. The caller owns that handle. */
 internal class ShopOpener @Inject constructor(@ApplicationContext private val context: Context) {
-    suspend fun open(name: String): Shop = Shop.open(context, name)
+    suspend fun open(name: String, primarySharedRuntime: Boolean): Shop = Shop.open(context, name, primarySharedRuntime)
 }
 
 /** Eligibility is transient UX metadata; the committed receipt itself is unchanged. */

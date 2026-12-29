@@ -40,7 +40,7 @@ internal class DemoModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 val file = File.createTempFile("demo-", ".db", app.noBackupFilesDir)
                 owned = file
-                Shop.open(app, file.absolutePath).use { local ->
+                Shop.open(app, file.absolutePath, primarySharedRuntime = false).use { local ->
                     local.addDummyData()
                     coroutineScope {
                         demo = DemoShop(local, local.snapshot(), this, app.getString(R.string.could_not_save_try_again), admin)

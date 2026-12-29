@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.LocalBackup
+import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.canonicalLiveJson
 import com.nadim.bikepart.sync.LiveSyncSession
@@ -96,6 +97,50 @@ class LiveProductCreationApplyTest {
             assertEquals(before, shop.snapshot())
             assertEquals(0L, shop.liveSyncAppliedRevision(session))
             assertEquals(3L, shop.openingHistory(id).single().quantity)
+        } } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun sharedFollowerCannotUseLegacyWritersEvenWithoutPrimaryGrant() = runBlocking {
+        val name = "primary-shared-follower-${UUID.randomUUID()}.db"
+        try { Shop.open(context, name, primarySharedRuntime = true).use { shop ->
+            assertFalse(shop.hasLocalPrimaryAuthority())
+            val member = ShopMembership("synthetic-admin", ShopRole.Admin, emptySet())
+            val dataset = shop.datasetId()
+            val session = LiveSyncSession(dataset, UUID.randomUUID().toString(), member)
+            val id = UUID.randomUUID().toString()
+            val category = UUID.randomUUID().toString()
+            val opening = creation(session, id, category, 3L)
+            assertTrue(shop.stageLiveCommit(opening, session) { true })
+            // Accepted catalog metadata can create a zero placeholder and
+            // immutable opening history, but not current sellable stock.
+            assertEquals(0L, shop.snapshot().products.single().quantity)
+            assertEquals(3L, shop.openingHistory(id).single().quantity)
+            assertTrue(runCatching { shop.createProduct("Legacy product", category, "", "1", "80") }.isFailure)
+            assertTrue(runCatching { shop.archiveProduct(id) }.isFailure)
+            assertTrue(runCatching { shop.deleteProduct(id, member) }.isFailure)
+            assertTrue(runCatching { shop.receiveStock(UUID.randomUUID().toString(), id, "2", "20", actorUid = member.uid) }.isFailure)
+            assertTrue(runCatching { shop.correctStock(UUID.randomUUID().toString(), id, CorrectionKind.PhysicalCount, "4", "Legacy correction", member.uid) }.isFailure)
+            assertTrue(runCatching { shop.installOfflineAllocation("old-phone", mapOf(id to 1L)) }.isFailure)
+            assertFalse(shop.applyConfirmedStock(dataset, id, 5, 1, UUID.randomUUID().toString()))
+            assertFalse(shop.applyConfirmedStockOperation(dataset, UUID.randomUUID().toString(), member.uid, "arrival", id, "{}", 0, 5))
+            assertFalse(shop.applyConfirmedSale(dataset, "{}", emptyMap()))
+            assertEquals(0L, shop.snapshot().products.single().quantity)
+            val operation = UUID.randomUUID().toString()
+            val scope = com.nadim.bikepart.sync.PrimaryCheckoutScope("demo-bikepart-permissions", "shop", dataset, session.epoch, 0)
+            val page = com.nadim.bikepart.sync.PrimaryProjectionPage(scope, 1, 0, 1, 1,
+                listOf(com.nadim.bikepart.sync.PrimaryProjectionEvent(1, operation, listOf(id))),
+                listOf(com.nadim.bikepart.sync.PrimaryStockProjection(id, scope, 1, 1, 2, operation)))
+            assertEquals(1L, shop.applyPrimaryProjectionPage(page) { true })
+            assertEquals(2L, shop.snapshot().products.single().quantity)
+            assertFalse(shop.stageLiveCommit(opening, session) { true })
+            assertEquals(2L, shop.snapshot().products.single().quantity)
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0, "", mapOf(id to "1"))
+            assertTrue(runCatching { shop.checkout(cart, version, "100") }.isFailure)
+            assertTrue(runCatching { shop.prepareOnlineCheckout(cart, version, "100", member.uid) }.isFailure)
+            assertEquals(2L, shop.snapshot().products.single().quantity)
+            assertTrue(shop.salesForTest().isEmpty())
+            assertTrue(shop.stockSyncOutbox().isEmpty())
         } } finally { context.deleteDatabase(name) }
     }
 
