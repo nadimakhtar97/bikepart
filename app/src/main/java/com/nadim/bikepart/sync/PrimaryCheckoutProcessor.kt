@@ -89,6 +89,11 @@ internal class PrimaryCheckoutProcessor(
     private fun canProcessStock(row: SecondaryStockRequestRow): Boolean = canProcessStock(row.kind) &&
         (member.role == ShopRole.Admin || (SecondaryStockIntent.read(row.payload) as? SecondaryStockIntent.Arrival)?.unitCostRupees == null)
 
+    // A selected checkout user executes only durable, server-claimed requests.
+    // The requester, not the executor, owns the stock permission.
+    private fun canProcessDelegatedStock(kind: String): Boolean =
+        member.allows(ShopPermission.Checkout) && kind in setOf("arrival", "correction")
+
     private suspend fun drainPrimary(shop: Shop, grant: PrimaryLocalAuthorityRow,
         signer: PrimaryCheckoutDeviceSigner, current: () -> Boolean): PrimaryCheckoutDrain {
         var journalBudget = 20
@@ -130,9 +135,9 @@ internal class PrimaryCheckoutProcessor(
             epoch, grant.installationId, member.uid)
         suspend fun completeStock(row: SecondaryStockRequestRow): Boolean {
             ensureCurrent(current)
-            if (!canProcessStock(row)) {
+            if (!canProcessDelegatedStock(row.kind)) {
                 blocked = "stock-permission-required"
-                return true // retain the exact claim for the original authorized executor
+                return true
             }
             val finished = if (row.state == "claimed")
                 shop.executeClaimedSecondaryStockRequest(row.requestId, scope, signer, member, current) else row
@@ -173,7 +178,7 @@ internal class PrimaryCheckoutProcessor(
                 blocked = "original-actor-required"
                 return true
             }
-            if (!canProcessStock(request.kind)) {
+            if (!canProcessDelegatedStock(request.kind)) {
                 blocked = "stock-permission-required"
                 return true
             }
