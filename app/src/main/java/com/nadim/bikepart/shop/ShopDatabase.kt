@@ -125,6 +125,15 @@ private const val SALES_FILTER = """
          OR (:prefix || $SALE_DISPLAY_NUMBER || :suffix) GLOB :pattern)
 """
 
+private const val DASHBOARD_SCOPE = "r.datasetId = :datasetId AND r.liveEpoch = :liveEpoch AND r.installationId = :installationId"
+private const val DASHBOARD_INCOMING = """r.direction = 'incoming' AND r.authorityEpoch = :primaryEpoch
+    AND r.checkoutFence = :primaryFence AND r.projectId = :primaryProject AND r.shopId = :primaryShop"""
+private const val CHECKOUT_DASHBOARD = DASHBOARD_SCOPE + """ AND ((r.direction = 'outgoing' AND r.actorUid = :actorUid
+    AND r.cashierUid = :actorUid AND r.originInstallationId = :installationId) OR (""" + DASHBOARD_INCOMING + "))"
+private const val STOCK_DASHBOARD = DASHBOARD_SCOPE + """ AND r.kind IN ('arrival','correction') AND
+    ((r.direction = 'outgoing' AND r.actorUid = :actorUid AND r.requesterUid = :actorUid AND r.originInstallationId = :installationId
+    AND ((r.kind = 'arrival' AND :canReceive) OR (r.kind = 'correction' AND :canCorrect))) OR (""" + DASHBOARD_INCOMING + "))"
+
 @Dao
 internal interface ShopDao {
     @Query("SELECT * FROM customer_contacts ORDER BY phone")
@@ -284,6 +293,28 @@ internal interface ShopDao {
     @Query("SELECT * FROM workspace_access_proof WHERE id = 1")
     suspend fun workspaceAccessProof(): WorkspaceAccessProofRow?
     @Upsert suspend fun putWorkspaceAccessProof(row: WorkspaceAccessProofRow)
+
+    @Query("SELECT 'checkout' AS kind, r.direction, r.state, COUNT(*) AS count FROM secondary_checkout_requests r WHERE " +
+        CHECKOUT_DASHBOARD + " GROUP BY r.direction, r.state")
+    suspend fun checkoutDashboardCounts(actorUid: String, installationId: String, datasetId: String, liveEpoch: String,
+        primaryEpoch: Long?, primaryFence: Long?, primaryProject: String?, primaryShop: String?): List<com.nadim.bikepart.sync.PrimaryRequestCount>
+    @Query("""SELECT r.requestId, r.cartId AS subjectId, 'checkout' AS kind, r.direction, r.state, r.rejectionReason,
+        COALESCE((SELECT number FROM carts WHERE id = r.cartId), (SELECT cartNumber FROM sales WHERE cartId = r.cartId LIMIT 1)) AS cartNumber,
+        NULL AS productTitle FROM secondary_checkout_requests r WHERE r.direction = :direction AND """ + CHECKOUT_DASHBOARD +
+        " ORDER BY r.rowid DESC LIMIT 20")
+    suspend fun checkoutDashboardRecent(actorUid: String, installationId: String, datasetId: String, liveEpoch: String,
+        primaryEpoch: Long?, primaryFence: Long?, primaryProject: String?, primaryShop: String?, direction: String): List<com.nadim.bikepart.sync.PrimaryRequestDashboardItem>
+    @Query("SELECT r.kind, r.direction, r.state, COUNT(*) AS count FROM secondary_stock_requests r WHERE " +
+        STOCK_DASHBOARD + " GROUP BY r.kind, r.direction, r.state")
+    suspend fun stockDashboardCounts(actorUid: String, installationId: String, datasetId: String, liveEpoch: String,
+        primaryEpoch: Long?, primaryFence: Long?, primaryProject: String?, primaryShop: String?, canReceive: Boolean,
+        canCorrect: Boolean): List<com.nadim.bikepart.sync.PrimaryRequestCount>
+    @Query("""SELECT r.requestId, r.productId AS subjectId, r.kind, r.direction, r.state, r.rejectionReason,
+        NULL AS cartNumber, (SELECT title FROM products WHERE id = r.productId) AS productTitle
+        FROM secondary_stock_requests r WHERE r.direction = :direction AND """ + STOCK_DASHBOARD + " ORDER BY r.rowid DESC LIMIT 20")
+    suspend fun stockDashboardRecent(actorUid: String, installationId: String, datasetId: String, liveEpoch: String,
+        primaryEpoch: Long?, primaryFence: Long?, primaryProject: String?, primaryShop: String?, canReceive: Boolean,
+        canCorrect: Boolean, direction: String): List<com.nadim.bikepart.sync.PrimaryRequestDashboardItem>
 
     @Query("SELECT * FROM secondary_checkout_requests WHERE requestId = :requestId")
     suspend fun secondaryCheckoutRequest(requestId: String): SecondaryCheckoutRequestRow?

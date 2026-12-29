@@ -8,6 +8,7 @@ import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.R
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.PrimaryAuthorityStatus
+import com.nadim.bikepart.sync.PrimaryRequestDashboard
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
 import com.nadim.bikepart.sync.PrimaryCheckoutClient
 import com.nadim.bikepart.sync.primaryStockPayloadLimit
@@ -1684,6 +1685,40 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     internal fun observePrimaryCheckoutNotice(cartId: String, actorUid: String) =
         dao.observePrimaryCheckoutNotice(cartId, actorUid)
+
+    /** One consistent Room read: exact aggregate counts and at most 20 newest
+     * rows per kind/direction. Only the current installation and grant can see
+     * outgoing rows; incoming status belongs to the selected unblocked primary. */
+    internal fun observePrimaryRequestDashboard(member: ShopMembership, installationId: String) =
+        database.invalidationTracker.createFlow("secondary_checkout_requests", "secondary_stock_requests",
+            "workspace_access_proof", "primary_local_authority", "shop_state", "carts", "sales", "products").map {
+            activeTransaction {
+                val dataset = requireNotNull(dao.datasetId())
+                val empty = PrimaryRequestDashboard(member, dataset)
+                val proof = dao.workspaceAccessProof()?.takeIf { primarySharedRuntime && it.datasetId == dataset &&
+                    it.usable && !it.identityChanged && it.matches(member) } ?: return@activeTransaction empty
+                val checkout = member.allows(ShopPermission.Checkout)
+                val receive = member.allows(ShopPermission.ReceiveStock)
+                val correct = member.allows(ShopPermission.CorrectStock)
+                val primary = dao.primaryAuthority()?.takeIf { checkout && !it.blocked && it.datasetId == dataset &&
+                    it.liveEpoch == proof.liveEpoch && it.installationId == installationId }
+                val counts = (if (checkout) dao.checkoutDashboardCounts(member.uid, installationId, dataset, proof.liveEpoch,
+                    primary?.authorityEpoch, primary?.checkoutFence, primary?.projectId, primary?.shopId) else emptyList()) +
+                    dao.stockDashboardCounts(member.uid, installationId, dataset, proof.liveEpoch, primary?.authorityEpoch,
+                        primary?.checkoutFence, primary?.projectId, primary?.shopId, receive, correct)
+                val recent = buildList {
+                    for (direction in listOf("outgoing", "incoming")) {
+                        if (direction == "incoming" && primary == null) continue
+                        if (checkout) addAll(dao.checkoutDashboardRecent(member.uid, installationId, dataset, proof.liveEpoch,
+                            primary?.authorityEpoch, primary?.checkoutFence, primary?.projectId, primary?.shopId, direction))
+                        addAll(dao.stockDashboardRecent(member.uid, installationId, dataset, proof.liveEpoch,
+                            primary?.authorityEpoch, primary?.checkoutFence, primary?.projectId, primary?.shopId, receive, correct, direction))
+                    }
+                }
+                PrimaryRequestDashboard(member, dataset, primary != null, counts, recent)
+            }
+        }.distinctUntilChanged()
+
 
     internal suspend fun salesForTest(): List<Sale> = activeTransaction {
         val lines = dao.saleLines().groupBy { it.saleId }
