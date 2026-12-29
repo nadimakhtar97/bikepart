@@ -10,6 +10,7 @@ import timber.log.Timber
 internal data class PrimaryStockCommand(val intent: SecondaryStockIntent, val localUnitCostRupees: Long? = null,
     val sellingPriceRupees: Long? = null) {
     init {
+        require(intent == intent.withoutCostStamp())
         require(localUnitCostRupees == null || localUnitCostRupees >= 0)
         require(sellingPriceRupees == null || sellingPriceRupees >= 0)
         if (intent is SecondaryStockIntent.Correction) require(localUnitCostRupees == null && sellingPriceRupees == null)
@@ -56,10 +57,12 @@ internal class PrimaryStockRouter(private val device: PrimaryCheckoutDeviceSigne
         val pending = shop.secondaryStockRequest(command.intent.operationId)
         if (pending != null) {
             // This is recovery of an existing intent, not a new offline write.
-            val exact = command.secondaryIntent(member).payload()
+            val expected = command.secondaryIntent(member)
+            val stored = runCatching { SecondaryStockIntent.read(pending.payload).withoutCostStamp() }.getOrNull()
             if (pending.direction != "outgoing" || pending.actorUid != member.uid || pending.requesterUid != member.uid ||
                 pending.installationId != signer.publicIdentity.installationId || pending.originInstallationId != pending.installationId ||
-                pending.datasetId != shop.datasetId() || pending.payload != exact || pending.payloadSha256 != secondaryPayloadHash(exact))
+                pending.datasetId != shop.datasetId() || stored != expected || pending.executionPayloadSha256 != null ||
+                pending.payloadSha256 != secondaryPayloadHash(pending.payload))
                 throw PrimaryCheckoutFailure("authority-session-changed")
             ensureCurrent(current)
             return PrimaryStockOutcome.Requested(pending.requestId, pending.state, pending.rejectionReason)

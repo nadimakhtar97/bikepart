@@ -198,17 +198,23 @@ test('redacted private arrival is atomically published and only Admin history re
       enrolledUid:admin.localId,datasetId:f.datasetId,liveEpoch:f.epoch})
     const productId=randomUUID(),id=randomUUID(),balance=shop.collection('stockBalances').doc(productId)
     await balance.set({schemaVersion:1,datasetId:f.datasetId,liveEpoch:f.epoch,authorityEpoch:1,onHand:'10',revision:0,operationId:randomUUID()})
-    await f.base.collection('publicHeads').doc('products-'+productId).set({deleted:false,fields:{sku:'BP-'+productId.toUpperCase(),archived:false}})
+    const categoryId=randomUUID(),category='categories-'+categoryId,key='products-'+productId
+    await f.base.collection('publicHeads').doc(category).set({recordKey:category,deleted:false,fields:{name:'Synthetic category',position:'0'},stamps:{},dependencies:[]})
+    await f.base.collection('publicHeads').doc(key).set({recordKey:key,deleted:false,fields:{title:'Synthetic part',
+      description:'',sku:'BP-'+productId.toUpperCase(),priceRupees:'25',threshold:null,archived:false,
+      categoryAttributes:{categoryId,attributes:{}}},stamps:{},dependencies:[category]})
     const options=account=>({config:{projectId:project,shopId:f.shopId},db,auth:verifier,idToken:account.idToken})
     const make=(action,account,key,installationId,payload)=>{
       const envelope={action,scope,authorityEpoch:1,installationId,actorUid:account.localId,requestId:id,
         payloadSha256:createHash('sha256').update(payload).digest('hex')}
       return {envelope,payload,signature:sign('sha256',secondaryStockRequestProofBytes(envelope),key.privateKey).toString('base64url')}
     }
-    const raw=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:id,productId,quantity:'3',unitCostRupees:'0'})
+    const costStamp={editedAtMillis:String(Date.now()),counter:'0'}
+    const raw=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:id,productId,quantity:'3',unitCostRupees:'0',costStamp})
     const submitted=await processSecondaryStockRequest(options(admin),make('submit',admin,adminKeys,adminId,raw))
     const claim=await processSecondaryStockRequest(options(owner),make('claim',owner,primaryKeys,primaryId,''))
     assert.equal(JSON.parse(claim.payload).unitCostRupees,undefined)
+    assert.equal(JSON.parse(claim.payload).costStamp,undefined)
     assert.equal(claim.payloadSha256,submitted.payloadSha256)
     assert.equal(claim.executionPayloadSha256,createHash('sha256').update(claim.payload).digest('hex'))
     const payload=JSON.stringify({schemaVersion:1,kind:'arrival',actorUid:admin.localId,operationId:id,productId,quantity:'3',
@@ -220,6 +226,11 @@ test('redacted private arrival is atomically published and only Admin history re
     const confirmed=await publishPrimaryMovement(options(owner),signed)
     assert.deepEqual(await publishPrimaryMovement(options(owner),signed),confirmed)
     assert.equal((await balance.get()).data().onHand,'13')
+    const current=f.base.collection('privateHeads').doc('productCosts-'+productId)
+    const cost=(await current.get()).data()
+    assert.equal(cost.fields.buyingPrice,'0')
+    assert.deepEqual(cost.stamps.buyingPrice,{...costStamp,actorId:admin.localId,operationId:id})
+    assert.equal((await fetch(api+'/'+current.path,{headers:{Authorization:'Bearer '+owner.idToken}})).status,403)
     const evidence=(await shop.collection('primaryStockPrivateCosts').doc(id).get()).data()
     assert.equal(JSON.parse(evidence.originalPayloadJson).unitCostRupees,'0')
     const history=account=>readPrimaryHistoryPage(options(account),{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})

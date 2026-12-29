@@ -99,8 +99,12 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   const sku='BP-'+productId.toUpperCase(),saleId=randomUUID()
   await stock.set({schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,authorityEpoch:1,
     onHand:'10',revision:0,operationId:randomUUID()})
-  await shop.collection('liveGenerations').doc(scope.liveEpoch).collection('publicHeads').doc('products-'+productId)
-    .set({deleted:false,fields:{sku,archived:false}})
+  const seedHeads=shop.collection('liveGenerations').doc(scope.liveEpoch).collection('publicHeads')
+  const seedCategoryId=randomUUID(),seedCategory='categories-'+seedCategoryId,seedProduct='products-'+productId
+  await seedHeads.doc(seedCategory).set({recordKey:seedCategory,deleted:false,fields:{name:'Seed category',position:'0'},stamps:{},dependencies:[]})
+  await seedHeads.doc(seedProduct).set({recordKey:seedProduct,deleted:false,fields:{title:'Seed part',description:'',sku,
+    priceRupees:'25',threshold:null,archived:false,categoryAttributes:{categoryId:seedCategoryId,attributes:{}}},
+    stamps:{},dependencies:[seedCategory]})
   const sale={schemaVersion:1,kind:'sale',cashierUid:owner.uid,saleId,cartId:saleId,cartNumber:'1',customer:'Synthetic',
     recordedAt:'12345',totalRupees:'50',cashRupees:'100',changeRupees:'50',originDeviceId:deviceId,originLabel:'Counter',
     deviceId,lines:[{productId,sku,title:'Part',category:'Synthetic',description:'',fitment:'',
@@ -448,17 +452,24 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   // Admin's exact cost is withheld from the public primary execution, while
   // the confirmed private history retains it for the original authorized Admin.
   await shop.collection('members').doc(staff.uid).update({role:'admin',permissions:[]})
-  const privateId=randomUUID(),privateIntent=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:privateId,productId,quantity:'1',unitCostRupees:'0'})
+  const privateId=randomUUID(),costStamp={editedAtMillis:String(Date.now()),counter:'0'},
+    privateIntent=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:privateId,productId,quantity:'1',unitCostRupees:'0',costStamp})
   const privateSubmit=await call('SecondaryStockRequest',staff,stockCommand('submit',staff,staffKey,staffInstall,privateId,privateIntent))
   assert.equal(privateSubmit.status,200)
   const redacted=await call('SecondaryStockRequest',owner,stockCommand('claim',owner,first,challenge.installationId,privateId))
   assert.equal(redacted.status,200)
   assert.equal(JSON.parse(redacted.payload.result.payload).unitCostRupees,undefined)
+  assert.equal(JSON.parse(redacted.payload.result.payload).costStamp,undefined)
   assert.equal(redacted.payload.result.executionPayloadSha256,createHash('sha256').update(redacted.payload.result.payload).digest('hex'))
   const privateMovement={schemaVersion:1,kind:'arrival',actorUid:staff.uid,operationId:privateId,productId,quantity:'1',
     before:'6',after:'7',recordedAt:'12350',secondaryRequest:{requestId:privateId,payloadSha256:privateSubmit.payload.result.payloadSha256,
       executionPayloadSha256:redacted.payload.result.executionPayloadSha256}}
   const signedPrivate=makeMovement(privateMovement,13)
+  assert.equal((await call('PublishMovement',owner,signedPrivate)).status,200)
+  assert.equal((await stock.get()).data().onHand,'7')
+  const currentCost=(await shop.collection('liveGenerations').doc(scope.liveEpoch).collection('privateHeads').doc('productCosts-'+productId).get()).data()
+  assert.equal(currentCost.fields.buyingPrice,'0')
+  assert.deepEqual(currentCost.stamps.buyingPrice,{...costStamp,actorId:staff.uid,operationId:privateId})
   assert.equal((await call('PublishMovement',owner,signedPrivate)).status,200)
   assert.equal((await stock.get()).data().onHand,'7')
   for(const [actor,expected] of [[owner,undefined],[staff,'0']]){
