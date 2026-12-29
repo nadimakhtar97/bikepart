@@ -18,6 +18,7 @@ import com.nadim.bikepart.sync.SecondaryDraftDisplay
 import com.nadim.bikepart.sync.SecondaryCheckoutClient
 import com.nadim.bikepart.sync.SecondaryCheckoutSummary
 import com.nadim.bikepart.sync.SecondaryCheckoutReply
+import com.nadim.bikepart.sync.SecondaryReceiptProjection
 import com.nadim.bikepart.sync.secondaryPayloadHash
 import com.nadim.bikepart.sync.DrivePhoto
 import com.nadim.bikepart.sync.LiveClockState
@@ -1842,7 +1843,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             member.uid, member.uid, device.publicIdentity.installationId, payload, secondaryPayloadHash(payload), "unsent")
         val previous = dao.secondaryCheckoutRequest(requestId)
         if (previous != null) {
-            check(previous.copy(state = "unsent", rejectionReason = null, receiptSha256 = null, receiptPayload = null) == next)
+            check(previous.copy(state = "unsent", rejectionReason = null, receiptSha256 = null, receiptPayload = null, receiptProjectionJson = null) == next)
             return@activeTransaction previous
         }
         check(!dao.hasFrozenSecondaryCart(cartId)) { "secondary-checkout-pending" }
@@ -1936,9 +1937,10 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (result.state == "confirmed") {
             check(receipt != null && secondaryPayloadHash(receipt) == result.receiptSha256)
             checkSecondaryReceiptSnapshot(row, receipt)
-        } else check(receipt == null)
+            SecondaryReceiptProjection.read(JSONObject(requireNotNull(reply.receiptProjectionJson)), row.scope(), row.authorityEpoch, receipt)
+        } else check(receipt == null && reply.receiptProjectionJson == null)
         val next = row.copy(state = result.state, rejectionReason = result.rejectionReason,
-            receiptSha256 = result.receiptSha256, receiptPayload = receipt)
+            receiptSha256 = result.receiptSha256, receiptPayload = receipt, receiptProjectionJson = reply.receiptProjectionJson)
         if (!sessionCurrent()) throw CancellationException("Secondary request session changed")
         if (next != row) { dao.updateSecondaryCheckoutRequest(next); advanceRevision() }
         next
@@ -1969,6 +1971,95 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         })
     }
 
+    /** Store the verified receipt and current stock head in one secondary
+     * transaction. Never debit the receipt's quantity from a cached balance. */
+    internal suspend fun applyConfirmedSecondaryReceipt(requestId: String, scope: PrimaryCheckoutScope,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): Sale =
+        activeTransaction {
+            val row = requireOutgoingRequest(requestId, scope, device, member, sessionCurrent)
+            check(row.state in setOf("confirmed", "applied"))
+            val receipt = requireNotNull(row.receiptPayload)
+            check(secondaryPayloadHash(receipt) == row.receiptSha256)
+            checkSecondaryReceiptSnapshot(row, receipt)
+            val projection = SecondaryReceiptProjection.read(JSONObject(requireNotNull(row.receiptProjectionJson)),
+                scope, row.authorityEpoch, receipt)
+            val body = JSONObject(receipt)
+            val snapshot = SecondaryCheckoutCart.read(row.payload)
+            fun JSONObject.amount(key: String): Long = (get(key) as String).also {
+                require(it.matches(Regex("0|[1-9][0-9]*")))
+            }.toLong()
+            check(body.get("schemaVersion") == 1 && body.getString("kind") == "sale")
+            val items = body.getJSONArray("lines")
+            val lines = (0 until items.length()).map { index ->
+                val line = items.getJSONObject(index)
+                val id = line.getString("productId")
+                val local = requireNotNull(dao.product(id))
+                check(local.sku == line.getString("sku"))
+                val quantity = line.amount("quantity")
+                val before = line.amount("previousBalance")
+                val after = line.amount("resultingBalance")
+                check(quantity > 0 && before >= quantity && after == before - quantity &&
+                    line.get("movement") == (-quantity).toString())
+                SaleLineRow(row.cartId, id, local.sku, line.getString("title"), line.getString("category"),
+                    line.getString("description"), line.getString("fitment"), quantity,
+                    line.amount("quotedPriceRupees"), before, after, -quantity)
+            }
+            val total = lines.fold(0L) { sum, line -> Math.addExact(sum, Math.multiplyExact(line.quantity, line.quotedPriceRupees)) }
+            val cash = body.amount("cashRupees")
+            check(total == body.amount("totalRupees") && cash >= total && cash - total == body.amount("changeRupees"))
+            val prior = dao.saleForCart(row.cartId)
+            if (row.state == "applied") {
+                check(prior != null && prior.id == row.cartId && prior.cashierUid == row.cashierUid &&
+                    dao.receiptLines(prior.id).sortedBy { it.productId } == lines.sortedBy { it.productId })
+                if (!sessionCurrent()) throw CancellationException("Secondary receipt session changed")
+                return@activeTransaction prior.displaySale(dao.receiptLines(prior.id))
+            }
+            check(prior == null)
+            val cart = dao.cart(row.cartId)
+            check(cart == null || (cart.originDeviceId == snapshot.originDeviceId && cart.number == snapshot.cartNumber &&
+                cart.editVersion == snapshot.editVersion))
+            check(!dao.hasOtherOriginCartNumber(snapshot.originDeviceId, snapshot.cartNumber, snapshot.cartId))
+            snapshot.draftDisplay?.let {
+                val display = DraftNumberRow(row.cartId, snapshot.originDeviceId, it.day, it.ordinal)
+                val current = dao.draftNumber(row.cartId)
+                check(!dao.hasOtherDraftDisplay(display.origin, display.day, it.ordinal, display.cartId))
+                if (current == null) check(dao.importDraftNumber(display) != -1L) else check(current == display)
+            }
+            val state = requireNotNull(dao.state())
+            val sale = SaleRow(row.cartId, row.cartId, snapshot.cartNumber, snapshot.customer, body.amount("recordedAt"),
+                Math.addExact(state.revision, 1), total, cash, cash - total, snapshot.originDeviceId, snapshot.originLabel,
+                snapshot.customerPhone, row.cashierUid)
+            dao.insertSale(sale)
+            dao.insertSaleLines(lines)
+            val projected = linkedMapOf<String, Long>()
+            for (head in projection.heads) {
+                val previous = dao.primaryStockProjection(head.productId)
+                if (previous != null) {
+                    check(previous.scope() == scope && previous.authorityEpoch == row.authorityEpoch)
+                    if (previous.revision > head.revision) continue
+                    if (previous.revision == head.revision) {
+                        check(previous.onHand == head.onHand && previous.operationId == head.operationId)
+                        continue
+                    }
+                }
+                val product = requireNotNull(dao.product(head.productId))
+                check(head.onHand == 0L || (!product.archived && !product.deleted))
+                check(dao.checkoutBalances(listOf(head.productId)).size == 1)
+                dao.updateBalance(BalanceRow(head.productId, head.onHand))
+                dao.putPrimaryStockProjection(PrimaryStockProjectionRow(head.productId, scope.projectId, scope.shopId,
+                    scope.datasetId, scope.liveEpoch, scope.checkoutFence, head.authorityEpoch, head.revision, head.onHand, head.operationId))
+                projected[head.productId] = head.onHand
+            }
+            recordCompletedContact(sale, snapshot.customerAddress, row.cashierUid)
+            dao.deleteCart(row.cartId)
+            dao.markLiveCartTerminal(row.cartId, sale.revision)
+            dao.updateSecondaryCheckoutRequest(row.copy(state = "applied"))
+            reduceOverstockedCarts(projected, primary = true)
+            advanceRevision()
+            if (!sessionCurrent()) throw CancellationException("Secondary receipt session changed")
+            sale.displaySale(lines)
+        }
+
     /** Claim is server-owned and durable. A crash before this local insert can
      * reclaim the same request; a crash afterwards reloads this exact snapshot. */
     internal suspend fun claimSecondaryCheckoutRequest(request: SecondaryCheckoutSummary, client: SecondaryCheckoutClient,
@@ -1989,7 +2080,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 origin, payload, request.payloadSha256, "claimed")
             val existing = dao.secondaryCheckoutRequest(request.requestId)
             if (existing != null) {
-                check(existing.copy(state = "claimed", rejectionReason = null, receiptSha256 = null, receiptPayload = null) == next)
+                check(existing.copy(state = "claimed", rejectionReason = null, receiptSha256 = null, receiptPayload = null, receiptProjectionJson = null) == next)
                 return@activeTransaction existing
             }
             if (!sessionCurrent()) throw CancellationException("Primary claim session changed")

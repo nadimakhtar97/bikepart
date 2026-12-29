@@ -846,7 +846,24 @@ export async function processSecondaryCheckoutRequest(options,request){
           sale.authorityEpoch!==row.authorityEpoch||sale.datasetId!==row.datasetId||sale.liveEpoch!==row.liveEpoch||
           sale.payloadSha256!==row.receiptSha256||typeof sale.payloadJson!=='string'||
           createHash('sha256').update(sale.payloadJson,'utf8').digest('hex')!==row.receiptSha256)changed()
-        result.receipt={payload:sale.payloadJson,payloadSha256:sale.payloadSha256}
+        if(!positive(sale.sequence)||sale.sequence>authority.lastConfirmedSequence)changed()
+        const lines=JSON.parse(sale.payloadJson).lines
+        if(!Array.isArray(lines)||lines.length<1||lines.length>200)changed()
+        const refs=lines.map(line=>shop.collection('stockBalances').doc(line.productId))
+        const stock=await tx.getAll(...refs)
+        // Historical receipt balances are not today's on-hand. Return current
+        // authoritative heads in the same verified status transaction.
+        const heads=stock.map((snap,i)=>{
+          const head=snap.data()
+          if(!exactShape(head,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
+            head.schemaVersion!==1||head.datasetId!==scope.datasetId||head.liveEpoch!==scope.liveEpoch||
+            head.authorityEpoch!==envelope.authorityEpoch||!positive(head.revision)||
+            head.revision<sale.sequence||head.revision>authority.lastConfirmedSequence||!uuid(head.operationId)||
+            (head.revision===sale.sequence&&(head.operationId!==row.cartId||head.onHand!==lines[i].resultingBalance)))changed()
+          decimal(head.onHand)
+          return {productId:lines[i].productId,...head}
+        })
+        result.receipt={payload:sale.payloadJson,payloadSha256:sale.payloadSha256,sequence:sale.sequence,stockHeads:heads}
       }
       return result
     }

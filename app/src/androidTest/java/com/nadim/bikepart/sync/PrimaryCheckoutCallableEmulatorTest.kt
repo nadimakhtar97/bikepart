@@ -287,12 +287,17 @@ class PrimaryCheckoutCallableEmulatorTest {
             assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
             assertEquals("applied", localShop.secondaryCheckoutRequest(requestId)?.state)
             assertTrue(localShop.pendingPrimaryLedger().isEmpty())
+            // Another primary stock change happens before the secondary sees its
+            // receipt. Its historical result is 3, but current on-hand is 2.
+            localShop.correctStockAsPrimary(scope, signer, elevated, UUID.randomUUID().toString(), transportProduct,
+                CorrectionKind.PhysicalCount, "2", "Synthetic later count") { true }
+            assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
             val recovered = secondaryShop.refreshSecondaryCheckoutRequest(requestId, secondary, staffSigner, staffMember) { true }
             assertEquals("confirmed", recovered.state)
             assertEquals(salePayload, recovered.receiptPayload)
             assertEquals(secondaryPayloadHash(salePayload), recovered.receiptSha256)
             assertTrue(primary.list(signer, 1L).isEmpty())
-            assertEquals("3", serverString("$root/stockBalances/$transportProduct", "onHand"))
+            assertEquals("2", serverString("$root/stockBalances/$transportProduct", "onHand"))
             assertTrue(runCatching { secondary.submit(staffSigner, 1L, UUID.randomUUID().toString(), body) }.isFailure)
             val corruptReply = SecondaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
                 staffTransport.call(action, data).apply { getJSONObject("receipt").put("payload", "{}") }
@@ -300,8 +305,23 @@ class PrimaryCheckoutCallableEmulatorTest {
             assertTrue(runCatching { corruptReply.status(staffSigner, submitted.summary()) }.isFailure)
             assertEquals(recovered, secondaryShop.secondaryCheckoutRequest(requestId))
             assertEquals(5L, secondaryShop.snapshot().products.single().quantity)
-            assertTrue(secondaryShop.salesForTest().isEmpty()) // receipt projection follows
+            assertTrue(secondaryShop.salesForTest().isEmpty())
             assertTrue(runCatching { secondaryShop.discardCart(cartSnapshot.cartId, version) }.isFailure)
+            assertTrue(runCatching { secondaryShop.applyConfirmedSecondaryReceipt(requestId, scope, sameUidSigner, staffMember) { true } }.isFailure)
+            assertTrue(runCatching { secondaryShop.applyConfirmedSecondaryReceipt(requestId, scope, staffSigner, staffMember) { false } }.isFailure)
+            assertEquals(5L, secondaryShop.snapshot().products.single().quantity)
+            val receipt = secondaryShop.applyConfirmedSecondaryReceipt(requestId, scope, staffSigner, staffMember) { true }
+            assertEquals(staffUid, receipt.cashierUid)
+            assertEquals(sale.id, receipt.id)
+            assertEquals(sale.displayNumber, receipt.displayNumber)
+            assertEquals(2L, secondaryShop.snapshot().products.single().quantity)
+            assertEquals("applied", secondaryShop.secondaryCheckoutRequest(requestId)?.state)
+            assertEquals(receipt, secondaryShop.applyConfirmedSecondaryReceipt(requestId, scope, staffSigner, staffMember) { true })
+            Shop.open(context, secondaryDbName).use { reopened ->
+                assertEquals(receipt, reopened.applyConfirmedSecondaryReceipt(requestId, scope, staffSigner, staffMember) { true })
+                assertEquals(2L, reopened.snapshot().products.single().quantity)
+                assertEquals(1, reopened.salesForTest().size)
+            }
         } finally {
             secondaryShop.close()
             context.deleteDatabase(secondaryDbName)

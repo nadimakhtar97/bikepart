@@ -74,6 +74,7 @@ private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
     "primary_local_authority" to TableCoverage(LOCAL),
     "primary_stock_ledger" to TableCoverage(LOCAL),
     "secondary_checkout_requests" to TableCoverage(LOCAL),
+    "primary_stock_projection" to TableCoverage(LOCAL),
     "offline_allocations" to TableCoverage(LOCAL),
     "offline_sale_queue" to TableCoverage(LOCAL),
     "online_checkout_receipts" to TableCoverage(LOCAL),
@@ -110,7 +111,7 @@ class LiveTableCoverageTest {
         assertTrue("schema version must be $current but was $version", version == current)
         val schemaTables = Regex("\"tableName\"\\s*:\\s*\"([^\"]+)\"").findAll(schemaText)
             .map { it.groupValues[1] }.toSet()
-        assertEquals("schema table count", 47, schemaTables.size)
+        assertEquals("schema table count", 48, schemaTables.size)
         val unclassified = (schemaTables - coverageMatrix.keys).sorted()
         val stale = (coverageMatrix.keys - schemaTables).sorted()
         assertTrue("unclassified=$unclassified stale=$stale", unclassified.isEmpty() && stale.isEmpty())
@@ -168,14 +169,14 @@ class LiveTableCoverageTest {
         val codeCounts = coverageMatrix.values.groupingBy { it.bucket }.eachCount()
         assertEquals("code v2-replicated count", 16, codeCounts[V2] ?: -1)
         assertEquals("code legacy-immutable count", 6, codeCounts[LEGACY] ?: -1)
-        assertEquals("code local-only count", 24, codeCounts[LOCAL] ?: -1)
+        assertEquals("code local-only count", 25, codeCounts[LOCAL] ?: -1)
         assertEquals("code contact count", 1, codeCounts[CONTACT])
         val docCounts = parseDocCounts(docText)
         assertEquals("documented contact count", 1, docCounts[CONTACT])
         assertEquals("documented v2-replicated count", 16, docCounts[V2] ?: -1)
         assertEquals("documented legacy-immutable count", 6, docCounts[LEGACY] ?: -1)
-        assertEquals("documented local-only count", 24, docCounts[LOCAL] ?: -1)
-        assertEquals("documented total count", 47, docCounts["Total"] ?: -1)
+        assertEquals("documented local-only count", 25, docCounts[LOCAL] ?: -1)
+        assertEquals("documented total count", 48, docCounts["Total"] ?: -1)
     }
 
     @Test
