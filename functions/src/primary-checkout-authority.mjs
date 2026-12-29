@@ -522,6 +522,7 @@ export async function publishPrimarySale(options,request){
       tx.delete(queueRef)
     }
     tx.create(commitRef,evidence)
+    writeProjectionEvent(tx,shop,evidence,'sale',sale.lines.map(line=>({productId:line.productId,before:line.previousBalance,after:line.resultingBalance})))
     tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
     return confirmation
   })
@@ -596,6 +597,7 @@ export async function publishPrimaryMovement(options,request){
       privateCostIncluded:Object.hasOwn(movement,'unitCostRupees'),
       quantity:movement.quantity,beforeBalance:movement.before,resultBalance:movement.after,resultRevision:envelope.sequence})
     tx.create(commitRef,evidence)
+    writeProjectionEvent(tx,shop,evidence,movement.kind,[{productId:movement.productId,before:movement.before,after:movement.after}])
     tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
     return confirmation
   })
@@ -698,6 +700,7 @@ export async function publishPrimaryCatalog(options,request){
       privateCostIncluded:false,quantity:catalog.kind==='opening'?after:'0',
       beforeBalance:before,resultBalance:after,resultRevision:envelope.sequence})
     tx.create(commitRef,evidence)
+    writeProjectionEvent(tx,shop,evidence,catalog.kind,[{productId:catalog.productId,before,after}])
     tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
     return confirmation
   })
@@ -752,6 +755,72 @@ function requestResult(row,includePayload=false){
     ...(row.receiptSha256?{receiptSha256:row.receiptSha256}:{}),
     ...(includePayload?{payload:row.payload,cashierUid:row.cashierUid,originInstallationId:row.originInstallationId}:{})}
 }
+// A bounded, append-only sequence index avoids listing or scanning the
+// entire inventory on every follower sync. This projection carries no PII,
+// buying price, cashier or raw signed payload.
+function projectionRef(shop,epoch,sequence){
+  return shop.collection('primaryStockProjectionFeed').doc(String(epoch)).collection('entries')
+    .doc(String(sequence).padStart(16,'0'))
+}
+function writeProjectionEvent(tx,shop,evidence,kind,stock){
+  const {datasetId,liveEpoch,checkoutFence,authorityEpoch,sequence,operationId,payloadSha256}=evidence
+  tx.create(projectionRef(shop,authorityEpoch,sequence),{schemaVersion:1,datasetId,liveEpoch,checkoutFence,
+    authorityEpoch,sequence,operationId,payloadSha256,kind,stock})
+}
+/** Server-authenticated follower read. Events are historical; heads are the
+ * current absolute balances, read in the same transaction. Never send private
+ * sales/customer/stock-cost data in this shop-wide read model. */
+export async function readPrimaryProjectionPage(options,request){
+  if(!exactShape(request,['scope','authorityEpoch','afterSequence','limit'])||!validScope(request.scope)||
+    !positive(request.authorityEpoch)||!nonnegative(request.afterSequence)||!positive(request.limit)||request.limit>20)deny()
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope)
+  return options.db.runTransaction(async tx=>{
+    const [live,member,authoritySnap]=await tx.getAll(shop.collection('sync').doc('live'),
+      shop.collection('members').doc(uid),shop.collection('checkoutAuthority').doc('current'))
+    requireAuthorityScope(options.config,live.data(),scope)
+    requireActiveMember(member.data())
+    const authority=authoritySnap.data(),epoch=request.authorityEpoch,after=request.afterSequence
+    if(authority?.schemaVersion!==1||!['active','draining'].includes(authority.state)||authority.datasetId!==scope.datasetId||
+      authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==epoch||!nonnegative(authority.lastConfirmedSequence)||
+      after>authority.lastConfirmedSequence)changed()
+    const through=Math.min(authority.lastConfirmedSequence,after+request.limit)
+    const refs=Array.from({length:through-after},(_,i)=>projectionRef(shop,epoch,after+i+1))
+    const snapshots=refs.length?await tx.getAll(...refs):[]
+    const entries=[],affected=new Map()
+    for(let i=0;i<snapshots.length;i++){
+      const e=snapshots[i].data()
+      if(!exactShape(e,['schemaVersion','datasetId','liveEpoch','checkoutFence','authorityEpoch','sequence','operationId',
+        'payloadSha256','kind','stock'])||e.schemaVersion!==1||e.datasetId!==scope.datasetId||e.liveEpoch!==scope.liveEpoch||
+        e.checkoutFence!==scope.checkoutFence||e.authorityEpoch!==epoch||e.sequence!==after+i+1||
+        !uuid(e.operationId)||!hashHex(e.payloadSha256)||!['sale','arrival','correction','opening','archive','delete','restore'].includes(e.kind)||
+        !Array.isArray(e.stock)||e.stock.length<1||e.stock.length>200)changed()
+      const ids=new Set()
+      for(const line of e.stock){
+        if(!exactShape(line,['productId','before','after'])||!uuid(line.productId)||ids.has(line.productId))changed()
+        ids.add(line.productId);decimal(line.before);decimal(line.after)
+      }
+      const count=new Set([...affected.keys(),...ids]).size
+      if(count>200)break
+      entries.push(e)
+      for(const line of e.stock)affected.set(line.productId,{sequence:e.sequence,operationId:e.operationId,onHand:line.after})
+    }
+    if(refs.length&&!entries.length)changed()
+    const ids=[...affected.keys()].sort(),headRefs=ids.map(id=>shop.collection('stockBalances').doc(id))
+    const heads=headRefs.length?await tx.getAll(...headRefs):[]
+    const stockHeads=heads.map((snap,i)=>{
+      const head=snap.data(),expected=affected.get(ids[i])
+      if(!exactShape(head,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
+        head.schemaVersion!==1||head.datasetId!==scope.datasetId||head.liveEpoch!==scope.liveEpoch||head.authorityEpoch!==epoch||
+        !positive(head.revision)||head.revision<expected.sequence||head.revision>authority.lastConfirmedSequence||!uuid(head.operationId)||
+        (head.revision===expected.sequence&&(head.operationId!==expected.operationId||head.onHand!==expected.onHand)))changed()
+      decimal(head.onHand)
+      return {productId:ids[i],...head}
+    })
+    return {authorityEpoch:epoch,afterSequence:after,nextSequence:after+entries.length,lastConfirmedSequence:authority.lastConfirmedSequence,
+      entries:entries.map(e=>({sequence:e.sequence,operationId:e.operationId,productIds:e.stock.map(line=>line.productId)})),stockHeads}
+  })
+}
+
 /** A rejection reason alone is not proof that the shared cart sold. Read
  * the immutable server terminal and receipt commit in the same transaction;
  * return only non-PII evidence, not another cashier's receipt. */

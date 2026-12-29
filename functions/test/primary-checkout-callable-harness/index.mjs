@@ -21,3 +21,5 @@ export const primaryCheckoutPublishMovement=handlers.primaryCheckoutPublishMovem
 export const primaryCheckoutPublishCatalog=handlers.primaryCheckoutPublishCatalog
 
 export const primaryCheckoutSecondaryRequest=handlers.primaryCheckoutSecondaryRequest
+
+export const primaryCheckoutProjectionPage=handlers.primaryCheckoutProjectionPage
