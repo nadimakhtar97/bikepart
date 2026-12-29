@@ -50,6 +50,7 @@ failure behaviour has been exercised.
 | `motorcycle_models` | v2-replicated | `models-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Name plus retired plus make dependency. |
 | `primary_local_authority` | local-only | — | — | — | — | Verified primary installation/epoch and sequence high-water marks; never portable. |
 | `primary_stock_ledger` | local-only | — | — | — | — | Durable primary-only signed operation journal, not a v2 LWW table or portable authority. |
+| `secondary_checkout_requests` | local-only | — | — | — | — | Device-bound request intent, claim and exact verified outcome; never portable or rebound to another actor. |
 | `offline_allocations` | local-only | — | — | — | — | Local projection of the server allocation. |
 | `offline_sale_queue` | local-only | — | — | — | — | Offline sale queue drained by the legacy stock outbox. |
 | `online_checkout_receipts` | local-only | — | — | — | — | Local online-receipt ledger. |
@@ -92,22 +93,22 @@ failure behaviour has been exercised.
 |---|---|
 | v2-replicated | 16 |
 | legacy-immutable | 6 |
-| local-only | 23 |
+| local-only | 24 |
 | contact-replicated | 1 |
-| Total | 46 |
+| Total | 47 |
 
 ## What the automated gate checks
 
 The JVM test `LiveTableCoverageTest` fails when:
 
-1. The schema's tables are not exactly the 46 classified tables (an unclassified table or
+1. The schema's tables are not exactly the 47 classified tables (an unclassified table or
    a stale matrix row is reported).
 2. A v2-replicated row names a record type that the v2 wire vocabulary does not accept,
    or names an apply/publish adapter method that cannot be found in the compiled class or
    its source declaration.
 3. The documentation matrix drifts from the code-backed matrix in table set, bucket,
    record types, audience or adapter method names, or the Counts table stops showing
-   16 / 6 / 23 / 1 / 46.
+   16 / 6 / 24 / 1 / 47.
 
 ## Is `table-coverage` attestable?
 
@@ -119,7 +120,7 @@ deletion and other per-family semantics are covered by their own tests. It also 
 attest deployment, multi-device convergence, backend activation or Drive restore.
 
 The checklist key is described in [rollout-manifest-template.md](rollout-manifest-template.md) as "every table classified, unclassified fails, both directions"; that is a one-line acceptance criterion, not a table list of its own. This page is the matrix and `LiveTableCoverageTest` is the gate. Read literally, this matrix
-satisfies all three at adapter-presence level: the 46 tables are enumerated from the
+satisfies all three at adapter-presence level: the 47 tables are enumerated from the
 exported schema and each is classified, an unclassified or stale table fails
 `everySchemaTableIsClassified`, and every replicated family names a real apply *and* publish
 adapter which `everyV2FamilyHasVerifiedApplyAndPublishAdapters` resolves in compiled code or
@@ -130,7 +131,7 @@ tests named in the anchors and their own cards.
 ## Reconciliation with docs/sync/implementation-status.md
 
 - Added an "Implemented and exercised" bullet naming this matrix and the JVM gate, with
-  the current 46-table classification and the classification-only scope.
+  the current 47-table classification and the classification-only scope.
 - Replaced the "shared cart aggregates" item in "Still required before claiming the plan
   complete" with the implemented and emulator-exercised marker-ACTIVE path and its
   remaining multi-device/deployed-rules/UI limits.

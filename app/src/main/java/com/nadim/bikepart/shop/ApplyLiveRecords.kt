@@ -56,7 +56,12 @@ private suspend fun ShopDao.applyLiveCartRecords(commit: LiveCommit, session: Li
     for ((incoming, accepted, rows) in projected) {
         val cartId = incoming.recordKey.removePrefix("carts-")
         val existing = cart(cartId)
-        if (accepted.deleted) {
+        // Retain the immutable local offer until its verified server request
+        // becomes terminal. A delayed cart head is not a checkout result.
+        val frozen = hasFrozenSecondaryCart(cartId)
+        if (frozen) {
+            // Accepted evidence still advances below; only the draft is frozen.
+        } else if (accepted.deleted) {
             if (existing != null) {
                 deleteCart(cartId)
                 changed = true
