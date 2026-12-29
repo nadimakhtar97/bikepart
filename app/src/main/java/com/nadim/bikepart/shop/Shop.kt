@@ -2368,6 +2368,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
         activeTransaction { check(requirePrimaryStockAuthority(primary, ShopPermission.Checkout).authorityEpoch == request.authorityEpoch) }
         val claim = client.claim(device, request)
+        if (claim.summary.state == "rejected" && claim.summary.rejectionReason == "permission-denied")
+            throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("request-permission-revoked")
         return activeTransaction {
             val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
             check(authority.authorityEpoch == claim.summary.authorityEpoch)

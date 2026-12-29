@@ -430,7 +430,8 @@ internal class SecondaryCheckoutClient(
     suspend fun claim(device: PrimaryCheckoutDeviceSigner, request: SecondaryCheckoutSummary): SecondaryCheckoutReply =
         parse(command(device, request.authorityEpoch, "claim", request.requestId), request.authorityEpoch,
             request.requestId, request.cartId, request.payloadSha256, true).also {
-                require(it.summary.state == "claimed" && it.payload != null)
+                require((it.summary.state == "claimed" && it.payload != null) ||
+                    (it.summary.state == "rejected" && it.summary.rejectionReason == "permission-denied" && it.payload == null))
             }
 
     suspend fun cancel(device: PrimaryCheckoutDeviceSigner, request: SecondaryCheckoutSummary): SecondaryCheckoutReply =

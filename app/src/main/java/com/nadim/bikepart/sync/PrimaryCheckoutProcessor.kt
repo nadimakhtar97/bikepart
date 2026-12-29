@@ -114,6 +114,7 @@ internal class PrimaryCheckoutProcessor(
                 // A revoked cashier or a concurrently cancelled still-pending
                 // request cannot be claimed. A claimed local result is never
                 // discarded; the server will resolve/retire these separately.
+                if (error.reason == "request-permission-revoked") continue
                 if (error.reason !in setOf("authority-denied", "authority-session-changed")) throw error
                 blocked = "request-unavailable"
                 continue
