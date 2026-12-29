@@ -1147,22 +1147,29 @@ test('bounded stock queue lists eligible work even behind more than a page of pe
   assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
 })
 
-test('private-cost arrivals do not consume the public arrival page for a non-Admin primary',async()=>{
+test('private-cost arrivals become eligible for an Owner only through redacted claims',async()=>{
   const p=secondaryStockFixture()
   p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'admin',permissions:[]})
   p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['receiveStock']})
+  const privateIds=[]
   for(let i=1;i<=22;i++){
     const id=`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`
+    privateIds.push(id)
     await p.call(p.make('submit',p.staff,id,JSON.stringify({...p.arrival,operationId:id,unitCostRupees:'41'})))
   }
-  const eligible='ffffffff-ffff-4fff-8fff-ffffffffffff'
-  await p.call(p.make('submit',p.staff,eligible,JSON.stringify({...p.arrival,operationId:eligible})))
+  const publicId='ffffffff-ffff-4fff-8fff-ffffffffffff'
+  await p.call(p.make('submit',p.staff,publicId,JSON.stringify({...p.arrival,operationId:publicId})))
   const result=await p.call(p.make('list','owner',randomUUID()))
-  assert.deepEqual(result.requests.map(r=>r.requestId),[eligible])
-  assert.equal(result.requests[0].payload,undefined)
-  assert.equal(result.requests[0].unitCostRupees,undefined)
+  assert.deepEqual(result.requests.map(r=>r.requestId),privateIds.slice(0,20))
+  assert.ok(result.requests.every(r=>r.payload===undefined&&r.unitCostRupees===undefined))
+  const claimed=await p.call(p.make('claim','owner',privateIds[0]))
+  assert.equal(JSON.parse(claimed.payload).unitCostRupees,undefined)
+  assert.equal(claimed.executionPayloadSha256,createHash('sha256').update(claimed.payload).digest('hex'))
+  assert.notEqual(claimed.executionPayloadSha256,claimed.payloadSha256)
+  assert.deepEqual(await p.call(p.make('claim','owner',privateIds[0])),claimed)
   p.db.rows.set(p.membership,{active:true,role:'admin',permissions:[]})
-  assert.equal((await p.call(p.make('list','owner',randomUUID()))).requests.length,20)
+  // A new login on the same selected phone must receive the same execution bytes.
+  assert.deepEqual(await p.call(p.make('claim','owner',privateIds[0])),claimed)
 })
 
 test('checkout and stock request namespaces reject a common request ID before either can be claimed',async()=>{
@@ -1193,4 +1200,56 @@ test('a stock request reserving a cart ID prevents a later checkout from using t
   await assert.rejects(authority.processSecondaryCheckoutRequest({config:p.config,db:p.db,
     auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid:p.staff,aud:p.config.projectId})},idToken:p.staff},checkout))
   assert.deepEqual(p.db.rows,before)
+})
+
+
+test('redacted private arrival preserves Admin history without exposing cost to the selected Owner',async()=>{
+  const p=mediatedMovementFixture()
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'admin',permissions:[]})
+  const original=JSON.stringify({...p.arrival,unitCostRupees:'41'})
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,original))
+  const claim=await p.call(p.make('claim','owner'))
+  assert.equal(claim.payloadSha256,submitted.payloadSha256)
+  assert.equal(JSON.parse(claim.payload).unitCostRupees,undefined)
+  assert.equal(claim.executionPayloadSha256,createHash('sha256').update(claim.payload).digest('hex'))
+  const movement={...p.movement,secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.payloadSha256,
+    executionPayloadSha256:claim.executionPayloadSha256}}
+  await assert.rejects(p.publish(p.signed({...movement,secondaryRequest:{...movement.secondaryRequest,executionPayloadSha256:'b'.repeat(64)}})))
+  await assert.rejects(p.publish(p.signed({...movement,unitCostRupees:'41'})))
+  const receipt=await p.publish(p.signed(movement))
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  const op=p.db.rows.get(p.base+'/stockOperations/'+p.requestId)
+  assert.equal(JSON.parse(op.payloadJson).unitCostRupees,undefined)
+  assert.equal(op.privateCostIncluded,true)
+  assert.equal(op.privateCostSeparate,true)
+  const privatePath=p.base+'/primaryStockPrivateCosts/'+p.requestId
+  const secret=p.db.rows.get(privatePath)
+  assert.equal(JSON.parse(secret.originalPayloadJson).unitCostRupees,'41')
+  assert.equal(secret.movementPayloadSha256,receipt.payloadSha256)
+  assert.deepEqual(await p.publish(p.signed(movement)),receipt)
+  const status=await p.call(p.make('status',p.staff))
+  assert.equal(status.state,'confirmed');assert.equal(status.payload,undefined)
+  const history=uid=>authority.readPrimaryHistoryPage({config:p.config,db:p.db,
+    auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid,aud:p.config.projectId})},idToken:uid},
+    {scope:p.f.scope,authorityEpoch:p.record.authorityEpoch,afterSequence:0,limit:20,audienceKey:null})
+  assert.equal(JSON.parse((await history('owner')).entries[0].payload).unitCostRupees,undefined)
+  assert.equal(JSON.parse((await history(p.staff)).entries[0].payload).unitCostRupees,'41')
+  p.db.rows.set(privatePath,{...secret,originalPayloadJson:JSON.stringify({...p.arrival,unitCostRupees:'42'})})
+  await assert.rejects(history(p.staff))
+  await assert.rejects(p.publish(p.signed(movement)))
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+})
+
+test('a demoted original Admin cannot publish a previously claimed private arrival',async()=>{
+  const p=mediatedMovementFixture()
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'admin',permissions:[]})
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...p.arrival,unitCostRupees:'0'})))
+  const claim=await p.call(p.make('claim','owner'))
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['receiveStock']})
+  const movement={...p.movement,secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.payloadSha256,
+    executionPayloadSha256:claim.executionPayloadSha256}}
+  await assert.rejects(p.publish(p.signed(movement)))
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.has(p.base+'/primaryStockPrivateCosts/'+p.requestId),false)
+  assert.equal(p.db.rows.get(p.base+'/primaryStockRequests/'+p.requestId).state,'claimed')
 })

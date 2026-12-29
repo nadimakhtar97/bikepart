@@ -94,6 +94,11 @@ service cloud.firestore {
       match /primaryCheckoutQueue/{epoch}/requests/{requestId} {
         allow read, write: if false;
       }
+      // Mediated Admin buying cost is server-owned immutable history. Even
+      // Admin clients obtain it only through the permission-checked history callable.
+      match /primaryStockPrivateCosts/{operationId} {
+        allow read, write: if false;
+      }
       match /primaryStockRequests/{requestId} {
         allow read, write: if false;
       }

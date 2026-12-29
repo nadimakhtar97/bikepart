@@ -438,6 +438,27 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   assert.equal((await call('SecondaryStockRequest',owner,stockCommand('reject',owner,first,challenge.installationId,eligible,'stock-changed'))).status,200)
   assert.equal((await stock.get()).data().onHand,'6')
   assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,12)
+  // Admin's exact cost is withheld from the public primary execution, while
+  // the confirmed private history retains it for the original authorized Admin.
+  await shop.collection('members').doc(staff.uid).update({role:'admin',permissions:[]})
+  const privateId=randomUUID(),privateIntent=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:privateId,productId,quantity:'1',unitCostRupees:'0'})
+  const privateSubmit=await call('SecondaryStockRequest',staff,stockCommand('submit',staff,staffKey,staffInstall,privateId,privateIntent))
+  assert.equal(privateSubmit.status,200)
+  const redacted=await call('SecondaryStockRequest',owner,stockCommand('claim',owner,first,challenge.installationId,privateId))
+  assert.equal(redacted.status,200)
+  assert.equal(JSON.parse(redacted.payload.result.payload).unitCostRupees,undefined)
+  assert.equal(redacted.payload.result.executionPayloadSha256,createHash('sha256').update(redacted.payload.result.payload).digest('hex'))
+  const privateMovement={schemaVersion:1,kind:'arrival',actorUid:staff.uid,operationId:privateId,productId,quantity:'1',
+    before:'6',after:'7',recordedAt:'12350',secondaryRequest:{requestId:privateId,payloadSha256:privateSubmit.payload.result.payloadSha256,
+      executionPayloadSha256:redacted.payload.result.executionPayloadSha256}}
+  const signedPrivate=makeMovement(privateMovement,13)
+  assert.equal((await call('PublishMovement',owner,signedPrivate)).status,200)
+  assert.equal((await stock.get()).data().onHand,'7')
+  for(const [actor,expected] of [[owner,undefined],[staff,'0']]){
+    const result=await call('HistoryPage',actor,{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})
+    assert.equal(result.status,200)
+    assert.equal(JSON.parse(result.payload.result.entries.find(entry=>entry.sequence===13).payload).unitCostRupees,expected)
+  }
   await shop.collection('members').doc(staff.uid).update({active:false})
   assert.equal((await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})).status,403)
   assert.equal((await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:2})).status,403)
