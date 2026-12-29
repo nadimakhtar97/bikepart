@@ -1525,11 +1525,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     internal suspend fun correctStockAsPrimary(scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
         member: ShopMembership, operationId: String, productId: String, kind: CorrectionKind, quantity: String,
-        reason: String, sessionCurrent: () -> Boolean) = correctStockInternal(operationId, productId, kind, quantity, reason,
-        member.uid, PrimaryCheckoutContext(scope, device, member, sessionCurrent))
+        reason: String, expectedBalance: Long? = null, sessionCurrent: () -> Boolean) = correctStockInternal(operationId, productId, kind, quantity, reason,
+        member.uid, PrimaryCheckoutContext(scope, device, member, sessionCurrent), expectedBalance)
 
     private suspend fun correctStockInternal(operationId: String, productId: String, kind: CorrectionKind,
-        quantity: String, reason: String, actorUid: String?, primary: PrimaryCheckoutContext?) = activeTransaction {
+        quantity: String, reason: String, actorUid: String?, primary: PrimaryCheckoutContext?, expectedBalance: Long? = null) = activeTransaction {
         val authority = if (primary == null) { requireLegacyStockWriter(); null }
             else requirePrimaryStockAuthority(primary, ShopPermission.CorrectStock)
         if (primary != null) check(dao.secondaryStockRequest(operationId) == null) { "Stock request owns this operation identity" }
@@ -1541,12 +1541,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val previous = dao.correction(operationId)
         if (previous != null) {
             require(previous.productId == productId && previous.kind == kind.name && previous.quantity == amount && previous.reason == explanation) { context.getString(R.string.this_operation_identity_already_belongs_to) }
+            if (expectedBalance != null) check(previous.previousBalance == expectedBalance)
             if (primary != null) requirePrimaryReplay(primary, requireNotNull(authority), operationId, "correction")
             return@activeTransaction false
         }
         requireActiveProduct(productId)
         val balance = dao.checkoutBalances(listOf(productId)).singleOrNull()
             ?: throw IllegalArgumentException(context.getString(R.string.choose_an_existing_stocked_product))
+        if (expectedBalance != null && balance.quantity != expectedBalance)
+            throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("stock-changed")
         val result = if (kind == CorrectionKind.PhysicalCount) amount else {
             if (amount > balance.quantity) throw ShopValidation(ProductField.CorrectionQuantity, context.getString(R.string.cannot_remove_more_than_the_current))
             Math.subtractExact(balance.quantity, amount)
