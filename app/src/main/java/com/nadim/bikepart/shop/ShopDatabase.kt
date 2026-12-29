@@ -294,6 +294,11 @@ internal interface ShopDao {
         AND actorUid = :actorUid AND (state IN ('unsent','submit-pending','pending','claimed','confirmed')
         OR (state = 'rejected' AND rejectionReason = 'cart-already-sold')) LIMIT 1""")
     suspend fun pendingPrimaryCheckoutForCart(cartId: String, actorUid: String): SecondaryCheckoutRequestRow?
+    @Query("""SELECT requestId, cartId, state, rejectionReason FROM secondary_checkout_requests
+        WHERE cartId = :cartId AND direction = 'outgoing' AND actorUid = :actorUid
+        AND datasetId = (SELECT datasetId FROM shop_state WHERE id = 1)
+        ORDER BY rowid DESC LIMIT 1""")
+    fun observePrimaryCheckoutNotice(cartId: String, actorUid: String): Flow<com.nadim.bikepart.sync.PrimaryCheckoutNotice?>
     @Query("""SELECT * FROM secondary_checkout_requests WHERE direction = :direction AND (state IN
         ('unsent','submit-pending','pending','claimed','local-sale','local-rejected','confirmed') OR (state = 'rejected' AND rejectionReason = 'cart-already-sold'))
         ORDER BY requestId LIMIT :limit""")

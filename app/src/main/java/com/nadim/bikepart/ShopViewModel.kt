@@ -302,6 +302,10 @@ class ShopViewModel @Inject internal constructor(
 
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
+    internal val primaryCheckoutEnabled get() = shopSession.primaryCheckoutEnabled
+    internal val primaryCheckoutStatus get() = syncCoordinator.primaryCheckoutStatus
+    private val _checkoutRequest = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryCheckoutNotice?>(null)
+    internal val checkoutRequest = _checkoutRequest.asStateFlow()
     private val receiptShares = com.nadim.bikepart.receipt.CheckoutReceiptShareEvents()
     internal val checkoutReceiptShares = receiptShares.events
     private var checkoutReceiptWatch: Job? = null
@@ -318,11 +322,15 @@ class ShopViewModel @Inject internal constructor(
         clearCheckoutReceipt()
         watchedCheckoutCart = cartId
         checkoutReceiptWatch = viewModelScope.launch {
-            shopRepository.observeCheckoutReceipt(current, cartId, actor).collect { sale ->
-                if (sale != null && current === readyShop.value && revision == accessRevision) {
-                    _checkoutReceipt.value = sale
+            combine(shopRepository.observeCheckoutReceipt(current, cartId, actor),
+                shopRepository.observePrimaryCheckoutNotice(current, cartId, actor)) { sale, request -> sale to request }
+                .collect { (sale, request) ->
+                    if (current === readyShop.value && revision == accessRevision) {
+                        if (sale != null) _checkoutReceipt.value = sale
+                        if (request != null || _checkoutRequest.value?.cartId != cartId)
+                            _checkoutRequest.value = request
+                    }
                 }
-            }
         }
     }
 
@@ -331,6 +339,7 @@ class ShopViewModel @Inject internal constructor(
         checkoutReceiptWatch = null
         watchedCheckoutCart = null
         _checkoutReceipt.value = null
+        _checkoutRequest.value = null
     }
     internal fun refreshAccess() = accessObserver.refresh()
 
@@ -757,6 +766,7 @@ class ShopViewModel @Inject internal constructor(
         phone: String? = null, address: String? = null, lookupPhone: Boolean) {
         if (!can(ShopPermission.Checkout)) return
         val draft = cartDraft.value ?: return
+        if (checkoutRequest.value?.let { it.cartId == draft.cart.id && it.frozen } == true) return
         val snapshot = state.value ?: return
         val productEdit = productId != null && quantity != null
         val allowedAddress = address?.takeUnless { draft.cart.isForeignOrigin(snapshot.localOriginDeviceId) }
@@ -1110,25 +1120,46 @@ class ShopViewModel @Inject internal constructor(
         if (phoneSetup.value != PhoneSetup.Ready) return
         if (state.value?.carts?.none { it.id == cart.id } != false) return
         val checkoutShop = readyShop.value ?: return
-        var completion: CheckoutCompletion? = null
-        val actorUid = access.value.membership?.uid ?: return
+        var completion: com.nadim.bikepart.sync.PrimaryCheckoutOutcome? = null
+        val actor = access.value.membership ?: return
         val revision = accessRevision
         watchCheckoutReceipt(cart.id)
         val commit: suspend Shop.() -> Unit = {
-            completion = shopRepository.checkoutCompletion(this, cart.id, version, cash, actorUid) {
-                revision == accessRevision &&
-                    access.value.membership?.let { it.uid == actorUid && it.allows(ShopPermission.Checkout) } == true
+            completion = shopRepository.routeCheckout(this, cart.id, version, cash, actor, access.value.status) {
+                revision == accessRevision && access.value.membership == actor && actor.allows(ShopPermission.Checkout)
             }
         }
         write(ShopPermission.Checkout, commit, {
             if (readyShop.value === checkoutShop) {
-                _checkoutReceipt.value = completion?.sale
-                done()
-                completion?.let { committed ->
-                    receiptShares.committed(committed.sale, whatsappRecipient, committed.freshlyCommitted, actorUid)
+                when (val committed = completion) {
+                    is com.nadim.bikepart.sync.PrimaryCheckoutOutcome.Confirmed -> {
+                        _checkoutReceipt.value = committed.sale
+                        done()
+                        receiptShares.committed(committed.sale, whatsappRecipient, committed.freshlyCommitted, actor.uid)
+                    }
+                    is com.nadim.bikepart.sync.PrimaryCheckoutOutcome.Pending -> {
+                        // A faster worker may already have observed a later terminal state.
+                        if (_checkoutRequest.value?.requestId != committed.requestId) {
+                            _checkoutRequest.value = com.nadim.bikepart.sync.PrimaryCheckoutNotice(
+                                committed.requestId, committed.cartId, committed.state)
+                        }
+                        syncCoordinator.scheduleOutboxRecovery()
+                    }
+                    null -> Unit
                 }
             }
         })
+    }
+
+    internal fun cancelPrimaryCheckout(cartId: String, requestId: String) {
+        val actor = access.value.membership ?: return
+        val notice = checkoutRequest.value?.takeIf { it.cartId == cartId && it.requestId == requestId && it.canCancel } ?: return
+        val revision = accessRevision
+        write(ShopPermission.Checkout, {
+            shopRepository.cancelPrimaryCheckout(this, notice.cartId, notice.requestId, actor, access.value.status) {
+                revision == accessRevision && access.value.membership == actor
+            }
+        }, { syncCoordinator.scheduleOutboxRecovery() }, { syncCoordinator.scheduleOutboxRecovery() })
     }
 
     internal fun assignOfflineCheckout(designationId: String, quantities: Map<String, Long>,
@@ -1201,6 +1232,15 @@ class ShopViewModel @Inject internal constructor(
                     clearCustomerLookup()
                     cartDraft.value = draft.copy(stale = true)
                 }
+            }
+            catch (e: com.nadim.bikepart.sync.PrimaryCheckoutFailure) {
+                error.value = ShopError(context.getString(when (e.reason) {
+                    "primary-offline-secondary" -> R.string.primary_checkout_secondary_offline
+                    "authority-verification-pending" -> R.string.primary_checkout_verification_pending
+                    "authority-device-not-enrolled" -> R.string.primary_checkout_device_not_enrolled
+                    "cart-already-sold" -> R.string.primary_checkout_already_sold_detail
+                    else -> R.string.primary_checkout_not_ready
+                }))
             }
             catch (e: IllegalArgumentException) {
                 if (e is StaleCart) WriteFailure.CartConflict.report() else WriteFailure.Validation.report()

@@ -1,6 +1,15 @@
 package com.nadim.bikepart.ui.checkout
 
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.nadim.bikepart.sync.PrimaryCheckoutNotice
+import com.nadim.bikepart.ui.components.ShopGroup
+import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.nadim.bikepart.R
@@ -28,6 +37,9 @@ internal fun CheckoutRoute(
     onComplete: (Cart, String, String?) -> Unit,
     onOpenSales: () -> Unit,
     allowReceiptShare: Boolean = true,
+    request: PrimaryCheckoutNotice? = null,
+    canCancelRequest: Boolean = false,
+    onCancelRequest: () -> Unit = {},
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -36,14 +48,53 @@ internal fun CheckoutRoute(
         ShopRouteColumn(contentPadding = padding) {
             when {
                 sale != null -> SaleReceipt(sale, LocalShopMembership.current.allows(Screen.Sales), onOpenSales)
-                cart != null -> CashCheckout(
-                    shop, cart, busy, error, onChange,
-                    allowReceiptShare = allowReceiptShare,
-                    complete = { cash, consent -> onComplete(cart, cash, consent) },
-                )
+                request != null && (request.frozen || request.state == "terminal-closed") -> {
+                    CheckoutRequestNotice(request, busy, canCancelRequest, onCancelRequest)
+                    ErrorSnackbar(error?.message)
+                }
+                cart != null -> {
+                    if (request != null && request.state in setOf("rejected", "cancelled"))
+                        CheckoutRequestNotice(request, busy, false, {})
+                    CashCheckout(shop, cart, busy, error, onChange,
+                        allowReceiptShare = allowReceiptShare,
+                        complete = { cash, consent -> onComplete(cart, cash, consent) })
+                }
 
                 else -> ErrorSnackbar(stringResource(R.string.cart_unavailable), blocking = true)
             }
         }
+    }
+}
+
+@Composable
+private fun CheckoutRequestNotice(request: PrimaryCheckoutNotice, busy: Boolean,
+    canCancelRequest: Boolean, onCancelRequest: () -> Unit) {
+    val title = when (request.state) {
+        "unsent", "submit-pending" -> R.string.primary_checkout_sending_request
+        "pending" -> R.string.primary_checkout_waiting_primary
+        "claimed" -> R.string.primary_checkout_processing
+        "confirmed", "applied" -> R.string.primary_checkout_recovering_receipt
+        "terminal-closed" -> R.string.primary_checkout_already_sold
+        "cancelled" -> R.string.primary_checkout_cancelled
+        else -> if (request.rejectionReason == "cart-already-sold") R.string.primary_checkout_already_sold
+            else R.string.primary_checkout_rejected
+    }
+    val detail = when (request.rejectionReason) {
+        "insufficient-stock" -> R.string.primary_checkout_insufficient_stock
+        "permission-denied" -> R.string.primary_checkout_permission_denied
+        "cart-already-sold" -> R.string.primary_checkout_already_sold_detail
+        else -> when (request.state) {
+            "cancelled" -> R.string.primary_checkout_cancelled_detail
+            "rejected" -> R.string.primary_checkout_rejected_detail
+            "terminal-closed" -> R.string.primary_checkout_already_sold_detail
+            else -> R.string.primary_checkout_pending_detail
+        }
+    }
+    ShopGroup {
+        Text(stringResource(title), style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium)
+        if (request.canCancel) ShopSecondaryButton(onClick = onCancelRequest,
+            enabled = canCancelRequest && !busy) { Text(stringResource(R.string.primary_checkout_cancel_request)) }
     }
 }
