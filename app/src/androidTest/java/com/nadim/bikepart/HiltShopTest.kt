@@ -7,7 +7,6 @@ import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopAccessSubscription
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
-import com.nadim.bikepart.sync.StockOutboxRemote
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -69,15 +68,12 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     var managedPhotoFactory: (suspend (String, ShopMembership, () -> Boolean) -> com.nadim.bikepart.sync.ManagedPhotoSync?)? = null
     override suspend fun managedPhotoSync(datasetId: String, member: ShopMembership, current: () -> Boolean) =
         managedPhotoFactory?.invoke(datasetId, member, current)
-    var checkout: OnlineCheckout? = null
     @Volatile override var databaseName = "shop.db"
     val validated = MutableStateFlow(false)
     override val changes = validated
     override fun isValidated() = validated.value
 
-    override fun stockSync() = null
 
-    var stockOutboxRemote: StockOutboxRemote? = null
     var liveProductRemote: LiveProductOutboxDrain? = null
     override fun liveProductOutboxRemote() = liveProductRemote
     var verifiedShopReader: com.nadim.bikepart.sync.VerifiedShopReader? = null
@@ -99,10 +95,6 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
         outboxAccount.value?.takeIf { it.uid == uid }
     }
 
-    override fun stockOutboxRemote() = stockOutboxRemote
-    override suspend fun stockCatalogReady(shop: com.nadim.bikepart.shop.Shop, member: ShopMembership,
-        current: () -> Boolean) = current()
-
     override val outboxActorChanges = outboxAccount.map { it?.uid }
     override fun outboxActor(): OutboxActor? {
         val actor = outboxAccount.value ?: return null
@@ -110,7 +102,6 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     }
     override fun actorUid() = current.uid
     override suspend fun verifyOutboxMembership(uid: String) = serverMembership(uid)
-    override fun onlineCheckout() = checkout
     override fun privateProductPhotoSync() = photoReceiver
 
     private val listeners = CopyOnWriteArraySet<(ShopAccess) -> Unit>()

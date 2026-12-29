@@ -11,7 +11,7 @@ import org.junit.Test
  *
  * Buckets: v2-replicated families must name record types accepted by the real wire
  * vocabulary and real apply/publish adapters; local-only tables never cross the wire;
- * legacy-immutable tables are replicated only by the immutable legacy stock/receipt path.
+ * primary-history tables are replicated only by the verified primary stock/receipt path.
  * This attests classification and adapter presence, not per-family behaviour.
  */
 private data class AdapterRef(val className: String, val methodName: String)
@@ -45,20 +45,20 @@ private const val STABLE_ID = "00000000-0000-4000-8000-000000000000"
 private const val CONTACT = "contact-replicated"
 private const val V2 = "v2-replicated"
 private const val LOCAL = "local-only"
-private const val LEGACY = "legacy-immutable"
+private const val PRIMARY_HISTORY = "primary-history"
 
 private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
     "customer_contacts" to TableCoverage(CONTACT, listOf("customerContacts-*"), "checkout-private", listOf(AdapterRef("com.nadim.bikepart.shop.Shop", "applyCustomerContacts")), listOf(AdapterRef("com.nadim.bikepart.sync.CustomerContactSync", "drain"))),
     "customer_contact_outbox" to TableCoverage(LOCAL),
     "attribute_options" to TableCoverage(V2, listOf("options-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "attribute_values" to TableCoverage(V2, listOf("products-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
-    "balances" to TableCoverage(LEGACY),
+    "balances" to TableCoverage(PRIMARY_HISTORY),
     "barcode_aliases" to TableCoverage(V2, listOf("aliases-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "barcode_assignments" to TableCoverage(LOCAL),
     "cart_lines" to TableCoverage(V2, listOf("carts-*"), "cart", listOf(APPLY_CART), listOf(PUB_CART)),
     "cart_sequence" to TableCoverage(LOCAL),
     "carts" to TableCoverage(V2, listOf("carts-*"), "cart", listOf(APPLY_CART), listOf(PUB_CART)),
-    "draft_numbers" to TableCoverage(LEGACY),
+    "draft_numbers" to TableCoverage(PRIMARY_HISTORY),
     "categories" to TableCoverage(V2, listOf("categories-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "category_attributes" to TableCoverage(V2, listOf("attributes-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "live_record_versions" to TableCoverage(LOCAL),
@@ -81,9 +81,6 @@ private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
     "primary_stock_snapshot_progress" to TableCoverage(LOCAL),
     "primary_history_cursor" to TableCoverage(LOCAL),
     "workspace_access_proof" to TableCoverage(LOCAL),
-    "offline_allocations" to TableCoverage(LOCAL),
-    "offline_sale_queue" to TableCoverage(LOCAL),
-    "online_checkout_receipts" to TableCoverage(LOCAL),
     "opening_stock" to TableCoverage(V2, listOf("openingCosts-*"), "private", listOf(APPLY_OPENING_COST), listOf(PUB_CATALOG)),
     "product_fitments" to TableCoverage(V2, listOf("products-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "product_locations" to TableCoverage(V2, listOf("products-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
@@ -95,13 +92,11 @@ private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
     "product_templates" to TableCoverage(V2, listOf("templates-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "products" to TableCoverage(V2, listOf("products-*", "productCosts-*"), "public + private",
         listOf(APPLY_CATALOG, APPLY_COST), listOf(PUB_CATALOG)),
-    "sale_lines" to TableCoverage(LEGACY),
-    "sales" to TableCoverage(LEGACY),
+    "sale_lines" to TableCoverage(PRIMARY_HISTORY),
+    "sales" to TableCoverage(PRIMARY_HISTORY),
     "shop_state" to TableCoverage(LOCAL),
-    "stock_arrivals" to TableCoverage(LEGACY),
-    "stock_corrections" to TableCoverage(LEGACY),
-    "stock_sync_heads" to TableCoverage(LOCAL),
-    "stock_sync_outbox" to TableCoverage(LOCAL),
+    "stock_arrivals" to TableCoverage(PRIMARY_HISTORY),
+    "stock_corrections" to TableCoverage(PRIMARY_HISTORY),
     "storage_locations" to TableCoverage(V2, listOf("locations-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
 )
 
@@ -117,7 +112,7 @@ class LiveTableCoverageTest {
         assertTrue("schema version must be $current but was $version", version == current)
         val schemaTables = Regex("\"tableName\"\\s*:\\s*\"([^\"]+)\"").findAll(schemaText)
             .map { it.groupValues[1] }.toSet()
-        assertEquals("schema table count", 54, schemaTables.size)
+        assertEquals("schema table count", 49, schemaTables.size)
         val unclassified = (schemaTables - coverageMatrix.keys).sorted()
         val stale = (coverageMatrix.keys - schemaTables).sorted()
         assertTrue("unclassified=$unclassified stale=$stale", unclassified.isEmpty() && stale.isEmpty())
@@ -174,15 +169,15 @@ class LiveTableCoverageTest {
         }
         val codeCounts = coverageMatrix.values.groupingBy { it.bucket }.eachCount()
         assertEquals("code v2-replicated count", 16, codeCounts[V2] ?: -1)
-        assertEquals("code legacy-immutable count", 6, codeCounts[LEGACY] ?: -1)
-        assertEquals("code local-only count", 31, codeCounts[LOCAL] ?: -1)
+        assertEquals("code primary-history count", 6, codeCounts[PRIMARY_HISTORY] ?: -1)
+        assertEquals("code local-only count", 26, codeCounts[LOCAL] ?: -1)
         assertEquals("code contact count", 1, codeCounts[CONTACT])
         val docCounts = parseDocCounts(docText)
         assertEquals("documented contact count", 1, docCounts[CONTACT])
         assertEquals("documented v2-replicated count", 16, docCounts[V2] ?: -1)
-        assertEquals("documented legacy-immutable count", 6, docCounts[LEGACY] ?: -1)
-        assertEquals("documented local-only count", 31, docCounts[LOCAL] ?: -1)
-        assertEquals("documented total count", 54, docCounts["Total"] ?: -1)
+        assertEquals("documented primary-history count", 6, docCounts[PRIMARY_HISTORY] ?: -1)
+        assertEquals("documented local-only count", 26, docCounts[LOCAL] ?: -1)
+        assertEquals("documented total count", 49, docCounts["Total"] ?: -1)
     }
 
     @Test
@@ -270,7 +265,7 @@ class LiveTableCoverageTest {
             val line = raw.trim()
             if (!line.startsWith("|") || !line.endsWith("|")) continue
             val cells = line.removePrefix("|").removeSuffix("|").split("|").map { it.trim().trim('*').trim() }
-            if (cells.size != 2 || cells[0] !in setOf(V2, LEGACY, LOCAL, CONTACT, "Total")) continue
+            if (cells.size != 2 || cells[0] !in setOf(V2, PRIMARY_HISTORY, LOCAL, CONTACT, "Total")) continue
             cells[1].toIntOrNull()?.let { counts[cells[0]] = it }
         }
         return counts

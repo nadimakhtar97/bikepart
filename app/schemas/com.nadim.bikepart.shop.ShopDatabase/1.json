@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "14ae4038550deb480a424436d7a03880",
+    "identityHash": "634ebfac765cc55f5e996b689dc08475",
     "entities": [
       {
         "tableName": "draft_numbers",
@@ -1778,72 +1778,6 @@
         ]
       },
       {
-        "tableName": "offline_allocations",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`productId` TEXT NOT NULL, `designationId` TEXT NOT NULL, `remaining` INTEGER NOT NULL, PRIMARY KEY(`productId`))",
-        "fields": [
-          {
-            "fieldPath": "productId",
-            "columnName": "productId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "designationId",
-            "columnName": "designationId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "remaining",
-            "columnName": "remaining",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "productId"
-          ]
-        }
-      },
-      {
-        "tableName": "offline_sale_queue",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`saleId` TEXT NOT NULL, `designationId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `revision` INTEGER NOT NULL, PRIMARY KEY(`saleId`))",
-        "fields": [
-          {
-            "fieldPath": "saleId",
-            "columnName": "saleId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "designationId",
-            "columnName": "designationId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "actorUid",
-            "columnName": "actorUid",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "revision",
-            "columnName": "revision",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "saleId"
-          ]
-        }
-      },
-      {
         "tableName": "primary_local_authority",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `projectId` TEXT NOT NULL, `shopId` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `liveEpoch` TEXT NOT NULL, `checkoutFence` INTEGER NOT NULL, `authorityEpoch` INTEGER NOT NULL, `installationId` TEXT NOT NULL, `lastLocalSequence` INTEGER NOT NULL, `lastConfirmedSequence` INTEGER NOT NULL, `blocked` INTEGER NOT NULL, `drainState` TEXT NOT NULL DEFAULT 'active', `sealedDrainId` TEXT, PRIMARY KEY(`id`))",
         "fields": [
@@ -3045,155 +2979,6 @@
         ]
       },
       {
-        "tableName": "stock_sync_outbox",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `productId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `kind` TEXT NOT NULL, `payload` TEXT NOT NULL, `revision` INTEGER NOT NULL, `conflict` TEXT, `remoteBalance` INTEGER, `customerAddress` TEXT NOT NULL, PRIMARY KEY(`operationId`))",
-        "fields": [
-          {
-            "fieldPath": "operationId",
-            "columnName": "operationId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "productId",
-            "columnName": "productId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "actorUid",
-            "columnName": "actorUid",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "datasetId",
-            "columnName": "datasetId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "kind",
-            "columnName": "kind",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "payload",
-            "columnName": "payload",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "revision",
-            "columnName": "revision",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "conflict",
-            "columnName": "conflict",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "remoteBalance",
-            "columnName": "remoteBalance",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "customerAddress",
-            "columnName": "customerAddress",
-            "affinity": "TEXT",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "operationId"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_stock_sync_outbox_productId_revision",
-            "unique": false,
-            "columnNames": [
-              "productId",
-              "revision"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_stock_sync_outbox_productId_revision` ON `${TABLE_NAME}` (`productId`, `revision`)"
-          }
-        ]
-      },
-      {
-        "tableName": "stock_sync_heads",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`productId` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `remoteRevision` INTEGER NOT NULL, PRIMARY KEY(`productId`))",
-        "fields": [
-          {
-            "fieldPath": "productId",
-            "columnName": "productId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "datasetId",
-            "columnName": "datasetId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "remoteRevision",
-            "columnName": "remoteRevision",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "productId"
-          ]
-        }
-      },
-      {
-        "tableName": "online_checkout_receipts",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`saleId` TEXT NOT NULL, `actorUid` TEXT NOT NULL, PRIMARY KEY(`saleId`), FOREIGN KEY(`saleId`) REFERENCES `sales`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "saleId",
-            "columnName": "saleId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "actorUid",
-            "columnName": "actorUid",
-            "affinity": "TEXT",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "saleId"
-          ]
-        },
-        "foreignKeys": [
-          {
-            "table": "sales",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "saleId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
-      },
-      {
         "tableName": "live_sync_outbox",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `datasetId` TEXT, `epoch` TEXT, `actorUid` TEXT, `deviceId` TEXT NOT NULL, `kind` TEXT NOT NULL, `editedAtMillis` INTEGER NOT NULL, `counter` INTEGER NOT NULL, `payloadJson` TEXT NOT NULL, `payloadDigest` TEXT NOT NULL, `state` TEXT NOT NULL, `errorCode` TEXT, PRIMARY KEY(`operationId`))",
         "fields": [
@@ -3733,7 +3518,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '14ae4038550deb480a424436d7a03880')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '634ebfac765cc55f5e996b689dc08475')"
     ]
   }
 }

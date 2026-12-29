@@ -8,14 +8,11 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.nadim.bikepart.shop.DriveTransportFactory
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
-import com.nadim.bikepart.shop.StockSyncOutboxRow
-import com.nadim.bikepart.sync.OfflineSaleReview
 import com.nadim.bikepart.sync.PrivatePhotoAccountMismatch
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
 import com.nadim.bikepart.sync.ShopAccess
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
-import com.nadim.bikepart.sync.StockSyncAdminState
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,14 +36,6 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
-internal data class StockSyncOverview(
-    val pending: Int = 0,
-    val pendingOfflineSales: Int = 0,
-    val conflicts: List<StockSyncOutboxRow> = emptyList(),
-    val activeOfflineDesignationId: String? = null,
-    val offlineSaleReviews: List<OfflineSaleReview> = emptyList(),
-)
-
 internal data class LiveSyncOverview(
     val active: Boolean = false,
     val enrolled: Boolean = false,
@@ -62,12 +51,9 @@ internal class ShopSyncCoordinator @Inject constructor(
     private val outbox: OutboxSyncCoordinator,
     private val outboxScheduler: OutboxSyncScheduler,
 ) {
-    val stockReceiver by lazy { session.stockSync() }
     private val photoReceiver by lazy { session.privateProductPhotoSync() }
     private val liveReceiver by lazy { session.liveShopSync() }
 
-    private val _stockSync = MutableStateFlow(StockSyncOverview())
-    val stockSync = _stockSync.asStateFlow()
     val primaryCheckoutStatus = outbox.primaryCheckoutStatus
     private val _photoSyncStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
     val photoSyncStatus = _photoSyncStatus.asStateFlow()
@@ -80,7 +66,6 @@ internal class ShopSyncCoordinator @Inject constructor(
 
     fun reset() {
         photoConnectJob?.cancel()
-        _stockSync.value = StockSyncOverview()
         outbox.resetPrimaryCheckoutStatus()
         _photoSyncStatus.value = ProductPhotoSyncStatus.Connect
         _managedPhotoMode.value = null
@@ -107,17 +92,8 @@ internal class ShopSyncCoordinator @Inject constructor(
                     else if (member.role == ShopRole.Admin && shop.managedPhotoState() == null)
                         launch { observePhotos(shop, member, ::active) }
                 }
-                if (!session.primaryCheckoutEnabled && !session.sharedCheckoutShop) launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
                 if (member != null && verified && session.primaryCheckoutEnabled) launch {
                     observePrimaryCheckout(shop, member, ::active)
-                }
-                if (member != null && verified && !session.primaryCheckoutEnabled && !session.sharedCheckoutShop) launch {
-                    val receiver = stockReceiver ?: return@launch
-                    observeSync("stock") {
-                        repository.withRemoteSubmissions(shop, ::active) {
-                            receiver.listen(shop, member, ::active)
-                        }
-                    }
                 }
                 if (verified && member != null) launch {
                     val receiver = liveReceiver ?: return@launch
@@ -135,7 +111,7 @@ internal class ShopSyncCoordinator @Inject constructor(
                 }
                 if (account.uid != null && verified) launch {
                     observeSync("outbox") {
-                        combine(shop.observeStockSyncOutbox().distinctUntilChanged(),
+                        combine(shop.observePrimaryDrainWork().distinctUntilChanged(),
                             shop.observePublicCatalogProgress().distinctUntilChanged(),
                             shop.observeLiveProductOutbox(), shop.observeCustomerContactOutbox()) { _, _, _, _ -> Unit }
                             .combine(shop.observeManagedPhotoPending()) { _, _ -> Unit }
@@ -206,31 +182,6 @@ internal class ShopSyncCoordinator @Inject constructor(
             outboxScheduler.enqueue()
         } catch (failure: Exception) {
             Timber.w("step=schedule outcome=failed reason=unknown")
-        }
-    }
-
-    private suspend fun observeStockOverview(shop: Shop, admin: Boolean, active: () -> Boolean) {
-        val remoteStatus = if (admin) stockReceiver?.observeAdminState()
-            ?.onStart { emit(StockSyncAdminState()) }
-            ?.catch { failure ->
-                Timber.w("step=stock_review outcome=failed reason=unknown")
-            }
-        else null
-        observeSync("stock_review_state") {
-            combine(shop.observeStockSyncOutbox(), remoteStatus ?: flowOf(StockSyncAdminState())) { rows, remote ->
-                StockSyncOverview(
-                    pending = rows.count { it.conflict == null },
-                    pendingOfflineSales = rows.count { it.kind == "sale" },
-                    conflicts = rows.filter { it.conflict != null },
-                    activeOfflineDesignationId = remote.activeDesignationId,
-                    offlineSaleReviews = remote.offlineSaleReviews,
-                )
-            }.collect {
-                if (active()) {
-                    if (it.conflicts.size > _stockSync.value.conflicts.size) diagnosticEvents.record(DiagnosticEvent.STOCK_SYNC_REJECTED)
-                    _stockSync.value = it
-                }
-            }
         }
     }
 

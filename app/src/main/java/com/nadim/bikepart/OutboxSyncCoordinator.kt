@@ -7,10 +7,8 @@ import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.sync.setupReadReason
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
-import com.nadim.bikepart.sync.StockOutboxDrain
 import com.nadim.bikepart.sync.LiveSyncSession
 import com.nadim.bikepart.sync.ManagedPhotoMode
-import com.nadim.bikepart.sync.isStockDrainCandidate
 import com.nadim.bikepart.sync.isRetryableOutboxError
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -51,10 +49,6 @@ internal class OutboxSyncCoordinator @Inject constructor(
             repository.withRemoteSubmissions(shop, ::current) {
                 val datasetId = shop.datasetId()
                 if (datasetId.isBlank() || !current()) return@withRemoteSubmissions false
-                val stock = if (session.primaryCheckoutEnabled || session.sharedCheckoutShop) null else session.stockOutboxRemote()?.takeIf {
-                    shop.stockSyncOutbox().any { it.isStockDrainCandidate(actor.uid, datasetId) }
-                }
-                // Explicit enrollment holds legacy editable work; never send an operation by both protocols.
                 val marker = try {
                     session.liveMarker(datasetId)
                 } catch (cancelled: CancellationException) {
@@ -76,7 +70,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
                     it.pendingId != null && it.actorUid == actor.uid && it.conflictVersion == null
                 }
                 val managedPending = session.managedPhotosEnabled && shop.hasManagedPhotoPending(actor.uid, datasetId)
-                if ((stock == null && live == null && !photoPending && !managedPending && !needsEnrollment && contacts == null && !needsPrimary) || !current()) {
+                if ((live == null && !photoPending && !managedPending && !needsEnrollment && contacts == null && !needsPrimary) || !current()) {
                     return@withRemoteSubmissions false
                 }
                 suspend fun verify(): ShopMembership? = session.verifyOutboxMembership(actor.uid).also {
@@ -93,10 +87,6 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val enrolledNow = if (live == null) shop.liveProductEnrollment(actor.uid) else enrollment
                 val liveRetry = enrolledNow != null && membership != null && retryable(::current) {
                     liveRemote?.run(shop, LiveSyncSession(datasetId, enrolledNow.epoch, membership), ::current) == true
-                }
-                val stockRetry = stock != null && current() && retryable(::current) {
-                    val ready = membership != null && session.stockCatalogReady(shop, membership, ::current)
-                    StockOutboxDrain(stock, ::verify).run(shop, actor.uid, datasetId, membership, ready, ::current)
                 }
                 val primaryRetry = if (needsPrimary && membership != null && current()) {
                     val runner = marker?.let { session.primaryCheckoutRunner(datasetId, it, membership, ::current) }
@@ -138,7 +128,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
                     (marker == null || retryable(::current) {
                         contacts.drain(shop, LiveSyncSession(datasetId, marker.epoch, membership), ::current)
                     })
-                enrollmentRetry || liveRetry || stockRetry || primaryRetry || photoRetry || contactRetry
+                enrollmentRetry || liveRetry || primaryRetry || photoRetry || contactRetry
             }
         } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()

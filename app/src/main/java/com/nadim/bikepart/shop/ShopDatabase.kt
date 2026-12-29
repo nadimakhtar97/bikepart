@@ -100,21 +100,6 @@ internal data class SaleLineRow(val saleId: String, val productId: String, val s
     val category: String, val description: String, val fitment: String, val quantity: Long,
     val quotedPriceRupees: Long, val previousBalance: Long, val resultingBalance: Long, val movement: Long)
 
-@Entity(tableName = "offline_allocations")
-internal data class OfflineAllocationRow(
-    @PrimaryKey val productId: String,
-    val designationId: String,
-    val remaining: Long,
-)
-
-@Entity(tableName = "offline_sale_queue")
-internal data class OfflineSaleRow(
-    @PrimaryKey val saleId: String,
-    val designationId: String,
-    val actorUid: String,
-    val revision: Long,
-)
-
 // Read-only projections and filters must resolve the same label. Never update sales.cartNumber.
 private const val SALE_DISPLAY_NUMBER =
     "COALESCE((SELECT ordinal FROM draft_numbers WHERE draft_numbers.cartId = sales.cartId), sales.cartNumber)"
@@ -258,17 +243,17 @@ internal interface ShopDao {
     @Query("""SELECT EXISTS(SELECT 1 FROM products) OR EXISTS(SELECT 1 FROM balances)
         OR EXISTS(SELECT 1 FROM sales) OR EXISTS(SELECT 1 FROM opening_stock)
         OR EXISTS(SELECT 1 FROM stock_arrivals) OR EXISTS(SELECT 1 FROM stock_corrections)
-        OR EXISTS(SELECT 1 FROM carts) OR EXISTS(SELECT 1 FROM stock_sync_outbox)
-        OR EXISTS(SELECT 1 FROM stock_sync_heads) OR EXISTS(SELECT 1 FROM online_checkout_receipts)
-        OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
+        OR EXISTS(SELECT 1 FROM carts)
+
+
         OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests) OR EXISTS(SELECT 1 FROM secondary_stock_requests) OR EXISTS(SELECT 1 FROM primary_stock_projection) OR EXISTS(SELECT 1 FROM primary_stock_projection_cursor) OR EXISTS(SELECT 1 FROM primary_stock_snapshot_progress) OR EXISTS(SELECT 1 FROM primary_history_cursor)""")
     suspend fun hasNonemptyPrimaryBaseline(): Boolean
     @Query("""SELECT EXISTS(SELECT 1 FROM primary_local_authority) OR EXISTS(SELECT 1 FROM primary_activation_pending)
         OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests)
         OR EXISTS(SELECT 1 FROM secondary_stock_requests) OR EXISTS(SELECT 1 FROM workspace_access_proof)
-        OR EXISTS(SELECT 1 FROM carts) OR EXISTS(SELECT 1 FROM stock_sync_outbox)
-        OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
-        OR EXISTS(SELECT 1 FROM online_checkout_receipts) OR EXISTS(SELECT 1 FROM customer_contact_outbox)
+        OR EXISTS(SELECT 1 FROM carts)
+
+        OR EXISTS(SELECT 1 FROM customer_contact_outbox)
         OR EXISTS(SELECT 1 FROM live_sync_outbox) OR EXISTS(SELECT 1 FROM live_sync_enrollments)""")
     suspend fun hasPrimarySetupLocalWrites(): Boolean
     @Query("SELECT EXISTS(SELECT 1 FROM live_record_versions WHERE audience = 'private')")
@@ -278,9 +263,9 @@ internal interface ShopDao {
         OR EXISTS(SELECT 1 FROM secondary_stock_requests WHERE direction = 'incoming' AND state NOT IN ('confirmed','rejected'))""")
     suspend fun hasUnfinishedPrimaryClaims(): Boolean
 
-    @Query("""SELECT EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM stock_sync_outbox)
-        OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
-        OR EXISTS(SELECT 1 FROM online_checkout_receipts) OR EXISTS(SELECT 1 FROM customer_contact_outbox)
+    @Query("""SELECT EXISTS(SELECT 1 FROM primary_stock_ledger)
+
+        OR EXISTS(SELECT 1 FROM customer_contact_outbox)
         OR EXISTS(SELECT 1 FROM live_sync_outbox WHERE state IN ('awaiting-enrollment','pending','awaiting-result','rejected-awaiting-apply'))
         OR EXISTS(SELECT 1 FROM secondary_checkout_requests WHERE state NOT IN ('applied','rejected','cancelled','terminal-closed')
             OR (direction = 'outgoing' AND state = 'rejected' AND rejectionReason = 'cart-already-sold'))
@@ -450,42 +435,6 @@ internal interface ShopDao {
         ('unsent','submit-pending','pending','claimed','local-movement','local-rejected') ORDER BY requestId""")
     fun observePendingPrimaryStockRequestStates(): Flow<List<String>>
 
-    @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
-    @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
-    @Query("DELETE FROM offline_allocations WHERE productId = :productId") suspend fun deleteOfflineAllocation(productId: String)
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putOfflineAllocations(rows: List<OfflineAllocationRow>)
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putOfflineAllocation(row: OfflineAllocationRow)
-    @Insert suspend fun enqueueOfflineSale(row: OfflineSaleRow)
-    @Query("SELECT * FROM offline_sale_queue ORDER BY revision")
-    suspend fun queuedOfflineSales(): List<OfflineSaleRow>
-    @Query("DELETE FROM offline_sale_queue WHERE saleId = :saleId")
-    suspend fun acknowledgeOfflineSale(saleId: String)
-
-    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, kind != '$ONLINE_CHECKOUT_ATTEMPT', operationId")
-    fun observeStockSyncOutbox(): Flow<List<StockSyncOutboxRow>>
-    @Query("SELECT * FROM stock_sync_outbox ORDER BY revision, kind != '$ONLINE_CHECKOUT_ATTEMPT', operationId")
-    suspend fun stockSyncOutbox(): List<StockSyncOutboxRow>
-    @Query("SELECT * FROM stock_sync_outbox WHERE operationId = :operationId")
-    suspend fun stockSyncOperation(operationId: String): StockSyncOutboxRow?
-    @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun enqueueStockSync(row: StockSyncOutboxRow)
-    @Query("DELETE FROM stock_sync_outbox WHERE operationId = :operationId")
-    suspend fun acknowledgeStockSync(operationId: String)
-    @Query("UPDATE stock_sync_outbox SET conflict = :conflict, remoteBalance = :remoteBalance WHERE operationId = :operationId")
-    suspend fun markStockSyncConflict(operationId: String, conflict: String, remoteBalance: Long)
-    @Query("""
-        UPDATE stock_sync_outbox SET conflict = NULL, remoteBalance = NULL
-        WHERE operationId = :operationId AND actorUid = :actorUid AND datasetId = :datasetId AND conflict = :reason
-    """)
-    suspend fun retryStockSync(operationId: String, actorUid: String, datasetId: String, reason: String)
-    @Query("SELECT * FROM stock_sync_heads WHERE productId = :productId")
-    suspend fun stockSyncHead(productId: String): StockSyncHead?
-    @Query("SELECT productId FROM stock_sync_heads WHERE datasetId = :datasetId")
-    suspend fun stockSyncProducts(datasetId: String): List<String>
-    @Upsert suspend fun putStockSyncHead(row: StockSyncHead)
-
     @Query("SELECT * FROM stock_arrivals ORDER BY revision") suspend fun arrivals(): List<ArrivalRow>
     @Query("""
         SELECT * FROM stock_arrivals WHERE productId = :productId
@@ -505,18 +454,6 @@ internal interface ShopDao {
         AND ordinal = :ordinal AND cartId != :cartId)""")
     suspend fun hasOtherDraftDisplay(origin: String, day: String, ordinal: Long, cartId: String): Boolean
     @Query("SELECT * FROM sales WHERE cartId = :cartId") suspend fun saleForCart(cartId: String): SaleRow?
-    @Query("""
-        SELECT sales.* FROM sales JOIN offline_sale_queue ON sales.id = offline_sale_queue.saleId
-        WHERE sales.cartId = :cartId AND offline_sale_queue.actorUid = :actorUid
-            AND offline_sale_queue.designationId = :designationId
-    """)
-    suspend fun offlineReceiptForActor(cartId: String, actorUid: String, designationId: String): SaleRow?
-    @Insert suspend fun insertOnlineCheckoutReceipt(owner: OnlineCheckoutReceiptOwner)
-    @Query("""
-        SELECT sales.* FROM sales JOIN online_checkout_receipts ON sales.id = online_checkout_receipts.saleId
-        WHERE sales.id = :cartId AND sales.cartId = :cartId AND online_checkout_receipts.actorUid = :actorUid
-    """)
-    suspend fun onlineReceiptForActor(cartId: String, actorUid: String): SaleRow?
     @Query("SELECT * FROM sales WHERE id = :id") suspend fun saleById(id: String): SaleRow?
     @Query("SELECT * FROM sale_lines ORDER BY saleId, productId") suspend fun saleLines(): List<SaleLineRow>
     @Query("SELECT * FROM sale_lines WHERE saleId = :id ORDER BY productId")
@@ -736,10 +673,6 @@ internal interface ShopDao {
     @Query("SELECT * FROM member_profiles ORDER BY uid") suspend fun allMemberProfiles(): List<MemberProfileRow>
 }
 
-@Entity(tableName = "online_checkout_receipts", foreignKeys = [ForeignKey(
-    entity = SaleRow::class, parentColumns = ["id"], childColumns = ["saleId"], onDelete = ForeignKey.CASCADE,
-)])
-internal data class OnlineCheckoutReceiptOwner(@PrimaryKey val saleId: String, val actorUid: String)
 
 
 
@@ -776,7 +709,7 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
 
 internal const val SHOP_SCHEMA_VERSION = 1
 
-@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryActivationPendingRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, SecondaryStockRequestRow::class, PrimaryStockProjectionRow::class, PrimaryStockProjectionCursorRow::class, PrimaryStockSnapshotProgressRow::class, PrimaryHistoryCursorRow::class, WorkspaceAccessProofRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, PrimaryLocalAuthorityRow::class, PrimaryActivationPendingRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, SecondaryStockRequestRow::class, PrimaryStockProjectionRow::class, PrimaryStockProjectionCursorRow::class, PrimaryStockSnapshotProgressRow::class, PrimaryHistoryCursorRow::class, WorkspaceAccessProofRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

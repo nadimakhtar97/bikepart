@@ -1,0 +1,9 @@
+# Strict primary checkout: remove the retired phone allocation engine
+
+BikePart has exactly one stock writer for a real shared shop. The designated primary phone signs stock and checkout operations. A secondary phone sends an immutable request; it cannot deduct stock itself. Local demo shops use isolated Room-only receipts and are never an authority for the shared shop.
+
+This change removes the old client checkout scheduler, per-product allocation credentials, Firestore hold protocol, old stock receipt listener and queue, and five old Room tables. Verified primary setup no longer falls back to the old stock download path, even when the runtime is unavailable. New stock projection and history remain distinct: a late historical arrival cannot overwrite today's stock or current buying price. The portable archive's business tables are unchanged; its exact Room identity follows the current pre-release v1 schema (49 classified tables), and installation-only authority stays excluded.
+
+The retired-protocol tests are superseded by signed primary ledger/actual local Auth+Firestore tests (including original cashier, retries, collisions, stock history, replacement, private contacts and 50k stock projection). Local demo atomic checkout, foreign origin, backup integrity, daily numbering, worker retry and reactive catalog/cart projections retain focused coverage. Diagnostic exports use fixed primary protocol status and aggregate counts or explicit unavailable values, without raw payloads, private identifiers or arbitrary reason codes.
+
+This is source-only Android cleanup. No hosted rule or Functions change, data reset, merge or deployment is authorized by this PR. The next backend cutover must deny all former direct stock writers even before a primary is configured, remove old hold/quota logic, and prepare a separately gated Staging callable package. Production stays untouched.

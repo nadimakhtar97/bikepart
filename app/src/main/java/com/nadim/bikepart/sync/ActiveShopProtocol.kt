@@ -53,15 +53,12 @@ internal class ActiveShopProtocol(
     }
 
     /** Read the public stock baseline under the exact active marker and membership. */
-    suspend fun stockBaseline(session: LiveSyncSession, sessionCurrent: () -> Boolean): Long? =
-        catalogBaseline(session, false, sessionCurrent)
-
     /** A verified empty first-primary shop needs no legacy migration digest.
      * The separate authority proof and exact stock coverage decide readiness. */
     suspend fun primarySetupCatalogBaseline(session: LiveSyncSession, current: () -> Boolean): Long? =
-        catalogBaseline(session, true, current)
+        catalogBaseline(session, current)
 
-    private suspend fun catalogBaseline(session: LiveSyncSession, verifiedPrimary: Boolean,
+    private suspend fun catalogBaseline(session: LiveSyncSession,
         sessionCurrent: () -> Boolean): Long? {
         fun current() = sessionCurrent() && auth.currentUser?.uid == session.member.uid
         if (!validSession(session) || !current()) return null
@@ -74,12 +71,6 @@ internal class ActiveShopProtocol(
                 return@runTransaction null
             }
             val revision = liveHeadRevision(head) ?: return@runTransaction null
-            // A missing revision counter is valid for a verified migration that seeded
-            // accepted catalog records without publishing any edit commits.
-            if (revision == 0L && !verifiedPrimary && !(marker.getString("activationId")?.isNotBlank() == true &&
-                    marker.getString("seedDigest") != null && marker.getString("parityDigest") != null)) {
-                return@runTransaction null
-            }
             revision
         }.awaitResult()
         return baseline.takeIf { current() }

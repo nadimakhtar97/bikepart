@@ -29,7 +29,12 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
     private fun await(text: String) {
         try {
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+                try {
+                    compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+                } catch (error: IllegalStateException) {
+                    if (!error.message.orEmpty().startsWith("No compose hierarchies found")) throw error
+                    false // Activity launch has not composed its first frame yet.
+                }
             }
         } catch (error: ComposeTimeoutException) {
             throw AssertionError("Waiting for $text\n${compose.onRoot().printToString()}", error)
@@ -39,7 +44,7 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
     private fun click(text: String) {
         await(text)
         val node = compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
-        if (text != "Add items" || !node.isDisplayed()) node.performScrollTo()
+        if (!node.isDisplayed()) node.performScrollTo()
         node.performClick()
     }
 
@@ -111,9 +116,7 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 applyProduct(shop, session, 4, "Synthetic pad detail update", "Description changed while open", 90)
                 await("Synthetic pad detail update")
                 await("Description changed while open")
-                assertTrue(runBlocking {
-                    shop.applyConfirmedStock(session.datasetId, id, 7, 1, UUID.randomUUID().toString())
-                })
+                assertEquals(1L, runBlocking { applySyntheticPrimaryStock(shop, session.epoch, id, 7) })
                 await("7 pieces")
                 compose.onNodeWithText("7 pieces").performScrollTo().assertIsDisplayed()
 
@@ -129,23 +132,15 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                 await("Synthetic pad picker update")
                 pickerSearch.assertTextContains("Synthetic pad")
                 compose.onNodeWithText("Synthetic pad detail update").assertDoesNotExist()
-                assertTrue(runBlocking {
-                    shop.applyConfirmedStock(session.datasetId, id, 6, 2, UUID.randomUUID().toString())
-                })
+                assertEquals(2L, runBlocking { applySyntheticPrimaryStock(shop, session.epoch, id, 6, 2) })
                 await("On hand: 6 pieces")
                 click("Synthetic pad picker update")
                 await("Saved on this phone")
                 val cart = runBlocking { shop.snapshot().carts.single() }
-                val attempt = runBlocking { shop.prepareOnlineCheckout(cart.id, cart.editVersion, "100", session.member.uid) }
                 compose.onNodeWithText("Synthetic pad picker update").assertExists()
-
-                // An already-open cart's historical-receipt subscription recovers the new receipt.
-                val lines = mapOf(id to mapOf<String, Any>("beforeBalance" to 6L,
-                    "resultBalance" to 5L, "resultRevision" to 3L))
-                assertTrue(runBlocking {
-                    shop.applyConfirmedSale(session.datasetId, attempt.payload, lines,
-                        settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = session.member.uid)
-                })
+                click("Checkout")
+                click("Exact amount")
+                click("Complete cash sale")
                 await("Receipt saved on this phone")
                 val receipt = runBlocking { shop.receipt(cart.id) }
                 assertNotNull(receipt)
@@ -165,9 +160,10 @@ class LiveSyncReactiveScreensTest : VerifiedActivityTest() {
                         val localWrites = buildList {
                             while (cursor.moveToNext()) add(JSONObject(cursor.getString(0)).getJSONArray("changes"))
                         }
-                        // The explicit picker add and terminal checkout are legitimate
-                        // local cart edits; none of the remote catalog updates can echo.
-                        assertEquals("One local draft creation and one terminal edit", 2, localWrites.size)
+                        // The explicit picker add is a legitimate local cart edit.
+                        // This local-only checkout has no shared actor, so it creates no remote terminal intent.
+                        // None of the remote catalog updates can echo.
+                        assertEquals("One local draft creation only", 1, localWrites.size)
                         localWrites.forEach { changes ->
                             assertEquals(1, changes.length())
                             assertEquals("cart", changes.getJSONObject(0).getString("audience"))

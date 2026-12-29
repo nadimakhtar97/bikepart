@@ -6,8 +6,6 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.nadim.bikepart.printing.DevicePrintJournal
 import com.nadim.bikepart.printing.PrintJournal
-import com.nadim.bikepart.sync.OfflineCheckoutDevice
-import com.nadim.bikepart.sync.OfflineDevice
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -34,10 +32,6 @@ internal abstract class AppModule {
         @Provides
         fun workManager(@ApplicationContext context: Context): WorkManager =
             WorkManager.getInstance(context)
-
-        @Provides
-        fun offlineDevice(@ApplicationContext context: Context): OfflineCheckoutDevice =
-            OfflineDevice.credential(context)
 
     }
 }

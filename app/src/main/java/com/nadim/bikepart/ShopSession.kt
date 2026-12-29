@@ -23,8 +23,6 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.PhoneSetupDownloader
 import com.nadim.bikepart.sync.VerifiedShop
 import com.nadim.bikepart.sync.VerifiedShopReader
-import com.nadim.bikepart.sync.StockOutboxRemote
-import com.nadim.bikepart.sync.StockSync
 import com.nadim.bikepart.sync.PrimaryCheckoutClient
 import com.nadim.bikepart.sync.PrimaryCheckoutConnection
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
@@ -58,15 +56,8 @@ internal class ShopOpener @Inject constructor(@ApplicationContext private val co
 /** Eligibility is transient UX metadata; the committed receipt itself is unchanged. */
 internal data class CheckoutCompletion(val sale: Sale, val freshlyCommitted: Boolean)
 
-internal fun interface OnlineCheckout {
-    suspend fun submit(shop: Shop, cartId: String, version: Long, cash: String,
-        actorUid: String, actorCurrent: () -> Boolean): CheckoutCompletion
-}
-
 internal interface ShopSession {
     val databaseName: String get() = "shop.db"
-    fun onlineCheckout(): OnlineCheckout? = stockSync()?.let { OnlineCheckout(it::checkoutOnlineCompletion) }
-    fun stockSync(): StockSync?
     /** A real Firebase shop never becomes a local demo when the deployment
      * flag is disabled. Only explicit local/test sessions may use local sale. */
     val sharedCheckoutShop: Boolean get() = false
@@ -79,9 +70,6 @@ internal interface ShopSession {
     fun primaryCheckoutRunner(datasetId: String, marker: LiveMarker, member: ShopMembership,
         current: () -> Boolean): PrimaryCheckoutDrainRunner? =
         primaryCheckoutConnection(datasetId, marker, member, current)?.processor(member)
-    fun stockOutboxRemote(): StockOutboxRemote? = stockSync()
-    suspend fun stockCatalogReady(shop: Shop, member: ShopMembership, current: () -> Boolean): Boolean =
-        stockSync()?.catalogReadyForStock(shop, member, current) == true
     fun liveProductOutboxRemote(): LiveProductOutboxDrain? = null
     fun liveShopSync(): LiveShopSync? = null
     fun customerContactSync(): com.nadim.bikepart.sync.CustomerContactSync? = null
@@ -112,7 +100,6 @@ internal class DefaultShopSession @Inject constructor(
     private val driveTransport: DriveTransportFactory,
 ) : ShopSession {
     override val sharedCheckoutShop: Boolean get() = true
-    override fun stockSync(): StockSync? = null
 
     // Explicitly gated until matching reviewed Functions/rules are activated.
     // A disabled gate is not permission to return to legacy stock writes.

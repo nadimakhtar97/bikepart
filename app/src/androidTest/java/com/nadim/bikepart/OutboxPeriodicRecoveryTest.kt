@@ -6,9 +6,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import com.nadim.bikepart.shop.StockSyncOutboxRow
-import com.nadim.bikepart.sync.MovementUploadResult
-import com.nadim.bikepart.sync.StockOutboxRemote
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -28,23 +25,26 @@ class OutboxPeriodicRecoveryTest : HiltShopTest() {
 
     @Test fun periodicWorkRecoversAnUnscheduledCommitWhileImmediateTriggersCoalesce() = runBlocking {
         shopSession.databaseName = "outbox-periodic-${UUID.randomUUID()}.db"
-        val shop = repository.currentShop()
-        val category = shop.snapshot().categories.first()
-        val product = shop.createProduct("Brake pads", category.id, "", "2", "10")
-        seedLiveBaseline(ApplicationProvider.getApplicationContext(), shopSession.databaseName, shop.snapshot().datasetId)
+        val initial = repository.currentShop()
+        val category = initial.snapshot().categories.first()
+        val product = initial.createProduct("Brake pads", category.id, "", "2", "10")
+        seedLiveBaseline(ApplicationProvider.getApplicationContext(), shopSession.databaseName, initial.snapshot().datasetId)
 
         val actor = TestShopSession.admin
         val uploaded = CompletableDeferred<String>()
         shopSession.outboxAccount.value = actor
-        shopSession.stockOutboxRemote = object : StockOutboxRemote {
-            override suspend fun readConfirmedOnlineSale(row: StockSyncOutboxRow) = error("Unexpected online checkout")
-            override suspend fun uploadOfflineSale(row: StockSyncOutboxRow) = error("Unexpected offline sale")
-            override suspend fun submitOfflineSaleForReview(row: StockSyncOutboxRow) = error("Unexpected review")
-
-            override suspend fun uploadStockMovement(row: StockSyncOutboxRow): MovementUploadResult {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (scope, signer) = bindSyntheticPrimary(initial, context, shopSession.databaseName)
+        shopSession.primaryCheckoutEnabled = true
+        val shop = repository.currentShop()
+        shopSession.liveMarkerOverride = com.nadim.bikepart.sync.LiveMarker(scope.liveEpoch, 0L)
+        shopSession.primaryCheckoutRunner = com.nadim.bikepart.sync.PrimaryCheckoutDrainRunner { actual, current ->
+            assertEquals(true, current())
+            actual.pendingPrimaryLedger().firstOrNull()?.let { row ->
+                assertEquals(true, actual.acknowledgePrimaryLedger(scope, row.authorityEpoch, row.sequence, row.operationId, row.payloadSha256))
                 uploaded.complete(row.operationId)
-                return MovementUploadResult.Confirmed(3, 1)
             }
+            com.nadim.bikepart.sync.PrimaryCheckoutDrain("primary")
         }
 
         val manager = WorkManager.getInstance(ApplicationProvider.getApplicationContext<Context>())
@@ -57,12 +57,13 @@ class OutboxPeriodicRecoveryTest : HiltShopTest() {
         manager.enqueueUniqueWork(OutboxSyncScheduler.IMMEDIATE, ExistingWorkPolicy.KEEP, delayed).result.get()
 
         // Persist the movement before the scheduler can observe its commit.
-        shop.receiveStock("missed-delivery", product, "1", "4", actorUid = actor.uid)
+        val operation = UUID.randomUUID().toString()
+        shop.receiveStockAsPrimary(scope, signer, actor, operation, product, "1", "4") { true }
         val observing = launch { scheduler.observe() }
         try {
-            assertEquals("missed-delivery", withTimeout(30_000) { uploaded.await() })
+            assertEquals(operation, withTimeout(30_000) { uploaded.await() })
             withTimeout(30_000) {
-                while (shop.stockSyncOutbox().isNotEmpty()) delay(25)
+                while (shop.pendingPrimaryLedger().isNotEmpty()) delay(25)
             }
             val pendingImmediate = manager.getWorkInfosForUniqueWork(OutboxSyncScheduler.IMMEDIATE)
                 .get().single { !it.state.isFinished }

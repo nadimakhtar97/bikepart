@@ -9,7 +9,6 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.LiveSyncOverview
-import com.nadim.bikepart.StockSyncOverview
 import com.nadim.bikepart.shop.SHOP_SCHEMA_VERSION
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
 import com.nadim.bikepart.sync.ShopAccess
@@ -54,7 +53,7 @@ internal fun diagnosticShareIntent(uri: Uri): Intent =
 internal fun captureDiagnosticState(
     context: Context,
     access: ShopAccess.Status,
-    stock: StockSyncOverview,
+    primary: PrimaryDiagnosticOverview,
     live: LiveSyncOverview,
     photos: ProductPhotoSyncStatus,
 ): DiagnosticState {
@@ -83,9 +82,9 @@ internal fun captureDiagnosticState(
     return DiagnosticState(
         BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.BUILD_TYPE, SHOP_SCHEMA_VERSION,
         BuildConfig.CONNECTED_STAGING, "developer_options", access.name, photos.name,
-        live.active, live.enrolled, stock.pending, stock.pendingOfflineSales, stock.conflicts.size,
+        live.active, live.enrolled, primary,
         live.edits.held, live.edits.queued, live.edits.awaitingResult, live.edits.rejected,
-        live.edits.unsupportedRuntime, diagnosticConflictCounts(stock.conflicts.map { it.conflict }),
+        live.edits.unsupportedRuntime,
         memory, exit, diagnosticEvents.snapshot(),
     )
 }

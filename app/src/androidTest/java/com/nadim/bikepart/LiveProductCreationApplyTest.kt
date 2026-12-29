@@ -67,35 +67,34 @@ class LiveProductCreationApplyTest {
         }
     }
 
-    @Test fun initializationUsesPendingStockProjectionInsteadOfReplacingLaterLocalArrival() = runBlocking {
+    @Test fun initializationPreservesLaterLocalArrival() = runBlocking {
         val name = "live-created-pending-${UUID.randomUUID()}.db"
         try { Shop.open(context, name).use { shop ->
             val category = shop.createCategory("Synthetic new category")
             val id = shop.createProduct("Synthetic new pad", category, "", "3", "80")
             val recorded = shop.openingHistory(id).single().recordedAt
             shop.receiveStock(UUID.randomUUID().toString(), id, "2", "20", actorUid = "synthetic-admin")
-            val outbox = shop.stockSyncOutbox()
             val session = LiveSyncSession(shop.snapshot().datasetId, UUID.randomUUID().toString(), ShopMembership("synthetic-admin", ShopRole.Admin, emptySet()))
             shop.stageLiveCommit(creation(session, id, category, recordedAt = recorded), session) { true }
             assertEquals(5L, shop.snapshot().products.single().quantity)
-            assertEquals(outbox, shop.stockSyncOutbox())
             assertEquals(3L, shop.openingHistory(id).single().quantity)
             assertEquals(1L, shop.liveSyncAppliedRevision(session))
         } } finally { context.deleteDatabase(name) }
     }
 
-    @Test fun untrackedLocalMovementDefersOpeningRatherThanDiscardingUnconfirmedBusiness() = runBlocking {
+    @Test fun soldOutProductOpeningReplayDoesNotReplenishStock() = runBlocking {
         val name = "live-created-reconcile-${UUID.randomUUID()}.db"
         try { Shop.open(context, name).use { shop ->
             val category = shop.createCategory("Synthetic new category")
             val id = shop.createProduct("Synthetic new pad", category, "", "3", "80")
             val recorded = shop.openingHistory(id).single().recordedAt
-            shop.receiveStock(UUID.randomUUID().toString(), id, "2", "20")
-            val before = shop.snapshot()
-            val session = LiveSyncSession(before.datasetId, UUID.randomUUID().toString(), ShopMembership("synthetic-admin", ShopRole.Admin, emptySet()))
-            assertFalse(shop.stageLiveCommit(creation(session, id, category, recordedAt = recorded), session) { true })
-            assertEquals(before, shop.snapshot())
-            assertEquals(0L, shop.liveSyncAppliedRevision(session))
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0, "", mapOf(id to "3"))
+            shop.checkout(cart, version, "240")
+            val session = LiveSyncSession(shop.datasetId(), UUID.randomUUID().toString(), ShopMembership("synthetic-admin", ShopRole.Admin, emptySet()))
+            assertTrue(shop.stageLiveCommit(creation(session, id, category, recordedAt = recorded), session) { true })
+            assertEquals(0L, shop.snapshot().products.single().quantity)
+            assertEquals(1L, shop.liveSyncAppliedRevision(session))
             assertEquals(3L, shop.openingHistory(id).single().quantity)
         } } finally { context.deleteDatabase(name) }
     }
@@ -120,10 +119,6 @@ class LiveProductCreationApplyTest {
             assertTrue(runCatching { shop.deleteProduct(id, member) }.isFailure)
             assertTrue(runCatching { shop.receiveStock(UUID.randomUUID().toString(), id, "2", "20", actorUid = member.uid) }.isFailure)
             assertTrue(runCatching { shop.correctStock(UUID.randomUUID().toString(), id, CorrectionKind.PhysicalCount, "4", "Legacy correction", member.uid) }.isFailure)
-            assertTrue(runCatching { shop.installOfflineAllocation("old-phone", mapOf(id to 1L)) }.isFailure)
-            assertFalse(shop.applyConfirmedStock(dataset, id, 5, 1, UUID.randomUUID().toString()))
-            assertFalse(shop.applyConfirmedStockOperation(dataset, UUID.randomUUID().toString(), member.uid, "arrival", id, "{}", 0, 5))
-            assertFalse(shop.applyConfirmedSale(dataset, "{}", emptyMap()))
             assertEquals(0L, shop.snapshot().products.single().quantity)
             val operation = UUID.randomUUID().toString()
             val scope = com.nadim.bikepart.sync.PrimaryCheckoutScope("demo-bikepart-permissions", "shop", dataset, session.epoch, 0)
@@ -137,10 +132,8 @@ class LiveProductCreationApplyTest {
             val cart = shop.createCart()
             val version = shop.saveCart(cart, 0, "", mapOf(id to "1"))
             assertTrue(runCatching { shop.checkout(cart, version, "100") }.isFailure)
-            assertTrue(runCatching { shop.prepareOnlineCheckout(cart, version, "100", member.uid) }.isFailure)
             assertEquals(2L, shop.snapshot().products.single().quantity)
             assertTrue(shop.salesForTest().isEmpty())
-            assertTrue(shop.stockSyncOutbox().isEmpty())
         } } finally { context.deleteDatabase(name) }
     }
 

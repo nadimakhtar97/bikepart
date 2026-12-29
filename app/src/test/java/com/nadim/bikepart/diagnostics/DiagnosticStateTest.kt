@@ -39,14 +39,13 @@ class DiagnosticStateTest {
         assertTrue(buffer.snapshot().isEmpty())
     }
 
-    @Test fun rawReasonsAreReplacedWithOneGenericCode() {
-        val reasons = diagnosticConflictCounts(listOf(
-            "stock-changed", "stock-changed", "customer=Jane secret-token=/storage/file",
-            "productId=abc accountId=123 receipt=100 price=900", null,
-        ))
-        assertEquals(mapOf("stock-changed" to 2, "other" to 3), reasons)
-        assertFalse(reasons.toString().contains("Jane"))
-        assertFalse(reasons.toString().contains("/storage"))
-        assertFalse(reasons.toString().contains("price"))
+    @Test fun rawReasonsAndStateAreReplacedWithFixedCodes() {
+        val result = primaryDiagnosticOverview(com.nadim.bikepart.sync.PrimaryCheckoutDrain(
+            "PRIVATE-STATE", retry = true, blockedReason = "PRIVATE-CUSTOMER-LOCATION"), null)
+        assertEquals("unavailable", result.state)
+        assertEquals("other", result.blockedReason)
+        assertEquals(null, result.waiting)
+        assertTrue(result.retry)
+        assertFalse(result.toString().contains("PRIVATE-"))
     }
 }

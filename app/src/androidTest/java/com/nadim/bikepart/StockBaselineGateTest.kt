@@ -16,28 +16,27 @@ import org.junit.Test
 class StockBaselineGateTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
-    @Test fun verifiedZeroNeedsNoCommitAndAHeadNeedsItsOwnPublicCursor() = runBlocking {
+    @Test fun strictSetupRequiresExactAudienceAndEpochCheckpoint() = runBlocking {
         val name = "stock-baseline-${UUID.randomUUID()}.db"
         val epoch = UUID.randomUUID().toString()
         try {
-            Shop.open(context, name).use { shop ->
+            Shop.open(context, name, primarySharedRuntime = true).use { shop ->
                 val session = LiveSyncSession(shop.snapshot().datasetId, epoch,
                     ShopMembership("synthetic-staff", ShopRole.Staff, emptySet()))
-                assertTrue(shop.hasAppliedPublicStockBaseline(session, 0))
-                assertFalse(shop.hasAppliedPublicStockBaseline(session, null))
-                assertFalse(shop.hasAppliedPublicStockBaseline(session.copy(datasetId = UUID.randomUUID().toString()), 0))
-                assertFalse(shop.hasAppliedPublicStockBaseline(session, 1))
+                assertFalse(shop.hasExactSetupCatalogCheckpoint(session, "public", 0))
+                assertTrue(runCatching { shop.hasExactSetupCatalogCheckpoint(session.copy(datasetId = UUID.randomUUID().toString()), "public", 0) }.isFailure)
+                assertFalse(shop.hasExactSetupCatalogCheckpoint(session, "public", 1))
 
                 val db = Shop.openDatabase(context, name)
                 try {
                     db.dao().putLiveSyncCheckpoint(LiveSyncCheckpointRow(epoch, "private", 2))
                     db.dao().putLiveSyncCheckpoint(LiveSyncCheckpointRow(UUID.randomUUID().toString(), "public", 2))
-                    assertFalse(shop.hasAppliedPublicStockBaseline(session, 2))
+                    assertFalse(shop.hasExactSetupCatalogCheckpoint(session, "public", 2))
                     db.dao().putLiveSyncCheckpoint(LiveSyncCheckpointRow(epoch, "public", 1))
-                    assertFalse(shop.hasAppliedPublicStockBaseline(session, 2))
-                    assertFalse(shop.hasAppliedPublicStockBaseline(session, 0))
+                    assertTrue(runCatching { shop.hasExactSetupCatalogCheckpoint(session, "public", 2) }.isFailure)
+                    assertTrue(runCatching { shop.hasExactSetupCatalogCheckpoint(session, "public", 0) }.isFailure)
                     db.dao().putLiveSyncCheckpoint(LiveSyncCheckpointRow(epoch, "public", 2))
-                    assertTrue(shop.hasAppliedPublicStockBaseline(session, 2))
+                    assertTrue(shop.hasExactSetupCatalogCheckpoint(session, "public", 2))
                 } finally {
                     db.close()
                 }

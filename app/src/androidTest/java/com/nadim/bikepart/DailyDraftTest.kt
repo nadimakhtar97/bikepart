@@ -8,7 +8,6 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -126,8 +125,6 @@ class DailyDraftTest {
         try {
             Shop.open(context, name).use { shop ->
                 val item = shop.createProduct("Bolt", shop.snapshot().categories.first().id, "", "4", "10")
-                val device = OfflineCheckoutDevice("a".repeat(64))
-                shop.installOfflineAllocation(device.designationId, mapOf(item to 2L))
                 val legacy = shop.createCart()
                 val a = shop.createDailyDraft(midnight)
                 val b = shop.createDailyDraft(midnight)
@@ -138,9 +135,11 @@ class DailyDraftTest {
                 val rows = shop.snapshot().carts.associateBy { it.id }
                 assertNull(rows.getValue(legacy).displayDay)
                 assertEquals(setOf(1L, 2L), setOf(rows.getValue(a).displayNumber, rows.getValue(b).displayNumber))
-                val sale = shop.checkoutOffline(a, 1, "10", device, "cashier")
-                assertEquals(sale, shop.checkoutOffline(a, 1, "10", device, "cashier"))
-                val payload = JSONObject(shop.stockSyncOutbox().single { it.operationId == sale.id }.payload)
+                val (scope, device) = bindSyntheticPrimary(shop, context, name)
+                val cashier = com.nadim.bikepart.sync.ShopMembership("cashier", com.nadim.bikepart.sync.ShopRole.Owner, emptySet())
+                val sale = shop.checkoutAsPrimary(scope, device, cashier, a, 1, "10") { true }
+                assertEquals(sale, shop.checkoutAsPrimary(scope, device, cashier, a, 1, "10") { true })
+                val payload = JSONObject(shop.pendingPrimaryLedger().single { it.operationId == sale.id }.payload)
                 assertEquals(a, payload.getString("cartId"))
                 assertEquals(rows.getValue(a).number, payload.getLong("cartNumber"))
                 assertEquals(rows.getValue(a).displayNumber, readDraftNumber(payload, a)?.ordinal)

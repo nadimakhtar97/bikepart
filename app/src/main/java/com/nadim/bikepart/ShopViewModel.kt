@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -303,7 +304,6 @@ class ShopViewModel @Inject internal constructor(
     internal val photoSyncStatus = syncCoordinator.photoSyncStatus
     internal val managedPhotoMode = syncCoordinator.managedPhotoMode
     internal val managedPhotosEnabled get() = shopSession.managedPhotosEnabled
-    internal val stockSync = syncCoordinator.stockSync
     internal val liveSync = syncCoordinator.liveSync
 
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
@@ -320,6 +320,17 @@ class ShopViewModel @Inject internal constructor(
             if (opened == null || member == null || setup != PhoneSetup.Ready) flowOf(null)
             else shopRepository.observePrimaryRequestDashboard(opened, member)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), null)
+
+    internal suspend fun primaryDiagnosticState(): com.nadim.bikepart.diagnostics.PrimaryDiagnosticOverview {
+        val opened = readyShop.value
+        val member = access.value.membership
+        val dashboard = if (opened != null && member?.role == ShopRole.Admin && phoneSetup.value == PhoneSetup.Ready) {
+            shopRepository.observePrimaryRequestDashboard(opened, member).first()
+        } else null
+        val stillCurrent = opened != null && readyShop.value === opened && shopRepository.isCurrent(opened) && access.value.membership == member
+        return com.nadim.bikepart.diagnostics.primaryDiagnosticOverview(
+            primaryCheckoutStatus.value.takeIf { stillCurrent }, dashboard.takeIf { stillCurrent })
+    }
 
     /** Re-read the durable row before cancelling; an uncertain or claimed
      * request must never be cancelled using an old dashboard row. */

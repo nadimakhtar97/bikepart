@@ -200,7 +200,7 @@ class PrimaryFreshSetupProjectionTest {
         try {
             Shop.open(context, name).use { shop ->
                 val category = shop.snapshot().categories.first().id
-                val product = shop.createProduct("Synthetic epoch part", category, "", "10", "20")
+                val product = shop.createProduct("Synthetic epoch part", category, "", "10", "20", buyingPriceRupees = "17")
                 val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
                 val audience = primaryHistoryAudience(admin)
                 fun movement(kind: String, sequence: Long, authorityEpoch: Long, before: String, after: String, quantity: String): JSONObject {
@@ -224,6 +224,7 @@ class PrimaryFreshSetupProjectionTest {
                 assertEquals(1L, history.arrivals.single().authorityEpoch)
                 assertEquals(2L, history.corrections.single().authorityEpoch)
                 assertEquals(7L, history.arrivals.single().unitCostRupees)
+                assertEquals(17L, shop.snapshot().products.single().buyingPriceRupees)
                 assertEquals(10L, shop.snapshot().products.single().quantity)
                 assertEquals(2L, shop.primaryHistorySequence(scope, 2L, admin))
                 rows.getJSONObject(1).put("authorityEpoch", 3L)
