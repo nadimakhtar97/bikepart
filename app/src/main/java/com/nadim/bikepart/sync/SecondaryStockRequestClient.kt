@@ -7,11 +7,11 @@ import org.json.JSONObject
 private val stockRequestHash = Regex("[a-f0-9]{64}")
 private val stockRequestActor = Regex("[A-Za-z0-9_-]{1,128}")
 internal val catalogLifecycleRequestKinds = setOf("archive", "delete", "restore")
-private val stockRequestKinds = setOf("arrival", "correction") + catalogLifecycleRequestKinds
+private val stockRequestKinds = setOf("arrival", "correction", "opening") + catalogLifecycleRequestKinds
 internal fun stockRequestPermission(kind: String): ShopPermission = when (kind) {
     "arrival" -> ShopPermission.ReceiveStock
     "correction" -> ShopPermission.CorrectStock
-    in catalogLifecycleRequestKinds -> ShopPermission.EditProducts
+    "opening", in catalogLifecycleRequestKinds -> ShopPermission.EditProducts
     else -> error("Unknown stock request kind")
 }
 internal fun ShopMembership.allowsStockRequest(kind: String): Boolean =
@@ -20,6 +20,7 @@ private val stockRequestStates = setOf("pending", "claimed", "confirmed", "cance
 private val stockRejectionReasons = setOf("stock-changed", "insufficient-stock", "product-unavailable", "permission-denied")
 private const val STOCK_REQUEST_MAX_WIRE = 9_007_199_254_740_991L
 internal const val SECONDARY_STOCK_PAYLOAD_LIMIT = 12_000
+private const val SECONDARY_OPENING_PAYLOAD_LIMIT = 120_000
 
 private fun stockId(value: String) = require(UUID.fromString(value).toString() == value)
 private fun JSONObject.stockString(key: String): String = get(key) as? String ?: error("invalid-stock-request")
@@ -79,16 +80,34 @@ internal sealed interface SecondaryStockIntent {
         init { stockId(operationId); stockId(productId); require(kind in catalogLifecycleRequestKinds) }
     }
 
+    data class Opening(override val operationId: String, override val productId: String,
+        val catalogPayload: String, val unitCostRupees: Long? = null) : SecondaryStockIntent {
+        val catalog = SecondaryOpeningCatalog.read(catalogPayload)
+        override val kind = "opening"
+        override val quantity = catalog.quantity
+        init {
+            stockId(operationId)
+            require(productId == operationId && catalog.operationId == operationId)
+            unitCostRupees?.let { require(it >= 0); Math.multiplyExact(quantity, it) }
+        }
+    }
+
+    fun privateUnitCost(): Long? = when (this) {
+        is Arrival -> unitCostRupees
+        is Opening -> unitCostRupees
+        else -> null
+    }
+
     /** Compare reviewed business input on retry; the durable origin stamp is
      * generated once and never rebuilt from a form. */
     fun withoutCostStamp(): SecondaryStockIntent = when (this) {
         is Arrival -> copy(costStamp = null)
-        is Correction, is Lifecycle -> this
+        is Correction, is Lifecycle, is Opening -> this
     }
 
     fun payload(): String = JSONObject().put("schemaVersion", 1).put("kind", kind).put("operationId", operationId)
         .put("productId", productId).also { body ->
-            if (this !is Lifecycle) body.put("quantity", quantity.toString())
+            if (this is Arrival || this is Correction) body.put("quantity", quantity.toString())
             when (this) {
                 is Arrival -> {
                     unitCostRupees?.let { body.put("unitCostRupees", it.toString()) }
@@ -98,18 +117,28 @@ internal sealed interface SecondaryStockIntent {
                 is Correction -> body.put("expectedBalance", expectedBalance.toString())
                     .put("correctionKind", correctionKind.name).put("reason", reason)
                 is Lifecycle -> Unit
+                is Opening -> {
+                    body.put("catalog", JSONObject(catalogPayload))
+                    unitCostRupees?.let { body.put("unitCostRupees", it.toString()) }
+                }
             }
-        }.toString().also { require(it.encodeToByteArray().size in 1..SECONDARY_STOCK_PAYLOAD_LIMIT) }
+        }.toString().also { require(it.encodeToByteArray().size in 1..if (this is Opening) SECONDARY_OPENING_PAYLOAD_LIMIT else SECONDARY_STOCK_PAYLOAD_LIMIT) }
 
     companion object {
         fun read(raw: String): SecondaryStockIntent {
-            require(raw.encodeToByteArray().size in 1..SECONDARY_STOCK_PAYLOAD_LIMIT)
+            require(raw.encodeToByteArray().size in 1..SECONDARY_OPENING_PAYLOAD_LIMIT)
             val body = JSONObject(raw)
             val identity = setOf("schemaVersion", "kind", "operationId", "productId")
             require(body.get("schemaVersion") == 1)
             val id = body.stockString("operationId")
             val product = body.stockString("productId")
             val kind = body.stockString("kind")
+            if (kind == "opening") {
+                body.stockKeys(identity + "catalog", setOf("unitCostRupees"))
+                return Opening(id, product, SecondaryOpeningCatalog.canonical(body.getJSONObject("catalog")).payload,
+                    if (body.has("unitCostRupees")) body.stockDecimal("unitCostRupees") else null)
+            }
+            require(raw.encodeToByteArray().size <= SECONDARY_STOCK_PAYLOAD_LIMIT)
             if (kind in catalogLifecycleRequestKinds) {
                 body.stockKeys(identity)
                 return Lifecycle(id, product, kind)
@@ -149,7 +178,7 @@ internal class SecondaryStockRequestClient(val scope: PrimaryCheckoutScope, val 
     private val transport: PrimaryCheckoutTransport) {
     private suspend fun command(device: PrimaryCheckoutDeviceSigner, epoch: Long, action: String,
         id: String, payload: String = ""): JSONObject {
-        require(payload.encodeToByteArray().size <= SECONDARY_STOCK_PAYLOAD_LIMIT)
+        require(payload.encodeToByteArray().size <= SECONDARY_OPENING_PAYLOAD_LIMIT)
         val proof = SecondaryStockRequestProof(action, scope, epoch, device.publicIdentity.installationId,
             actorUid, id, secondaryPayloadHash(payload))
         val envelope = JSONObject().put("action", action).put("scope", scope.json()).put("authorityEpoch", epoch)
@@ -176,14 +205,14 @@ internal class SecondaryStockRequestClient(val scope: PrimaryCheckoutScope, val 
         val origin = if (body.has("originInstallationId")) body.stockString("originInstallationId") else null
         require((raw == null) == (requester == null) && (raw == null) == (origin == null))
         val executionHash = if (body.has("executionPayloadSha256")) body.stockString("executionPayloadSha256").also {
-            require(raw != null && kind == "arrival" && stockRequestHash.matches(it) && it != hash)
+            require(raw != null && kind in setOf("arrival", "opening") && stockRequestHash.matches(it) && it != hash)
         } else null
         val intent = raw?.let {
             require(allowPayload && state == "claimed" && secondaryPayloadHash(it) == (executionHash ?: hash) &&
                 stockRequestActor.matches(requireNotNull(requester)) && stockRequestHash.matches(requireNotNull(origin)))
             SecondaryStockIntent.read(it).also { intent ->
                 require(intent.operationId == id && intent.kind == kind)
-                require(intent !is SecondaryStockIntent.Arrival || intent.unitCostRupees == null)
+                require(intent.privateUnitCost() == null)
             }
         }
         val confirmation = if (body.has("confirmation")) body.getJSONObject("confirmation").let {

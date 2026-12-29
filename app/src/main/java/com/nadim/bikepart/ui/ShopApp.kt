@@ -506,7 +506,7 @@ private fun AuthorizedShopApp(
     }
     var catalogPayload by rememberSaveable { mutableStateOf<String?>(null) }
     var formSession by rememberSaveable { mutableIntStateOf(0) }
-    val createOperation = rememberSaveable(formSession) { java.util.UUID.randomUUID().toString() }
+    var createOperation by rememberSaveable(formSession) { mutableStateOf(java.util.UUID.randomUUID().toString()) }
     var templateId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedCategoryId by rememberSaveable { mutableStateOf("") }
     val catalog = catalogPayload?.let { decodeCatalog(it) }
@@ -829,14 +829,10 @@ private fun AuthorizedShopApp(
                                         )
                                     }
                                     if (mode == ProductFormMode.Create && primaryCheckoutEnabled) {
-                                        model.writePrimaryCatalog({ actor, scope, signer, active ->
-                                            selectedId = createFromCatalogAsPrimary(scope, signer, actor, createOperation,
-                                                input.catalog, input.openingPieces, input.priceRupees, input.allowSimilar,
-                                                input.locationIds, photo,
-                                                additionalPhotos = if (keepCatalogPhoto) selectedPhotos else selectedPhotos.drop(1),
-                                                buyingPriceRupees = if (actor.role == ShopRole.Admin) input.buyingPriceRupees else "0",
-                                                sessionCurrent = active)
-                                        }, saved)
+                                        model.submitCatalogOpening(com.nadim.bikepart.sync.PrimaryCatalogOpeningCommand(
+                                            createOperation, input.catalog, input.openingPieces, input.priceRupees, input.allowSimilar,
+                                            input.locationIds, photo, if (keepCatalogPhoto) selectedPhotos else selectedPhotos.drop(1),
+                                            input.buyingPriceRupees)) { id -> selectedId = id; saved() }
                                         return@save
                                     }
                                     model.writeProduct(
@@ -1456,7 +1452,15 @@ private fun AuthorizedShopApp(
                                         }
 
                                         is Screen.Create -> {
-                                            CreateProductRoute(formContext, catalog)
+                                            LaunchedEffect(primaryCheckoutEnabled, createOperation, membership) {
+                                                if (primaryCheckoutEnabled) model.watchPrimaryStockRequest(createOperation)
+                                            }
+                                            val request = stockRequest?.takeIf { it.requestId == createOperation && it.kind == "opening" }
+                                            CreateProductRoute(formContext, catalog, request,
+                                                canCancel = request?.let { it.state == "unsent" || (checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified) } == true,
+                                                onCancel = { request?.let { model.cancelStockRequest(it.requestId) } },
+                                                onOpen = { selectedId = createOperation; navigateTo(Screen.Detail) },
+                                                onReview = { createOperation = java.util.UUID.randomUUID().toString() })
                                         }
 
                                         is Screen.Edit -> {

@@ -1366,6 +1366,29 @@ class ShopViewModel @Inject internal constructor(
 
     /** Primary catalog form/lifecycle mutations bypass the ordinary metadata
      * outbox. The stock ledger owns their complete authoritative operation. */
+    internal fun submitCatalogOpening(command: com.nadim.bikepart.sync.PrimaryCatalogOpeningCommand, done: (String) -> Unit) {
+        val actor = access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
+        val current = readyShop.value ?: return
+        val revision = accessRevision
+        var outcome: com.nadim.bikepart.sync.PrimaryStockOutcome? = null
+        watchPrimaryStockRequest(command.operationId)
+        writeAuthorized(true, {
+            outcome = shopRepository.routePrimaryOpening(this, actor, checkoutAccessStatus(), {
+                revision == accessRevision && readyShop.value === current && access.value.membership == actor
+            }, command)
+        }, {
+            if (readyShop.value === current && revision == accessRevision) when (val result = outcome) {
+                is com.nadim.bikepart.sync.PrimaryStockOutcome.LocalCommitted -> done(result.operationId)
+                is com.nadim.bikepart.sync.PrimaryStockOutcome.Requested -> {
+                    if (_stockRequest.value?.requestId != result.requestId) _stockRequest.value = com.nadim.bikepart.sync.PrimaryStockNotice(
+                        result.requestId, command.operationId, "opening", result.state, result.rejectionReason)
+                    syncCoordinator.scheduleOutboxRecovery()
+                }
+                null -> Unit
+            }
+        }, { syncCoordinator.scheduleOutboxRecovery() })
+    }
+
     internal fun writePrimaryCatalog(action: suspend Shop.(ShopMembership, com.nadim.bikepart.sync.PrimaryCheckoutScope,
         com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner, () -> Boolean) -> Unit, done: () -> Unit = {}) {
         val actor = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
@@ -1551,6 +1574,7 @@ class ShopViewModel @Inject internal constructor(
                     "primary-stock-offline-secondary" -> R.string.primary_stock_secondary_offline
                     "primary-catalog-secondary" -> R.string.primary_catalog_secondary
                     "stock-changed" -> R.string.primary_stock_review_changed
+                    "secondary-opening-photos-separate" -> R.string.primary_opening_photos_separate
                     "secondary-stock-price-edit-separate" -> R.string.primary_stock_price_separate
                     "secondary-stock-cost-unavailable" -> R.string.primary_stock_cost_unavailable
                     "authority-verification-pending" -> R.string.primary_checkout_verification_pending
