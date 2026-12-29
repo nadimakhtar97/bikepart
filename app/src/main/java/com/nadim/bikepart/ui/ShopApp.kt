@@ -1378,6 +1378,8 @@ private fun AuthorizedShopApp(
                                                     it.state == "unsent" || (checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified)
                                                 } == true,
                                                 onCancelRequest = { currentCheckoutRequest?.let { model.cancelPrimaryCheckout(it.cartId, it.requestId) } },
+                                                canCloseLostReview = checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified,
+                                                onCloseLostReview = { currentCheckoutRequest?.let { model.closeLostReviewedCheckout(it.cartId, it.requestId) } },
                                             )
                                         }
                                         Screen.Sales, is Screen.SalesForRange -> {

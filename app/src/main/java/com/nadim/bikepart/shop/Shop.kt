@@ -2557,6 +2557,36 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             closed
         }
 
+    /** The original cashier explicitly reviewed the unknown outcome and
+     * chooses to close this draft WITHOUT a receipt or a stock change.
+     * Server's unknown terminal pointer remains immutable. */
+    internal suspend fun closeLostReviewedSecondaryCart(requestId: String, scope: PrimaryCheckoutScope,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, reply: SecondaryCheckoutReply,
+        current: () -> Boolean): SecondaryCheckoutRequestRow = activeTransaction {
+        check(current() && member.allows(ShopPermission.Checkout) && dao.datasetId() == scope.datasetId)
+        val row = requireNotNull(dao.secondaryCheckoutRequest(requestId))
+        check(row.scope() == scope && row.direction == "outgoing" && row.actorUid == member.uid &&
+            row.cashierUid == member.uid && row.installationId == device.publicIdentity.installationId &&
+            row.originInstallationId == row.installationId && secondaryPayloadHash(row.payload) == row.payloadSha256 &&
+            row.state in setOf("rejected", "terminal-closed") && row.rejectionReason == "primary-lost-review")
+        val result = reply.summary
+        check(result.requestId == row.requestId && result.cartId == row.cartId && result.authorityEpoch == row.authorityEpoch &&
+            result.payloadSha256 == row.payloadSha256 && result.state == "rejected" && result.rejectionReason == "primary-lost-review" &&
+            reply.receiptPayload == null && reply.receiptProjectionJson == null && reply.terminalProofJson == null)
+        if (row.state == "terminal-closed") return@activeTransaction row
+        check(dao.saleForCart(row.cartId) == null)
+        val snapshot = SecondaryCheckoutCart.read(row.payload)
+        dao.cart(row.cartId)?.let { check(it.originDeviceId == snapshot.originDeviceId && it.number == snapshot.cartNumber &&
+            it.editVersion == snapshot.editVersion) }
+        dao.deleteCart(row.cartId)
+        dao.markLiveCartTerminal(row.cartId, Math.addExact(requireNotNull(dao.state()).revision, 1))
+        val closed = row.copy(state = "terminal-closed")
+        dao.updateSecondaryCheckoutRequest(closed)
+        if (!current()) throw CancellationException("Lost review session changed")
+        advanceRevision()
+        closed
+    }
+
     /** Store the verified receipt and current stock head in one secondary
      * transaction. Never debit the receipt's quantity from a cached balance. */
     internal suspend fun applyConfirmedSecondaryReceipt(requestId: String, scope: PrimaryCheckoutScope,
