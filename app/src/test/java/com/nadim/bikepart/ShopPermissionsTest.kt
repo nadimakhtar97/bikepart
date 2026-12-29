@@ -74,6 +74,23 @@ class ShopPermissionsTest {
         assertTrue(granted.allows(Screen.Receipt))
     }
 
+    @Test fun primaryModeSyncStatusDoesNotGrantAdministrativeRoutes() {
+        val admin = ShopMembership("admin", ShopRole.Admin, emptySet())
+        val owner = ShopMembership("owner", ShopRole.Owner, emptySet())
+        val stock = ShopMembership("stock", ShopRole.Staff, setOf(ShopPermission.ReceiveStock))
+        val reader = ShopMembership("reader", ShopRole.Staff, setOf(ShopPermission.ReadSales))
+        val pending = ShopMembership("pending", ShopRole.PendingApproval, ShopPermission.entries.toSet())
+        assertTrue(admin.allows(Screen.SyncStatus, false))
+        for (member in listOf(owner, stock)) {
+            assertFalse(member.allows(Screen.SyncStatus, false))
+            assertTrue(member.allows(Screen.SyncStatus, true))
+            assertFalse(member.allows(Screen.Backups, true))
+            assertFalse(member.allows(Screen.DeveloperOption, true))
+        }
+        assertFalse(reader.allows(Screen.SyncStatus, true))
+        assertFalse(pending.allows(Screen.SyncStatus, true))
+    }
+
     @Test fun checkoutKeepsDraftsButLosingReadSalesClosesAllHistoryRoutes() {
         val cashier = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.Checkout))
         val reader = cashier.copy(permissions = cashier.permissions + ShopPermission.ReadSales)

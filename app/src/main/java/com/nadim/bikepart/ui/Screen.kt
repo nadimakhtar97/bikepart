@@ -9,6 +9,7 @@ import androidx.navigation3.runtime.NavKey
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.mayRegisterPrimaryDevice
 import com.nadim.bikepart.ui.products.ArchivedProducts
 import kotlinx.serialization.Serializable
 
@@ -94,7 +95,7 @@ sealed class Screen : NavKey, java.io.Serializable {
 }
 
 @Suppress("DEPRECATION")
-internal fun ShopMembership?.allows(screen: Screen): Boolean {
+internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Boolean = BuildConfig.PRIMARY_CHECKOUT_RUNTIME): Boolean {
     if (screen == Screen.GoogleAccount) return true
     if (this == null) return false
     if (role == ShopRole.PendingApproval) return false
@@ -109,8 +110,9 @@ internal fun ShopMembership?.allows(screen: Screen): Boolean {
             BuildConfig.PRODUCT_TEMPLATES_ENABLED && allows(ShopPermission.EditProducts)
         Screen.Create, Screen.Edit, Screen.Fields, Screen.Categories, is Screen.CategoryDetail, Screen.FindingLookups ->
             allows(ShopPermission.EditProducts)
-        Screen.DeveloperOption, Screen.Backups, Screen.Labels, Screen.CatalogSync, Screen.SyncStatus ->
-            role == ShopRole.Admin
+        Screen.CatalogSync, Screen.SyncStatus -> role == ShopRole.Admin ||
+            (primaryCheckoutEnabled && mayRegisterPrimaryDevice())
+        Screen.DeveloperOption, Screen.Backups, Screen.Labels -> role == ShopRole.Admin
         Screen.GoogleAccount -> true
     }
 }

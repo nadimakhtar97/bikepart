@@ -30,9 +30,10 @@ internal fun MoreScreen(
     updates: @Composable () -> Unit,
     showDeveloper: Boolean = com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release",
     onVersionTap: (() -> Unit)? = null,
+    primaryCheckoutEnabled: Boolean = com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME,
 ) {
     val access = LocalShopMembership.current
-    val showSync = access.allows(Screen.SyncStatus)
+    val showSync = access.allows(Screen.SyncStatus, primaryCheckoutEnabled)
     ShopSectionHeader(stringResource(R.string.settings_app_sync))
     val accountRowCount = if (showSync) 3 else 2
     ShopListGroup {

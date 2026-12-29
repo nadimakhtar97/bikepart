@@ -27,6 +27,7 @@ internal fun MoreRoute(
     updates: @Composable () -> Unit,
     showDeveloper: Boolean = com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release",
     onVersionTap: (() -> Unit)? = null,
+    primaryCheckoutEnabled: Boolean = com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME,
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -50,6 +51,7 @@ internal fun MoreRoute(
                 updates = updates,
                 showDeveloper = showDeveloper,
                 onVersionTap = onVersionTap,
+                primaryCheckoutEnabled = primaryCheckoutEnabled,
             )
         }
     }

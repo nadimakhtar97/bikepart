@@ -1356,6 +1356,9 @@
     <string name="private_photo_drive_error">The product photo folder and its files must be private to this Google account.</string>
     <string name="private_photo_account_mismatch">Product photos are private to a different Google account. Sign in with the Google account that set up photo sync. Sharing the folder publicly is not supported.</string>
     <string name="sync_status">Sync status</string>
+    <string name="sync_access_heading">Shop access</string>
+    <string name="sync_access_rechecking">Rechecking access</string>
+    <string name="sync_access_rechecking_help">Your previously permitted local work can continue. Online checkout and remote changes wait for verification.</string>
     <string name="sync_product_edits_heading">Product edits</string>
     <string name="sync_metric_held">Saved here, not sent</string>
     <string name="sync_metric_queued">Queued to send</string>

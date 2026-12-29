@@ -274,6 +274,7 @@ class ShopViewModel @Inject internal constructor(
     internal val setupPhotoConsent = kotlinx.coroutines.flow.MutableStateFlow<SetupPhotoAuthorizationRequest?>(null)
     internal val setupBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
     private val workspaceServerVerified = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val verifiedWorkspaceAccess = workspaceServerVerified.asStateFlow()
 
     // Cached grants can authorize existing local work during a refresh. They
     // are not proof for a new online checkout (network is checked separately).
@@ -329,10 +330,12 @@ class ShopViewModel @Inject internal constructor(
         val account = access.value
         val member = account.membership ?: return
         val revision = accessRevision
+        val proofAtStart = workspaceServerVerified.value
         primaryDeviceSetupJob?.cancel()
         if (clearError) primaryDeviceSetupError.value = null
         primaryDeviceSetupJob = viewModelScope.launch {
-            fun active() = readyShop.value === current && revision == accessRevision && access.value == account
+            fun active() = readyShop.value === current && revision == accessRevision && access.value == account &&
+                workspaceServerVerified.value == proofAtStart
             try {
                 val next = shopRepository.primaryDeviceSetup(current, member, checkoutAccessStatus(),
                     com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Inspect, null, ::active)
@@ -368,7 +371,7 @@ class ShopViewModel @Inject internal constructor(
         primaryDeviceSetupJob?.cancel()
         primaryDeviceSetupError.value = null
         writeAuthorized(true, {
-            fun active() = readyShop.value === current && revision == accessRevision && access.value == account
+            fun active() = readyShop.value === current && revision == accessRevision && access.value == account && workspaceServerVerified.value
             val next = shopRepository.primaryDeviceSetup(this, member, checkoutAccessStatus(), action, installationId, ::active)
             if (active()) publishPrimaryDeviceSetup(next)
         }, { syncCoordinator.scheduleOutboxRecovery() }, {
