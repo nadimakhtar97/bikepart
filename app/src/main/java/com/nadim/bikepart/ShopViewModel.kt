@@ -20,7 +20,6 @@ import com.nadim.bikepart.sync.PhoneSetup
 import androidx.lifecycle.viewModelScope
 import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.sync.ShopAccess
-import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.SharedShop
 import com.nadim.bikepart.sync.ShopMember
 import com.nadim.bikepart.sync.ShopMembership
@@ -30,7 +29,6 @@ import com.nadim.bikepart.sync.stockRequestPermission
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.visibleTo
-import com.nadim.bikepart.sync.canResumeAfterStockGrant
 import com.nadim.bikepart.ui.account.OnboardingValidator
 import com.nadim.bikepart.ui.account.messageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -95,7 +93,6 @@ class ShopViewModel @Inject internal constructor(
     private val automaticBackup: AutomaticBackup,
     private val driveTransports: DriveTransportFactory,
     private val syncCoordinator: ShopSyncCoordinator,
-    private val offlineDevice: Provider<OfflineCheckoutDevice>,
     internal val auth: FirebaseAuth,
     internal val sharedShop: SharedShop,
     internal val usbLabelPrinterFactory: UsbLabelPrinter.Factory,
@@ -308,9 +305,6 @@ class ShopViewModel @Inject internal constructor(
     internal val managedPhotosEnabled get() = shopSession.managedPhotosEnabled
     internal val stockSync = syncCoordinator.stockSync
     internal val liveSync = syncCoordinator.liveSync
-    private val stockReceiver get() = syncCoordinator.stockReceiver
-    internal val offlineDeviceDesignationId: String
-        get() = offlineDevice.get().designationId
 
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
@@ -1565,44 +1559,6 @@ class ShopViewModel @Inject internal constructor(
                 revision == accessRevision && access.value.membership == actor && workspaceServerVerified.value
             }
         }, {}, {})
-    }
-
-    internal fun assignOfflineCheckout(designationId: String, quantities: Map<String, Long>,
-        confirmReplacement: Boolean, done: () -> Unit, failed: () -> Unit) {
-        readyShop.value ?: return
-        val receiver = stockReceiver ?: return
-        val datasetId = state.value?.datasetId?.takeIf { it.isNotBlank() } ?: return
-        writeAuthorized(isAdmin, {
-            receiver.assignOfflineAllocation(datasetId, designationId, quantities, confirmReplacement)
-            syncCoordinator.scheduleOutboxRecovery()
-        }, done, failed)
-    }
-
-    internal fun reconcileOfflineSale(saleId: String, done: () -> Unit, failed: () -> Unit) {
-        if (readyShop.value == null) return
-        val member = access.value.membership?.takeIf { it.role == ShopRole.Admin } ?: return
-        val receiver = stockReceiver ?: return
-        val revision = accessRevision
-        writeAuthorized(true, {
-            receiver.reconcileOfflineSale(this, saleId, member.uid) {
-                revision == accessRevision && shopRepository.isCurrent(this) &&
-                    access.value.membership?.uid == member.uid && access.value.membership?.role == ShopRole.Admin
-            }
-            syncCoordinator.scheduleOutboxRecovery()
-        }, done, failed)
-    }
-
-    internal fun retireOfflineCheckout(reconciliationConfirmed: Boolean, done: () -> Unit, failed: () -> Unit) {
-        val current = readyShop.value ?: return
-        val receiver = stockReceiver ?: return
-        writeAuthorized(isAdmin, {
-            receiver.retireOfflineCheckout(current.snapshot().datasetId, reconciliationConfirmed)
-            syncCoordinator.scheduleOutboxRecovery()
-        }, done, failed)
-    }
-
-    internal fun retryStockChange(row: StockSyncOutboxRow) {
-        if (row.canResumeAfterStockGrant(access.value.membership)) syncCoordinator.scheduleOutboxRecovery()
     }
 
     private fun writeAuthorized(authorized: Boolean, action: suspend Shop.() -> Unit, done: () -> Unit, failed: () -> Unit) {

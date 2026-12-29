@@ -31,7 +31,6 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.canonicalLiveJson
 import com.nadim.bikepart.printing.LabelPrinter
 import com.nadim.bikepart.printing.UsbLabelPrinter
-import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.DrivePhoto
 import com.nadim.bikepart.sync.PrivatePhotoDrive
 import com.nadim.bikepart.sync.PrivateProductPhotoSync
@@ -80,7 +79,6 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
     @Inject internal lateinit var automaticBackup: AutomaticBackup
     @Inject internal lateinit var driveTransports: DriveTransportFactory
     @Inject internal lateinit var syncCoordinator: ShopSyncCoordinator
-    @Inject internal lateinit var offlineDevice: Provider<OfflineCheckoutDevice>
     @Inject internal lateinit var firebaseAuth: FirebaseAuth
     @Inject internal lateinit var sharedShop: SharedShop
     @Inject internal lateinit var printerFactory: UsbLabelPrinter.Factory
@@ -124,7 +122,7 @@ class PrivateProductPhotoSyncTest : HiltShopTest() {
                 shopSession.setTestAccess(ShopAccess(uid, admin, ShopAccess.Status.Verified))
                 val model = ShopViewModel(
                     context, repository, shopSession, automaticBackup, driveTransports, syncCoordinator,
-                    offlineDevice, firebaseAuth, sharedShop, printerFactory, labelPrinter,
+                    firebaseAuth, sharedShop, printerFactory, labelPrinter,
                 )
                 withTimeout(20_000) { model.photoSyncStatus.first { it == ProductPhotoSyncStatus.Ready } }
 

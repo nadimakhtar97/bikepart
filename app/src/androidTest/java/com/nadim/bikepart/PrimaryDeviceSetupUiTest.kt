@@ -32,8 +32,7 @@ class PrimaryDeviceSetupUiTest {
         compose.setContent {
             BikepartTheme(Appearance.Light) {
                 CompositionLocalProvider(LocalShopMembership provides member.value) {
-                    SyncStatusRoute(shop, StockSyncOverview(), ProductPhotoSyncStatus.Ready, false, "old-code",
-                        { _, _, _, _, _ -> error("Legacy allocation must be hidden") }, {}, { _, _, _ -> }, { _, _, _ -> },
+                    SyncStatusRoute(shop, ProductPhotoSyncStatus.Ready, false,
                         primaryCheckoutEnabled = true, primarySetup = state.value, primarySetupVerifiedAccess = online.value,
                         onEnrollPrimaryDevice = { enrolled++ }, onSelectPrimaryDevice = { selected = it }, onActivatePrimaryDevice = { activated++ })
                 }
@@ -89,8 +88,7 @@ class PrimaryDeviceSetupUiTest {
         compose.setContent {
             BikepartTheme(Appearance.Light) {
                 CompositionLocalProvider(LocalShopMembership provides member.value) {
-                    SyncStatusRoute(shop, StockSyncOverview(), ProductPhotoSyncStatus.Ready, false, "old-code",
-                        { _, _, _, _, _ -> error("Legacy allocation must be hidden") }, {}, { _, _, _ -> }, { _, _, _ -> },
+                    SyncStatusRoute(shop, ProductPhotoSyncStatus.Ready, false,
                         primaryCheckoutEnabled = true, primarySetup = state.value, primarySetupVerifiedAccess = online.value,
                         onDrainPrimaryDevice = { drain = it }, onSelectPrimaryDevice = { selected = it },
                         primarySetupBlockedReason = blocked.value)
@@ -141,8 +139,7 @@ class PrimaryDeviceSetupUiTest {
         compose.setContent {
             BikepartTheme(Appearance.Light) {
                 CompositionLocalProvider(LocalShopMembership provides member.value) {
-                    SyncStatusRoute(shop, StockSyncOverview(), ProductPhotoSyncStatus.Ready, false, "old-code",
-                        { _, _, _, _, _ -> error("Legacy allocation must be hidden") }, {}, { _, _, _ -> }, { _, _, _ -> },
+                    SyncStatusRoute(shop, ProductPhotoSyncStatus.Ready, false,
                         primaryCheckoutEnabled = true, primarySetup = state.value, primarySetupVerifiedAccess = online.value,
                         lostRecovery = recovery.value, onLostRecovery = { action = it })
                 }

@@ -172,8 +172,7 @@ class RolloutReviewTest {
                                 16 -> ReceiveProductsRoute(shop, false, { null }, {}, {}, {})
                                 17 -> MoreRoute(shop, false, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
                                 18 -> AppearanceRoute(theme, false, {})
-                                20 -> SyncStatusRoute(shop, StockSyncOverview(), ProductPhotoSyncStatus.Ready,
-                                    false, "", { _, _, _, _, _ -> }, {}, { _, _, _ -> }, { _, _, _ -> })
+                                20 -> SyncStatusRoute(shop, ProductPhotoSyncStatus.Ready, false)
                                 21 -> DeveloperOptionRoute(false, {})
                                 23 -> CategoriesRoute(shop, false, {}, { _, _ -> }, {})
                                 24 -> CategoryDetailRoute(shop, "parts", false, null, {},

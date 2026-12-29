@@ -51,7 +51,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
             repository.withRemoteSubmissions(shop, ::current) {
                 val datasetId = shop.datasetId()
                 if (datasetId.isBlank() || !current()) return@withRemoteSubmissions false
-                val stock = if (session.primaryCheckoutEnabled) null else session.stockOutboxRemote()?.takeIf {
+                val stock = if (session.primaryCheckoutEnabled || session.sharedCheckoutShop) null else session.stockOutboxRemote()?.takeIf {
                     shop.stockSyncOutbox().any { it.isStockDrainCandidate(actor.uid, datasetId) }
                 }
                 // Explicit enrollment holds legacy editable work; never send an operation by both protocols.

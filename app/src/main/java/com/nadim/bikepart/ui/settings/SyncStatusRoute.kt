@@ -18,7 +18,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import com.nadim.bikepart.LiveSyncOverview
 import com.nadim.bikepart.R
-import com.nadim.bikepart.StockSyncOverview
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
@@ -38,14 +37,8 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 @Composable
 internal fun SyncStatusRoute(
     shop: ShopSnapshot,
-    stockSync: StockSyncOverview,
     photoStatus: ProductPhotoSyncStatus,
     busy: Boolean,
-    deviceDesignationId: String,
-    onAssignOfflineCheckout: (String, Map<String, Long>, Boolean, () -> Unit, () -> Unit) -> Unit,
-    onRetryStockChange: (com.nadim.bikepart.shop.StockSyncOutboxRow) -> Unit,
-    onReconcileOfflineSale: (String, () -> Unit, () -> Unit) -> Unit,
-    onRetireOfflineCheckout: (Boolean, () -> Unit, () -> Unit) -> Unit,
     liveSync: LiveSyncOverview = LiveSyncOverview(),
     primaryCheckoutEnabled: Boolean = false,
     primarySetup: com.nadim.bikepart.sync.PrimaryDeviceSetupState? = null,
@@ -66,7 +59,7 @@ internal fun SyncStatusRoute(
     onCancelDashboardRequest: (com.nadim.bikepart.sync.PrimaryRequestDashboardItem) -> Unit = {},
 ) {
     val member = LocalShopMembership.current
-    val adminCards = !primaryCheckoutEnabled || member?.role == ShopRole.Admin
+    val adminCards = member?.role == ShopRole.Admin
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = { ShopRouteAppBar(stringResource(R.string.sync_status), showBack = true, enabled = !busy) },
@@ -86,16 +79,10 @@ internal fun SyncStatusRoute(
                     lostRecovery, lostRecoveryFailed, onLostRecovery)
                 PrimaryRequestsCard(requestDashboard?.takeIf { it.member == member && it.datasetId == shop.datasetId },
                     primarySetupVerifiedAccess, busy, onCancelDashboardRequest)
-            } else OfflineCheckoutControls(
-                shop = shop,
-                stockSync = stockSync,
-                busy = busy,
-                deviceDesignationId = deviceDesignationId,
-                onAssignOfflineCheckout = onAssignOfflineCheckout,
-                onRetryStockChange = onRetryStockChange,
-                onReconcileOfflineSale = onReconcileOfflineSale,
-                onRetireOfflineCheckout = onRetireOfflineCheckout,
-            )
+            } else ShopGroup(title = stringResource(R.string.primary_setup_heading)) {
+                ShopStatusChip(stringResource(R.string.primary_setup_runtime_unavailable), ShopStatusTone.Warning)
+                Text(stringResource(R.string.primary_setup_runtime_unavailable_help), style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }

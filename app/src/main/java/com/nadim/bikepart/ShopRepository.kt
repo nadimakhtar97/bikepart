@@ -97,7 +97,7 @@ internal class ShopRepository @Inject constructor(
     suspend fun currentShop(): Shop = withContext(Dispatchers.IO) {
         storageMutex.withLock {
             val name = session.databaseName
-            val primaryRuntime = session.primaryCheckoutEnabled
+            val primaryRuntime = session.sharedCheckoutShop || session.primaryCheckoutEnabled
             val previous = activeShop.value
             if (previous != null && openedName == name && openedPrimarySharedRuntime == primaryRuntime && isCurrent(previous)) return@withLock previous
 
@@ -339,10 +339,10 @@ internal class ShopRepository @Inject constructor(
         access: com.nadim.bikepart.sync.ShopAccess.Status, actorCurrent: () -> Boolean,
     ): com.nadim.bikepart.sync.PrimaryCheckoutOutcome {
         if (!session.primaryCheckoutEnabled) {
-            if (session.onlineCheckout() != null && connectivity.isValidated() && access != com.nadim.bikepart.sync.ShopAccess.Status.Verified)
-                throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("authority-verification-pending")
-            val old = checkoutCompletion(shop, cartId, expectedVersion, cash, member.uid, actorCurrent)
-            return com.nadim.bikepart.sync.PrimaryCheckoutOutcome.Confirmed(old.sale, old.freshlyCommitted)
+            if (session.sharedCheckoutShop || shop.primarySharedRuntime)
+                throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("authority-not-ready")
+            val local = checkoutCompletion(shop, cartId, expectedVersion, cash, member.uid, actorCurrent)
+            return com.nadim.bikepart.sync.PrimaryCheckoutOutcome.Confirmed(local.sale, local.freshlyCommitted)
         }
         fun current() = isCurrent(shop) && actorCurrent()
         check(current())
@@ -362,7 +362,9 @@ internal class ShopRepository @Inject constructor(
         actorCurrent: () -> Boolean,
     ): CheckoutCompletion {
         shop.checkActive()
-        check(!session.primaryCheckoutEnabled) { "Primary checkout requires a typed result" }
+        check(!session.primaryCheckoutEnabled && !session.sharedCheckoutShop && !shop.primarySharedRuntime) {
+            "Shared checkout requires verified primary authority"
+        }
         check(isCurrent(shop) && actorCurrent()) { "Checkout session changed" }
         shop.assertCartCheckoutOrigin(cartId)
         // An existing receipt or previously submitted durable online attempt is recovery,

@@ -1788,6 +1788,8 @@
     <string name="primary_lost_review_confirm_close">Close without receipt</string>
     <string name="primary_lost_review_closed">Reviewed and closed without receipt</string>
     <string name="primary_lost_review_closed_detail">The sale outcome was unknown and has been manually reviewed. This cart is closed; no receipt or stock change was created.</string>
+    <string name="primary_setup_runtime_unavailable">Primary checkout not activated</string>
+    <string name="primary_setup_runtime_unavailable_help">Shared checkout and stock changes stay locked until the verified primary checkout runtime is available. Drafts and catalog browsing do not create a sale.</string>
     <string name="primary_setup_heading">Primary checkout phone</string>
     <string name="primary_setup_checking">Checking primary phone</string>
     <string name="primary_setup_ready">Primary phone ready</string>

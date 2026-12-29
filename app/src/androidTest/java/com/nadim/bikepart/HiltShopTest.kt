@@ -59,6 +59,7 @@ internal abstract class TestShopModule {
 internal class TestShopSession @Inject constructor() : ShopSession, ValidatedConnectivity {
     var photoReceiver: PrivateProductPhotoSync? = null
     override var managedPhotosEnabled: Boolean = false
+    override var sharedCheckoutShop: Boolean = false
     override var primaryCheckoutEnabled: Boolean = false
     var primaryDeviceOverride: com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner? = null
     override fun primaryCheckoutDevice() = primaryDeviceOverride

@@ -10,7 +10,6 @@ import com.nadim.bikepart.shop.DriveTransportFactory
 import com.nadim.bikepart.shop.productPhotoDriveAvailable
 import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.Shop
-import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.LiveMarker
 import com.nadim.bikepart.sync.LiveMarkerReader
 import com.nadim.bikepart.sync.LiveProductOutboxDrain
@@ -68,6 +67,9 @@ internal interface ShopSession {
     val databaseName: String get() = "shop.db"
     fun onlineCheckout(): OnlineCheckout? = stockSync()?.let { OnlineCheckout(it::checkoutOnlineCompletion) }
     fun stockSync(): StockSync?
+    /** A real Firebase shop never becomes a local demo when the deployment
+     * flag is disabled. Only explicit local/test sessions may use local sale. */
+    val sharedCheckoutShop: Boolean get() = false
     val primaryCheckoutEnabled: Boolean get() = false
     fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> = emptyFlow()
     fun primaryCheckoutDevice(): PrimaryCheckoutDeviceSigner? = null
@@ -107,14 +109,13 @@ internal class DefaultShopSession @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sharedShop: SharedShop,
     private val auth: FirebaseAuth,
-    private val offlineDevice: Provider<OfflineCheckoutDevice>,
     private val driveTransport: DriveTransportFactory,
 ) : ShopSession {
-    private val stockSync by lazy { StockSync(sharedShop.shop(), auth, offlineDevice = offlineDevice.get()) }
+    override val sharedCheckoutShop: Boolean get() = true
+    override fun stockSync(): StockSync? = null
 
-    override fun stockSync(): StockSync = stockSync
-
-    // Inactive until the complete shared checkout/recovery cutover is ready.
+    // Explicitly gated until matching reviewed Functions/rules are activated.
+    // A disabled gate is not permission to return to legacy stock writes.
     override val primaryCheckoutEnabled get() = BuildConfig.PRIMARY_CHECKOUT_RUNTIME
 
     override fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> =
@@ -159,22 +160,20 @@ internal class DefaultShopSession @Inject constructor(
     override suspend fun verifiedShop(member: ShopMembership, current: () -> Boolean): VerifiedShop? =
         VerifiedShopReader(sharedShop.shop(), auth).verifiedShop(member, current)
 
-    override fun phoneSetupDownloader(): PhoneSetupDownloader =
-        PhoneSetupDownloader(context, sharedShop.shop(), auth, stagingPhotoCache =
+    override fun phoneSetupDownloader(): PhoneSetupDownloader? =
+        if (!primaryCheckoutEnabled) null else PhoneSetupDownloader(context, sharedShop.shop(), auth, stagingPhotoCache =
             if (BuildConfig.CONNECTED_STAGING && productPhotoDriveAvailable(context)) {
                 { staged, session, records, current ->
                     privateProductPhotoSync().cacheSetupHeads(staged, session, records, current)
                 }
             } else null,
-            primaryProjectionFactory = if (primaryCheckoutEnabled) {
-                { verified, member, current ->
+            primaryProjectionFactory = { verified, member, current ->
                     val marker = liveMarker(verified.datasetId)
                     if (marker == null || marker.epoch != verified.epoch || !current()) null
                     else primaryCheckoutConnection(verified.datasetId, marker, member, current)?.let {
                         com.nadim.bikepart.sync.PrimaryFreshSetupProjection(it.client, member)
                     }
-                }
-            } else null)
+                })
 
     override val outboxActorChanges: Flow<String?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { source -> trySend(source.currentUser?.uid) }

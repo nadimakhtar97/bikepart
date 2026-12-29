@@ -107,11 +107,11 @@ internal class ShopSyncCoordinator @Inject constructor(
                     else if (member.role == ShopRole.Admin && shop.managedPhotoState() == null)
                         launch { observePhotos(shop, member, ::active) }
                 }
-                if (!session.primaryCheckoutEnabled) launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
+                if (!session.primaryCheckoutEnabled && !session.sharedCheckoutShop) launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
                 if (member != null && verified && session.primaryCheckoutEnabled) launch {
                     observePrimaryCheckout(shop, member, ::active)
                 }
-                if (member != null && verified && !session.primaryCheckoutEnabled) launch {
+                if (member != null && verified && !session.primaryCheckoutEnabled && !session.sharedCheckoutShop) launch {
                     val receiver = stockReceiver ?: return@launch
                     observeSync("stock") {
                         repository.withRemoteSubmissions(shop, ::active) {

@@ -1043,7 +1043,6 @@ private fun AuthorizedShopApp(
                                         }
                                         // The legacy key only reaches here defensively after state restore.
                                         is Screen.CatalogSync, is Screen.SyncStatus -> {
-                                            val stockSync by model.stockSync.collectAsStateWithLifecycle()
                                             val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
                                             val liveSync by model.liveSync.collectAsStateWithLifecycle()
                                             val primarySetup by model.primaryDeviceSetup.collectAsStateWithLifecycle()
@@ -1056,10 +1055,7 @@ private fun AuthorizedShopApp(
                                             LaunchedEffect(primaryCheckoutEnabled, checkoutAccess, remoteAccessVerified, primaryCheckoutStatus?.state, busy) {
                                                 if (primaryCheckoutEnabled && !busy) model.refreshPrimaryDeviceSetup()
                                             }
-                                            SyncStatusRoute(shop, stockSync, photoStatus, busy,
-                                                model.offlineDeviceDesignationId,
-                                                model::assignOfflineCheckout, model::retryStockChange,
-                                                model::reconcileOfflineSale, model::retireOfflineCheckout,
+                                            SyncStatusRoute(shop, photoStatus, busy,
                                                 liveSync, primaryCheckoutEnabled = primaryCheckoutEnabled,
                                                 primarySetup = primarySetup,
                                                 primarySetupVerifiedAccess = checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified,
