@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import com.nadim.bikepart.sync.mayRegisterPrimaryDevice
 import android.content.Context
 import com.google.firebase.firestore.FirebaseFirestoreException
 import androidx.lifecycle.ViewModel
@@ -350,8 +351,12 @@ class ShopViewModel @Inject internal constructor(
         val member = account.membership ?: return
         val revision = accessRevision
         if (account.status != ShopAccess.Status.Verified) return
-        val permitted = if (action == com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select) member.role == ShopRole.Admin
-            else member.allows(ShopPermission.Checkout)
+        val permitted = when (action) {
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select -> member.role == ShopRole.Admin
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Enroll -> member.mayRegisterPrimaryDevice()
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Activate -> member.allows(ShopPermission.Checkout)
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Inspect -> false
+        }
         if (!permitted || busy.value) return
         primaryDeviceSetupJob?.cancel()
         primaryDeviceSetupError.value = null

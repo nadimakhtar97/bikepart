@@ -19,6 +19,12 @@ internal data class PrimaryDeviceSetupState(
 
 internal enum class PrimaryDeviceSetupAction { Inspect, Enroll, Select, Activate }
 
+/** Enrollment proves a device, not a sale permission. Stock-only staff can
+ * submit inventory requests, but selection/activation still require checkout. */
+internal fun ShopMembership.mayRegisterPrimaryDevice(): Boolean =
+    listOf(ShopPermission.Checkout, ShopPermission.EditProducts, ShopPermission.ReceiveStock, ShopPermission.CorrectStock).any(::allows)
+
+
 /** Explicit setup only: creating a key is not enrollment, Admin selection is
  * not activation, and an offline read never creates stock authority. */
 internal class PrimaryDeviceSetup(
@@ -63,7 +69,7 @@ internal class PrimaryDeviceSetup(
     }
 
     suspend fun enroll(shop: Shop, current: () -> Boolean): PrimaryDeviceSetupState {
-        if (!member.allows(ShopPermission.Checkout)) throw PrimaryCheckoutFailure("authority-denied")
+        if (!member.mayRegisterPrimaryDevice()) throw PrimaryCheckoutFailure("authority-denied")
         val verified = client(shop, current)
         val signer = createForEnrollment()
         requireCurrent(current)

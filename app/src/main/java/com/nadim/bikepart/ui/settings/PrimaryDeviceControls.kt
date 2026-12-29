@@ -20,6 +20,7 @@ import com.nadim.bikepart.R
 import com.nadim.bikepart.sync.PrimaryDeviceSetupState
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.mayRegisterPrimaryDevice
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.components.ShopGroup
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
@@ -60,7 +61,7 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
         Text(stringResource(R.string.primary_setup_help), style = MaterialTheme.typography.bodyMedium)
         if (primaryReady && !online) Text(stringResource(R.string.primary_setup_offline_ready), style = MaterialTheme.typography.bodyMedium)
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        if (seller) {
+        if (member.mayRegisterPrimaryDevice()) {
             if (code != null && state?.enrollmentVerified == true) {
                 Text(stringResource(R.string.primary_setup_phone_code), style = MaterialTheme.typography.labelLarge)
                 Text(code, style = MaterialTheme.typography.bodyMedium)
@@ -73,7 +74,7 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
                     Text(stringResource(R.string.primary_setup_register))
                 }
             }
-            if (state?.mayActivate == true) ShopPrimaryButton(stringResource(R.string.primary_setup_activate),
+            if (seller && state?.mayActivate == true) ShopPrimaryButton(stringResource(R.string.primary_setup_activate),
                 enabled = !busy && online, onClick = onActivate)
         }
         if (selecting) {
