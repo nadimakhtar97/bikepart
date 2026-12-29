@@ -29,3 +29,7 @@ export const primaryCheckoutStockSnapshotPage=handlers.primaryCheckoutStockSnaps
 export const primaryCheckoutHistoryPage=handlers.primaryCheckoutHistoryPage
 
 export const primaryCheckoutSecondaryStockRequest=handlers.primaryCheckoutSecondaryStockRequest
+
+export const primaryCheckoutRequestDrain=handlers.primaryCheckoutRequestDrain
+export const primaryCheckoutBeginSeal=handlers.primaryCheckoutBeginSeal
+export const primaryCheckoutFinishSeal=handlers.primaryCheckoutFinishSeal

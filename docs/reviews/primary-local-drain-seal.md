@@ -1,0 +1,7 @@
+# Permanently close the old checkout phone before replacement
+
+Admin starts a drain while the old phone is still selected. A matching verified drain status is saved inside Room by the processor, stock/checkout/catalog routers or device-setup inspection. From that transaction onward the old phone cannot start another sale or change stock, including after disconnect or restart. Existing server-admitted claims may finish and the signed local journal may publish in sequence; the drain does not grant any new actor a permission.
+
+When both server queues are empty, a seal challenge binds the exact old scope, epoch, installation and last confirmed sequence. Room first checks the same local and confirmed sequence, no pending signed journal, and no unfinished incoming checkout or stock claim. It commits a one-way sealed state and exact drain ID **before** signing the challenge. If the HTTPS response is lost, a retry recovers the retired state without reopening offline checkout. Even a stale active response cannot reverse the seal. A replacement has not yet been activated by this change; the next phase verifies the new phone's complete historical baseline and its enrolled key.
+
+The local drain state is device-only and is never copied into portable backups. Pre-release Room stays at schema version 1; regenerate the exact portable backup contract, no migration. No hosted data or deployment changes.

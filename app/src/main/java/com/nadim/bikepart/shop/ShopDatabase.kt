@@ -274,6 +274,10 @@ internal interface ShopDao {
     @Query("SELECT EXISTS(SELECT 1 FROM live_record_versions WHERE audience = 'private')")
     suspend fun hasPrivateSetupRecords(): Boolean
 
+    @Query("""SELECT EXISTS(SELECT 1 FROM secondary_checkout_requests WHERE direction = 'incoming' AND state NOT IN ('applied','rejected'))
+        OR EXISTS(SELECT 1 FROM secondary_stock_requests WHERE direction = 'incoming' AND state NOT IN ('confirmed','rejected'))""")
+    suspend fun hasUnfinishedPrimaryClaims(): Boolean
+
     @Query("SELECT * FROM primary_local_authority WHERE id = 1")
     suspend fun primaryAuthority(): PrimaryLocalAuthorityRow?
     @Upsert suspend fun putPrimaryAuthority(row: PrimaryLocalAuthorityRow)

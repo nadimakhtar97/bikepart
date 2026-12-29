@@ -88,7 +88,7 @@ internal class PrimaryStockRouter(private val device: PrimaryCheckoutDeviceSigne
         }
         if (!networkValidated) {
             val grant = initial ?: throw PrimaryCheckoutFailure("primary-stock-offline-secondary")
-            if (grant.blocked || grant.installationId != signer.publicIdentity.installationId || grant.datasetId != shop.datasetId())
+            if (grant.blocked || grant.drainState != "active" || grant.installationId != signer.publicIdentity.installationId || grant.datasetId != shop.datasetId())
                 throw PrimaryCheckoutFailure("authority-not-ready")
             return local(grant.scope()).also { Timber.d("step=primary_stock_route outcome=offline_primary") }
         }
@@ -109,7 +109,8 @@ internal class PrimaryStockRouter(private val device: PrimaryCheckoutDeviceSigne
                 shop.blockLocalPrimaryAuthority(fresh.scope(), fresh.authorityEpoch)
                 throw PrimaryCheckoutFailure("authority-session-changed")
             }
-            if (fresh.blocked || status.state != "active" || fresh.installationId != signer.publicIdentity.installationId)
+            if (status.state == "draining") shop.markLocalPrimaryDraining(fresh.scope(), fresh.authorityEpoch, fresh.installationId)
+            if (fresh.blocked || fresh.drainState != "active" || status.state != "active" || fresh.installationId != signer.publicIdentity.installationId)
                 throw PrimaryCheckoutFailure("authority-not-ready")
             if (confirmed < fresh.lastConfirmedSequence) throw PrimaryCheckoutFailure("retry")
             return local(scope).also { Timber.d("step=primary_stock_route outcome=online_primary") }

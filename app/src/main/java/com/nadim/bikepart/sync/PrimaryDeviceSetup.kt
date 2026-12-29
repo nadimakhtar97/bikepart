@@ -47,10 +47,16 @@ internal class PrimaryDeviceSetup(
 
     private suspend fun state(shop: Shop, signer: PrimaryCheckoutDeviceSigner?, scope: PrimaryCheckoutScope?,
         status: PrimaryAuthorityStatus?, enrolled: Boolean, current: () -> Boolean): PrimaryDeviceSetupState {
-        val grant = shop.primaryLocalAuthority()
+        val before = shop.primaryLocalAuthority()
         val code = signer?.publicIdentity?.installationId
+        if (status?.state == "draining" && before != null && before.scope() == scope &&
+            status.primaryInstallationId == before.installationId && status.authorityEpoch == before.authorityEpoch) {
+            requireCurrent(current)
+            shop.markLocalPrimaryDraining(before.scope(), before.authorityEpoch, before.installationId)
+        }
+        val grant = shop.primaryLocalAuthority()
         val selected = code != null && status?.primaryInstallationId == code
-        val localReady = grant != null && !grant.blocked && grant.installationId == code &&
+        val localReady = grant != null && !grant.blocked && grant.drainState == "active" && grant.installationId == code &&
             grant.datasetId == shop.datasetId() && (scope == null || grant.scope() == scope) &&
             (status == null || (selected && status.state == "active" && status.authorityEpoch == grant.authorityEpoch &&
                 status.lastConfirmedSequence?.let { it <= grant.lastLocalSequence } == true)) &&

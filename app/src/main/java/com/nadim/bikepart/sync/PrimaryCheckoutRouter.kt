@@ -69,7 +69,7 @@ internal class PrimaryCheckoutRouter(
         if (!networkValidated) {
             val local = initialLocal
             if (local == null) throw PrimaryCheckoutFailure("primary-offline-secondary")
-            if (local.blocked || local.installationId != signer.publicIdentity.installationId ||
+            if (local.blocked || local.drainState != "active" || local.installationId != signer.publicIdentity.installationId ||
                 local.datasetId != shop.datasetId()) throw PrimaryCheckoutFailure("authority-not-ready")
             val outcome = shop.checkoutAsPrimaryOutcome(local.scope(), signer, member, cartId, expectedVersion, cash, current)
             Timber.d("step=primary_checkout_route outcome=offline_primary")
@@ -95,7 +95,8 @@ internal class PrimaryCheckoutRouter(
                 shop.blockLocalPrimaryAuthority(local.scope(), local.authorityEpoch)
                 throw PrimaryCheckoutFailure("authority-session-changed")
             }
-            if (local.blocked || status.state != "active" || local.installationId != signer.publicIdentity.installationId)
+            if (status.state == "draining") shop.markLocalPrimaryDraining(local.scope(), local.authorityEpoch, local.installationId)
+            if (local.blocked || local.drainState != "active" || status.state != "active" || local.installationId != signer.publicIdentity.installationId)
                 throw PrimaryCheckoutFailure("authority-not-ready")
             if (confirmed < local.lastConfirmedSequence) {
                 Timber.d("step=primary_checkout_route outcome=retry reason=stale_status")

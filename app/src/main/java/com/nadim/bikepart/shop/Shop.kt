@@ -2014,7 +2014,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         require(client.scope == scope)
         val next = activeTransaction {
             val authority = requireNotNull(dao.primaryAuthority())
-            check(!authority.blocked && authority.scope() == scope)
+            check(!authority.blocked && authority.drainState != "sealed" && authority.scope() == scope)
             if (!sessionCurrent()) throw CancellationException("Primary publication session changed")
             dao.pendingPrimaryLedger(1).singleOrNull()?.also {
                 check(it.kind in setOf("sale", "arrival", "correction", "catalog-stock") && it.sequence == authority.lastConfirmedSequence + 1 &&
@@ -2842,7 +2842,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         require(client.actorUid == member.uid && member.allows(ShopPermission.Checkout))
         val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
         val previous = activeTransaction {
-            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
+            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout, allowDraining = true)
             check(authority.authorityEpoch == request.authorityEpoch)
             dao.secondaryStockRequest(request.requestId)?.let {
                 requireIncomingStockClaim(request.requestId, primary, authority).also { saved ->
@@ -2855,7 +2855,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (claim.summary.state == "rejected" && claim.summary.rejectionReason == "permission-denied")
             throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("request-permission-revoked")
         return activeTransaction {
-            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
+            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout, allowDraining = true)
             val intent = requireNotNull(claim.intent)
             val payload = requireNotNull(claim.rawPayload)
             val origin = requireNotNull(claim.originInstallationId)
@@ -2887,7 +2887,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow = activeTransaction {
         val row = requireNotNull(dao.secondaryStockRequest(requestId))
         val primary = PrimaryCheckoutContext(scope, device, member, sessionCurrent)
-        val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
+        val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout, allowDraining = true)
         requireIncomingStockClaim(requestId, primary, authority)
         if (row.state != "claimed") {
             if (row.state in setOf("local-movement", "confirmed")) {
@@ -3032,7 +3032,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
         suspend fun load(): SecondaryStockRequestRow {
             val row = requireNotNull(dao.secondaryStockRequest(requestId))
-            return requireIncomingStockClaim(requestId, primary, requirePrimaryStockAuthority(primary, ShopPermission.Checkout))
+            return requireIncomingStockClaim(requestId, primary, requirePrimaryStockAuthority(primary, ShopPermission.Checkout, allowDraining = true))
         }
         val before = activeTransaction { load() }
         if (before.state == "rejected") return before
@@ -3056,12 +3056,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryCheckoutRequestRow {
         require(client.actorUid == member.uid)
         val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
-        activeTransaction { check(requirePrimaryStockAuthority(primary, ShopPermission.Checkout).authorityEpoch == request.authorityEpoch) }
+        activeTransaction { check(requirePrimaryStockAuthority(primary, ShopPermission.Checkout, allowDraining = true).authorityEpoch == request.authorityEpoch) }
         val claim = client.claim(device, request)
         if (claim.summary.state == "rejected" && claim.summary.rejectionReason == "permission-denied")
             throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("request-permission-revoked")
         return activeTransaction {
-            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
+            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout, allowDraining = true)
             check(authority.authorityEpoch == claim.summary.authorityEpoch)
             val payload = requireNotNull(claim.payload)
             val origin = requireNotNull(claim.originInstallationId)
@@ -3111,6 +3111,40 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         dao.pendingPrimaryLedger(limit)
     }
 
+    /** Verified drain state is a durable one-way fence. Prior online status
+     * or a fresh loss of network can never reopen new local stock mutations. */
+    internal suspend fun markLocalPrimaryDraining(scope: PrimaryCheckoutScope, authorityEpoch: Long,
+        installationId: String): Boolean = activeTransaction {
+        val authority = dao.primaryAuthority() ?: return@activeTransaction false
+        if (authority.blocked || authority.scope() != scope || authority.authorityEpoch != authorityEpoch ||
+            authority.installationId != installationId) return@activeTransaction false
+        check(authority.drainState in setOf("active", "draining", "sealed"))
+        if (authority.drainState == "active") {
+            dao.putPrimaryAuthority(authority.copy(drainState = "draining"))
+            advanceRevision()
+        }
+        true
+    }
+
+    /** The local irreversible seal is persisted before signing the server
+     * challenge. Every local claim and committed ledger row must be confirmed. */
+    internal suspend fun sealLocalPrimaryAuthority(challenge: com.nadim.bikepart.sync.PrimarySealChallenge,
+        current: () -> Boolean): Boolean = activeTransaction {
+        challenge.canonicalBytes()
+        if (!current()) throw CancellationException("Primary seal session changed")
+        val authority = dao.primaryAuthority() ?: return@activeTransaction false
+        if (authority.blocked || authority.scope() != challenge.scope || authority.authorityEpoch != challenge.authorityEpoch ||
+            authority.installationId != challenge.installationId || authority.lastLocalSequence != challenge.lastConfirmedSequence ||
+            authority.lastConfirmedSequence != challenge.lastConfirmedSequence || dao.pendingPrimaryLedger(1).isNotEmpty() ||
+            dao.hasUnfinishedPrimaryClaims()) return@activeTransaction false
+        if (authority.drainState == "sealed") return@activeTransaction authority.sealedDrainId == challenge.drainId
+        if (authority.drainState != "draining") return@activeTransaction false
+        dao.putPrimaryAuthority(authority.copy(drainState = "sealed", sealedDrainId = challenge.drainId))
+        if (!current()) throw CancellationException("Primary seal session changed")
+        advanceRevision()
+        true
+    }
+
     /** Persist authoritative denial/retirement without deleting the grant or
      * its undispatched receipts. A stale active result cannot clear this latch;
      * retirement and reconciled replacement are separate workflows.
@@ -3131,7 +3165,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         sessionCurrent: () -> Boolean = { true }): Boolean = activeTransaction {
         if (!sessionCurrent()) throw CancellationException("Primary publication session changed")
         val authority = dao.primaryAuthority() ?: return@activeTransaction false
-        if (authority.blocked || authority.scope() != scope || authority.authorityEpoch != authorityEpoch) return@activeTransaction false
+        if (authority.blocked || authority.drainState == "sealed" || authority.scope() != scope || authority.authorityEpoch != authorityEpoch) return@activeTransaction false
         val row = dao.primaryLedgerOperation(operationId) ?: return@activeTransaction false
         if (row.authorityEpoch != authorityEpoch || row.sequence != sequence ||
             row.installationId != authority.installationId || row.datasetId != scope.datasetId || row.liveEpoch != scope.liveEpoch || row.checkoutFence != scope.checkoutFence ||
@@ -3175,10 +3209,12 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val member: ShopMembership, val sessionCurrent: () -> Boolean,
     )
 
-    private suspend fun requirePrimaryStockAuthority(primary: PrimaryCheckoutContext, permission: ShopPermission): PrimaryLocalAuthorityRow {
+    private suspend fun requirePrimaryStockAuthority(primary: PrimaryCheckoutContext, permission: ShopPermission,
+        allowDraining: Boolean = false): PrimaryLocalAuthorityRow {
         check(primary.sessionCurrent() && primary.member.allows(permission))
         val authority = requireNotNull(dao.primaryAuthority())
-        check(!authority.blocked && authority.scope() == primary.scope && authority.datasetId == dao.datasetId() &&
+        check(!authority.blocked && (authority.drainState == "active" || allowDraining && authority.drainState == "draining") &&
+            authority.scope() == primary.scope && authority.datasetId == dao.datasetId() &&
             authority.installationId == primary.device.publicIdentity.installationId)
         return authority
     }
@@ -3498,7 +3534,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryCheckoutRequestRow =
         activeTransaction {
             val primary = PrimaryCheckoutContext(scope, device, member, sessionCurrent)
-            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
+            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout, allowDraining = true)
             val row = requireIncomingClaim(requestId, primary, authority)
             if (row.state != "claimed") return@activeTransaction row
             suspend fun reject(reason: String): SecondaryCheckoutRequestRow {
@@ -3553,14 +3589,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         require(client.actorUid == member.uid)
         val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
         val before = activeTransaction {
-            requireIncomingClaim(requestId, primary, requirePrimaryStockAuthority(primary, ShopPermission.Checkout))
+            requireIncomingClaim(requestId, primary, requirePrimaryStockAuthority(primary, ShopPermission.Checkout, allowDraining = true))
         }
         if (before.state == "rejected") return before
         check(before.state == "local-rejected")
         val reason = requireNotNull(before.rejectionReason)
         val response = client.reject(device, before.summary(), reason)
         return activeTransaction {
-            val row = requireIncomingClaim(requestId, primary, requirePrimaryStockAuthority(primary, ShopPermission.Checkout))
+            val row = requireIncomingClaim(requestId, primary, requirePrimaryStockAuthority(primary, ShopPermission.Checkout, allowDraining = true))
             check(response.summary.rejectionReason == reason && response.summary.payloadSha256 == row.payloadSha256)
             if (row.state == "rejected") return@activeTransaction row
             check(row == before)

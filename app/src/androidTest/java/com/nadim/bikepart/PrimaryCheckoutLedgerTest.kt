@@ -597,6 +597,64 @@ class PrimaryCheckoutLedgerTest {
         }
     }
 
+    @Test fun drainingPersistsOfflineFenceButAdmittedClaimAndExactLedgerCanFinishBeforeIrreversibleSeal() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Synthetic drain part", shop.snapshot().categories.first().id, "", "10", "25")
+            val device = signer(); val scope = bind(shop, context, name, device)
+            val local = shop.createCart(); val version = shop.saveCart(local, 0, "", mapOf(product to "1"))
+            shop.checkoutAsPrimary(scope, device, owner, local, version, "25") { true }
+            val pending = shop.pendingPrimaryLedger().single()
+            assertTrue(shop.markLocalPrimaryDraining(scope, 1L, device.publicIdentity.installationId))
+            val next = shop.createCart(); val nextVersion = shop.saveCart(next, 0, "", mapOf(product to "1"))
+            assertTrue(runCatching { shop.checkoutAsPrimary(scope, device, owner, next, nextVersion, "25") { true } }.isFailure)
+            val stockMember = owner.copy(permissions = setOf(ShopPermission.ReceiveStock))
+            assertTrue(runCatching { shop.receiveStockAsPrimary(scope, device, stockMember, UUID.randomUUID().toString(), product, "1", "0") { true } }.isFailure)
+            val correctionMember = owner.copy(permissions = setOf(ShopPermission.CorrectStock))
+            assertTrue(runCatching { shop.correctStockAsPrimary(scope, device, correctionMember, UUID.randomUUID().toString(),
+                product, CorrectionKind.PhysicalCount, "9", "Synthetic count") { true } }.isFailure)
+            val catalogMember = ShopMembership("catalog-admin", ShopRole.Admin, emptySet())
+            assertTrue(runCatching { shop.createProductAsPrimary(scope, device, catalogMember, UUID.randomUUID().toString(),
+                "Synthetic blocked opening", shop.snapshot().categories.first().id, "", "1", "25") { true } }.isFailure)
+            assertEquals(9L, shop.snapshot().products.single().quantity)
+            Shop.open(context, name).use { reopened ->
+                assertEquals("draining", reopened.primaryLocalAuthority()?.drainState)
+                assertTrue(runCatching { reopened.checkoutAsPrimary(scope, device, owner, next, nextVersion, "25") { true } }.isFailure)
+            }
+            val sealId = UUID.randomUUID().toString()
+            fun challenge(sequence: Long) = com.nadim.bikepart.sync.PrimarySealChallenge(scope, sealId, owner.uid,
+                device.publicIdentity.installationId, 1L, sequence)
+            assertTrue(!shop.sealLocalPrimaryAuthority(challenge(0)) { true })
+            assertTrue(shop.acknowledgePrimaryLedger(scope, 1L, 1L, pending.operationId, pending.payloadSha256))
+            val secondary = signer()
+            val cart = SecondaryCheckoutCart(UUID.randomUUID().toString(), 2L, 1L, UUID.randomUUID().toString(), "Secondary",
+                "", "", "", 25L, listOf(com.nadim.bikepart.sync.SecondaryCheckoutLine(product, 1L, 25L)))
+            val raw = cart.payload(); val hash = com.nadim.bikepart.sync.secondaryPayloadHash(raw)
+            val summary = SecondaryCheckoutSummary(UUID.randomUUID().toString(), cart.cartId, "pending", 1L, hash)
+            val client = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ ->
+                JSONObject().put("requestId", summary.requestId).put("cartId", cart.cartId).put("state", "claimed")
+                    .put("authorityEpoch", 1L).put("payloadSha256", hash).put("payload", raw)
+                    .put("cashierUid", "secondary-cashier").put("originInstallationId", secondary.publicIdentity.installationId)
+            })
+            shop.claimSecondaryCheckoutRequest(summary, client, device, owner) { true }
+            assertTrue(!shop.sealLocalPrimaryAuthority(challenge(1)) { true })
+            assertEquals("local-sale", shop.executeClaimedSecondaryCheckout(summary.requestId, scope, device, owner) { true }.state)
+            val delegated = shop.pendingPrimaryLedger().single()
+            assertTrue(shop.acknowledgePrimaryLedger(scope, 1L, 2L, delegated.operationId, delegated.payloadSha256))
+            assertTrue(shop.sealLocalPrimaryAuthority(challenge(2)) { true })
+            assertEquals("sealed", shop.primaryLocalAuthority()?.drainState)
+            Shop.open(context, name).use { reopened ->
+                assertEquals("sealed", reopened.primaryLocalAuthority()?.drainState)
+                assertTrue(reopened.markLocalPrimaryDraining(scope, 1L, device.publicIdentity.installationId))
+                assertEquals("sealed", reopened.primaryLocalAuthority()?.drainState)
+                assertTrue(reopened.sealLocalPrimaryAuthority(challenge(2)) { true })
+                assertTrue(!reopened.sealLocalPrimaryAuthority(challenge(2).copy(drainId = UUID.randomUUID().toString())) { true })
+                assertTrue(runCatching { reopened.checkoutAsPrimary(scope, device, owner, next, nextVersion, "25") { true } }.isFailure)
+                assertEquals(8L, reopened.snapshot().products.single().quantity)
+                assertEquals(2, reopened.salesForTest().size)
+            }
+        }
+    }
+
     private suspend fun withShop(action: suspend (Shop, Context, String) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "primary-ledger-${UUID.randomUUID()}.db"

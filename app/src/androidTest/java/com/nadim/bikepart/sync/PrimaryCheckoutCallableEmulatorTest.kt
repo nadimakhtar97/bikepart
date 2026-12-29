@@ -237,7 +237,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 } }.isFailure)
                 assertTrue(!localShop.snapshot().products.single { it.id == id }.archived)
                 verifyFreshFollower(localShop, scope, root, staffUid, staff, staffApp, firestorePort, functionPort)
-                verifyCrossEpochFeed(localShop, scope, root, ownerUid, ownerClient, signer, alias, id)
+                verifyCrossEpochFeed(localShop, scope, root, ownerUid, ownerClient, adminClient, ownerTransport, signer, alias, id)
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }
@@ -256,13 +256,39 @@ class PrimaryCheckoutCallableEmulatorTest {
     /** A synthetic server handoff isolates the cross-epoch feed contract; the
      * actual drain/seal/activation protocol is implemented separately. */
     private suspend fun verifyCrossEpochFeed(localShop: Shop, scope: PrimaryCheckoutScope, root: String,
-        ownerUid: String, client: PrimaryCheckoutClient, oldSigner: PrimaryCheckoutDeviceSigner, alias: String, productId: String) {
+        ownerUid: String, client: PrimaryCheckoutClient, admin: PrimaryCheckoutClient, transport: PrimaryCheckoutTransport,
+        oldSigner: PrimaryCheckoutDeviceSigner, alias: String, productId: String) {
         val prior = client.status()
         val oldEpoch = requireNotNull(prior.authorityEpoch)
         val beforeSequence = requireNotNull(prior.lastConfirmedSequence)
         val replacement = PrimaryCheckoutDeviceKeyStore(alias + "-replacement").createForEnrollment()
         val epoch = oldEpoch + 1
         seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "owner", "permissions" to listOf("receiveStock", "correctStock")))
+        val member = ShopMembership(ownerUid, ShopRole.Owner, setOf(ShopPermission.ReceiveStock, ShopPermission.CorrectStock))
+        assertEquals("draining", admin.requestDrain(prior).state)
+        val processor = PrimaryCheckoutProcessor(client, SecondaryCheckoutClient(scope, ownerUid, transport), oldSigner, member,
+            SecondaryStockRequestClient(scope, ownerUid, transport))
+        var lostSealResponse = false
+        val lossyClient = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, payload ->
+            transport.call(action, payload).also {
+                if (action == "FinishSeal") {
+                    lostSealResponse = true
+                    throw PrimaryCheckoutFailure("retry")
+                }
+            }
+        })
+        val lossyProcessor = PrimaryCheckoutProcessor(lossyClient, SecondaryCheckoutClient(scope, ownerUid, transport), oldSigner,
+            member, SecondaryStockRequestClient(scope, ownerUid, transport))
+        assertTrue(runCatching { lossyProcessor.drainOnce(localShop) { true } }.isFailure)
+        assertTrue(lostSealResponse)
+        assertEquals("sealed", localShop.primaryLocalAuthority()?.drainState)
+        assertEquals("retired", processor.drainOnce(localShop) { true }.state)
+        assertEquals("retired", client.status().state)
+        assertEquals("sealed", localShop.primaryLocalAuthority()?.drainState)
+        assertTrue(requireNotNull(localShop.primaryLocalAuthority()).blocked)
+        assertEquals(beforeSequence, client.status().lastConfirmedSequence)
+        // Synthetic replacement selector until the separate prepared-baseline
+        // activation protocol is implemented. The old local seal is real.
         seed("$root/checkoutAuthority/current", mapOf("schemaVersion" to 1, "state" to "active", "datasetId" to scope.datasetId,
             "liveEpoch" to scope.liveEpoch, "authorityEpoch" to epoch, "primaryInstallationId" to replacement.publicIdentity.installationId,
             "publicKeySpki" to replacement.publicIdentity.spkiBase64Url, "lastConfirmedSequence" to beforeSequence))
