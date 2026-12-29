@@ -1,0 +1,7 @@
+# Keep stock and history continuous when primary phone changes
+
+A primary replacement must not rewrite 50,000 stock rows or reset the sale/stock sequence. The server now stores one ordered projection feed across all authority epochs. Historical operation records keep their original epoch and sequence. A currently verified writer may use an untouched stock head from an earlier epoch, provided its exact scope, quantity and revision are still valid. Any changed head receives the new writer's epoch. Old signing authority and future/invalid epochs remain rejected.
+
+Follower stock pages use the currently verified authority epoch for their read-only projection. History pages include the original event epoch, so old receipts, arrivals, corrections and private cost evidence remain exact. No inventory is deducted by history import, and hidden receipt entries still disclose no receipt data. This is a pre-release contract; no hosted migration is required. Actual draining, seal, replacement activation, lost-phone reconciliation and follower rebind remain separately gated.
+
+Tests exercise an explicit synthetic epoch change with a new signing key, an untouched old head, monotonic stock updates, exact historical epochs and old-key rejection; an Android Room test verifies original movement epochs and the unchanged current quantity. The actual local Firebase test uses synthetic authority state only, not a deployed replacement workflow.

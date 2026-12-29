@@ -237,6 +237,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 } }.isFailure)
                 assertTrue(!localShop.snapshot().products.single { it.id == id }.archived)
                 verifyFreshFollower(localShop, scope, root, staffUid, staff, staffApp, firestorePort, functionPort)
+                verifyCrossEpochFeed(localShop, scope, root, ownerUid, ownerClient, signer, alias, id)
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }
@@ -244,12 +245,56 @@ class PrimaryCheckoutCallableEmulatorTest {
             localShop.close()
             context.deleteDatabase(dbName)
             KeyStore.getInstance("AndroidKeyStore").apply {
-                load(null); deleteEntry(alias); deleteEntry(alias + "-staff"); deleteEntry(alias + "-other")
+                load(null); deleteEntry(alias); deleteEntry(alias + "-staff"); deleteEntry(alias + "-other"); deleteEntry(alias + "-replacement")
             }
             ownerApp.delete()
             adminApp.delete()
             staffApp.delete()
         }
+    }
+
+    /** A synthetic server handoff isolates the cross-epoch feed contract; the
+     * actual drain/seal/activation protocol is implemented separately. */
+    private suspend fun verifyCrossEpochFeed(localShop: Shop, scope: PrimaryCheckoutScope, root: String,
+        ownerUid: String, client: PrimaryCheckoutClient, oldSigner: PrimaryCheckoutDeviceSigner, alias: String, productId: String) {
+        val prior = client.status()
+        val oldEpoch = requireNotNull(prior.authorityEpoch)
+        val beforeSequence = requireNotNull(prior.lastConfirmedSequence)
+        val replacement = PrimaryCheckoutDeviceKeyStore(alias + "-replacement").createForEnrollment()
+        val epoch = oldEpoch + 1
+        seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "owner", "permissions" to listOf("receiveStock", "correctStock")))
+        seed("$root/checkoutAuthority/current", mapOf("schemaVersion" to 1, "state" to "active", "datasetId" to scope.datasetId,
+            "liveEpoch" to scope.liveEpoch, "authorityEpoch" to epoch, "primaryInstallationId" to replacement.publicIdentity.installationId,
+            "publicKeySpki" to replacement.publicIdentity.spkiBase64Url, "lastConfirmedSequence" to beforeSequence))
+        val before = localShop.snapshot().products.single { it.id == productId }.quantity
+        val snapshot = client.stockSnapshotPage(epoch, null, null)
+        assertEquals(before, snapshot.heads.single { it.productId == productId }.onHand)
+        assertTrue(snapshot.heads.all { it.authorityEpoch == epoch })
+        val operation = UUID.randomUUID().toString()
+        val payload = JSONObject().put("schemaVersion", 1).put("kind", "arrival").put("actorUid", ownerUid)
+            .put("operationId", operation).put("productId", productId).put("quantity", "1")
+            .put("before", before.toString()).put("after", (before + 1).toString()).put("recordedAt", "123456").toString()
+        val oldProof = PrimaryStockProof(scope, oldEpoch, oldSigner.publicIdentity.installationId, ownerUid, operation,
+            beforeSequence + 1, secondaryPayloadHash(payload))
+        assertTrue(runCatching { client.publishStockOperation("arrival", oldProof, payload, oldSigner.signStock(oldProof)) }.isFailure)
+        val proof = oldProof.copy(authorityEpoch = epoch, installationId = replacement.publicIdentity.installationId)
+        assertEquals(beforeSequence + 1, client.publishStockOperation("arrival", proof, payload, replacement.signStock(proof)).sequence)
+        val projection = client.projectionPage(epoch, beforeSequence)
+        assertEquals(beforeSequence + 1, projection.nextSequence)
+        assertEquals(before + 1, projection.heads.single().onHand)
+        var cursor = 0L
+        var audience: String? = null
+        var sawOriginal = false
+        var sawReplacement = false
+        while (cursor < beforeSequence + 1) {
+            val history = client.historyPage(epoch, cursor, audience)
+            for (entry in history.entries) {
+                if (entry.sequence <= beforeSequence) { assertEquals(oldEpoch, entry.authorityEpoch); sawOriginal = true }
+                else { assertEquals(epoch, entry.authorityEpoch); assertEquals(operation, entry.operationId); sawReplacement = true }
+            }
+            cursor = history.nextSequence; audience = history.audienceKey
+        }
+        assertTrue(sawOriginal && sawReplacement)
     }
 
     private suspend fun verifyFreshFollower(localShop: Shop, scope: PrimaryCheckoutScope, root: String,
@@ -1168,6 +1213,7 @@ class PrimaryCheckoutCallableEmulatorTest {
         fun field(value: Any): JSONObject = when (value) {
             is Boolean -> JSONObject().put("booleanValue", value)
             is Int -> JSONObject().put("integerValue", value.toString())
+            is Long -> JSONObject().put("integerValue", value.toString())
             is String -> JSONObject().put("stringValue", value)
             is Map<*, *> -> JSONObject().put("mapValue", JSONObject().put("fields", JSONObject().apply {
                 value.forEach { (key, item) -> put(key as String, field(requireNotNull(item))) }

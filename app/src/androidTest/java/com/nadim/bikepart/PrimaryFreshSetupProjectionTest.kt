@@ -141,7 +141,7 @@ class PrimaryFreshSetupProjectionTest {
                             historyCalls++
                             val next = minOf(after + 20L, 1_000L)
                             val rows = JSONArray()
-                            for (i in after+1..next) rows.put(JSONObject().put("sequence", i).put("kind", "hidden"))
+                            for (i in after+1..next) rows.put(JSONObject().put("sequence", i).put("authorityEpoch", 1L).put("kind", "hidden"))
                             JSONObject().put("authorityEpoch", 1L).put("audienceKey", audience).put("afterSequence", after)
                                 .put("nextSequence", next).put("lastConfirmedSequence", 1_000L).put("entries", rows)
                         }
@@ -180,6 +180,47 @@ class PrimaryFreshSetupProjectionTest {
         assertTrue(first.name() != setup.stageIdentity(8L, 0L) { true }.name())
         selected = "a".repeat(64); epoch = 2L
         assertTrue(first.name() != setup.stageIdentity(8L, 0L) { true }.name())
+        Unit
+    }
+
+
+    @Test fun historyAcrossAuthorityEpochsPreservesOriginalMovementEpochAndDoesNotChangeCurrentBalance() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "primary-cross-epoch-history-${UUID.randomUUID()}.db"
+        val admin = ShopMembership("synthetic-admin", ShopRole.Admin, emptySet())
+        try {
+            Shop.open(context, name).use { shop ->
+                val category = shop.snapshot().categories.first().id
+                val product = shop.createProduct("Synthetic epoch part", category, "", "10", "20")
+                val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+                val audience = primaryHistoryAudience(admin)
+                fun movement(kind: String, sequence: Long, authorityEpoch: Long, before: String, after: String, quantity: String): JSONObject {
+                    val operation = UUID.randomUUID().toString()
+                    val payload = JSONObject().put("schemaVersion", 1).put("kind", kind).put("operationId", operation)
+                        .put("productId", product).put("before", before).put("after", after).put("quantity", quantity)
+                        .put("recordedAt", "100").apply {
+                            if (kind == "correction") put("correctionKind", "Damage").put("reason", "Synthetic damage")
+                            else put("unitCostRupees", "7")
+                        }.toString()
+                    return JSONObject().put("sequence", sequence).put("authorityEpoch", authorityEpoch).put("kind", kind)
+                        .put("operationId", operation).put("payload", payload).put("payloadSha256", com.nadim.bikepart.sync.secondaryPayloadHash(payload))
+                }
+                val rows = JSONArray().put(movement("arrival", 1L, 1L, "8", "10", "2"))
+                    .put(movement("correction", 2L, 2L, "10", "9", "1"))
+                val body = JSONObject().put("authorityEpoch", 2L).put("audienceKey", audience).put("afterSequence", 0L)
+                    .put("nextSequence", 2L).put("lastConfirmedSequence", 2L).put("entries", rows)
+                val page = com.nadim.bikepart.sync.PrimaryHistoryPage.read(body, scope, 2L, 0L, null, 20)
+                assertEquals(2L, shop.applyPrimaryHistoryPage(page, admin) { true })
+                val history = shop.restoreHistory()
+                assertEquals(1L, history.arrivals.single().authorityEpoch)
+                assertEquals(2L, history.corrections.single().authorityEpoch)
+                assertEquals(7L, history.arrivals.single().unitCostRupees)
+                assertEquals(10L, shop.snapshot().products.single().quantity)
+                assertEquals(2L, shop.primaryHistorySequence(scope, 2L, admin))
+                rows.getJSONObject(1).put("authorityEpoch", 3L)
+                assertTrue(runCatching { com.nadim.bikepart.sync.PrimaryHistoryPage.read(body, scope, 2L, 0L, null, 20) }.isFailure)
+            }
+        } finally { context.deleteDatabase(name) }
         Unit
     }
 

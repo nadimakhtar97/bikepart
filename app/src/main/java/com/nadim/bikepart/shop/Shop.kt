@@ -2745,7 +2745,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     !dao.hasOtherOriginCartNumber(origin, number, id))
                 val sale = SaleRow(id, id, number, body.text("customer"), body.amount("recordedAt"), revision,
                     total, cash, cash - total, origin, body.text("originLabel"),
-                    if (body.has("customerPhone")) body.text("customerPhone") else "", cashier, page.authorityEpoch, event.sequence)
+                    if (body.has("customerPhone")) body.text("customerPhone") else "", cashier, event.authorityEpoch, event.sequence)
                 if (body.has("draftDisplay")) {
                     val display = SecondaryDraftDisplay.read(body.getJSONObject("draftDisplay"))
                     val label = DraftNumberRow(id, origin, display.day, display.ordinal)
@@ -2778,7 +2778,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     val old = dao.arrival(id)
                     val revision = old?.revision ?: Math.addExact(requireNotNull(dao.state()).revision, 1L)
                     val row = ArrivalRow(id, product, quantity, privateCost ?: 0L, before, after, recordedAt,
-                        revision, null, page.authorityEpoch, event.sequence, privateCost != null)
+                        revision, null, event.authorityEpoch, event.sequence, privateCost != null)
                     if (old == null) {
                         dao.insertArrival(row)
                         advanceRevision()
@@ -2801,7 +2801,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     val old = dao.correction(id)
                     val row = CorrectionRow(id, product, kind.name, quantity, reason, before, after,
                         movement.takeIf { it != 0L }, recordedAt, old?.revision ?: Math.addExact(requireNotNull(dao.state()).revision, 1L),
-                        page.authorityEpoch, event.sequence)
+                        event.authorityEpoch, event.sequence)
                     if (old == null) { dao.insertCorrection(row); advanceRevision() } else check(old == row)
                 }
             }

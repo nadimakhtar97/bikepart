@@ -44,7 +44,7 @@ class PrimaryFreshSetupActivationTest {
                                 .put("authorityEpoch", 1L).put("productId", id).put("operationId", id).put("revision", 1L).put("onHand", "7")))
                         "HistoryPage" -> JSONObject().put("authorityEpoch", 1L).put("audienceKey", primaryHistoryAudience(actor))
                             .put("afterSequence", 0L).put("nextSequence", 1L).put("lastConfirmedSequence", 1L)
-                            .put("entries", JSONArray().put(JSONObject().put("sequence", 1L).put("kind", "hidden")))
+                            .put("entries", JSONArray().put(JSONObject().put("sequence", 1L).put("authorityEpoch", 1L).put("kind", "hidden")))
                         else -> error("Unexpected $action")
                     }
                 }
