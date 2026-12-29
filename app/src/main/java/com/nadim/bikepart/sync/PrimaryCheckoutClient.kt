@@ -74,7 +74,7 @@ private fun JSONObject.status(): PrimaryAuthorityStatus {
  */
 internal class PrimaryCheckoutClient(
     internal val scope: PrimaryCheckoutScope,
-    private val actorUid: String,
+    internal val actorUid: String,
     private val transport: PrimaryCheckoutTransport,
 ) {
     init {

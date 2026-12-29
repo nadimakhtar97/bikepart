@@ -292,6 +292,13 @@ internal interface ShopDao {
         ('unsent','submit-pending','pending','claimed','local-sale','local-rejected','confirmed') OR (state = 'rejected' AND rejectionReason = 'cart-already-sold'))
         ORDER BY requestId LIMIT :limit""")
     suspend fun pendingSecondaryCheckoutRequests(direction: String, limit: Int): List<SecondaryCheckoutRequestRow>
+    @Query("""SELECT * FROM secondary_checkout_requests WHERE direction = :direction AND actorUid = :actorUid
+        AND installationId = :installationId AND datasetId = :datasetId AND liveEpoch = :liveEpoch
+        AND authorityEpoch = :epoch AND checkoutFence = :fence AND (state IN
+        ('unsent','submit-pending','pending','claimed','local-sale','local-rejected','confirmed') OR (state = 'rejected' AND rejectionReason = 'cart-already-sold'))
+        ORDER BY requestId LIMIT :limit""")
+    suspend fun pendingActorSecondaryCheckoutRequests(direction: String, actorUid: String, installationId: String,
+        datasetId: String, liveEpoch: String, epoch: Long, fence: Long, limit: Int): List<SecondaryCheckoutRequestRow>
 
     @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
     @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
