@@ -137,7 +137,8 @@ internal class ShopRepository @Inject constructor(
 
     fun observeCheckoutReceipt(shop: Shop, cartId: String, member: ShopMembership): Flow<Sale?> =
         if (member.allows(ShopPermission.Checkout) && isCurrent(shop)) {
-            shop.observeCheckoutReceipt(cartId, member.uid, offlineDevice.get().designationId).untilShopReplaced(null)
+            if (session.primaryCheckoutEnabled) shop.observePrimaryCheckoutReceipt(cartId, member.uid).untilShopReplaced(null)
+            else shop.observeCheckoutReceipt(cartId, member.uid, offlineDevice.get().designationId).untilShopReplaced(null)
         } else flowOf(null)
 
     /**
@@ -154,11 +155,35 @@ internal class ShopRepository @Inject constructor(
         actorCurrent: () -> Boolean,
     ): Sale = checkoutCompletion(shop, cartId, expectedVersion, cash, actorUid, actorCurrent).sale
 
+    /** Typed checkout result for the new shared mode. The old API remains
+     * only for still-inactive demo/legacy test use until the final cutover. */
+    internal suspend fun routeCheckout(
+        shop: Shop, cartId: String, expectedVersion: Long, cash: String, member: ShopMembership,
+        access: com.nadim.bikepart.sync.ShopAccess.Status, actorCurrent: () -> Boolean,
+    ): com.nadim.bikepart.sync.PrimaryCheckoutOutcome {
+        if (!session.primaryCheckoutEnabled) {
+            val old = checkoutCompletion(shop, cartId, expectedVersion, cash, member.uid, actorCurrent)
+            return com.nadim.bikepart.sync.PrimaryCheckoutOutcome.Confirmed(old.sale, old.freshlyCommitted)
+        }
+        fun current() = isCurrent(shop) && actorCurrent()
+        check(current())
+        val online = connectivity.isValidated()
+        val router = com.nadim.bikepart.sync.PrimaryCheckoutRouter(session.primaryCheckoutDevice()) {
+            val dataset = shop.datasetId()
+            val marker = session.liveMarker(dataset)
+            if (marker == null || !current()) null
+            else session.primaryCheckoutConnection(dataset, marker, member, ::current)
+        }
+        suspend fun route() = router.checkout(shop, cartId, expectedVersion, cash, member, access, online, ::current)
+        return if (online) withRemoteSubmissions(shop, ::current) { route() } else route()
+    }
+
     internal suspend fun checkoutCompletion(
         shop: Shop, cartId: String, expectedVersion: Long, cash: String, actorUid: String,
         actorCurrent: () -> Boolean,
     ): CheckoutCompletion {
         shop.checkActive()
+        check(!session.primaryCheckoutEnabled) { "Primary checkout requires a typed result" }
         check(isCurrent(shop) && actorCurrent()) { "Checkout session changed" }
         shop.assertCartCheckoutOrigin(cartId)
         // An existing receipt or previously submitted durable online attempt is recovery,

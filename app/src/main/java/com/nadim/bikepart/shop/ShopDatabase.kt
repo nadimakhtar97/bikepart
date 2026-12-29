@@ -290,6 +290,10 @@ internal interface ShopDao {
     @Query("""SELECT EXISTS(SELECT 1 FROM secondary_checkout_requests WHERE cartId = :cartId AND direction = 'outgoing'
         AND (state IN ('unsent','submit-pending','pending','claimed','confirmed') OR (state = 'rejected' AND rejectionReason = 'cart-already-sold')))""")
     suspend fun hasFrozenSecondaryCart(cartId: String): Boolean
+    @Query("""SELECT * FROM secondary_checkout_requests WHERE cartId = :cartId AND direction = 'outgoing'
+        AND actorUid = :actorUid AND (state IN ('unsent','submit-pending','pending','claimed','confirmed')
+        OR (state = 'rejected' AND rejectionReason = 'cart-already-sold')) LIMIT 1""")
+    suspend fun pendingPrimaryCheckoutForCart(cartId: String, actorUid: String): SecondaryCheckoutRequestRow?
     @Query("""SELECT * FROM secondary_checkout_requests WHERE direction = :direction AND (state IN
         ('unsent','submit-pending','pending','claimed','local-sale','local-rejected','confirmed') OR (state = 'rejected' AND rejectionReason = 'cart-already-sold'))
         ORDER BY requestId LIMIT :limit""")
