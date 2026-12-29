@@ -25,3 +25,5 @@ export const primaryCheckoutSecondaryRequest=handlers.primaryCheckoutSecondaryRe
 export const primaryCheckoutProjectionPage=handlers.primaryCheckoutProjectionPage
 
 export const primaryCheckoutStockSnapshotPage=handlers.primaryCheckoutStockSnapshotPage
+
+export const primaryCheckoutHistoryPage=handlers.primaryCheckoutHistoryPage

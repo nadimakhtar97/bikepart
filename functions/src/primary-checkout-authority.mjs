@@ -860,6 +860,74 @@ export async function readPrimaryStockSnapshotPage(options,request){
   })
 }
 
+/** Separate permission-scoped immutable history. The public stock feed
+ * remains free of receipt/cashier/cost details. Changing accounts or role
+ * invalidates the audience cursor; never reuse hidden-history progress. */
+export async function readPrimaryHistoryPage(options,request){
+  if(!exactShape(request,['scope','authorityEpoch','afterSequence','limit','audienceKey'])||!validScope(request.scope)||
+    !positive(request.authorityEpoch)||!nonnegative(request.afterSequence)||!positive(request.limit)||request.limit>20||
+    (request.audienceKey===null?request.afterSequence!==0:!hashHex(request.audienceKey)))deny()
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope)
+  return options.db.runTransaction(async tx=>{
+    const [live,memberSnap,authoritySnap]=await tx.getAll(shop.collection('sync').doc('live'),
+      shop.collection('members').doc(uid),shop.collection('checkoutAuthority').doc('current'))
+    requireAuthorityScope(options.config,live.data(),scope)
+    const member=memberSnap.data();requireActiveMember(member)
+    const status=authoritySnap.data(),epoch=request.authorityEpoch,after=request.afterSequence
+    if(status?.schemaVersion!==1||!['active','draining'].includes(status.state)||status.datasetId!==scope.datasetId||
+      status.liveEpoch!==scope.liveEpoch||status.authorityEpoch!==epoch||!nonnegative(status.lastConfirmedSequence)||
+      after>status.lastConfirmedSequence)changed()
+    const audienceKey=createHash('sha256').update(canonical({uid,role:member.role,permissions:[...new Set(member.permissions)].sort()})).digest('hex')
+    if(request.audienceKey!==null&&request.audienceKey!==audienceKey)changed()
+    const end=Math.min(status.lastConfirmedSequence,after+request.limit)
+    const refs=Array.from({length:end-after},(_,i)=>projectionRef(shop,epoch,after+i+1))
+    const events=refs.length?await tx.getAll(...refs):[]
+    const entries=[]
+    let encodedBytes=0
+    for(let i=0;i<events.length;i++){
+      const e=events[i].data(),sequence=after+i+1
+      if(!e||e.schemaVersion!==1||e.datasetId!==scope.datasetId||e.liveEpoch!==scope.liveEpoch||
+        e.checkoutFence!==scope.checkoutFence||e.authorityEpoch!==epoch||e.sequence!==sequence||
+        !uuid(e.operationId)||!hashHex(e.payloadSha256)||!['sale','arrival','correction','opening','archive','delete','restore'].includes(e.kind))changed()
+      let entry={sequence,kind:'catalog'}
+      if(e.kind==='sale'||e.kind==='arrival'||e.kind==='correction'){
+        const original=(await tx.get(shop.collection(e.kind==='sale'?'sales':'stockOperations').doc(e.operationId))).data()
+        if(!original||original.schemaVersion!==1||original.datasetId!==scope.datasetId||original.liveEpoch!==scope.liveEpoch||
+          original.authorityEpoch!==epoch||original.sequence!==sequence||original.operationId!==e.operationId||
+          original.outcome!=='confirmed'||original.payloadSha256!==e.payloadSha256||typeof original.payloadJson!=='string'||
+          createHash('sha256').update(original.payloadJson,'utf8').digest('hex')!==e.payloadSha256)changed()
+        if(e.kind==='sale'){
+          const canRead=member.role==='admin'||member.permissions.includes('readSales')
+          const own=original.actorUid===uid&&(member.role==='admin'||member.role==='owner'||member.permissions.includes('checkout'))
+          entry=canRead||own?{sequence,kind:'sale',operationId:e.operationId,payload:original.payloadJson,
+            payloadSha256:e.payloadSha256}:{sequence,kind:'hidden'}
+        }else{
+          const raw=JSON.parse(original.payloadJson)
+          if(raw.kind!==e.kind||raw.operationId!==e.operationId||raw.productId!==original.productId||
+            !uuid(raw.productId)||!Array.isArray(e.stock)||e.stock.length!==1||
+            e.stock[0].productId!==raw.productId||e.stock[0].before!==raw.before||e.stock[0].after!==raw.after)changed()
+          // Do not return the original actor or private cost to other users.
+          const clean={schemaVersion:1,kind:e.kind,operationId:e.operationId,productId:raw.productId,
+            quantity:raw.quantity,before:raw.before,after:raw.after,recordedAt:raw.recordedAt,
+            ...(e.kind==='correction'?{correctionKind:raw.correctionKind,reason:raw.reason}:{}),
+            ...(member.role==='admin'&&e.kind==='arrival'&&Object.hasOwn(raw,'unitCostRupees')?{unitCostRupees:raw.unitCostRupees}:{})}
+          const payload=JSON.stringify(clean)
+          entry={sequence,kind:e.kind,operationId:e.operationId,payload,
+            payloadSha256:createHash('sha256').update(payload,'utf8').digest('hex')}
+        }
+      }
+      const size=Buffer.byteLength(JSON.stringify(entry),'utf8')+1
+      if(encodedBytes+size>1_000_000){
+        if(!entries.length)changed()
+        break
+      }
+      entries.push(entry);encodedBytes+=size
+    }
+    return {authorityEpoch:epoch,audienceKey,afterSequence:after,nextSequence:after+entries.length,
+      lastConfirmedSequence:status.lastConfirmedSequence,entries}
+  })
+}
+
 /** A rejection reason alone is not proof that the shared cart sold. Read
  * the immutable server terminal and receipt commit in the same transaction;
  * return only non-PII evidence, not another cashier's receipt. */

@@ -324,7 +324,21 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
     snapshotSequence=result.snapshotSequence;afterProductId=result.nextProductId;done=result.done
   }
   assert.deepEqual(snapshotIds,(await shop.collection('stockBalances').get()).docs.map(doc=>doc.id).sort())
+  await shop.collection('members').doc(staff.uid).update({permissions:['checkout']})
+  const history=await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})
+  assert.equal(history.status,200)
+  const restricted=history.payload.result
+  assert.deepEqual(restricted.entries.map(e=>e.sequence),Array.from({length:11},(_,i)=>i+1))
+  assert.equal(restricted.entries[9].payload,signedMediated.payload)
+  assert.deepEqual(restricted.entries[10],{sequence:11,kind:'hidden'})
+  assert.equal(JSON.parse(restricted.entries[2].payload).actorUid,undefined)
+  await shop.collection('members').doc(staff.uid).update({permissions:['checkout','readSales']})
+  assert.equal((await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:11,limit:20,audienceKey:restricted.audienceKey})).status,400)
+  const full=await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})
+  assert.equal(full.status,200)
+  assert.equal(full.payload.result.entries[10].payload,signedDirect.payload)
   await shop.collection('members').doc(staff.uid).update({active:false})
+  assert.equal((await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})).status,403)
   assert.equal((await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:2})).status,403)
   assert.equal((await call('StockSnapshotPage',staff,{scope,authorityEpoch:1,snapshotSequence:null,afterProductId:null,limit:1})).status,403)
   await shop.collection('members').doc(owner.uid).update({active:false})
