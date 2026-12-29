@@ -369,6 +369,108 @@ class ShopViewModel @Inject internal constructor(
             refreshPrimaryDeviceSetup()
         })
     }
+    private val _stockRequest = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryStockNotice?>(null)
+    internal val stockRequest = _stockRequest.asStateFlow()
+    private var stockRequestWatch: Job? = null
+    private var watchedStockRequest: String? = null
+
+    private fun clearStockRequest() {
+        stockRequestWatch?.cancel()
+        stockRequestWatch = null
+        watchedStockRequest = null
+        _stockRequest.value = null
+    }
+
+    internal fun watchPrimaryStockRequest(requestId: String) {
+        if (!primaryCheckoutEnabled || requestId.isEmpty() || watchedStockRequest == requestId) return
+        val current = readyShop.value ?: return
+        val actor = access.value.membership ?: return
+        val revision = accessRevision
+        clearStockRequest()
+        watchedStockRequest = requestId
+        stockRequestWatch = viewModelScope.launch {
+            shopRepository.observePrimaryStockNotice(current, requestId, actor).collect { notice ->
+                if (current === readyShop.value && revision == accessRevision && access.value.membership == actor) {
+                    if (notice != null || _stockRequest.value?.requestId != requestId) _stockRequest.value = notice
+                }
+            }
+        }
+    }
+
+    internal fun submitStockArrival(operationId: String, productId: String, pieces: String, cost: String,
+        sellingPrice: String?, done: () -> Unit) {
+        val member = access.value.membership ?: return
+        if (!primaryCheckoutEnabled) {
+            write(ShopPermission.ReceiveStock, {
+                receiveStock(operationId, productId, pieces, cost, sellingPrice, member.uid, member.role == ShopRole.Admin)
+            }, done)
+            return
+        }
+        submitStockCommand(operationId, productId, ShopPermission.ReceiveStock, done) {
+            val quantity = com.nadim.bikepart.shop.parseWhole(context, pieces, ProductField.ArrivalQuantity)
+            if (quantity == 0L) throw ShopValidation(ProductField.ArrivalQuantity, context.getString(R.string.enter_a_positive_whole_piece_quantity))
+            val unitCost = com.nadim.bikepart.shop.parseWhole(context, cost, ProductField.PurchaseCost)
+            val sell = sellingPrice?.let { com.nadim.bikepart.shop.parseWhole(context, it, ProductField.SellingPrice) }
+            com.nadim.bikepart.sync.PrimaryStockCommand(com.nadim.bikepart.sync.SecondaryStockIntent.Arrival(operationId, productId, quantity), unitCost, sell)
+        }
+    }
+
+    internal fun submitStockCorrection(operationId: String, productId: String, kind: com.nadim.bikepart.shop.CorrectionKind,
+        quantity: String, reason: String, reviewedBalance: Long, done: () -> Unit) {
+        val member = access.value.membership ?: return
+        if (!primaryCheckoutEnabled) {
+            write(ShopPermission.CorrectStock, { correctStock(operationId, productId, kind, quantity, reason, member.uid) }, done)
+            return
+        }
+        submitStockCommand(operationId, productId, ShopPermission.CorrectStock, done) {
+            val amount = com.nadim.bikepart.shop.parseWhole(context, quantity, ProductField.CorrectionQuantity)
+            val explanation = reason.trim()
+            if (explanation.isEmpty()) throw ShopValidation(ProductField.CorrectionReason, context.getString(R.string.explain_why_this_stock_correction_is))
+            if (kind != com.nadim.bikepart.shop.CorrectionKind.PhysicalCount && amount == 0L)
+                throw ShopValidation(ProductField.CorrectionQuantity, context.getString(R.string.enter_a_positive_whole_quantity_to))
+            if (kind != com.nadim.bikepart.shop.CorrectionKind.PhysicalCount && amount > reviewedBalance)
+                throw ShopValidation(ProductField.CorrectionQuantity, context.getString(R.string.cannot_remove_more_than_the_current))
+            com.nadim.bikepart.sync.PrimaryStockCommand(com.nadim.bikepart.sync.SecondaryStockIntent.Correction(operationId, productId,
+                amount, reviewedBalance, kind, explanation))
+        }
+    }
+
+    private fun submitStockCommand(operationId: String, productId: String, permission: ShopPermission, done: () -> Unit,
+        command: () -> com.nadim.bikepart.sync.PrimaryStockCommand) {
+        val actor = access.value.membership ?: return
+        val current = readyShop.value ?: return
+        val revision = accessRevision
+        var outcome: com.nadim.bikepart.sync.PrimaryStockOutcome? = null
+        watchPrimaryStockRequest(operationId)
+        write(permission, {
+            outcome = shopRepository.routeStockCommand(this, command(), actor, access.value.status) {
+                revision == accessRevision && readyShop.value === current && access.value.membership == actor
+            }
+        }, {
+            if (readyShop.value === current && revision == accessRevision) when (val result = outcome) {
+                is com.nadim.bikepart.sync.PrimaryStockOutcome.LocalCommitted -> done()
+                is com.nadim.bikepart.sync.PrimaryStockOutcome.Requested -> {
+                    if (_stockRequest.value?.requestId != result.requestId) _stockRequest.value = com.nadim.bikepart.sync.PrimaryStockNotice(
+                        result.requestId, productId, if (permission == ShopPermission.ReceiveStock) "arrival" else "correction", result.state, result.rejectionReason)
+                    syncCoordinator.scheduleOutboxRecovery()
+                }
+                null -> Unit
+            }
+        })
+    }
+
+    internal fun cancelStockRequest(requestId: String) {
+        val actor = access.value.membership ?: return
+        val request = stockRequest.value?.takeIf { it.requestId == requestId && it.canCancel } ?: return
+        val revision = accessRevision
+        val permission = if (request.kind == "arrival") ShopPermission.ReceiveStock else ShopPermission.CorrectStock
+        write(permission, {
+            shopRepository.cancelPrimaryStockRequest(this, requestId, actor, access.value.status) {
+                revision == accessRevision && access.value.membership == actor
+            }
+        }, { syncCoordinator.scheduleOutboxRecovery() }, { syncCoordinator.scheduleOutboxRecovery() })
+    }
+
     private val _checkoutRequest = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryCheckoutNotice?>(null)
     internal val checkoutRequest = _checkoutRequest.asStateFlow()
     private val receiptShares = com.nadim.bikepart.receipt.CheckoutReceiptShareEvents()
@@ -409,6 +511,7 @@ class ShopViewModel @Inject internal constructor(
     internal fun refreshAccess() = accessObserver.refresh()
 
     private fun resetPhoneSetup() {
+        clearStockRequest()
         primaryDeviceSetupJob?.cancel()
         _primaryDeviceSetup.value = null
         primaryDeviceSetupError.value = null
@@ -1304,6 +1407,10 @@ class ShopViewModel @Inject internal constructor(
             catch (e: com.nadim.bikepart.sync.PrimaryCheckoutFailure) {
                 error.value = ShopError(context.getString(when (e.reason) {
                     "primary-offline-secondary" -> R.string.primary_checkout_secondary_offline
+                    "primary-stock-offline-secondary" -> R.string.primary_stock_secondary_offline
+                    "stock-changed" -> R.string.primary_stock_review_changed
+                    "secondary-stock-price-edit-separate" -> R.string.primary_stock_price_separate
+                    "secondary-stock-cost-unavailable" -> R.string.primary_stock_cost_unavailable
                     "authority-verification-pending" -> R.string.primary_checkout_verification_pending
                     "authority-device-not-enrolled" -> R.string.primary_checkout_device_not_enrolled
                     "cart-already-sold" -> R.string.primary_checkout_already_sold_detail

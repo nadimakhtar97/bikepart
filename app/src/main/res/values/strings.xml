@@ -1727,4 +1727,19 @@
     <string name="primary_setup_confirm_select">Select this registered counter phone: %1$s. Only this phone can sell offline. Its user will activate checkout after selection.</string>
     <string name="primary_setup_confirm">Confirm selection</string>
     <string name="primary_setup_action_failed">Setup reply was not confirmed. Review the current status before retrying.</string>
+    <string name="primary_stock_submit">Submit stock change</string>
+    <string name="primary_stock_form_help">Only the primary phone changes stock. On another phone, this sends a request and waits for confirmation.</string>
+    <string name="primary_stock_review_changed">Stock changed while you were reviewing.</string>
+    <string name="primary_stock_review_latest">Review latest stock</string>
+    <string name="primary_stock_confirmed">Stock request confirmed</string>
+    <string name="primary_stock_confirmed_detail">The primary completed this request. Current stock sync may take a moment.</string>
+    <string name="primary_stock_pending_detail">No stock has been changed on this phone. Wait for the primary, or return to the product.</string>
+    <string name="primary_stock_rejected">Stock request not completed</string>
+    <string name="primary_stock_rejected_detail">Return to the product and review the latest stock before creating another request.</string>
+    <string name="primary_stock_cancelled_detail">No stock change was completed by this request.</string>
+    <string name="primary_stock_permission_denied">The original requester no longer has permission for this stock change.</string>
+    <string name="primary_stock_product_unavailable">The product is no longer available for this stock change.</string>
+    <string name="primary_stock_secondary_offline">Only the primary phone can change stock offline. Connect to send a request.</string>
+    <string name="primary_stock_price_separate">Change the selling price from Edit product before sending this stock request.</string>
+    <string name="primary_stock_cost_unavailable">This phone cannot send a private buying price. An Admin must manage that price.</string>
 </resources>

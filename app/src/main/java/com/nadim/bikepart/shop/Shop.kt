@@ -1886,6 +1886,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     internal suspend fun secondaryStockRequest(requestId: String): SecondaryStockRequestRow? =
         activeTransaction { dao.secondaryStockRequest(requestId) }
+    internal fun observePrimaryStockNotice(requestId: String, actorUid: String) = dao.observePrimaryStockNotice(requestId, actorUid)
 
     internal suspend fun pendingActorSecondaryStockRequests(direction: String, scope: PrimaryCheckoutScope,
         epoch: Long, installationId: String, actorUid: String, limit: Int = 20): List<SecondaryStockRequestRow> = activeTransaction {
@@ -1929,6 +1930,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (row.state in setOf("unsent", "submit-pending")) return submitSecondaryStockRequest(requestId, client, device, member, sessionCurrent)
         if (row.state in setOf("cancelled", "rejected", "confirmed")) return row
         return settleSecondaryStockReply(requestId, client.status(device, row.summary()), client, device, member, sessionCurrent)
+    }
+
+    internal suspend fun cancelUnsentSecondaryStockRequest(requestId: String, scope: PrimaryCheckoutScope,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow = activeTransaction {
+        val row = requireOutgoingStockRequest(requestId, scope, device, member, sessionCurrent)
+        if (row.state == "cancelled") return@activeTransaction row
+        check(row.state == "unsent")
+        if (!sessionCurrent()) throw CancellationException("Secondary stock request session changed")
+        row.copy(state = "cancelled").also { dao.updateSecondaryStockRequest(it); advanceRevision() }
     }
 
     internal suspend fun cancelSecondaryStockRequest(requestId: String, client: SecondaryStockRequestClient,

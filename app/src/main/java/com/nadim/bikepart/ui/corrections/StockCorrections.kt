@@ -32,7 +32,7 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-internal fun StockCorrectionForm(product: Product, kind: CorrectionKind, busy: Boolean, error: ShopError?, onChange: () -> Unit, save: (String, String) -> Unit) {
+internal fun StockCorrectionForm(product: Product, kind: CorrectionKind, busy: Boolean, error: ShopError?, onChange: () -> Unit, save: (String, String) -> Unit, primaryMode: Boolean = false) {
     var quantity by rememberSaveable { mutableStateOf("") }
     var reason by rememberSaveable { mutableStateOf("") }
     // The app bar already names the correction, so the group starts with the product.
@@ -56,7 +56,8 @@ internal fun StockCorrectionForm(product: Product, kind: CorrectionKind, busy: B
             error = error?.takeIf { it.field == ProductField.CorrectionReason }?.message,
             singleLine = false,
         )
-        ShopPrimaryButton(stringResource(R.string.correction_save), enabled = !busy, onClick = { save(quantity, reason) })
+        if (primaryMode) Text(stringResource(R.string.primary_stock_form_help), style = MaterialTheme.typography.bodyMedium)
+        ShopPrimaryButton(stringResource(if (primaryMode) R.string.primary_stock_submit else R.string.correction_save), enabled = !busy, onClick = { save(quantity, reason) })
     }
 }
 

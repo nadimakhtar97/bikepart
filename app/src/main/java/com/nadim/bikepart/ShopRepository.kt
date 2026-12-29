@@ -25,6 +25,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
@@ -160,6 +161,48 @@ internal class ShopRepository @Inject constructor(
         if (session.primaryCheckoutEnabled && member.allows(ShopPermission.Checkout) && isCurrent(shop))
             shop.observePrimaryCheckoutNotice(cartId, member.uid).untilShopReplaced(null)
         else flowOf(null)
+
+    internal fun observePrimaryStockNotice(shop: Shop, requestId: String, member: ShopMembership):
+        Flow<com.nadim.bikepart.sync.PrimaryStockNotice?> =
+        if (session.primaryCheckoutEnabled && isCurrent(shop) && (member.allows(ShopPermission.ReceiveStock) || member.allows(ShopPermission.CorrectStock)))
+            shop.observePrimaryStockNotice(requestId, member.uid).map { notice -> notice?.takeIf {
+                member.allows(if (it.kind == "arrival") ShopPermission.ReceiveStock else ShopPermission.CorrectStock)
+            } }.untilShopReplaced(null) else flowOf(null)
+
+    internal suspend fun routeStockCommand(shop: Shop, command: com.nadim.bikepart.sync.PrimaryStockCommand,
+        member: ShopMembership, access: com.nadim.bikepart.sync.ShopAccess.Status,
+        actorCurrent: () -> Boolean): com.nadim.bikepart.sync.PrimaryStockOutcome {
+        check(session.primaryCheckoutEnabled)
+        fun current() = isCurrent(shop) && actorCurrent()
+        check(current())
+        val online = connectivity.isValidated()
+        val router = com.nadim.bikepart.sync.PrimaryStockRouter(session.primaryCheckoutDevice()) {
+            val dataset = shop.datasetId()
+            val marker = session.liveMarker(dataset)
+            if (marker == null || !current()) null else session.primaryCheckoutConnection(dataset, marker, member, ::current)
+        }
+        suspend fun route() = router.submit(shop, command, member, access, online, ::current)
+        return if (online) withRemoteSubmissions(shop, ::current) { route() } else route()
+    }
+
+    internal suspend fun cancelPrimaryStockRequest(shop: Shop, requestId: String, member: ShopMembership,
+        access: com.nadim.bikepart.sync.ShopAccess.Status, actorCurrent: () -> Boolean) {
+        check(session.primaryCheckoutEnabled)
+        fun current() = isCurrent(shop) && actorCurrent()
+        val row = requireNotNull(shop.secondaryStockRequest(requestId))
+        val device = requireNotNull(session.primaryCheckoutDevice())
+        check(current() && row.installationId == device.publicIdentity.installationId)
+        if (row.state == "unsent") {
+            shop.cancelUnsentSecondaryStockRequest(requestId, row.scope(), device, member, ::current)
+        } else {
+            check(row.state == "pending" && connectivity.isValidated() && access == com.nadim.bikepart.sync.ShopAccess.Status.Verified)
+            val marker = requireNotNull(session.liveMarker(shop.datasetId()))
+            val connection = requireNotNull(session.primaryCheckoutConnection(shop.datasetId(), marker, member, ::current))
+            val requests = requireNotNull(connection.stockRequests)
+            check(requests.scope == row.scope() && current())
+            withRemoteSubmissions(shop, ::current) { shop.cancelSecondaryStockRequest(requestId, requests, device, member, ::current) }
+        }
+    }
 
     /** Setup uses the same verified scope and current Room generation as checkout. */
     internal suspend fun primaryDeviceSetup(shop: Shop, member: ShopMembership,
