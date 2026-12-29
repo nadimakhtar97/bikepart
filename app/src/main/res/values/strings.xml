@@ -1704,4 +1704,27 @@
     <string name="primary_checkout_verification_pending">Access is being verified. Wait before submitting checkout.</string>
     <string name="primary_checkout_device_not_enrolled">This phone is not registered for primary checkout. Ask your administrator to set it up.</string>
     <string name="primary_checkout_not_ready">Checkout authority is not verified. Wait for sync or retry when connected.</string>
+    <string name="primary_setup_heading">Primary checkout phone</string>
+    <string name="primary_setup_checking">Checking primary phone</string>
+    <string name="primary_setup_ready">Primary phone ready</string>
+    <string name="primary_setup_status_unavailable">Primary status unavailable. Connect and refresh.</string>
+    <string name="primary_setup_no_primary">No primary phone selected</string>
+    <string name="primary_setup_needs_activation">This phone is selected. Activate it to start checkout.</string>
+    <string name="primary_setup_secondary">Secondary phone</string>
+    <string name="primary_setup_other_preparing">Selected phone is not activated yet</string>
+    <string name="primary_setup_paused">Checkout authority paused</string>
+    <string name="primary_setup_help">One primary phone owns the full stock. Other phones send checkout requests when the primary can connect; only the primary can sell offline.</string>
+    <string name="primary_setup_offline_ready">This phone has its verified local stock authority. Setup changes need a connection.</string>
+    <string name="primary_setup_phone_code">This phone code</string>
+    <string name="primary_setup_copy_code">Copy phone code</string>
+    <string name="primary_setup_register">Register this phone</string>
+    <string name="primary_setup_activate">Activate this phone</string>
+    <string name="primary_setup_use_this_phone">Use this phone</string>
+    <string name="primary_setup_target_code">Selected phone code</string>
+    <string name="primary_setup_target_help">Enter the 64-character code from the registered phone.</string>
+    <string name="primary_setup_select">Select primary phone</string>
+    <string name="primary_setup_refresh">Refresh primary status</string>
+    <string name="primary_setup_confirm_select">Select this registered counter phone: %1$s. Only this phone can sell offline. Its user will activate checkout after selection.</string>
+    <string name="primary_setup_confirm">Confirm selection</string>
+    <string name="primary_setup_action_failed">Setup reply was not confirmed. Review the current status before retrying.</string>
 </resources>

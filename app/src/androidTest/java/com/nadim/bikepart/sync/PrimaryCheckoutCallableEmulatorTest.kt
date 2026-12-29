@@ -67,42 +67,9 @@ class PrimaryCheckoutCallableEmulatorTest {
                     "datasetId" to scope.datasetId, "epoch" to scope.liveEpoch, "state" to "active"))
                 val ownerClient = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutHttpTransport(owner, ownerUid, project, functionPort))
                 val adminClient = PrimaryCheckoutClient(scope, adminUid, PrimaryCheckoutHttpTransport(admin, adminUid, project, functionPort))
-                assertEquals("unconfigured", ownerClient.status().state)
-                assertNull(ownerClient.status().primaryInstallationId)
-                val signer = PrimaryCheckoutDeviceKeyStore(alias).createForEnrollment()
-                val installation = ownerClient.enroll(signer)
-                assertEquals(signer.publicIdentity.installationId, installation)
-                assertEquals("authority-denied", (runCatching { ownerClient.prepare(installation) }.exceptionOrNull() as PrimaryCheckoutFailure).reason)
-                val prepared = coroutineScope {
-                    val remote = FirebaseFirestore.getInstance(ownerApp).apply { useEmulator("127.0.0.1", firestorePort) }
-                        .collection("shops").document(shop)
-                    val wakes = Channel<Unit>(Channel.UNLIMITED)
-                    val listener = launch {
-                        PrimaryCheckoutWakeObserver(remote, owner, ownerUid).observe { true }.collect { wakes.send(Unit) }
-                    }
-                    try {
-                        withTimeout(10_000) { wakes.receive() } // verified absent initial document
-                        val result = adminClient.prepare(installation)
-                        withTimeout(10_000) { wakes.receive() } // actual commit from another login
-                        result
-                    } finally { listener.cancelAndJoin(); wakes.close() }
-                }
-                assertEquals("preparing", prepared.state)
-                assertEquals(installation, prepared.primaryInstallationId)
-                assertEquals(1L, prepared.authorityEpoch)
-                assertEquals(0L, prepared.lastConfirmedSequence)
-                assertEquals(prepared, ownerClient.status())
                 val ownerTransport = PrimaryCheckoutHttpTransport(owner, ownerUid, project, functionPort)
-                val lostActivation = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
-                    val result = ownerTransport.call(action, data)
-                    if (action == "FinishActivation") throw PrimaryCheckoutFailure("retry")
-                    result
-                })
-                assertTrue(runCatching { localShop.activatePrimaryCheckout(scope, lostActivation, signer) { true } }.isFailure)
-                assertTrue(!localShop.hasLocalPrimaryAuthority())
-                assertEquals("active", ownerClient.status().state)
-                localShop.activatePrimaryCheckout(scope, ownerClient, signer) { true }
-                assertTrue(localShop.hasLocalPrimaryAuthority())
+                val signer = verifyDeviceSetup(localShop, scope, alias, ownerApp, owner, ownerUid, adminUid,
+                    firestorePort, ownerClient, adminClient, ownerTransport)
                 val member = ShopMembership(ownerUid, ShopRole.Owner, setOf(ShopPermission.EditProducts))
                 val category = localShop.snapshot().categories.first()
                 val generation = "$root/liveGenerations/${scope.liveEpoch}"
@@ -368,6 +335,65 @@ class PrimaryCheckoutCallableEmulatorTest {
             secondaryShop.close()
             context.deleteDatabase(secondaryDbName)
         }
+    }
+
+    private suspend fun verifyDeviceSetup(localShop: Shop, scope: PrimaryCheckoutScope, alias: String,
+        ownerApp: FirebaseApp, owner: FirebaseAuth, ownerUid: String, adminUid: String, firestorePort: Int,
+        ownerClient: PrimaryCheckoutClient, adminClient: PrimaryCheckoutClient,
+        ownerTransport: PrimaryCheckoutHttpTransport): PrimaryCheckoutDeviceSigner {
+        assertEquals("unconfigured", ownerClient.status().state)
+        assertNull(ownerClient.status().primaryInstallationId)
+        val keyStore = PrimaryCheckoutDeviceKeyStore(alias)
+        val ownerMember = ShopMembership(ownerUid, ShopRole.Owner, setOf(ShopPermission.EditProducts))
+        val adminMember = ShopMembership(adminUid, ShopRole.Admin, emptySet())
+        val ownerSetup = PrimaryDeviceSetup(ownerMember, keyStore::existing, keyStore::createForEnrollment) { ownerClient }
+        val adminSetup = PrimaryDeviceSetup(adminMember, { null }, { error("Admin need not enroll this phone") }) { adminClient }
+        val before = ownerSetup.inspect(localShop, true) { true }
+        assertEquals("unconfigured", before.remote?.state)
+        assertNull(before.deviceCode)
+        val registered = ownerSetup.enroll(localShop) { true }
+        val signer = requireNotNull(keyStore.existing())
+        val installation = requireNotNull(registered.deviceCode)
+        assertEquals(signer.publicIdentity.installationId, installation)
+        assertTrue(registered.enrollmentVerified)
+        assertTrue(!registered.localReady)
+        assertTrue(runCatching { ownerSetup.select(localShop, installation) { true } }.isFailure)
+        assertEquals("authority-denied", (runCatching { ownerClient.prepare(installation) }.exceptionOrNull() as PrimaryCheckoutFailure).reason)
+        val prepared = coroutineScope {
+            val remote = FirebaseFirestore.getInstance(ownerApp).apply { useEmulator("127.0.0.1", firestorePort) }
+                .collection("shops").document(shop)
+            val wakes = Channel<Unit>(Channel.UNLIMITED)
+            val listener = launch {
+                PrimaryCheckoutWakeObserver(remote, owner, ownerUid).observe { true }.collect { wakes.send(Unit) }
+            }
+            try {
+                withTimeout(10_000) { wakes.receive() } // verified absent initial document
+                val selected = adminSetup.select(localShop, installation) { true }
+                withTimeout(10_000) { wakes.receive() } // actual commit from another login
+                requireNotNull(selected.remote)
+            } finally { listener.cancelAndJoin(); wakes.close() }
+        }
+        assertEquals("preparing", prepared.state)
+        assertEquals(installation, prepared.primaryInstallationId)
+        assertEquals(1L, prepared.authorityEpoch)
+        assertEquals(0L, prepared.lastConfirmedSequence)
+        assertEquals(prepared, ownerClient.status())
+        val lostActivation = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
+            val result = ownerTransport.call(action, data)
+            if (action == "FinishActivation") throw PrimaryCheckoutFailure("retry")
+            result
+        })
+        assertTrue(runCatching { localShop.activatePrimaryCheckout(scope, lostActivation, signer) { true } }.isFailure)
+        assertTrue(!localShop.hasLocalPrimaryAuthority())
+        assertEquals("active", ownerClient.status().state)
+        val selectedOwner = ownerSetup.inspect(localShop, true) { true }
+        assertTrue(selectedOwner.selectedHere && !selectedOwner.localReady)
+        val activated = ownerSetup.activate(localShop) { true }
+        assertTrue(activated.selectedHere && activated.localReady)
+        assertTrue(localShop.hasLocalPrimaryAuthority())
+        assertTrue(ownerSetup.inspect(localShop, false) { true }.localReady)
+        assertTrue(!adminSetup.inspect(localShop, true) { true }.selectedHere)
+        return signer
     }
 
     private suspend fun verifyAutomaticProcessing(primaryShop: Shop, follower: Shop, scope: PrimaryCheckoutScope,

@@ -70,6 +70,7 @@ internal interface ShopSession {
     val primaryCheckoutEnabled: Boolean get() = false
     fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> = emptyFlow()
     fun primaryCheckoutDevice(): PrimaryCheckoutDeviceSigner? = null
+    fun createPrimaryCheckoutDevice(): PrimaryCheckoutDeviceSigner = error("Primary checkout is not available")
     fun primaryCheckoutConnection(datasetId: String, marker: LiveMarker, member: ShopMembership,
         current: () -> Boolean): PrimaryCheckoutConnection? = null
     fun primaryCheckoutRunner(datasetId: String, marker: LiveMarker, member: ShopMembership,
@@ -121,6 +122,11 @@ internal class DefaultShopSession @Inject constructor(
 
     override fun primaryCheckoutDevice(): PrimaryCheckoutDeviceSigner? =
         if (primaryCheckoutEnabled) PrimaryCheckoutDeviceKeyStore().existing() else null
+
+    override fun createPrimaryCheckoutDevice(): PrimaryCheckoutDeviceSigner {
+        check(primaryCheckoutEnabled)
+        return PrimaryCheckoutDeviceKeyStore().createForEnrollment()
+    }
 
     override fun primaryCheckoutConnection(datasetId: String, marker: LiveMarker, member: ShopMembership,
         current: () -> Boolean): PrimaryCheckoutConnection? {

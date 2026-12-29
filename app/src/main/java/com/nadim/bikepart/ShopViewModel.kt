@@ -304,6 +304,66 @@ class ShopViewModel @Inject internal constructor(
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
     internal val primaryCheckoutEnabled get() = shopSession.primaryCheckoutEnabled
     internal val primaryCheckoutStatus get() = syncCoordinator.primaryCheckoutStatus
+    private val _primaryDeviceSetup = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryDeviceSetupState?>(null)
+    internal val primaryDeviceSetup = _primaryDeviceSetup.asStateFlow()
+    internal val primaryDeviceSetupError = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    private var primaryDeviceSetupJob: Job? = null
+
+    private fun publishPrimaryDeviceSetup(next: com.nadim.bikepart.sync.PrimaryDeviceSetupState) {
+        val previous = _primaryDeviceSetup.value
+        _primaryDeviceSetup.value = if (previous?.enrollmentVerified == true && previous.scope == next.scope &&
+            previous.deviceCode == next.deviceCode) next.copy(enrollmentVerified = true) else next
+    }
+
+    internal fun refreshPrimaryDeviceSetup(clearError: Boolean = false) {
+        if (!primaryCheckoutEnabled || busy.value) return
+        val current = readyShop.value ?: return
+        val account = access.value
+        val member = account.membership ?: return
+        val revision = accessRevision
+        primaryDeviceSetupJob?.cancel()
+        if (clearError) primaryDeviceSetupError.value = null
+        primaryDeviceSetupJob = viewModelScope.launch {
+            fun active() = readyShop.value === current && revision == accessRevision && access.value == account
+            try {
+                val next = shopRepository.primaryDeviceSetup(current, member, account.status,
+                    com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Inspect, null, ::active)
+                if (active()) {
+                    publishPrimaryDeviceSetup(next)
+                    if (primaryDeviceSetupError.value == context.getString(R.string.primary_setup_status_unavailable))
+                        primaryDeviceSetupError.value = null
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (active()) {
+                    _primaryDeviceSetup.value = null
+                    primaryDeviceSetupError.value = context.getString(R.string.primary_setup_status_unavailable)
+                }
+            }
+        }
+    }
+
+    internal fun changePrimaryDeviceSetup(action: com.nadim.bikepart.sync.PrimaryDeviceSetupAction, installationId: String? = null) {
+        if (!primaryCheckoutEnabled || action == com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Inspect) return
+        val current = readyShop.value ?: return
+        val account = access.value
+        val member = account.membership ?: return
+        val revision = accessRevision
+        if (account.status != ShopAccess.Status.Verified) return
+        val permitted = if (action == com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select) member.role == ShopRole.Admin
+            else member.allows(ShopPermission.Checkout)
+        if (!permitted || busy.value) return
+        primaryDeviceSetupJob?.cancel()
+        primaryDeviceSetupError.value = null
+        writeAuthorized(true, {
+            fun active() = readyShop.value === current && revision == accessRevision && access.value == account
+            val next = shopRepository.primaryDeviceSetup(this, member, account.status, action, installationId, ::active)
+            if (active()) publishPrimaryDeviceSetup(next)
+        }, { syncCoordinator.scheduleOutboxRecovery() }, {
+            primaryDeviceSetupError.value = context.getString(R.string.primary_setup_action_failed)
+            refreshPrimaryDeviceSetup()
+        })
+    }
     private val _checkoutRequest = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryCheckoutNotice?>(null)
     internal val checkoutRequest = _checkoutRequest.asStateFlow()
     private val receiptShares = com.nadim.bikepart.receipt.CheckoutReceiptShareEvents()
@@ -344,6 +404,9 @@ class ShopViewModel @Inject internal constructor(
     internal fun refreshAccess() = accessObserver.refresh()
 
     private fun resetPhoneSetup() {
+        primaryDeviceSetupJob?.cancel()
+        _primaryDeviceSetup.value = null
+        primaryDeviceSetupError.value = null
         clearCustomerLookup()
         setupJob?.cancel()
         setupJob = null
