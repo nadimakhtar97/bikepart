@@ -18,8 +18,7 @@ internal data class PrimaryRequestDashboardItem(
     val permission: ShopPermission get() = when (kind) {
         "checkout" -> ShopPermission.Checkout
         "arrival" -> ShopPermission.ReceiveStock
-        "correction" -> ShopPermission.CorrectStock
-        else -> error("Unknown request kind")
+        else -> stockRequestPermission(kind)
     }
 }
 

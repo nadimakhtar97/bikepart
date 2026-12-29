@@ -66,7 +66,11 @@ internal fun ProductDetailRoute(
     onThresholdSave: (String) -> Unit,
     onDelete: () -> Unit = {},
     onRestore: () -> Unit = {},
+    lifecycleRequest: com.nadim.bikepart.sync.PrimaryStockNotice? = null,
+    canCancelLifecycleRequest: Boolean = false,
+    onCancelLifecycleRequest: () -> Unit = {},
 ) {
+    val lifecyclePending = lifecycleRequest?.state in setOf("unsent", "submit-pending", "pending", "claimed")
     val membership = LocalShopMembership.current
     val generation by stockHistory.shopGeneration.collectAsStateWithLifecycle()
     Scaffold(
@@ -77,19 +81,22 @@ internal fun ProductDetailRoute(
                 showBack = true,
                 enabled = !busy,
                 actions = {
-                    ProductDetailActions(product, busy, onEdit, onManageFields, onCopy, onMakeTemplate,
+                    ProductDetailActions(product, busy || lifecyclePending, onEdit, onManageFields, onCopy, onMakeTemplate,
                         onArchive, onDelete, onRestore)
                 },
             )
         },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
+            lifecycleRequest?.let {
+                com.nadim.bikepart.ui.stock.PrimaryStockRequestNotice(it, busy, canCancelLifecycleRequest, onCancelLifecycleRequest)
+            }
             if (product != null) {
                 ProductDetails(
                     shop = shop,
                     product = product,
                     loadPhoto = loadPhoto,
-                    busy = busy,
+                    busy = busy || lifecyclePending,
                     onCorrection = onCorrection,
                     onReceive = onReceive,
                     onLabels = onLabels,

@@ -13,14 +13,14 @@ internal data class PrimaryStockCommand(val intent: SecondaryStockIntent, val lo
         require(intent == intent.withoutCostStamp())
         require(localUnitCostRupees == null || localUnitCostRupees >= 0)
         require(sellingPriceRupees == null || sellingPriceRupees >= 0)
-        if (intent is SecondaryStockIntent.Correction) require(localUnitCostRupees == null && sellingPriceRupees == null)
+        if (intent !is SecondaryStockIntent.Arrival) require(localUnitCostRupees == null && sellingPriceRupees == null)
         if (intent is SecondaryStockIntent.Arrival && intent.unitCostRupees != null && localUnitCostRupees != null)
             require(intent.unitCostRupees == localUnitCostRupees)
     }
-    val permission: ShopPermission get() = if (intent.kind == "arrival") ShopPermission.ReceiveStock else ShopPermission.CorrectStock
+    val permission: ShopPermission get() = stockRequestPermission(intent.kind)
 
     fun secondaryIntent(member: ShopMembership): SecondaryStockIntent = when (intent) {
-        is SecondaryStockIntent.Correction -> intent
+        is SecondaryStockIntent.Correction, is SecondaryStockIntent.Lifecycle -> intent
         is SecondaryStockIntent.Arrival -> {
             if (sellingPriceRupees != null) throw PrimaryCheckoutFailure("secondary-stock-price-edit-separate")
             val cost = intent.unitCostRupees ?: localUnitCostRupees
@@ -51,7 +51,7 @@ internal class PrimaryStockRouter(private val device: PrimaryCheckoutDeviceSigne
     suspend fun submit(shop: Shop, command: PrimaryStockCommand, member: ShopMembership, access: ShopAccess.Status,
         networkValidated: Boolean, current: () -> Boolean): PrimaryStockOutcome {
         ensureCurrent(current)
-        if (!member.allows(command.permission) || access !in setOf(ShopAccess.Status.Verified, ShopAccess.Status.Offline))
+        if (!member.allowsStockRequest(command.intent.kind) || access !in setOf(ShopAccess.Status.Verified, ShopAccess.Status.Offline))
             throw PrimaryCheckoutFailure("authority-denied")
         val signer = device ?: throw PrimaryCheckoutFailure("authority-device-not-enrolled")
         val pending = shop.secondaryStockRequest(command.intent.operationId)
@@ -75,6 +75,12 @@ internal class PrimaryStockRouter(private val device: PrimaryCheckoutDeviceSigne
                     command.sellingPriceRupees?.toString(), current)
                 is SecondaryStockIntent.Correction -> shop.correctStockAsPrimary(scope, signer, member, intent.operationId,
                     intent.productId, intent.correctionKind, intent.quantity.toString(), intent.reason, intent.expectedBalance, current)
+                is SecondaryStockIntent.Lifecycle -> when (intent.kind) {
+                    "archive" -> shop.archiveProductAsPrimary(scope, signer, member, intent.operationId, intent.productId, current)
+                    "delete" -> shop.deleteProductAsPrimary(scope, signer, member, intent.operationId, intent.productId, current)
+                    "restore" -> shop.restoreProductAsPrimary(scope, signer, member, intent.operationId, intent.productId, current)
+                    else -> error("Unknown lifecycle")
+                }
             }
             return PrimaryStockOutcome.LocalCommitted(command.intent.operationId)
         }

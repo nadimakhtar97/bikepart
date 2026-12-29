@@ -608,6 +608,28 @@ class PrimaryCheckoutCallableEmulatorTest {
         processor.drainOnce(primaryShop) { true }
         assertEquals(before.quantity + 1, primaryShop.snapshot().products.single { it.id == productId }.quantity)
         assertTrue(primaryShop.pendingPrimaryLedger().isEmpty())
+
+        val secondaryRouter = PrimaryStockRouter(staffSigner) {
+            PrimaryCheckoutConnection(adminClient, SecondaryCheckoutClient(scope, member.uid, staffTransport), staffSigner, staff)
+        }
+        val delete = SecondaryStockIntent.Lifecycle(UUID.randomUUID().toString(), productId, "delete")
+        val queued = secondaryRouter.submit(follower, PrimaryStockCommand(delete), admin, ShopAccess.Status.Verified, true) { true }
+            as PrimaryStockOutcome.Requested
+        assertEquals("pending", queued.state)
+        assertTrue(!follower.snapshot().products.single { it.id == productId }.deleted)
+        processor.drainOnce(primaryShop) { true }
+        assertTrue(primaryShop.snapshot().products.single { it.id == productId }.deleted)
+        assertEquals(before.quantity + 1, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        assertEquals("confirmed", follower.refreshSecondaryStockRequest(delete.operationId, staff, staffSigner, admin) { true }.state)
+        assertTrue(!follower.snapshot().products.single { it.id == productId }.deleted) // accepted catalog feed owns projection
+        val restore = SecondaryStockIntent.Lifecycle(UUID.randomUUID().toString(), productId, "restore")
+        val restored = staff.submit(staffSigner, epoch, restore)
+        processor.drainOnce(primaryShop) { true }
+        assertTrue(!primaryShop.snapshot().products.single { it.id == productId }.deleted)
+        assertEquals("confirmed", staff.status(staffSigner, restored.summary).summary.state)
+        assertEquals((before.quantity + 1).toString(), serverString("$root/stockBalances/$productId", "onHand"))
+        processor.drainOnce(primaryShop) { true }
+        assertTrue(primaryShop.pendingPrimaryLedger().isEmpty())
     }
 
     private suspend fun verifyAutomaticStockCommands(primaryShop: Shop, follower: Shop, scope: PrimaryCheckoutScope,

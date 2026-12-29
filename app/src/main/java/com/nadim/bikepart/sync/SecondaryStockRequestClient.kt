@@ -6,7 +6,16 @@ import org.json.JSONObject
 
 private val stockRequestHash = Regex("[a-f0-9]{64}")
 private val stockRequestActor = Regex("[A-Za-z0-9_-]{1,128}")
-private val stockRequestKinds = setOf("arrival", "correction")
+internal val catalogLifecycleRequestKinds = setOf("archive", "delete", "restore")
+private val stockRequestKinds = setOf("arrival", "correction") + catalogLifecycleRequestKinds
+internal fun stockRequestPermission(kind: String): ShopPermission = when (kind) {
+    "arrival" -> ShopPermission.ReceiveStock
+    "correction" -> ShopPermission.CorrectStock
+    in catalogLifecycleRequestKinds -> ShopPermission.EditProducts
+    else -> error("Unknown stock request kind")
+}
+internal fun ShopMembership.allowsStockRequest(kind: String): Boolean =
+    kind in stockRequestKinds && allows(stockRequestPermission(kind)) && (kind != "restore" || role == ShopRole.Admin)
 private val stockRequestStates = setOf("pending", "claimed", "confirmed", "cancelled", "rejected")
 private val stockRejectionReasons = setOf("stock-changed", "insufficient-stock", "product-unavailable", "permission-denied")
 private const val STOCK_REQUEST_MAX_WIRE = 9_007_199_254_740_991L
@@ -64,15 +73,22 @@ internal sealed interface SecondaryStockIntent {
         }
     }
 
+    data class Lifecycle(override val operationId: String, override val productId: String,
+        override val kind: String) : SecondaryStockIntent {
+        override val quantity = 0L
+        init { stockId(operationId); stockId(productId); require(kind in catalogLifecycleRequestKinds) }
+    }
+
     /** Compare reviewed business input on retry; the durable origin stamp is
      * generated once and never rebuilt from a form. */
     fun withoutCostStamp(): SecondaryStockIntent = when (this) {
         is Arrival -> copy(costStamp = null)
-        is Correction -> this
+        is Correction, is Lifecycle -> this
     }
 
     fun payload(): String = JSONObject().put("schemaVersion", 1).put("kind", kind).put("operationId", operationId)
-        .put("productId", productId).put("quantity", quantity.toString()).also { body ->
+        .put("productId", productId).also { body ->
+            if (this !is Lifecycle) body.put("quantity", quantity.toString())
             when (this) {
                 is Arrival -> {
                     unitCostRupees?.let { body.put("unitCostRupees", it.toString()) }
@@ -81,6 +97,7 @@ internal sealed interface SecondaryStockIntent {
                 }
                 is Correction -> body.put("expectedBalance", expectedBalance.toString())
                     .put("correctionKind", correctionKind.name).put("reason", reason)
+                is Lifecycle -> Unit
             }
         }.toString().also { require(it.encodeToByteArray().size in 1..SECONDARY_STOCK_PAYLOAD_LIMIT) }
 
@@ -88,12 +105,18 @@ internal sealed interface SecondaryStockIntent {
         fun read(raw: String): SecondaryStockIntent {
             require(raw.encodeToByteArray().size in 1..SECONDARY_STOCK_PAYLOAD_LIMIT)
             val body = JSONObject(raw)
-            val common = setOf("schemaVersion", "kind", "operationId", "productId", "quantity")
+            val identity = setOf("schemaVersion", "kind", "operationId", "productId")
             require(body.get("schemaVersion") == 1)
             val id = body.stockString("operationId")
             val product = body.stockString("productId")
+            val kind = body.stockString("kind")
+            if (kind in catalogLifecycleRequestKinds) {
+                body.stockKeys(identity)
+                return Lifecycle(id, product, kind)
+            }
+            val common = identity + "quantity"
             val quantity = body.stockDecimal("quantity")
-            return when (body.stockString("kind")) {
+            return when (kind) {
                 "arrival" -> {
                     body.stockKeys(common, setOf("unitCostRupees", "costStamp"))
                     val stamp = if (body.has("costStamp")) body.getJSONObject("costStamp").let {

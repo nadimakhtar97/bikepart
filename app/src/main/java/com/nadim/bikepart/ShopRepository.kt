@@ -12,6 +12,7 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.allowsStockRequest
 import com.nadim.bikepart.sync.mayRegisterPrimaryDevice
 import com.nadim.bikepart.sync.ShopPermission
 import java.time.ZoneId
@@ -174,9 +175,10 @@ internal class ShopRepository @Inject constructor(
 
     internal fun observePrimaryStockNotice(shop: Shop, requestId: String, member: ShopMembership):
         Flow<com.nadim.bikepart.sync.PrimaryStockNotice?> =
-        if (session.primaryCheckoutEnabled && isCurrent(shop) && (member.allows(ShopPermission.ReceiveStock) || member.allows(ShopPermission.CorrectStock)))
+        if (session.primaryCheckoutEnabled && isCurrent(shop) && (member.allows(ShopPermission.ReceiveStock) ||
+                member.allows(ShopPermission.CorrectStock) || member.allows(ShopPermission.EditProducts)))
             shop.observePrimaryStockNotice(requestId, member.uid).map { notice -> notice?.takeIf {
-                member.allows(if (it.kind == "arrival") ShopPermission.ReceiveStock else ShopPermission.CorrectStock)
+                member.allowsStockRequest(it.kind)
             } }.untilShopReplaced(null) else flowOf(null)
 
     internal suspend fun routeStockCommand(shop: Shop, command: com.nadim.bikepart.sync.PrimaryStockCommand,

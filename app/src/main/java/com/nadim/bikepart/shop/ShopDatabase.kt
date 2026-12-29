@@ -130,9 +130,10 @@ private const val DASHBOARD_INCOMING = """r.direction = 'incoming' AND r.authori
     AND r.checkoutFence = :primaryFence AND r.projectId = :primaryProject AND r.shopId = :primaryShop"""
 private const val CHECKOUT_DASHBOARD = DASHBOARD_SCOPE + """ AND ((r.direction = 'outgoing' AND r.actorUid = :actorUid
     AND r.cashierUid = :actorUid AND r.originInstallationId = :installationId) OR (""" + DASHBOARD_INCOMING + "))"
-private const val STOCK_DASHBOARD = DASHBOARD_SCOPE + """ AND r.kind IN ('arrival','correction') AND
+private const val STOCK_DASHBOARD = DASHBOARD_SCOPE + """ AND r.kind IN ('arrival','correction','archive','delete','restore') AND
     ((r.direction = 'outgoing' AND r.actorUid = :actorUid AND r.requesterUid = :actorUid AND r.originInstallationId = :installationId
-    AND ((r.kind = 'arrival' AND :canReceive) OR (r.kind = 'correction' AND :canCorrect))) OR (""" + DASHBOARD_INCOMING + "))"
+    AND ((r.kind = 'arrival' AND :canReceive) OR (r.kind = 'correction' AND :canCorrect) OR
+         (r.kind IN ('archive','delete') AND :canEdit) OR (r.kind = 'restore' AND :canRestore))) OR (""" + DASHBOARD_INCOMING + "))"
 
 @Dao
 internal interface ShopDao {
@@ -308,13 +309,13 @@ internal interface ShopDao {
         STOCK_DASHBOARD + " GROUP BY r.kind, r.direction, r.state")
     suspend fun stockDashboardCounts(actorUid: String, installationId: String, datasetId: String, liveEpoch: String,
         primaryEpoch: Long?, primaryFence: Long?, primaryProject: String?, primaryShop: String?, canReceive: Boolean,
-        canCorrect: Boolean): List<com.nadim.bikepart.sync.PrimaryRequestCount>
+        canCorrect: Boolean, canEdit: Boolean, canRestore: Boolean): List<com.nadim.bikepart.sync.PrimaryRequestCount>
     @Query("""SELECT r.requestId, r.productId AS subjectId, r.kind, r.direction, r.state, r.rejectionReason,
         NULL AS cartNumber, (SELECT title FROM products WHERE id = r.productId) AS productTitle
         FROM secondary_stock_requests r WHERE r.direction = :direction AND """ + STOCK_DASHBOARD + " ORDER BY r.rowid DESC LIMIT 20")
     suspend fun stockDashboardRecent(actorUid: String, installationId: String, datasetId: String, liveEpoch: String,
         primaryEpoch: Long?, primaryFence: Long?, primaryProject: String?, primaryShop: String?, canReceive: Boolean,
-        canCorrect: Boolean, direction: String): List<com.nadim.bikepart.sync.PrimaryRequestDashboardItem>
+        canCorrect: Boolean, canEdit: Boolean, canRestore: Boolean, direction: String): List<com.nadim.bikepart.sync.PrimaryRequestDashboardItem>
 
     @Query("SELECT * FROM secondary_checkout_requests WHERE requestId = :requestId")
     suspend fun secondaryCheckoutRequest(requestId: String): SecondaryCheckoutRequestRow?

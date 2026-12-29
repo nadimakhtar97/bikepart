@@ -92,6 +92,9 @@ private fun RequestRow(item: PrimaryRequestDashboardItem, remoteVerified: Boolea
             "checkout" -> item.cartNumber?.let { stringResource(R.string.primary_requests_cart_number, indianNumber(it)) }
                 ?: stringResource(R.string.primary_requests_checkout)
             "arrival" -> stringResource(R.string.primary_requests_arrival)
+            "archive" -> stringResource(R.string.primary_requests_archive)
+            "delete" -> stringResource(R.string.primary_requests_delete)
+            "restore" -> stringResource(R.string.primary_requests_restore)
             else -> stringResource(R.string.primary_requests_correction)
         }
         Text(label, style = MaterialTheme.typography.bodyLarge)
