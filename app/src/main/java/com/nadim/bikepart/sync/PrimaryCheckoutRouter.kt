@@ -2,6 +2,7 @@ package com.nadim.bikepart.sync
 
 import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.sameGrantIdentity
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
@@ -61,9 +62,10 @@ internal class PrimaryCheckoutRouter(
             ensureCurrent(current)
             return PrimaryCheckoutOutcome.Pending(pending.requestId, cartId, pending.state)
         }
-        val local = shop.primaryLocalAuthority()
+        val initialLocal = shop.primaryLocalAuthority()
         val signer = device ?: throw PrimaryCheckoutFailure("authority-device-not-enrolled")
         if (!networkValidated) {
+            val local = initialLocal
             if (local == null) throw PrimaryCheckoutFailure("primary-offline-secondary")
             if (local.blocked || local.installationId != signer.publicIdentity.installationId ||
                 local.datasetId != shop.datasetId()) throw PrimaryCheckoutFailure("authority-not-ready")
@@ -78,16 +80,25 @@ internal class PrimaryCheckoutRouter(
             scope.datasetId != shop.datasetId()) throw PrimaryCheckoutFailure("authority-session-changed")
         val status = connection.client.status()
         ensureCurrent(current)
+        val local = shop.primaryLocalAuthority()
+        // Compare with a fresh local high-water mark, but never invalidate a
+        // different grant using a response captured during its replacement.
+        if (!initialLocal.sameGrantIdentity(local)) throw PrimaryCheckoutFailure("retry")
+        ensureCurrent(current)
         if (local != null) {
             val confirmed = status.lastConfirmedSequence
             if (local.scope() != scope || status.primaryInstallationId != local.installationId ||
                 status.authorityEpoch != local.authorityEpoch || status.state in setOf("retired", "recovery-required", "unconfigured") ||
-                confirmed == null || confirmed !in local.lastConfirmedSequence..local.lastLocalSequence) {
+                confirmed == null || confirmed > local.lastLocalSequence) {
                 shop.blockLocalPrimaryAuthority(local.scope(), local.authorityEpoch)
                 throw PrimaryCheckoutFailure("authority-session-changed")
             }
             if (local.blocked || status.state != "active" || local.installationId != signer.publicIdentity.installationId)
                 throw PrimaryCheckoutFailure("authority-not-ready")
+            if (confirmed < local.lastConfirmedSequence) {
+                Timber.d("step=primary_checkout_route outcome=retry reason=stale_status")
+                throw PrimaryCheckoutFailure("retry")
+            }
             val outcome = shop.checkoutAsPrimaryOutcome(scope, signer, member, cartId, expectedVersion, cash, current)
             Timber.d("step=primary_checkout_route outcome=online_primary")
             return outcome

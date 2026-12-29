@@ -2,6 +2,7 @@ package com.nadim.bikepart.sync
 
 import com.nadim.bikepart.shop.PrimaryLocalAuthorityRow
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.shop.sameGrantIdentity
 import com.nadim.bikepart.shop.SecondaryCheckoutRequestRow
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
@@ -41,9 +42,12 @@ internal class PrimaryCheckoutProcessor(
     override suspend fun drainOnce(shop: Shop, current: () -> Boolean): PrimaryCheckoutDrain {
         ensureCurrent(current)
         check(shop.datasetId() == scope.datasetId)
+        val initialLocal = shop.primaryLocalAuthority()
         val status = client.status()
         ensureCurrent(current)
         val local = shop.primaryLocalAuthority()
+        if (!initialLocal.sameGrantIdentity(local)) return PrimaryCheckoutDrain("retry", retry = true)
+        ensureCurrent(current)
         if (local != null) {
             val confirmed = status.lastConfirmedSequence
             // A verified scope/epoch/installation replacement or impossible
@@ -51,13 +55,19 @@ internal class PrimaryCheckoutProcessor(
             // exception above never changes the local grant.
             if (local.scope() != scope || status.primaryInstallationId != local.installationId ||
                 status.authorityEpoch != local.authorityEpoch || status.state in setOf("retired", "recovery-required", "unconfigured") ||
-                confirmed == null || confirmed !in local.lastConfirmedSequence..local.lastLocalSequence) {
+                confirmed == null || confirmed > local.lastLocalSequence) {
                 shop.blockLocalPrimaryAuthority(local.scope(), local.authorityEpoch)
                 Timber.w("step=primary_drain outcome=blocked reason=authority_changed")
                 return PrimaryCheckoutDrain("blocked", blockedReason = "authority-changed")
             }
             if (local.blocked || installationId != local.installationId || status.state != "active")
                 return PrimaryCheckoutDrain("blocked", blockedReason = "authority-not-ready")
+            // The server response may precede an acknowledgement from a
+            // concurrent publication. Retry rather than retiring a valid grant.
+            if (confirmed < local.lastConfirmedSequence) {
+                Timber.d("step=primary_drain outcome=retry reason=stale_status")
+                return PrimaryCheckoutDrain("retry", retry = true)
+            }
             return drainPrimary(shop, local, requireNotNull(device), current)
         }
         // Do not treat a selected installation that lacks its verified Room
