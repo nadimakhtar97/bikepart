@@ -35,6 +35,7 @@ import com.nadim.bikepart.sync.PrimaryCheckoutDeviceKeyStore
 import com.nadim.bikepart.sync.PrimaryCheckoutDrainRunner
 import com.nadim.bikepart.sync.PrimaryCheckoutWakeObserver
 import com.nadim.bikepart.sync.SecondaryCheckoutClient
+import com.nadim.bikepart.sync.SecondaryStockRequestClient
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.privatePhotoAuthorization
 import dagger.Binds
@@ -136,7 +137,8 @@ internal class DefaultShopSession @Inject constructor(
         val transport = PrimaryCheckoutHttpTransport(auth, member.uid, project,
             if (BuildConfig.BUILD_TYPE == "debug") 5001 else null)
         return PrimaryCheckoutConnection(PrimaryCheckoutClient(scope, member.uid, transport),
-            SecondaryCheckoutClient(scope, member.uid, transport), primaryCheckoutDevice())
+            SecondaryCheckoutClient(scope, member.uid, transport), primaryCheckoutDevice(),
+            SecondaryStockRequestClient(scope, member.uid, transport))
     }
 
     override fun liveProductOutboxRemote(): LiveProductOutboxDrain = LiveProductOutboxDrain(sharedShop.shop(), auth,

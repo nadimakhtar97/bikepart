@@ -445,6 +445,36 @@ class PrimaryCheckoutCallableEmulatorTest {
             }
         })
         assertTrue(runCatching { invalid.status(staffSigner, submitted.summary) }.isFailure)
+        verifyAutomaticStockCommands(primaryShop, follower, scope, primarySigner, staffSigner, executor, member,
+            ownerTransport, staffTransport, productId)
+    }
+
+    private suspend fun verifyAutomaticStockCommands(primaryShop: Shop, follower: Shop, scope: PrimaryCheckoutScope,
+        primarySigner: PrimaryCheckoutDeviceSigner, staffSigner: PrimaryCheckoutDeviceSigner, executor: ShopMembership,
+        member: ShopMembership, ownerTransport: PrimaryCheckoutTransport, staffTransport: PrimaryCheckoutTransport, productId: String) {
+        val ownerClient = PrimaryCheckoutClient(scope, executor.uid, ownerTransport)
+        val staffClient = PrimaryCheckoutClient(scope, member.uid, staffTransport)
+        val primary = PrimaryCheckoutProcessor(ownerClient, SecondaryCheckoutClient(scope, executor.uid, ownerTransport),
+            primarySigner, executor, SecondaryStockRequestClient(scope, executor.uid, ownerTransport))
+        val secondary = PrimaryCheckoutProcessor(staffClient, SecondaryCheckoutClient(scope, member.uid, staffTransport),
+            staffSigner, member, SecondaryStockRequestClient(scope, member.uid, staffTransport))
+        assertTrue(!member.allows(ShopPermission.Checkout))
+        repeat(4) { secondary.drainOnce(follower) { true } }
+        val before = follower.snapshot().products.single { it.id == productId }.quantity
+        assertEquals(2L, before)
+        val intent = SecondaryStockIntent.Arrival(UUID.randomUUID().toString(), productId, 3L)
+        val row = follower.captureSecondaryStockRequest(scope, staffClient.status(), staffSigner, member, intent) { true }
+        secondary.drainOnce(follower) { true }
+        assertEquals("pending", follower.secondaryStockRequest(row.requestId)?.state)
+        assertEquals(before, follower.snapshot().products.single { it.id == productId }.quantity)
+        primary.drainOnce(primaryShop) { true }
+        assertEquals(5L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        repeat(4) { secondary.drainOnce(follower) { true } }
+        assertEquals("confirmed", follower.secondaryStockRequest(row.requestId)?.state)
+        assertEquals(5L, follower.snapshot().products.single { it.id == productId }.quantity)
+        primary.drainOnce(primaryShop) { true }
+        assertEquals(5L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        assertTrue(primaryShop.pendingPrimaryLedger().isEmpty())
     }
 
     private suspend fun verifyDeviceSetup(localShop: Shop, scope: PrimaryCheckoutScope, alias: String,

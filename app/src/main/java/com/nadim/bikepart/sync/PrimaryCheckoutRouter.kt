@@ -27,9 +27,11 @@ internal data class PrimaryCheckoutConnection(
     val client: PrimaryCheckoutClient,
     val requests: SecondaryCheckoutClient,
     val device: PrimaryCheckoutDeviceSigner?,
+    val stockRequests: SecondaryStockRequestClient? = null,
 ) {
-    init { require(client.scope == requests.scope && client.actorUid == requests.actorUid) }
-    fun processor(member: ShopMembership) = PrimaryCheckoutProcessor(client, requests, device, member)
+    init { require(client.scope == requests.scope && client.actorUid == requests.actorUid &&
+        (stockRequests == null || stockRequests.scope == client.scope && stockRequests.actorUid == client.actorUid)) }
+    fun processor(member: ShopMembership) = PrimaryCheckoutProcessor(client, requests, device, member, stockRequests)
 }
 
 /** The shared shop has no legacy fallback. Selection is a device property,
