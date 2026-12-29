@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { memoryStore } from './memory-store.mjs'
-import { processRequest } from '../src/process-request.mjs'
+import { processRequest, processAuthorizedPrimaryCatalog } from '../src/process-request.mjs'
 
 function fixture() {
   const db=memoryStore(), shopId='synthetic-shop', epoch=randomUUID(),datasetId=randomUUID(),productId=randomUUID(),categoryId=randomUUID()
@@ -20,7 +20,7 @@ function fixture() {
 
 test('legacy photo behavior unchanged without managed protocol, terminal replay preserved when marker active',async()=>{
   const f=fixture()
-  assert.equal((await processRequest(f.db,f.shopId,f.product)).status,'applied')
+  assert.equal((await f.db.runTransaction(tx=>processAuthorizedPrimaryCatalog(tx,f.db,f.shopId,f.product))).status,'applied')
   const photo=f.photo(), result=await processRequest(f.db,f.shopId,photo)
   assert.equal(result.status,'applied')
   f.db.rows.set(f.marker,{state:'active'})
@@ -31,7 +31,7 @@ test('legacy photo behavior unchanged without managed protocol, terminal replay 
 
 test('managed cursor fences legacy writes even if marker disappears',async()=>{
   const f=fixture()
-  assert.equal((await processRequest(f.db,f.shopId,f.product)).status,'applied')
+  assert.equal((await f.db.runTransaction(tx=>processAuthorizedPrimaryCatalog(tx,f.db,f.shopId,f.product))).status,'applied')
   f.db.rows.set(f.cursor,{revision:1})
   assert.equal((await processRequest(f.db,f.shopId,f.photo())).code,'managed-photo-active')
   assert.equal(f.db.rows.has(f.base+'/privateHeads/productPhotos-'+f.product.changes[0].recordKey.slice(9)),false)

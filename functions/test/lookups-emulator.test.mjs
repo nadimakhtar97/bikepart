@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {randomUUID as id} from 'node:crypto'
-import {fixture,until} from './helpers.mjs'
+import {fixture,until,db,catalogTestTransaction,isPrimaryCatalogFixture} from './helpers.mjs'
 async function submit(f,r,status='applied') {
+ if(isPrimaryCatalogFixture(r)){const result=await catalogTestTransaction(db,f.shopId,r);assert.equal(result.status,status);return result}
  await f.base.collection('requests').doc(r.operationId).create(r)
  return until(async()=>{const value=(await f.base.collection('results').doc(r.operationId).get()).data();return value?.status===status?value:false},`${status}: ${r.operationId}`)
 }
 const head=async(f,key)=>(await f.base.collection('publicHeads').doc(key).get()).data()
 
-test('real triggers wake reverse product model make and location dependency delivery',async()=>{
+test('real triggers wake lookup dependencies before trusted primary catalog composition retries',async()=>{
  const f=await fixture(),m=id(),a=id(),l=id()
  const r=f.req(undefined,{fitments:[a],locations:[l]})
  await submit(f,r,'waiting-dependency')
@@ -19,7 +20,7 @@ test('real triggers wake reverse product model make and location dependency deli
  await submit(f,f.req(`locations-${l}`,{name:'Shelf',retired:false}))
  await submit(f,f.req(`makes-${m}`,{name:'Honda',retired:false}))
  await until(async()=>(await f.base.collection('results').doc(model.operationId).get()).data()?.status==='applied','model wakeup')
- await until(async()=>(await f.base.collection('results').doc(r.operationId).get()).data()?.status==='applied','product wakeup')
+ assert.equal((await catalogTestTransaction(db,f.shopId,r)).status,'applied')
  const accepted=await head(f,r.changes[0].recordKey)
  assert.deepEqual(accepted.fields.fitments,[a]);assert.deepEqual(accepted.fields.locations,[l])
  assert.equal((await f.base.parent.parent.collection('stockBalances').get()).size,0)

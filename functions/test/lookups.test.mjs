@@ -4,14 +4,18 @@ import {randomUUID as id} from 'node:crypto'
 import {validateHead, validateFields, dependencies, validateRequest} from '../src/validate.mjs'
 
 import {memoryStore} from './memory-store.mjs'
-import {processRequest} from '../src/process-request.mjs'
+import {processRequest,processAuthorizedPrimaryCatalog} from '../src/process-request.mjs'
 function fixture() {
  const db=memoryStore(),shopId=`unit-${id()}`,epoch=id(),datasetId=id(),base=`shops/${shopId}/liveGenerations/${epoch}`
  db.rows.set(`shops/${shopId}/sync/live`,{state:'active',schemaVersion:2,minimumClientProtocol:2,epoch,datasetId})
  db.rows.set(`shops/${shopId}/members/admin`,{active:true,role:'admin',permissions:[]})
  let time=1000
  const req=(key,fields,kind='create')=>({schemaVersion:2,epoch,datasetId,operationId:id(),actorUid:'admin',deviceId:'unit',kind,editedAtMillis:String(time++),counter:'0',changes:[{audience:'public',recordKey:key,fields,dependencies:[]}]})
- const run=r=>processRequest(db,shopId,r), head=key=>db.rows.get(`${base}/publicHeads/${key}`)
+ // Catalog semantics are exercised inside the trusted transaction composition;
+ // actual signed publication and stock effects are covered by authority tests.
+ const run=r=>r.changes.some(c=>c.recordKey.startsWith('products-')&&(['create','create-product','delete','restore'].includes(r.kind)||Object.hasOwn(c.fields,'archived')))
+   ? db.runTransaction(tx=>processAuthorizedPrimaryCatalog(tx,db,shopId,r))
+   : processRequest(db,shopId,r), head=key=>db.rows.get(`${base}/publicHeads/${key}`)
  return {db,shopId,base,req,run,head}
 }
 const make=id(),model=id(),location=id()
@@ -77,7 +81,7 @@ test('create-product admits only relevant lookup graph with opening stock and co
  assert.doesNotThrow(()=>validateRequest(r))
  assert.equal((await f.run(r)).status,'applied')
  assert.deepEqual(f.head(`products-${p}`).fields.fitments,[a])
- assert.equal(f.db.rows.get(`shops/${f.shopId}/stockBalances/${p}`).onHand,3n)
+ assert.equal(f.db.rows.has(`shops/${f.shopId}/stockBalances/${p}`),false,'only the signed publisher writes stock, not catalog composition')
  for(const extra of [{recordKey:`makes-${id()}`,fields:{name:'Unrelated',retired:false}},{recordKey:`models-${id()}`,fields:{makeId:m,name:'Other',retired:false}},{recordKey:`locations-${id()}`,fields:{name:'Other',retired:false}}])assert.throws(()=>validateRequest({...r,changes:[...r.changes,{...extra,audience:'public',dependencies:[]}]}),/invalid-create-product/)
 })
 test('complete sets have independent LWW stamps, exact clears, omitted-field retention and retry identity',async()=>{
