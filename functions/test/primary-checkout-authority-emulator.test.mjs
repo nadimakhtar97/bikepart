@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { initializeApp, deleteApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
-import { processSecondaryStockRequest, processSecondaryCheckoutRequest, readDeviceKey, secondaryStockRequestProofBytes, secondaryRequestProofBytes, publishPrimaryMovement, authorityProofBytes, readPrimaryHistoryPage } from '../src/primary-checkout-authority.mjs'
+import { processSecondaryStockRequest, processSecondaryCheckoutRequest, readDeviceKey, secondaryStockRequestProofBytes, secondaryRequestProofBytes, publishPrimaryMovement, authorityProofBytes, readPrimaryHistoryPage, requestPrimaryDrain, beginPrimarySeal, finishPrimarySeal, sealProofBytes } from '../src/primary-checkout-authority.mjs'
 import { fixture, db, project } from './helpers.mjs'
 import { processRequest } from '../src/process-request.mjs'
 
@@ -42,7 +42,7 @@ test('authority records cannot be written by a client, and presence freezes dire
   await ref.set(head)
   const authority={schemaVersion:1,state:'preparing',datasetId:f.datasetId,liveEpoch:f.epoch,authorityEpoch:1,
     primaryInstallationId:'a'.repeat(64),publicKeySpki:'opaque-test-only',lastConfirmedSequence:0}
-  for(const path of ['checkoutAuthority/current','checkoutInstallations/'+randomUUID(),'checkoutEnrollmentChallenges/'+randomUUID(),'checkoutActivationChallenges/'+randomUUID(),'primaryCartTerminals/'+randomUUID(),'primaryStockCommits/'+randomUUID(),'primaryStockProjectionFeed/0000000000000001','primaryCheckoutRequests/'+randomUUID(),'primaryCheckoutCartRequests/'+randomUUID(),'primaryCheckoutQueue/1/requests/'+randomUUID(),'primaryStockPrivateCosts/'+randomUUID(),'primaryStockRequests/'+randomUUID(),'primaryStockQueue/1/requests/'+randomUUID()])
+  for(const path of ['checkoutAuthority/current','checkoutAuthorityTransitions/1','checkoutInstallations/'+randomUUID(),'checkoutEnrollmentChallenges/'+randomUUID(),'checkoutActivationChallenges/'+randomUUID(),'primaryCartTerminals/'+randomUUID(),'primaryStockCommits/'+randomUUID(),'primaryStockProjectionFeed/0000000000000001','primaryCheckoutRequests/'+randomUUID(),'primaryCheckoutCartRequests/'+randomUUID(),'primaryCheckoutQueue/1/requests/'+randomUUID(),'primaryStockPrivateCosts/'+randomUUID(),'primaryStockRequests/'+randomUUID(),'primaryStockQueue/1/requests/'+randomUUID()])
     await commit(admin.idToken,f.shopId,[[path,authority]],403)
   const privateFeedPath=shop+'/primaryStockProjectionFeed/0000000000000001'
   await db.doc(privateFeedPath).set({sequence:1,private:'synthetic evidence'})
@@ -239,5 +239,36 @@ test('redacted private arrival is atomically published and only Admin history re
     for(const account of [owner,admin])assert.equal((await fetch(api+'/'+shop.path+'/primaryStockPrivateCosts/'+id,
       {headers:{Authorization:'Bearer '+account.idToken}})).status,403)
     assert.equal((await processSecondaryStockRequest(options(admin),make('status',admin,adminKeys,adminId,''))).state,'confirmed')
+  }finally{await deleteApp(authApp)}
+})
+
+test('real Auth and Firestore drain retires the selected signing key only after both queues empty',async()=>{
+  const f=await fixture(),admin=await user(),owner=await user(),shop=db.doc('shops/'+f.shopId)
+  const authApp=initializeApp({projectId:project},randomUUID()),verifier=getAuth(authApp)
+  try{
+    const scope={projectId:project,shopId:f.shopId,datasetId:f.datasetId,liveEpoch:f.epoch,checkoutFence:0}
+    const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),publicKeySpki=keys.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+    const installationId=readDeviceKey(publicKeySpki).installationId,authorityEpoch=1
+    await shop.collection('members').doc(admin.localId).set({active:true,role:'admin',permissions:[]})
+    await shop.collection('members').doc(owner.localId).set({active:true,role:'owner',permissions:[]})
+    const current=shop.collection('checkoutAuthority').doc('current')
+    await current.set({schemaVersion:1,state:'active',datasetId:f.datasetId,liveEpoch:f.epoch,authorityEpoch,
+      primaryInstallationId:installationId,publicKeySpki,lastConfirmedSequence:0})
+    const options=account=>({config:{projectId:project,shopId:f.shopId},db,auth:verifier,idToken:account.idToken})
+    const drain=account=>requestPrimaryDrain(options(account),{scope,authorityEpoch,installationId})
+    await assert.rejects(drain(owner))
+    assert.equal((await drain(admin)).state,'draining')
+    const queue=shop.collection('primaryStockQueue').doc('1').collection('requests').doc(randomUUID())
+    await queue.set({state:'pending'})
+    await assert.rejects(beginPrimarySeal(options(owner),{scope}))
+    await queue.delete()
+    const challenge=await beginPrimarySeal(options(owner),{scope})
+    const signature=sign('sha256',sealProofBytes(challenge),keys.privateKey).toString('base64url')
+    assert.equal((await finishPrimarySeal(options(owner),{scope,challenge,signature})).state,'retired')
+    assert.equal((await finishPrimarySeal(options(owner),{scope,challenge,signature})).state,'retired')
+    assert.equal((await current.get()).data().lastConfirmedSequence,0)
+    const transition=shop.collection('checkoutAuthorityTransitions').doc('1')
+    assert.equal((await transition.get()).data().sealedSequence,0)
+    assert.equal((await fetch(api+'/'+transition.path,{headers:{Authorization:'Bearer '+admin.idToken}})).status,403)
   }finally{await deleteApp(authApp)}
 })

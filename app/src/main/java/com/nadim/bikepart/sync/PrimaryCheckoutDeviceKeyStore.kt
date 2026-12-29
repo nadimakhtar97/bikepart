@@ -72,6 +72,16 @@ internal class PrimaryCheckoutDeviceSigner(
         return Base64.getUrlEncoder().withoutPadding().encodeToString(signature)
     }
 
+    fun signSeal(challenge: PrimarySealChallenge): String {
+        require(challenge.installationId == publicIdentity.installationId)
+        val signature = Signature.getInstance("SHA256withECDSA").run {
+            initSign(privateKey)
+            update(challenge.canonicalBytes())
+            sign()
+        }
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(signature)
+    }
+
     fun signSecondaryRequest(proof: SecondaryCheckoutProof): String {
         require(proof.installationId == publicIdentity.installationId)
         val signature = Signature.getInstance("SHA256withECDSA").run {

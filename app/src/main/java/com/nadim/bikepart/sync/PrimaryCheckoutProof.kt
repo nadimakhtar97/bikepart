@@ -132,6 +132,20 @@ internal data class PrimaryActivationChallenge(
     }
 }
 
+/** The exact draining grant and confirmed high-water mark. The device signs
+ * this only after its irreversible local Room seal has committed. */
+internal data class PrimarySealChallenge(val scope: PrimaryCheckoutScope, val drainId: String,
+    val actorUid: String, val installationId: String, val authorityEpoch: Long, val lastConfirmedSequence: Long) {
+    fun canonicalBytes(): ByteArray {
+        scope.validate()
+        require(authorityUuid.matches(drainId) && authorityIdentifier.matches(actorUid) && authorityHash.matches(installationId))
+        require(authorityEpoch in 1..MAX_WIRE_INTEGER && lastConfirmedSequence in 0..MAX_WIRE_INTEGER)
+        return listOf("bikepart-primary-seal-v1", scope.projectId, scope.shopId, scope.datasetId, scope.liveEpoch,
+            scope.checkoutFence, drainId, actorUid, installationId, authorityEpoch, lastConfirmedSequence)
+            .joinToString(",", "[", "]") { if (it is String) "\"$it\"" else it.toString() }.encodeToByteArray()
+    }
+}
+
 /** Secondary intent actions are deliberately in a different signing domain
  * from stock publication. The actual immutable payload is hashed before signing. */
 internal data class SecondaryCheckoutProof(
