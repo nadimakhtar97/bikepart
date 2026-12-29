@@ -64,6 +64,26 @@ test('authority records cannot be written by a client, and presence freezes dire
   assert.deepEqual((await ref.get()).data(),head)
   assert.equal((await db.doc(shop+'/stockOperations/'+operationId).get()).exists,false)
 })
+test('only active members can GET the one non-personal checkout wake document; no client writes or lists',async()=>{
+  const f=await fixture(),admin=await user(),staff=await user(),pending=await user(),outsider=await user()
+  const root='shops/'+f.shopId,path=root+'/primaryCheckoutSignals/current'
+  await db.doc(root+'/members/'+admin.localId).set({active:true,role:'admin',permissions:[]})
+  await db.doc(root+'/members/'+staff.localId).set({active:true,role:'staff',permissions:[]})
+  await db.doc(root+'/members/'+pending.localId).set({active:false,role:'pendingApproval',permissions:[]})
+  const get=async(account,url=path)=>(await fetch(api+'/'+url,{headers:{Authorization:'Bearer '+account.idToken}})).status
+  assert.equal(await get(staff),404) // subscribe before the first signal exists
+  const hint={schemaVersion:1,datasetId:f.datasetId,liveEpoch:f.epoch,checkoutFence:0,authorityEpoch:1,token:randomUUID()}
+  await db.doc(path).set(hint)
+  assert.equal(await get(admin),200);assert.equal(await get(staff),200)
+  assert.equal(await get(pending),403);assert.equal(await get(outsider),403)
+  assert.equal(await get(admin,root+'/primaryCheckoutSignals'),403)
+  await commit(admin.idToken,f.shopId,[['primaryCheckoutSignals/current',{...hint,token:randomUUID()}]],403)
+  await commit(staff.idToken,f.shopId,[['primaryCheckoutSignals/current',hint]],403)
+  assert.deepEqual((await db.doc(path).get()).data(),hint)
+  await db.doc(root+'/members/'+staff.localId).update({active:false})
+  assert.equal(await get(staff),403)
+})
+
 test('server trigger fences opening stock and product deletion while preserving pure catalog changes',async()=>{
   const f=await fixture(),shop=`shops/${f.shopId}`
   const original=f.req();assert.equal((await processRequest(db,f.shopId,original)).status,'applied')
