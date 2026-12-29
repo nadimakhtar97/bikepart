@@ -144,6 +144,83 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
     }
 
+    /** Only a server-verified isolated setup can preserve projection cursors.
+     * This is deliberately not an import/backup activation API. */
+    internal suspend fun activateTrustedPrimarySetup(staged: Shop,
+        proof: com.nadim.bikepart.sync.PrimarySetupProof, member: ShopMembership,
+        publicRevision: Long, privateRevision: Long, verifyImmediatelyBeforeFlip: suspend () -> Unit,
+        boundary: suspend (RestoreBoundary) -> Unit = {}) {
+        val target = requireNotNull(storage)
+        val source = requireNotNull(staged.storage)
+        check(target.name != source.name && staged !== this)
+        target.pauseRemoteSubmissions {
+            driveBackup.exclusiveActivation {
+                target.activatePrimarySetup(this, staged, generation, proof, member, publicRevision, privateRevision,
+                    verifyImmediatelyBeforeFlip, boundary)
+            }
+        }
+    }
+
+    internal suspend fun requirePrimarySetupAudience(scope: PrimaryCheckoutScope, epoch: Long,
+        member: ShopMembership) = activeTransaction {
+        check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+        dao.primaryHistoryCursor()?.let {
+            check(it.scope() == scope && it.authorityEpoch == epoch &&
+                it.audienceKey == com.nadim.bikepart.sync.primaryHistoryAudience(member)) { "setup-history-audience-changed" }
+        }
+    }
+
+    internal suspend fun validatePrimarySetupLocal(proof: com.nadim.bikepart.sync.PrimarySetupProof,
+        member: ShopMembership, publicRevision: Long, privateRevision: Long) = activeTransaction {
+        val scope = proof.scope
+        check(scope.datasetId == dao.datasetId() && proof.audience == com.nadim.bikepart.sync.primaryHistoryAudience(member))
+        check(publicRevision >= 0L && privateRevision >= 0L && !dao.hasPrimarySetupLocalWrites())
+        check(dao.liveSyncCheckpoint(scope.liveEpoch, "public")?.appliedRevision == publicRevision)
+        if (member.role == ShopRole.Admin) {
+            check(dao.liveSyncCheckpoint(scope.liveEpoch, "private")?.appliedRevision == privateRevision)
+            for (reference in dao.productPhotos().map { PhotoReference(it.sha256, it.sizeBytes) }.distinct()) {
+                check(photos.read(reference) != null) { "setup-private-photo-unverified" }
+            }
+        } else {
+            check(privateRevision == 0L && dao.liveSyncCheckpoint(scope.liveEpoch, "private") == null &&
+                !dao.hasPrivateSetupRecords() && dao.productPhotos().isEmpty())
+        }
+        when (proof.status.state) {
+            "unconfigured", "preparing" -> requireEmptyPrimarySetup(scope)
+            "active" -> {
+                val epoch = requireNotNull(proof.status.authorityEpoch)
+                val sequence = requireNotNull(proof.status.lastConfirmedSequence)
+                requirePrimarySetupAudience(scope, epoch, member)
+                requirePrimarySetupStock(scope, epoch, sequence)
+                check(primaryHistorySequence(scope, epoch, member) == sequence)
+            }
+            else -> error("setup-authority-not-ready")
+        }
+    }
+
+    /** Keep the isolated source locked from validation through copy. No
+     * concurrent Room writer can race the WAL checkpoint or change the proof. */
+    internal suspend fun <T> withPrimarySetupSource(proof: com.nadim.bikepart.sync.PrimarySetupProof,
+        member: ShopMembership, publicRevision: Long, privateRevision: Long,
+        action: suspend (java.io.File, List<java.io.File>, Long) -> T): T {
+        val source = requireNotNull(storage)
+        return source.exclusive {
+            checkActive()
+            validatePrimarySetupLocal(proof, member, publicRevision, privateRevision)
+            val revision = activeTransaction { requireNotNull(dao.state()).revision }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val sql = database.openHelper.writableDatabase
+                sql.query("PRAGMA wal_checkpoint(TRUNCATE)").use { cursor ->
+                    check(cursor.moveToFirst() && cursor.getInt(0) == 0)
+                }
+                val file = java.io.File(requireNotNull(sql.path))
+                check(file.isFile)
+                val blobs = source.photos(generation).listFiles().orEmpty().filter { it.isFile && it.name.matches(Regex("[a-f0-9]{64}")) }
+                action(file, blobs, revision)
+            }
+        }
+    }
+
     internal suspend fun <T> withRemoteSubmissions(
         checkCurrent: () -> Unit = {},
         block: suspend () -> T,

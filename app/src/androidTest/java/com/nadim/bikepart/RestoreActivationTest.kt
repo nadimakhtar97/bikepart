@@ -140,7 +140,7 @@ class RestoreActivationTest {
                                 .listFiles().orEmpty().single { it.extension == "zip" }
                             val changed = File(staged.directory, "changed-safety.zip")
                             changeHistory(context, safety, changed, "stock_arrivals", "requestedSellingPriceRupees", "61")
-                            shop.validateLocalRestore(changed).use { assertEquals(shop.snapshot(), it.snapshot) }
+                            shop.validateLocalRestore(changed).use { assertEquals(shop.snapshot().copy(localOriginDeviceId = ""), it.snapshot) }
                             changed.copyTo(safety, overwrite = true)
                         }
                     }
@@ -335,7 +335,8 @@ class RestoreActivationTest {
             }
             Shop.open(context, name).use { reopened ->
                 if (stop in setOf(RestoreBoundary.JournalCommitted, RestoreBoundary.Activated)) {
-                    assertEquals(expected, reopened.snapshot())
+                    assertEquals(expected.copy(localOriginDeviceId = ""), reopened.snapshot())
+                    assertEquals("", reopened.snapshot().localOriginDeviceId)
                     assertEquals(12L, reopened.snapshot().products.single().quantity)
                     assertEquals(expectedSale, reopened.receipt(expectedSale.cartId))
                     assertEquals(3L, reopened.snapshot().carts.single().lines.single().quantity)
