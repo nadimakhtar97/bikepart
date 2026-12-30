@@ -14,6 +14,11 @@ import com.nadim.bikepart.sync.PrimaryCheckoutScope
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.SecondaryCheckoutCart
+import com.nadim.bikepart.sync.SecondaryCheckoutClient
+import com.nadim.bikepart.sync.PrimaryCheckoutTransport
+import com.nadim.bikepart.sync.SecondaryCheckoutSummary
+import org.json.JSONObject
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
@@ -352,6 +357,101 @@ class PrimaryCheckoutLedgerTest {
             assertEquals(listOf("catalog-stock", "catalog-stock", "catalog-stock", "correction", "catalog-stock"),
                 shop.pendingPrimaryLedger().map { it.kind })
             assertEquals(listOf(1L, 2L, 3L, 4L, 5L), shop.pendingPrimaryLedger().map { it.sequence })
+        }
+    }
+
+    @Test fun secondaryIntentSurvivesReopenAndFreezesDraftUntilVerifiedCancellation() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Synthetic part", shop.snapshot().categories.first().id, "", "5", "25")
+            val device = signer()
+            val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+            val status = PrimaryAuthorityStatus("active", signer().publicIdentity.installationId, 1L, 0L)
+            val cart = shop.createDailyDraft()
+            val version = shop.saveCart(cart, 0L, "Customer", mapOf(product to "2"))
+            val id = UUID.randomUUID().toString()
+            val row = shop.captureSecondaryCheckoutRequest(scope, status, device, owner, id, cart, version, "100") { true }
+            assertEquals("unsent", row.state)
+            assertEquals(row, shop.captureSecondaryCheckoutRequest(scope, status, device, owner, id, cart, version, "100") { true })
+            assertTrue(runCatching { shop.captureSecondaryCheckoutRequest(scope, status, device, owner, UUID.randomUUID().toString(),
+                cart, version, "100") { true } }.isFailure)
+            assertTrue(runCatching { shop.saveCart(cart, version, "Modified", mapOf(product to "1")) }.isFailure)
+            assertTrue(runCatching { shop.discardCart(cart, version) }.isFailure)
+            assertTrue(runCatching { shop.checkout(cart, version, "100") }.isFailure)
+            assertEquals(5L, shop.snapshot().products.single().quantity)
+            shop.setSellingPrice(product, "30")
+            assertEquals(25L, SecondaryCheckoutCart.read(row.payload).lines.single().quotedPriceRupees)
+            val lost = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ -> error("lost response") })
+            assertTrue(runCatching { shop.submitSecondaryCheckoutRequest(row.requestId, lost, device, owner) { true } }.isFailure)
+            val attempted = shop.secondaryCheckoutRequest(id)!!
+            val directory = java.io.File(context.cacheDir, "secondary-backup-${UUID.randomUUID()}")
+            try {
+                val contents = LocalBackup.read(context, shop.captureLocalBackup(directory).file)
+                assertTrue("Device-only requests must not be portable",
+                    "secondary_checkout_requests" !in contents.tables.keys)
+            } finally { directory.deleteRecursively() }
+            assertEquals("submit-pending", attempted.state)
+            assertEquals(row.payload, attempted.payload)
+            assertTrue(runCatching { shop.cancelUnsentSecondaryCheckoutRequest(id, scope, device, owner) { true } }.isFailure)
+            Shop.open(context, name).use { reopened ->
+                assertEquals(attempted, reopened.secondaryCheckoutRequest(id))
+                assertTrue(runCatching { reopened.saveCart(cart, version, "Modified", mapOf(product to "1")) }.isFailure)
+                val reply = JSONObject().put("requestId", id).put("cartId", cart).put("state", "pending")
+                    .put("authorityEpoch", 1L).put("payloadSha256", row.payloadSha256)
+                val client = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, data ->
+                    assertEquals(row.payload, data.getString("payload")); reply
+                })
+                assertEquals("pending", reopened.submitSecondaryCheckoutRequest(id, client, device, owner) { true }.state)
+                assertTrue(runCatching { reopened.submitSecondaryCheckoutRequest(id, client, signer(), owner) { true } }.isFailure)
+                assertTrue(runCatching { reopened.submitSecondaryCheckoutRequest(id, client, device, owner.copy(uid = "other")) { true } }.isFailure)
+                var current = true
+                val stale = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ ->
+                    current = false
+                    JSONObject(reply.toString()).put("state", "cancelled")
+                })
+                assertTrue(runCatching { reopened.cancelSecondaryCheckoutRequest(id, stale, device, owner) { current } }.isFailure)
+                assertEquals("pending", reopened.secondaryCheckoutRequest(id)?.state)
+                val cancelled = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ ->
+                    JSONObject(reply.toString()).put("state", "cancelled")
+                })
+                val final = reopened.cancelSecondaryCheckoutRequest(id, cancelled, device, owner) { true }
+                assertEquals("cancelled", final.state)
+                assertTrue(reopened.saveCart(cart, version, "Modified", mapOf(product to "1")) > version)
+                assertEquals(5L, reopened.snapshot().products.single().quantity)
+                val newCart = reopened.createCart()
+                val newVersion = reopened.saveCart(newCart, 0L, "", mapOf(product to "1"))
+                val newRequest = reopened.captureSecondaryCheckoutRequest(scope, status, device, owner, UUID.randomUUID().toString(),
+                    newCart, newVersion, "100") { true }
+                assertEquals("cancelled", reopened.cancelUnsentSecondaryCheckoutRequest(newRequest.requestId, scope, device, owner) { true }.state)
+                reopened.discardCart(newCart, newVersion)
+            }
+        }
+    }
+
+    @Test fun primaryClaimPersistsExactOriginalCashierAndNoStockMovement() = runBlocking {
+        withShop { shop, context, name ->
+            val device = signer()
+            val scope = bind(shop, context, name, device)
+            val secondary = signer()
+            val product = UUID.randomUUID().toString()
+            val cart = com.nadim.bikepart.sync.SecondaryCheckoutCart(UUID.randomUUID().toString(), 3L, 1L,
+                UUID.randomUUID().toString(), "Secondary", "Customer", "", "", 10L,
+                listOf(com.nadim.bikepart.sync.SecondaryCheckoutLine(product, 1L, 10L)))
+            val body = cart.payload()
+            val hash = com.nadim.bikepart.sync.secondaryPayloadHash(body)
+            val summary = SecondaryCheckoutSummary(UUID.randomUUID().toString(), cart.cartId, "pending", 1L, hash)
+            val client = SecondaryCheckoutClient(scope, owner.uid, PrimaryCheckoutTransport { _, _ ->
+                JSONObject().put("requestId", summary.requestId).put("cartId", cart.cartId).put("state", "claimed")
+                    .put("authorityEpoch", 1L).put("payloadSha256", hash).put("payload", body)
+                    .put("cashierUid", "secondary-cashier").put("originInstallationId", secondary.publicIdentity.installationId)
+            })
+            val row = shop.claimSecondaryCheckoutRequest(summary, client, device, owner) { true }
+            assertEquals("claimed", row.state)
+            assertEquals("secondary-cashier", row.cashierUid)
+            assertEquals(owner.uid, row.actorUid)
+            assertEquals(row, shop.claimSecondaryCheckoutRequest(summary, client, device, owner) { true })
+            assertTrue(shop.pendingPrimaryLedger().isEmpty())
+            assertTrue(shop.salesForTest().isEmpty())
+            Shop.open(context, name).use { reopened -> assertEquals(row, reopened.secondaryCheckoutRequest(summary.requestId)) }
         }
     }
 

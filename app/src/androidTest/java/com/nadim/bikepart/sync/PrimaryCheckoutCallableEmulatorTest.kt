@@ -224,51 +224,83 @@ class PrimaryCheckoutCallableEmulatorTest {
         ownerClient.enroll(sameUidSigner)
         val secondary = SecondaryCheckoutClient(scope, staffUid, staffTransport)
         val primary = SecondaryCheckoutClient(scope, ownerUid, ownerTransport)
-        val cartSnapshot = SecondaryCheckoutCart(UUID.randomUUID().toString(), 12L, 3L,
-            UUID.randomUUID().toString(), "Secondary", "Synthetic customer", "", "", 100L,
-            listOf(SecondaryCheckoutLine(transportProduct, 2L, 25L)), SecondaryDraftDisplay("2026-12-29", 7L))
-        val requestId = UUID.randomUUID().toString()
-        val body = cartSnapshot.payload()
-        val lose = SecondaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
-            staffTransport.call(action, data).also { throw PrimaryCheckoutFailure("retry") }
-        })
-        assertTrue(runCatching { lose.submit(staffSigner, 1L, requestId, body) }.isFailure)
-        val submitted = secondary.submit(staffSigner, 1L, requestId, body)
-        assertEquals("pending", submitted.summary.state)
-        assertTrue(runCatching { primary.claim(sameUidSigner, submitted.summary) }.isFailure)
-        assertTrue(runCatching { primary.status(sameUidSigner, submitted.summary, asPrimary = true) }.isFailure)
-        assertEquals(listOf(submitted.summary), primary.list(signer, 1L))
-        val claimed = primary.claim(signer, submitted.summary)
-        assertEquals(staffUid, claimed.cashierUid)
-        assertEquals(staffSigner.publicIdentity.installationId, claimed.originInstallationId)
-        assertEquals(cartSnapshot, SecondaryCheckoutCart.read(requireNotNull(claimed.payload)))
-        assertTrue(runCatching { secondary.cancel(staffSigner, submitted.summary) }.isFailure)
-        val salePayload = JSONObject().put("schemaVersion", 1).put("kind", "sale")
-            .put("cashierUid", staffUid).put("saleId", cartSnapshot.cartId).put("cartId", cartSnapshot.cartId)
-            .put("cartNumber", "12").put("customer", cartSnapshot.customer).put("recordedAt", "12345")
-            .put("totalRupees", "50").put("cashRupees", "100").put("changeRupees", "50")
-            .put("originDeviceId", cartSnapshot.originDeviceId).put("originLabel", cartSnapshot.originLabel)
-            .put("deviceId", UUID.randomUUID().toString()).put("draftDisplay", requireNotNull(cartSnapshot.draftDisplay).json())
-            .put("secondaryRequest", JSONObject().put("requestId", requestId).put("payloadSha256", submitted.summary.payloadSha256))
-            .put("lines", JSONArray().put(JSONObject().put("productId", transportProduct)
-                .put("sku", "BP-" + transportProduct.uppercase(java.util.Locale.ROOT))
-                .put("title", "Synthetic transport part").put("category", category.name).put("description", "").put("fitment", "")
-                .put("quantity", "2").put("quotedPriceRupees", "25").put("previousBalance", "5")
-                .put("resultingBalance", "3").put("movement", "-2"))).toString()
-        val proof = PrimaryStockProof(scope, 1L, signer.publicIdentity.installationId, ownerUid,
-            cartSnapshot.cartId, 10L, secondaryPayloadHash(salePayload))
-        ownerClient.publishStockOperation("sale", proof, salePayload, signer.signStock(proof))
-        val recovered = secondary.status(staffSigner, submitted.summary)
-        assertEquals("confirmed", recovered.summary.state)
-        assertEquals(salePayload, recovered.receiptPayload)
-        assertEquals(secondaryPayloadHash(salePayload), recovered.summary.receiptSha256)
-        assertTrue(primary.list(signer, 1L).isEmpty())
-        assertEquals("3", serverString("$root/stockBalances/$transportProduct", "onHand"))
-        assertTrue(runCatching { secondary.submit(staffSigner, 1L, UUID.randomUUID().toString(), body) }.isFailure)
-        val corruptReply = SecondaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
-            staffTransport.call(action, data).apply { getJSONObject("receipt").put("payload", "{}") }
-        })
-        assertTrue(runCatching { corruptReply.status(staffSigner, submitted.summary) }.isFailure)
+        val secondaryDbName = "secondary-durable-" + UUID.randomUUID() + ".db"
+        val secondaryShop = Shop.open(context, secondaryDbName)
+        try {
+            // Synthetic received catalog baseline only; the next phase
+            // verifies the actual secondary projection and primary Room sale.
+            val secondaryCategory = secondaryShop.snapshot().categories.first()
+            val database = Shop.openDatabase(context, secondaryDbName)
+            try {
+                val dao = database.dao()
+                dao.putState(requireNotNull(dao.state()).copy(datasetId = scope.datasetId))
+                dao.insertProduct(com.nadim.bikepart.shop.ProductRow(transportProduct,
+                    "BP-" + transportProduct.uppercase(java.util.Locale.ROOT), "Synthetic transport part", secondaryCategory.id, "", 25L))
+                dao.insertBalance(com.nadim.bikepart.shop.BalanceRow(transportProduct, 5L))
+            } finally { database.close() }
+            val staffMember = ShopMembership(staffUid, ShopRole.Staff, setOf(ShopPermission.Checkout))
+            val cartId = secondaryShop.createDailyDraft()
+            val version = secondaryShop.saveCart(cartId, 0L, "Synthetic customer", mapOf(transportProduct to "2"))
+            val requestId = UUID.randomUUID().toString()
+            val verified = PrimaryCheckoutClient(scope, staffUid, staffTransport).status()
+            val durable = secondaryShop.captureSecondaryCheckoutRequest(scope, verified, staffSigner, staffMember,
+                requestId, cartId, version, "100") { true }
+            val body = durable.payload
+            val cartSnapshot = SecondaryCheckoutCart.read(body)
+            val lose = SecondaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
+                staffTransport.call(action, data).also { throw PrimaryCheckoutFailure("retry") }
+            })
+            assertTrue(runCatching { secondaryShop.submitSecondaryCheckoutRequest(requestId, lose, staffSigner, staffMember) { true } }.isFailure)
+            assertEquals("submit-pending", secondaryShop.secondaryCheckoutRequest(requestId)?.state)
+            Shop.open(context, secondaryDbName).use { reopened ->
+                assertEquals(body, reopened.secondaryCheckoutRequest(requestId)?.payload)
+            }
+            val submitted = secondaryShop.submitSecondaryCheckoutRequest(requestId, secondary, staffSigner, staffMember) { true }
+            assertEquals("pending", submitted.state)
+            assertTrue(runCatching { primary.claim(sameUidSigner, submitted.summary()) }.isFailure)
+            assertTrue(runCatching { primary.status(sameUidSigner, submitted.summary(), asPrimary = true) }.isFailure)
+            assertEquals(listOf(submitted.summary()), primary.list(signer, 1L))
+            val claimed = localShop.claimSecondaryCheckoutRequest(submitted.summary(), primary, signer, elevated) { true }
+            assertEquals(staffUid, claimed.cashierUid)
+            assertEquals(staffSigner.publicIdentity.installationId, claimed.originInstallationId)
+            assertEquals(cartSnapshot, SecondaryCheckoutCart.read(claimed.payload))
+            assertEquals(claimed, localShop.secondaryCheckoutRequest(requestId))
+            assertTrue(runCatching { secondaryShop.cancelSecondaryCheckoutRequest(requestId, secondary, staffSigner, staffMember) { true } }.isFailure)
+            assertTrue(runCatching { secondaryShop.saveCart(cartId, version, "Changed", mapOf(transportProduct to "1")) }.isFailure)
+            val salePayload = JSONObject().put("schemaVersion", 1).put("kind", "sale")
+                .put("cashierUid", staffUid).put("saleId", cartSnapshot.cartId).put("cartId", cartSnapshot.cartId)
+                .put("cartNumber", cartSnapshot.cartNumber.toString()).put("customer", cartSnapshot.customer).put("recordedAt", "12345")
+                .put("totalRupees", "50").put("cashRupees", "100").put("changeRupees", "50")
+                .put("originDeviceId", cartSnapshot.originDeviceId).put("originLabel", cartSnapshot.originLabel)
+                .put("deviceId", UUID.randomUUID().toString()).put("draftDisplay", requireNotNull(cartSnapshot.draftDisplay).json())
+                .put("secondaryRequest", JSONObject().put("requestId", requestId).put("payloadSha256", submitted.payloadSha256))
+                .put("lines", JSONArray().put(JSONObject().put("productId", transportProduct)
+                    .put("sku", "BP-" + transportProduct.uppercase(java.util.Locale.ROOT))
+                    .put("title", "Synthetic transport part").put("category", category.name).put("description", "").put("fitment", "")
+                    .put("quantity", "2").put("quotedPriceRupees", "25").put("previousBalance", "5")
+                    .put("resultingBalance", "3").put("movement", "-2"))).toString()
+            val proof = PrimaryStockProof(scope, 1L, signer.publicIdentity.installationId, ownerUid,
+                cartSnapshot.cartId, 10L, secondaryPayloadHash(salePayload))
+            ownerClient.publishStockOperation("sale", proof, salePayload, signer.signStock(proof))
+            val recovered = secondaryShop.refreshSecondaryCheckoutRequest(requestId, secondary, staffSigner, staffMember) { true }
+            assertEquals("confirmed", recovered.state)
+            assertEquals(salePayload, recovered.receiptPayload)
+            assertEquals(secondaryPayloadHash(salePayload), recovered.receiptSha256)
+            assertTrue(primary.list(signer, 1L).isEmpty())
+            assertEquals("3", serverString("$root/stockBalances/$transportProduct", "onHand"))
+            assertTrue(runCatching { secondary.submit(staffSigner, 1L, UUID.randomUUID().toString(), body) }.isFailure)
+            val corruptReply = SecondaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
+                staffTransport.call(action, data).apply { getJSONObject("receipt").put("payload", "{}") }
+            })
+            assertTrue(runCatching { corruptReply.status(staffSigner, submitted.summary()) }.isFailure)
+            assertEquals(recovered, secondaryShop.secondaryCheckoutRequest(requestId))
+            assertEquals(5L, secondaryShop.snapshot().products.single().quantity)
+            assertTrue(secondaryShop.salesForTest().isEmpty()) // receipt projection follows
+            assertTrue(runCatching { secondaryShop.discardCart(cartSnapshot.cartId, version) }.isFailure)
+        } finally {
+            secondaryShop.close()
+            context.deleteDatabase(secondaryDbName)
+        }
     }
 
     private fun port(name: String): Int =
