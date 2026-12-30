@@ -375,13 +375,16 @@ export async function finishPrimaryActivation(options,request){
 function validatePrimarySale(raw,envelope){
   let sale
   try{sale=JSON.parse(raw)}catch{deny()}
-  const optional=['customerPhone','draftDisplay']
+  const optional=['customerPhone','draftDisplay','secondaryRequest']
   const required=['schemaVersion','kind','cashierUid','saleId','cartId','cartNumber','customer','recordedAt',
     'totalRupees','cashRupees','changeRupees','originDeviceId','originLabel','deviceId','lines']
   if(!exactShape(sale,[...required,...optional.filter(key=>sale&&Object.hasOwn(sale,key))])||
-    sale.schemaVersion!==1||sale.kind!=='sale'||sale.cashierUid!==envelope.actorUid||
+    sale.schemaVersion!==1||sale.kind!=='sale'||!userId(sale.cashierUid)||
+    (!Object.hasOwn(sale,'secondaryRequest')&&sale.cashierUid!==envelope.actorUid)||
     sale.saleId!==envelope.operationId||sale.cartId!==sale.saleId||!uuid(sale.deviceId)||!uuid(sale.originDeviceId)||
     !Array.isArray(sale.lines)||sale.lines.length<1||sale.lines.length>200)deny()
+  if(Object.hasOwn(sale,'secondaryRequest')&&(!exactShape(sale.secondaryRequest,['requestId','payloadSha256'])||
+    !uuid(sale.secondaryRequest.requestId)||!hashHex(sale.secondaryRequest.payloadSha256)))deny()
   const boundedText=(value,max)=>typeof value==='string'&&Buffer.byteLength(value,'utf8')<=max&&!value.includes('\0')
   if(!boundedText(sale.customer,512)||!boundedText(sale.originLabel,512)||
     (Object.hasOwn(sale,'customerPhone')&&!boundedText(sale.customerPhone,128)))deny()
@@ -409,6 +412,25 @@ function validatePrimarySale(raw,envelope){
   return sale
 }
 
+/** The primary executor signs the receipt, but a mediated sale must match
+ * the authenticated original request, including cashier, quote and cart.
+ * Read all proof before any stock mutation. */
+function matchesMediatedSale(sale,row){
+  if(row.cashierUid!==sale.cashierUid||row.cartId!==sale.cartId||
+    row.requestId!==sale.secondaryRequest.requestId||row.payloadSha256!==sale.secondaryRequest.payloadSha256||
+    createHash('sha256').update(row.payload,'utf8').digest('hex')!==row.payloadSha256)deny()
+  const cart=validateSecondaryCart(row.payload)
+  if(cart.cartId!==sale.cartId||cart.cartNumber!==sale.cartNumber||cart.customer!==sale.customer||
+    cart.customerPhone!==(sale.customerPhone??'')||cart.originDeviceId!==sale.originDeviceId||
+    cart.originLabel!==sale.originLabel||cart.cashRupees!==sale.cashRupees||cart.lines.length!==sale.lines.length)deny()
+  const lines=new Map(sale.lines.map(l=>[l.productId,l]))
+  for(const requested of cart.lines){
+    const line=lines.get(requested.productId)
+    if(!line||line.quantity!==requested.quantity||line.quotedPriceRupees!==requested.quotedPriceRupees)deny()
+  }
+  return cart
+}
+
 /** Atomic ordered server projection of one signed primary Room sale. The new
  * balance representation uses exact decimal strings; no legacy allocations or
  * checkout holds are carried forward. A primary opening/stock mutation writer
@@ -432,16 +454,40 @@ export async function publishPrimarySale(options,request){
     const confirmation={outcome:'confirmed',operationId:sale.saleId,sequence:envelope.sequence,payloadSha256:envelope.payloadSha256}
     const evidence={schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
       authorityEpoch:envelope.authorityEpoch,installationId:envelope.installationId,actorUid:uid,...confirmation}
-    const [committed,priorSale,otherOperation]=await tx.getAll(commitRef,saleRef,shop.collection('stockOperations').doc(sale.saleId))
+    const terminalRef=shop.collection('primaryCartTerminals').doc(sale.cartId)
+    const pointerRef=shop.collection('primaryCheckoutCartRequests').doc(sale.cartId)
+    const [committed,priorSale,otherOperation,pointerSnap,terminal]=await tx.getAll(commitRef,saleRef,
+      shop.collection('stockOperations').doc(sale.saleId),pointerRef,terminalRef)
     if(otherOperation.exists)changed()
+    const pointer=pointerSnap.data(),mediated=sale.secondaryRequest
+    let requestRow=null,requestRef=null,queueRef=null,cart=null
+    if(pointer){
+      if(!sameRequestScope(pointer,scope,envelope.authorityEpoch)||pointer.cartId!==sale.cartId||!uuid(pointer.requestId))changed()
+      requestRef=shop.collection('primaryCheckoutRequests').doc(pointer.requestId)
+      requestRow=(await tx.get(requestRef)).data()
+      if(!sameRequestScope(requestRow,scope,envelope.authorityEpoch)||requestRow.cartId!==sale.cartId||
+        requestRow.requestId!==pointer.requestId)changed()
+      queueRef=shop.collection('primaryCheckoutQueue').doc(String(envelope.authorityEpoch)).collection('requests').doc(pointer.requestId)
+    }
+    if(mediated){
+      if(!requestRow||requestRow.claimedInstallationId!==authority.primaryInstallationId)deny()
+      cart=matchesMediatedSale(sale,requestRow)
+    }
     if(committed.exists){
       const original=committed.data(),receipt=priorSale.data()
       if(!exactShape(original,Object.keys(evidence))||Object.keys(evidence).some(key=>original[key]!==evidence[key])||
         envelope.sequence>authority.lastConfirmedSequence||receipt?.payloadJson!==request.payload||
-        receipt?.payloadSha256!==envelope.payloadSha256||receipt?.actorUid!==uid)changed()
+        receipt?.payloadSha256!==envelope.payloadSha256||receipt?.actorUid!==sale.cashierUid||
+        (mediated&&(receipt.executorUid!==uid||requestRow.state!=='confirmed'||requestRow.receiptSha256!==envelope.payloadSha256))||
+        terminal.data()?.payloadSha256!==envelope.payloadSha256)changed()
       return confirmation
     }
-    if(priorSale.exists||envelope.sequence!==authority.lastConfirmedSequence+1)changed()
+    if(priorSale.exists||terminal.exists||envelope.sequence!==authority.lastConfirmedSequence+1)changed()
+    if(mediated){
+      if(requestRow.state!=='claimed')changed()
+      const cashier=(await tx.get(shop.collection('members').doc(sale.cashierUid))).data()
+      requireCheckoutMember(cashier)
+    } else if(requestRow?.state==='confirmed')changed()
     const generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
     const refs=sale.lines.map(line=>shop.collection('stockBalances').doc(line.productId))
     const heads=sale.lines.map(line=>generation.collection('publicHeads').doc('products-'+line.productId))
@@ -457,10 +503,22 @@ export async function publishPrimarySale(options,request){
     for(let i=0;i<sale.lines.length;i++){
       tx.update(refs[i],{onHand:sale.lines[i].resultingBalance,revision:envelope.sequence,operationId:sale.saleId})
     }
-    tx.create(saleRef,{schemaVersion:1,actorUid:uid,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+    tx.create(saleRef,{schemaVersion:1,actorUid:sale.cashierUid,...(mediated?{executorUid:uid,requestId:mediated.requestId}:{}),datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
       authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:sale.saleId,outcome:'confirmed',
       payloadSha256:envelope.payloadSha256,payloadJson:request.payload,
       receipt:{recordedAt:Number(sale.recordedAt),customer:sale.customer,customerPhone:sale.customerPhone??''}})
+    tx.create(terminalRef,{schemaVersion:1,cartId:sale.cartId,saleId:sale.saleId,actorUid:sale.cashierUid,
+      datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,authorityEpoch:envelope.authorityEpoch,
+      payloadSha256:envelope.payloadSha256,...(mediated?{requestId:mediated.requestId,cartEditVersion:cart.editVersion}:{})})
+    if(mediated){
+      tx.update(requestRef,{state:'confirmed',receiptSha256:envelope.payloadSha256})
+      tx.delete(queueRef)
+    } else if(requestRow&&['pending','claimed'].includes(requestRow.state)){
+      // A local primary transaction won this shared cart. Its receipt is
+      // never attributed to the secondary; the secondary cannot resell.
+      tx.update(requestRef,{state:'rejected',rejectionReason:'cart-already-sold'})
+      tx.delete(queueRef)
+    }
     tx.create(commitRef,evidence)
     tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
     return confirmation
@@ -742,9 +800,16 @@ export async function processSecondaryCheckoutRequest(options,request){
         return requestResult(row)
       }
       const pointerRef=shop.collection('primaryCheckoutCartRequests').doc(cart.cartId)
-      const [pointerSnap,sale,stockOp]=await tx.getAll(pointerRef,shop.collection('sales').doc(cart.cartId),
-        shop.collection('stockOperations').doc(cart.cartId))
-      if(sale.exists||stockOp.exists)changed()
+      const [pointerSnap,sale,stockOp,terminal,head]=await tx.getAll(pointerRef,shop.collection('sales').doc(cart.cartId),
+        shop.collection('stockOperations').doc(cart.cartId),shop.collection('primaryCartTerminals').doc(cart.cartId),
+        shop.collection('liveGenerations').doc(scope.liveEpoch).collection('cartHeads').doc('carts-'+cart.cartId))
+      if(sale.exists||stockOp.exists||terminal.exists)changed()
+      if(head.exists){
+        const accepted=head.data(),f=accepted.fields
+        if(accepted.deleted!==false||f?.terminal!==false||f.cartId!==cart.cartId||f.number!==cart.cartNumber||
+          f.customer!==cart.customer||f.editVersion!==cart.editVersion||f.originDeviceId!==cart.originDeviceId||
+          f.originLabel!==cart.originLabel||canonical(f.lines)!==canonical(cart.lines))changed()
+      }
       const pointer=pointerSnap.data()
       if(pointer){
         if(!sameRequestScope(pointer,scope,envelope.authorityEpoch)||pointer.cartId!==cart.cartId||!uuid(pointer.requestId))changed()
@@ -766,7 +831,16 @@ export async function processSecondaryCheckoutRequest(options,request){
     const isOrigin=row.cashierUid===uid&&row.originInstallationId===installationId
     if(action==='status'){
       if(!isOrigin&&!isPrimary)deny()
-      return requestResult(row,isPrimary)
+      const result=requestResult(row,isPrimary)
+      if(row.state==='confirmed'){
+        const sale=(await tx.get(shop.collection('sales').doc(row.cartId))).data()
+        if(!sale||sale.actorUid!==row.cashierUid||sale.requestId!==row.requestId||
+          sale.authorityEpoch!==row.authorityEpoch||sale.datasetId!==row.datasetId||sale.liveEpoch!==row.liveEpoch||
+          sale.payloadSha256!==row.receiptSha256||typeof sale.payloadJson!=='string'||
+          createHash('sha256').update(sale.payloadJson,'utf8').digest('hex')!==row.receiptSha256)changed()
+        result.receipt={payload:sale.payloadJson,payloadSha256:sale.payloadSha256}
+      }
+      return result
     }
     if(action==='cancel'){
       if(!isOrigin)deny()

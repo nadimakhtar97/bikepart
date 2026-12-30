@@ -44,6 +44,23 @@ async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
     if(stockAffecting && !primary && (await tx.get(db.doc(`shops/${shopId}/checkoutAuthority/current`))).exists)
       return reject('primary-authority-required')
     if(primary && !stockAffecting)return reject('primary-catalog-operation-required')
+    // Once checkout is requested or committed, an older shared cart edit
+    // must not reopen or change that exact immutable checkout snapshot.
+    const cartChanges=request.changes.filter(c=>recordType(c.recordKey)==='carts')
+    if(cartChanges.length && (await tx.get(db.doc(`shops/${shopId}/checkoutAuthority/current`))).exists){
+      for(const c of cartChanges){
+        const cartId=c.recordKey.slice('carts-'.length)
+        const [terminal,pointer]=await tx.getAll(db.doc(`shops/${shopId}/primaryCartTerminals/${cartId}`),
+          db.doc(`shops/${shopId}/primaryCheckoutCartRequests/${cartId}`))
+        if(terminal.exists)return reject('cart-terminal')
+        if(pointer.exists){
+          const {requestId}=pointer.data()
+          if(typeof requestId!=='string')return reject('cart-checkout-pending')
+          const checkout=(await tx.get(db.doc(`shops/${shopId}/primaryCheckoutRequests/${requestId}`))).data()
+          if(!checkout||['pending','claimed','confirmed'].includes(checkout.state))return reject('cart-checkout-pending')
+        }
+      }
+    }
     const openingChange=request.kind==='create-product' ? request.changes.find(c=>recordType(c.recordKey)==='products') : null
     const opening=openingChange ? {productId:openingChange.recordKey.slice('products-'.length),...openingChange.fields.openingStock} : null
     const changes=request.changes.map(c=> {
