@@ -60,8 +60,10 @@ Select-String 'bikepart-staging-97|demo-bikepart-staging'`. Expect only
 `bikepart-staging-97` for connected and `demo-bikepart-staging` for offline.
 The connected APK remains debuggable and uses the existing Timber tree.
 Drive backup, restore, automatic Drive backup, the production updater and production
-notifications are disabled. Connected Staging alone can authorize private product-photo
-Drive access as described below. Offline Staging still has no internet permission.
+notifications are disabled. Connected Staging alone can authorize the existing
+private product-photo Drive access as described below. The separate managed-photo service is a different
+opt-in; see [its rollout guide](managed-photos/staging-runtime.md). Offline Staging
+still has no internet permission.
 
 ### Existing Windows shortcut
 
@@ -107,6 +109,12 @@ Follow the [strict primary checkout drills](primary-connected-staging-drills.md)
 After a separately approved deployment, check whether the normal [reconciliation schedule](../../functions/src/index.mjs) is deployed (every five minutes in source). Measure [Firestore reads over a known idle interval](https://firebase.google.com/docs/firestore/monitor-usage) on Staging with both phones closed; record retained synthetic requests and timestamps. Set a project-scoped budget alert before billing-enabled tests; alerts do not cap spending. CI or sign-in is not proof of this measurement.
 
 ## 4. Verify private product photos on both connected staging phones
+
+This checklist describes the existing direct, Admin-owned Drive photo path, not
+the newer managed-photo service. The managed-photo opt-in needs its own reviewed
+Staging backend, account consent and activation; use the
+[managed-photo runbook](managed-photos/staging-runtime.md) for that test. Passing
+this checklist does not establish managed-photo acceptance.
 
 **Implementation boundary:** the existing Admin-only private photo protocol is enabled
 in Connected Staging. The standard staging identity check still validates installed
@@ -168,13 +176,36 @@ Local tests use synthetic Auth/Firestore and intercepted or in-memory Drive
 transport; they cannot prove real OAuth grants, cloud Drive permissions, or
 the signed Connected Staging package on physical phones.
 
-## 5. Exercise the sample deletion
+## 5. Verify product deletion and restore through the primary phone
 
-Follow the [demo steps in issue #136](https://github.com/nadimakhtar97/bikepart/issues/136#issue-body).
-Use a zero-stock sample product with no cart lines. Delete only its editable
-staging `publicRecords` document in the active generation, then check for an
-accepted commit and verify the result in **Stock** and **Archived products**.
-Confirm the deleted part stays out of Stock after a restart. Do not delete any
-sale, stock, or internal sync document. Log the build, project (without account
-secrets), date and actual test outcome. Use a new sample shop for a clean rerun
-rather than resetting an unrelated shop.
+This checklist supersedes the old console-delete demo in
+[issue #136](https://github.com/nadimakhtar97/bikepart/issues/136). Do not delete a
+`publicRecords` document to remove a product. The current
+[product lifecycle contract](product-lifecycle.md) requires a signed primary
+transaction. Firebase's [client rules and server IAM distinction](https://firebase.google.com/docs/firestore/security/rules-structure)
+means a privileged console change is not evidence that the normal app path is safe.
+Consult [allowed console metadata editing](console-editing.md) for the boundary.
+
+After the separately approved strict checkout Staging deployment, use two
+synthetic test phones with the same active dataset, an activated primary and an
+Admin authorized to delete and restore a product:
+
+1. Create a sample product with zero stock and no unfinished cart lines through
+   the app. Verify it appears in **Stock** on both phones.
+2. On the secondary Admin phone, open Product Details and choose **Delete product**
+   from its overflow menu. Confirm the warning. Keep the secondary online and the primary connected so
+   it can automatically process the request. If the primary is unavailable, an
+   admitted request must remain pending rather than claim a confirmed deletion.
+3. After confirmation, check that the product is hidden from Stock on both phones
+   and appears in **More → Inactive products** as **Deleted product**. Restart both phones and
+   confirm the same state. There must be no stock deduction or fabricated receipt.
+4. From the Admin phone, open the deleted product and choose **Restore product**.
+   Verify the primary confirms that request and both phones show the same restored
+   product, original SKU and zero quantity.
+5. Record the build, backend/rules commit, test devices, date and result. If a
+   request is pending or rejected, use **Sync status** and the
+   [primary checkout drills](primary-connected-staging-drills.md) to investigate.
+   Never edit accepted records, force a cursor, or create a new shop as a workaround.
+
+The physical two-phone result is still pending; this guide does not authorize any
+hosted change, reset or credential use.
