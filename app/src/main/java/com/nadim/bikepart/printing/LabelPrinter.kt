@@ -44,7 +44,7 @@ class LabelPrinter @Inject constructor(private val journal: PrintJournal) {
             } catch (_: IOException) {
                 return PrintResult(R.string.usb_transport_failed_after_copies_sent, sent)
             } catch (_: SecurityException) {
-                return PrintResult(R.string.usb_access_was_lost_output_may)
+                return PrintResult(R.string.usb_access_was_lost_output_may, sent)
             }
             return if (sent < copies) PrintResult(R.string.cancelled_after_copies_sent_already_sent, sent)
             else PrintResult(R.string.copies_sent_over_usb_physical_output, sent)
