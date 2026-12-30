@@ -1024,10 +1024,10 @@ test('correction is exact and stock permission is rechecked before claiming; pri
   await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...p.correction,expectedBalance:undefined}))))
   const correction=p.make('submit',p.staff,p.requestId,JSON.stringify(p.correction))
   await p.call(correction)
-  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['receiveStock']})
+  p.db.rows.set(p.membership,{active:true,role:'staff',permissions:['receiveStock']})
   await assert.rejects(p.call(p.make('claim','owner')))
   assert.equal((await p.call(p.make('status'))).state,'pending')
-  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['correctStock']})
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:[]})
   p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['checkout','receiveStock']})
   const denied=await p.call(p.make('claim','owner'))
   assert.equal(denied.state,'rejected')
@@ -1123,27 +1123,29 @@ test('stock-only staff can enroll for inventory commands but cannot be designate
   assert.equal(e.db.rows.has(e.base+'/checkoutAuthority/current'),false)
 })
 
-test('bounded stock queue lists eligible work even behind more than a page of permission-blocked requests',async()=>{
+test('bounded stock queue drains every authorized request for a checkout-only primary',async()=>{
   const p=secondaryStockFixture()
-  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['receiveStock']})
-  const blocked=[]
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:[]})
+  const corrections=[]
   for(let i=1;i<=25;i++){
     const id=`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`
-    blocked.push(id)
+    corrections.push(id)
     await p.call(p.make('submit',p.staff,id,JSON.stringify({...p.correction,operationId:id})))
   }
-  const eligible='ffffffff-ffff-4fff-8fff-ffffffffffff'
-  await p.call(p.make('submit',p.staff,eligible,JSON.stringify({...p.arrival,operationId:eligible})))
+  const arrival='ffffffff-ffff-4fff-8fff-ffffffffffff'
+  await p.call(p.make('submit',p.staff,arrival,JSON.stringify({...p.arrival,operationId:arrival})))
   const first=await p.call(p.make('list','owner',randomUUID()))
-  assert.deepEqual(first.requests.map(r=>r.requestId),[eligible])
-  assert.equal(first.requests[0].payload,undefined)
-  await p.call(p.make('claim','owner',eligible))
-  await p.call(p.make('reject','owner',eligible,'stock-changed'))
-  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
-  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['correctStock']})
-  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests.map(r=>r.requestId),blocked.slice(0,20))
-  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:[]})
-  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
+  assert.deepEqual(first.requests.map(r=>r.requestId),corrections.slice(0,20))
+  assert.ok(first.requests.every(r=>r.payload===undefined))
+  for(const id of corrections.slice(0,20)){
+    await p.call(p.make('claim','owner',id))
+    await p.call(p.make('reject','owner',id,'stock-changed'))
+  }
+  const second=await p.call(p.make('list','owner',randomUUID()))
+  assert.deepEqual(second.requests.map(r=>r.requestId),[...corrections.slice(20),arrival])
+  p.db.rows.set(p.membership,{active:true,role:'staff',permissions:['receiveStock','correctStock']})
+  await assert.rejects(p.call(p.make('list','owner',randomUUID())))
+  await assert.rejects(p.call(p.make('claim','owner',arrival)))
   assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
 })
 
@@ -1252,4 +1254,23 @@ test('a demoted original Admin cannot publish a previously claimed private arriv
   assert.equal(p.db.rows.get(p.stock).onHand,'10')
   assert.equal(p.db.rows.has(p.base+'/primaryStockPrivateCosts/'+p.requestId),false)
   assert.equal(p.db.rows.get(p.base+'/primaryStockRequests/'+p.requestId).state,'claimed')
+})
+
+test('selected checkout-only Owner executes only an exact separately authorized stock request',async()=>{
+  const p=mediatedMovementFixture()
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:[]})
+  const direct={...p.movement,actorUid:'owner',operationId:randomUUID()};delete direct.secondaryRequest
+  await assert.rejects(p.publish(p.signed(direct)))
+  await p.call(p.submit)
+  await assert.rejects(p.publish()) // request not yet claimed
+  const listed=await p.call(p.make('list','owner',randomUUID()))
+  assert.deepEqual(listed.requests.map(r=>r.requestId),[p.requestId])
+  await p.call(p.make('claim','owner'))
+  await assert.rejects(p.publish(p.signed({...p.movement,quantity:'4',after:'14'})))
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  const confirmation=await p.publish()
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  assert.deepEqual(await p.publish(),confirmation)
+  assert.equal(p.db.rows.get(p.base+'/stockOperations/'+p.requestId).actorUid,p.staff)
+  assert.equal(p.db.rows.get(p.base+'/stockOperations/'+p.requestId).executorUid,'owner')
 })

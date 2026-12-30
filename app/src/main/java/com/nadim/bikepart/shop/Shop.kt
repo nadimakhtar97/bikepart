@@ -2568,12 +2568,6 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         page.nextSequence
     }
 
-    private fun stockRequestPermission(kind: String): ShopPermission = when (kind) {
-        "arrival" -> ShopPermission.ReceiveStock
-        "correction" -> ShopPermission.CorrectStock
-        else -> error("Unknown stock request kind")
-    }
-
     private suspend fun requireIncomingStockClaim(requestId: String, primary: PrimaryCheckoutContext,
         authority: PrimaryLocalAuthorityRow): SecondaryStockRequestRow {
         val row = requireNotNull(dao.secondaryStockRequest(requestId))
@@ -2583,8 +2577,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             primary.member.allows(ShopPermission.Checkout))
         val intent = SecondaryStockIntent.read(row.payload)
         requireStockExecution(row.payload, row.payloadSha256, row.executionPayloadSha256, intent)
-        check(intent.operationId == row.requestId && intent.productId == row.productId && intent.kind == row.kind &&
-            canCaptureStockIntent(primary.member, intent))
+        check(intent.operationId == row.requestId && intent.productId == row.productId && intent.kind == row.kind)
         return row
     }
 
@@ -2601,7 +2594,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         require(client.actorUid == member.uid && member.allows(ShopPermission.Checkout))
         val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
         val previous = activeTransaction {
-            val authority = requirePrimaryStockAuthority(primary, stockRequestPermission(request.kind))
+            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
             check(authority.authorityEpoch == request.authorityEpoch)
             dao.secondaryStockRequest(request.requestId)?.let {
                 requireIncomingStockClaim(request.requestId, primary, authority).also { saved ->
@@ -2614,13 +2607,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (claim.summary.state == "rejected" && claim.summary.rejectionReason == "permission-denied")
             throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("request-permission-revoked")
         return activeTransaction {
-            val authority = requirePrimaryStockAuthority(primary, stockRequestPermission(request.kind))
+            val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
             val intent = requireNotNull(claim.intent)
             val payload = requireNotNull(claim.rawPayload)
             val origin = requireNotNull(claim.originInstallationId)
             requireStockExecution(payload, request.payloadSha256, claim.executionPayloadSha256, intent)
             check(authority.authorityEpoch == claim.summary.authorityEpoch && origin != authority.installationId &&
-                claim.summary.payloadSha256 == request.payloadSha256 && canCaptureStockIntent(member, intent))
+                claim.summary.payloadSha256 == request.payloadSha256 && intent.kind == request.kind &&
+                intent.operationId == request.requestId)
             val next = SecondaryStockRequestRow(request.requestId, intent.kind, intent.productId, "incoming", client.scope.projectId,
                 client.scope.shopId, client.scope.datasetId, client.scope.liveEpoch, client.scope.checkoutFence, authority.authorityEpoch,
                 authority.installationId, member.uid, requireNotNull(claim.requesterUid), origin, payload, request.payloadSha256, "claimed",
@@ -2643,7 +2637,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow = activeTransaction {
         val row = requireNotNull(dao.secondaryStockRequest(requestId))
         val primary = PrimaryCheckoutContext(scope, device, member, sessionCurrent)
-        val authority = requirePrimaryStockAuthority(primary, stockRequestPermission(row.kind))
+        val authority = requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
         requireIncomingStockClaim(requestId, primary, authority)
         if (row.state != "claimed") {
             if (row.state in setOf("local-movement", "confirmed")) {
@@ -2718,7 +2712,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val primary = PrimaryCheckoutContext(client.scope, device, member, sessionCurrent)
         suspend fun load(): SecondaryStockRequestRow {
             val row = requireNotNull(dao.secondaryStockRequest(requestId))
-            return requireIncomingStockClaim(requestId, primary, requirePrimaryStockAuthority(primary, stockRequestPermission(row.kind)))
+            return requireIncomingStockClaim(requestId, primary, requirePrimaryStockAuthority(primary, ShopPermission.Checkout))
         }
         val before = activeTransaction { load() }
         if (before.state == "rejected") return before

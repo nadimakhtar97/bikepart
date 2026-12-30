@@ -1,0 +1,5 @@
+# Delegated execution is not direct stock permission
+
+Admin selects one installation. A seller on that installation can automatically process exact, server-claimed requests from other authorized users, even if the seller's own role grants checkout but not direct receiving or stock correction. The original requester must retain the relevant permission at submission, claim and publication; direct primary arrival and correction still require the primary user's own permission. The original requester remains the stock actor and the selected device's signed ledger records the separate executor. Private Admin cost remains redacted.
+
+A selected seller can drain every valid stock queue class in bounded 20-request pages; permission-denied unclaimed requests are rejected, and uncertain claims remain durable. No independent stock writer or new authority is introduced. Test direct denial, redacted Admin arrival, exact signed correction from another user, bounded queue progression, origin revocation, cross-request collision and retry.

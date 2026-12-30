@@ -121,7 +121,7 @@ test('private primary arrival costs remain Admin-only after a member is demoted'
 
 // Runs the real signed request processor, real emulator Auth token validation
 // and real Firestore transactions independently of the HTTP Functions wrapper.
-test('real eligible queue query and concurrent cross-namespace reservations are bounded and atomic',async()=>{
+test('real delegated queue scan and concurrent cross-namespace reservations are bounded and atomic',async()=>{
   const f=await fixture(),owner=await user(),staff=await user(),shop=db.doc('shops/'+f.shopId)
   const authApp=initializeApp({projectId:project},randomUUID()), verifier=getAuth(authApp)
   try{
@@ -130,7 +130,7 @@ test('real eligible queue query and concurrent cross-namespace reservations are 
     const primaryKey=keys.publicKey.export({type:'spki',format:'der'}).toString('base64url')
     const secondaryKey=secondary.publicKey.export({type:'spki',format:'der'}).toString('base64url')
     const primaryId=readDeviceKey(primaryKey).installationId, secondaryId=readDeviceKey(secondaryKey).installationId
-    await shop.collection('members').doc(owner.localId).set({active:true,role:'owner',permissions:['receiveStock']})
+    await shop.collection('members').doc(owner.localId).set({active:true,role:'owner',permissions:[]})
     await shop.collection('members').doc(staff.localId).set({active:true,role:'staff',permissions:['checkout','receiveStock','correctStock']})
     await shop.collection('checkoutAuthority').doc('current').set({schemaVersion:1,state:'active',datasetId:f.datasetId,
       liveEpoch:f.epoch,authorityEpoch:1,primaryInstallationId:primaryId,publicKeySpki:primaryKey,lastConfirmedSequence:0})
@@ -154,12 +154,18 @@ test('real eligible queue query and concurrent cross-namespace reservations are 
     const arrival=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:arrivalId,productId,quantity:'1'})
     await call(staff,make('submit',staff,secondary,secondaryId,arrivalId,arrival))
     const page=await call(owner,make('list',owner,keys,primaryId,randomUUID(),''))
-    assert.deepEqual(page.requests.map(row=>row.requestId),[arrivalId])
-    assert.equal(page.requests[0].payload,undefined)
-    await assert.rejects(call(owner,make('claim',owner,keys,primaryId,'00000000-0000-4000-8000-000000000001','')))
+    assert.equal(page.requests.length,20)
+    assert.ok(page.requests.every(row=>row.kind==='correction'&&row.payload===undefined))
+    for(const row of page.requests){
+      assert.equal((await call(owner,make('claim',owner,keys,primaryId,row.requestId,''))).state,'claimed')
+      await call(owner,make('reject',owner,keys,primaryId,row.requestId,'stock-changed'))
+    }
+    const second=await call(owner,make('list',owner,keys,primaryId,randomUUID(),''))
+    assert.equal(second.requests.length,2)
+    assert.ok(second.requests.some(row=>row.requestId===arrivalId))
     assert.equal((await call(owner,make('claim',owner,keys,primaryId,arrivalId,''))).state,'claimed')
     await call(owner,make('reject',owner,keys,primaryId,arrivalId,'stock-changed'))
-    assert.deepEqual((await call(owner,make('list',owner,keys,primaryId,randomUUID(),''))).requests,[])
+    assert.equal((await call(owner,make('list',owner,keys,primaryId,randomUUID(),''))).requests.length,1)
     // Both transaction paths read the opposing namespace. Concurrent submit
     // cannot reserve the same operation identity twice.
     const id=randomUUID(),stockBody=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:id,productId,quantity:'1'})

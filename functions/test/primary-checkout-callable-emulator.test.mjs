@@ -419,9 +419,9 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   const confirmedStatus=await call('SecondaryStockRequest',staff,stockCommand('status',staff,staffKey,staffInstall,medStockId))
   assert.equal(confirmedStatus.status,200);assert.equal(confirmedStatus.payload.result.state,'confirmed')
   assert.deepEqual(confirmedStatus.payload.result.confirmation,{operationId:medStockId,sequence:12,payloadSha256:signedStock.envelope.payloadSha256})
-  // Real Firestore query: 21 earlier correction requests cannot starve a
-  // later arrival when the currently signed-in primary can only receive stock.
-  await shop.collection('members').doc(owner.uid).update({role:'owner',permissions:['receiveStock']})
+  // A checkout-only selected Owner can drain all exact authorized stock
+  // requests, without changing the Owner's direct stock permissions.
+  await shop.collection('members').doc(owner.uid).update({role:'owner',permissions:[]})
   for(let i=1;i<=21;i++){
     const id=`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`
     const intent=JSON.stringify({schemaVersion:1,kind:'correction',operationId:id,productId,quantity:'6',
@@ -432,8 +432,15 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   const publicArrival=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:eligible,productId,quantity:'1'})
   assert.equal((await call('SecondaryStockRequest',staff,stockCommand('submit',staff,staffKey,staffInstall,eligible,publicArrival))).status,200)
   const bounded=await call('SecondaryStockRequest',owner,stockCommand('list',owner,first,challenge.installationId,randomUUID()))
-  assert.equal(bounded.status,200);assert.deepEqual(bounded.payload.result.requests.map(row=>row.requestId),[eligible])
-  assert.equal(bounded.payload.result.requests[0].payload,undefined)
+  assert.equal(bounded.status,200);assert.equal(bounded.payload.result.requests.length,20)
+  assert.ok(bounded.payload.result.requests.every(row=>row.kind==='correction'&&row.payload===undefined))
+  for(const row of bounded.payload.result.requests){
+    assert.equal((await call('SecondaryStockRequest',owner,stockCommand('claim',owner,first,challenge.installationId,row.requestId))).status,200)
+    assert.equal((await call('SecondaryStockRequest',owner,stockCommand('reject',owner,first,challenge.installationId,row.requestId,'stock-changed'))).status,200)
+  }
+  const nextPage=await call('SecondaryStockRequest',owner,stockCommand('list',owner,first,challenge.installationId,randomUUID()))
+  assert.equal(nextPage.status,200);assert.equal(nextPage.payload.result.requests.length,2)
+  assert.ok(nextPage.payload.result.requests.some(row=>row.requestId===eligible))
   assert.equal((await call('SecondaryStockRequest',owner,stockCommand('claim',owner,first,challenge.installationId,eligible))).status,200)
   assert.equal((await call('SecondaryStockRequest',owner,stockCommand('reject',owner,first,challenge.installationId,eligible,'stock-changed'))).status,200)
   assert.equal((await stock.get()).data().onHand,'6')

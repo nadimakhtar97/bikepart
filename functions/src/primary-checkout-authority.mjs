@@ -567,7 +567,8 @@ function validatePrimaryMovement(raw,envelope,member){
       linked.requestId!==body.operationId||!hashHex(linked.payloadSha256)||redacted&&!hashHex(linked.executionPayloadSha256))deny()
   }
   const permission=body.kind==='arrival'?'receiveStock':'correctStock'
-  if(member.role!=='admin'&&!member.permissions.includes(permission))deny()
+  if(mediated)requireCheckoutMember(member)
+  else if(member.role!=='admin'&&!member.permissions.includes(permission))deny()
   const q=decimal(body.quantity),before=decimal(body.before),after=decimal(body.after)
   if(decimal(body.recordedAt)>BigInt(Number.MAX_SAFE_INTEGER))deny()
   if(body.kind==='arrival'){
@@ -1260,10 +1261,12 @@ function stockExecutionPayload(row){
 function stockQueueClass(intent){
   return intent.kind==='correction'?'correction':Object.hasOwn(intent,'unitCostRupees')?'arrival-admin-cost':'arrival-public'
 }
+// Every selected checkout-authorized seller can execute an exact delegated
+// operation. The original requester still needs its operation-specific grant;
+// this does not authorize an independent stock edit by the primary user.
 function eligibleStockQueueClasses(member){
-  if(member.role==='admin')return ['arrival-public','arrival-admin-cost','correction']
-  return [...(member.permissions.includes('receiveStock')?['arrival-public','arrival-admin-cost']:[]),
-    ...(member.permissions.includes('correctStock')?['correction']:[])]
+  requireCheckoutMember(member)
+  return ['arrival-public','arrival-admin-cost','correction']
 }
 /** The primary may calculate current resulting balances, but it cannot change
  * the claimed operator, item, requested quantity, cost or correction meaning. */
@@ -1402,7 +1405,8 @@ export async function processSecondaryStockRequest(options,request){
     const intent=validateSecondaryStockIntent(row.payload,id)
     if(row.kind!==intent.kind||!userId(row.requesterUid))changed()
     const isOrigin=row.requesterUid===uid&&row.originInstallationId===installationId
-    if(isOrigin?!canStockIntent(member,intent):!isPrimary||!canExecuteStockIntent(member,intent))deny()
+    if(isOrigin){if(!canStockIntent(member,intent))deny()}
+    else{if(!isPrimary)deny();requireCheckoutMember(member)}
     if(action==='status'){
       if(!isOrigin&&!isPrimary)deny()
       const result=stockRequestResult(row,isPrimary&&row.state==='claimed'&&row.claimedInstallationId===installationId)

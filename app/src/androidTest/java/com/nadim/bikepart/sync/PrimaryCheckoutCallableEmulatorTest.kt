@@ -455,10 +455,11 @@ class PrimaryCheckoutCallableEmulatorTest {
 
     private suspend fun verifyPrivateStockClaim(primaryShop: Shop, follower: Shop, followerDbName: String,
         scope: PrimaryCheckoutScope, primarySigner: PrimaryCheckoutDeviceSigner, staffSigner: PrimaryCheckoutDeviceSigner,
-        executor: ShopMembership, member: ShopMembership, ownerTransport: PrimaryCheckoutTransport,
+        selected: ShopMembership, member: ShopMembership, ownerTransport: PrimaryCheckoutTransport,
         staffTransport: PrimaryCheckoutTransport, productId: String, root: String) {
+        val executor = selected.copy(permissions = emptySet())
         seed("$root/members/${executor.uid}", mapOf("active" to true, "role" to "owner",
-            "permissions" to listOf("receiveStock", "correctStock", "editProducts")))
+            "permissions" to emptyList<String>()))
         seed("$root/members/${member.uid}", mapOf("active" to true, "role" to "admin", "permissions" to emptyList<String>()))
         val admin = member.copy(role = ShopRole.Admin)
         val staff = SecondaryStockRequestClient(scope, member.uid, staffTransport)
@@ -468,6 +469,16 @@ class PrimaryCheckoutCallableEmulatorTest {
         val status = authority.status()
         val epoch = requireNotNull(status.authorityEpoch)
         val before = primaryShop.snapshot().products.single { it.id == productId }
+        assertTrue(executor.allows(ShopPermission.Checkout))
+        assertTrue(!executor.allows(ShopPermission.ReceiveStock) && !executor.allows(ShopPermission.CorrectStock))
+        assertTrue(runCatching {
+            primaryShop.receiveStockAsPrimary(scope, primarySigner, executor, UUID.randomUUID().toString(), productId, "1", "0") { true }
+        }.isFailure)
+        assertTrue(runCatching {
+            primaryShop.correctStockAsPrimary(scope, primarySigner, executor, UUID.randomUUID().toString(), productId,
+                CorrectionKind.Damage, "1", "Synthetic ungranted correction") { true }
+        }.isFailure)
+        assertEquals(before.quantity, primaryShop.snapshot().products.single { it.id == productId }.quantity)
         val intent = SecondaryStockIntent.Arrival(UUID.randomUUID().toString(), productId, 2L, 41L)
         val row = follower.captureSecondaryStockRequest(scope, status, staffSigner, admin, intent) { true }
         follower.submitSecondaryStockRequest(row.requestId, staff, staffSigner, admin) { true }
@@ -522,6 +533,18 @@ class PrimaryCheckoutCallableEmulatorTest {
             assertEquals(row.payload, db.dao().secondaryStockRequest(row.requestId)?.payload)
             assertNull(db.dao().secondaryStockRequest(row.requestId)?.executionPayloadSha256)
         } finally { db.close() }
+        val count = SecondaryStockIntent.Correction(UUID.randomUUID().toString(), productId, 1L,
+            before.quantity + 2, CorrectionKind.Damage, "Synthetic approved delegated correction")
+        val submitted = staff.submit(staffSigner, epoch, count)
+        val processor = PrimaryCheckoutProcessor(authority, SecondaryCheckoutClient(scope, executor.uid, ownerTransport),
+            primarySigner, executor, primary)
+        processor.drainOnce(primaryShop) { true }
+        assertEquals(before.quantity + 1, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        assertEquals("confirmed", staff.status(staffSigner, submitted.summary).summary.state)
+        assertEquals((before.quantity + 1).toString(), serverString("$root/stockBalances/$productId", "onHand"))
+        processor.drainOnce(primaryShop) { true }
+        assertEquals(before.quantity + 1, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        assertTrue(primaryShop.pendingPrimaryLedger().isEmpty())
     }
 
     private suspend fun verifyAutomaticStockCommands(primaryShop: Shop, follower: Shop, scope: PrimaryCheckoutScope,
