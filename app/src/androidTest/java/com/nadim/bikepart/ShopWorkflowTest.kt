@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -152,7 +153,7 @@ class ShopWorkflowTest : HiltShopTest() {
                 click("Save correction"); await("Stock correction history")
             }
             compose.onNodeWithText("8 pieces").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Opening stock: 12 pieces").performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("12 pcs") and hasAnyAncestor(hasTestTag("detailOpeningStock")), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
             scenario.close()
             scenario = ActivityScenario.launch(MainActivity::class.java)
             await("Stock"); compose.onNodeWithText("Stock").performClick(); await(title); click(title)
@@ -271,15 +272,15 @@ class ShopWorkflowTest : HiltShopTest() {
         click("Unknown fitment")
         click("Shelf B $suffix")
         click("Save product")
-        await("Fitment: Unknown")
+        await("Unknown fitment")
         scenario.close()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         await("Stock")
         click("Stock")
         click(title)
-        compose.onNodeWithText("Fitment: Unknown").performScrollTo().assertExists()
-        compose.onNodeWithText("Location: Shelf A $suffix").performScrollTo().assertExists()
-        compose.onNodeWithText("Location: Shelf B $suffix").assertDoesNotExist()
+        compose.onNodeWithText("Unknown fitment").performScrollTo().assertExists()
+        compose.onNodeWithText("Shelf A $suffix").performScrollTo().assertExists()
+        compose.onNodeWithText("Shelf B $suffix").assertDoesNotExist()
         compose.onNodeWithText("12 pieces").performScrollTo().assertExists()
     }
 

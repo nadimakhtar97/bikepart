@@ -205,6 +205,7 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("Catalog filters").fetchSemanticsNodes().isEmpty() }
                 compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
                 click(title)
+                click("Low-stock alert")
                 await("Low-stock threshold")
                 await("Threshold: 1 piece")
                 val threshold = compose.onNodeWithContentDescription("Low-stock threshold")
@@ -244,6 +245,7 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithContentDescription("Search products").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextInput(token)
                 await("1 matching product"); click(title)
+                click("Low-stock alert")
                 compose.onNodeWithContentDescription("Low-stock threshold").performScrollTo().performTextClearance()
                 click("Save threshold"); await("Threshold: 1 piece")
                 threshold.assert(showsOne)

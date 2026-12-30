@@ -108,7 +108,7 @@ internal fun ProductDetailRoute(
                     onLabels = onLabels,
                     threshold = {
                         if (product.availableForSelection && membership.allows(Screen.Edit)) {
-                            ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
+                            ProductThresholdRow(product, busy, error, onChange = onChange, save = onThresholdSave)
                         }
                     },
                 )
