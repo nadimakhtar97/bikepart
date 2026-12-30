@@ -373,7 +373,7 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   const restricted=history.payload.result
   assert.deepEqual(restricted.entries.map(e=>e.sequence),Array.from({length:11},(_,i)=>i+1))
   assert.equal(restricted.entries[9].payload,signedMediated.payload)
-  assert.deepEqual(restricted.entries[10],{sequence:11,kind:'hidden'})
+  assert.deepEqual(restricted.entries[10],{sequence:11,authorityEpoch:1,kind:'hidden'})
   assert.equal(JSON.parse(restricted.entries[2].payload).actorUid,undefined)
   await shop.collection('members').doc(staff.uid).update({permissions:['checkout','']})
   const unchangedAudience=await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:11,limit:20,audienceKey:restricted.audienceKey})

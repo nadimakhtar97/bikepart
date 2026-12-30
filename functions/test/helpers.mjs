@@ -27,3 +27,17 @@ export async function until(fn, label, timeout = 40000) {
   }
   assert.fail(`Timed out: ${label}`)
 }
+
+
+// Test-only composition for catalog semantic tests. The real signed primary
+// callable suite verifies authority, ledger/sequence and stock publication.
+// This helper never writes stock itself; ordinary metadata still uses the
+// production request processor. Do not use for tests of the direct API fence.
+import { processRequest, processAuthorizedPrimaryCatalog } from '../src/process-request.mjs'
+export const isPrimaryCatalogFixture = request => request.changes.some(c =>
+  c.recordKey.startsWith('products-') && (['create','create-product','delete','restore'].includes(request.kind) || Object.hasOwn(c.fields,'archived')))
+export async function catalogTestTransaction(store,shopId,request,privateOpeningCost) {
+  return isPrimaryCatalogFixture(request)
+    ? store.runTransaction(tx=>processAuthorizedPrimaryCatalog(tx,store,shopId,request,privateOpeningCost))
+    : processRequest(store,shopId,request)
+}

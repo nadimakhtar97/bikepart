@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { before, test } from 'node:test'
 
 const project = 'demo-bikepart-permissions'
@@ -99,7 +99,7 @@ test('sensitive documents enforce the active role and specific read grants', asy
   await read('admin', 'privateProducts/part')
   await denied('owner', 'privateProducts/part')
   await denied('staff', 'privateProducts/part')
-  await read('owner', 'sales/owner-receipt')
+  await denied('owner', 'sales/owner-receipt')
   await denied('owner', 'sales/admin-receipt')
   await denied('staff', 'sales/admin-receipt')
   await denied('staff', 'members')
@@ -132,7 +132,7 @@ test('legacy catalog write paths are gone', async () => {
   await denied('admin', `${head}/records/${key}`, { revision: 1, row: { id: recordId, name: 'Electrical' } })
 })
 
-test('legacy seed paths are gone; v2 head seeds stock', async () => {
+test('legacy seed paths are gone; even an accepted v2 head cannot grant stock writes', async () => {
   const dataset = 'l5-photo-dataset'
   const datasetId = 'l5-dataset'
   const epoch = '55000000-0000-4000-8000-00000000000a'
@@ -148,7 +148,7 @@ test('legacy seed paths are gone; v2 head seeds stock', async () => {
     await denied(uid, `roomCatalogEdits/${epoch}/records/products-1`)
   }
   await denied('non-member', 'roomCatalog/active')
-  await write('staff', `stockBalances/${productId}`,
+  await denied('staff', `stockBalances/${productId}`,
     { datasetId, onHand: 7, revision: 0, operationId: '', allocationDesignationId: '', allocatedQuantity: 0 })
   await denied('staff', `stockBalances/${productId}-x`,
     { datasetId, onHand: 8, revision: 0, operationId: '', allocationDesignationId: '', allocatedQuantity: 0 })
@@ -160,15 +160,15 @@ test('legacy seed paths are gone; v2 head seeds stock', async () => {
 })
 
 test('Admin grants and revokes rights while server checks reject stale or impersonated writes', async () => {
-  await write('owner', 'operations/owner-checkout', operation('owner', 'checkout'))
+  await denied('owner', 'operations/owner-checkout', operation('owner', 'checkout'))
   await denied('owner', 'operations/owner-edit', operation('owner', 'editProduct'))
   await denied('staff', 'operations/staff-before-grant', operation('staff', 'checkout'))
   await denied('staff', member('staff'), membership('staff', ['checkout']))
   await denied('admin', member('admin'), membership('admin', [], false))
 
   await write('admin', member('staff'), membership('staff', ['checkout', 'readSales']))
-  await write('staff', 'operations/staff-permitted', operation('staff', 'checkout'))
-  await read('staff', 'sales/admin-receipt')
+  await denied('staff', 'operations/staff-permitted', operation('staff', 'checkout'))
+  await denied('staff', 'sales/admin-receipt')
   await denied('staff', 'operations/staff-impersonation', operation('admin', 'checkout'))
 
   await write('admin', member('staff'), membership('staff'))
@@ -232,387 +232,30 @@ test('private photo folder settings require the active Admin who owns the folder
   finally { await write(null, member('admin'), membership('admin')) }
 })
 
-const stockPath = (id) => 'stockBalances/' + id
-const attemptPath = (attempt) => 'stockCheckoutAttempts/' + attempt.saleId
-const salePath = (saleId) => 'sales/' + saleId
-const offlineDesignationPath = 'offlineCheckout/current'
-const offlineProofPath = (saleId) => 'stockCheckoutProofs/' + saleId
-const offlineReviewPath = (saleId) => 'offlineSaleReviews/' + saleId
-
-function offlineDevice() {
-  const secret = randomBytes(32).toString('hex')
-  return { secret, designationId: createHash('sha256').update(secret).digest('hex') }
-}
-
-function stockHead(datasetId, onHand) {
-  return { datasetId, onHand, revision: 0, operationId: '',
-    allocationDesignationId: '', allocatedQuantity: 0 }
-}
-
-async function beginCheckout(actorUid, datasetId, requested, {
-  designationId = '', secret, saleId = randomUUID(), expected = 200,
-  originDeviceId, deviceId, lifecycleFence, lifecycleEpoch,
-} = {}) {
-  const fingerprint = createHash('sha256').update(JSON.stringify({ saleId })).digest('hex')
-  const attempt = { actorUid, datasetId, saleId, attemptId: randomUUID(),
-    fingerprint, designationId, reconciliationId: '', requested, lines: {}, totalRupees: 0, lastProductId: '', state: 'pending',
-    ...(originDeviceId === undefined ? {} : { originDeviceId }),
-    ...(deviceId === undefined ? {} : { deviceId }),
-    ...(lifecycleFence === undefined ? {} : { lifecycleFence }),
-    ...(lifecycleEpoch === undefined ? {} : { lifecycleEpoch }) }
-  const writes = [[attemptPath(attempt), attempt, { start: true }]]
-  if (secret !== undefined) {
-    writes.push([offlineProofPath(saleId), { actorUid, attemptId: attempt.attemptId, secret }])
+// The retired allocation/hold protocol has no allowed client path. The
+// actual signed primary suite covers competing sales, same cart identity,
+// multi-line transactions, stale epochs, and retry recovery.
+test('retired stock writes and raw financial reads are denied in every authority state', async()=>{
+  const datasetId=randomUUID(), epoch=randomUUID(), productId=randomUUID(), saleId=randomUUID()
+  const head={datasetId,onHand:1,revision:0,operationId:'',allocationDesignationId:'',allocatedQuantity:0}
+  await write(null,'sync/live',{datasetId,epoch,state:'active',schemaVersion:2,minimumClientProtocol:2})
+  await write(null,`stockBalances/${productId}`,head)
+  await write(null,`sales/${saleId}`,{actorUid:'owner',outcome:'confirmed'})
+  for(const uid of ['admin','owner','staff'])await write(null,member(uid),membership(uid,['checkout','receiveStock','correctStock','readSales','editProducts']))
+  for(const state of [null,'preparing','active','recovery-required']){
+    if(state)await write(null,'checkoutAuthority/current',{state})
+    for(const uid of ['admin','owner','staff','inactive','non-member']){
+      await denied(uid,`stockBalances/${productId}`)
+      await denied(uid,`stockBalances/${productId}`,{...head,onHand:0})
+      await denied(uid,`sales/${saleId}`)
+      await denied(uid,`sales/${saleId}`,{actorUid:uid,outcome:'confirmed'})
+      await denied(uid,'offlineCheckout/current',{datasetId,designationId:'a'.repeat(64)})
+      for(const path of ['stockCheckoutAttempts','stockCheckoutProofs','offlineSaleReviews','stockOperations'])
+        await denied(uid,`${path}/${randomUUID()}`,{actorUid:uid,datasetId})
+      await denied(uid,`operations/${randomUUID()}`,operation(uid,'checkout'))
+    }
+    assert.deepEqual((await read(null,`stockBalances/${productId}`)).fields,firestoreFields(head))
   }
-  await commitCatalog(actorUid, writes, expected)
-  return attempt
-}
-
-async function stageCheckout(attempt, productId, head, expected = 200) {
-  const quantity = attempt.requested[productId]
-  const allocatedAfter = head.allocatedQuantity - (attempt.designationId ? quantity : 0)
-  const receipt = { sku: 'BP-' + productId.toUpperCase(), title: 'Brake pad', category: 'Brakes',
-    description: '', fitment: '', quotedPriceRupees: 120 }
-  const line = { quantity, beforeBalance: head.onHand, resultBalance: head.onHand - quantity,
-    resultRevision: head.revision + 1, allocatedBefore: head.allocatedQuantity, allocatedAfter,
-    allocationDesignationAfter: allocatedAfter === 0 ? '' : head.allocationDesignationId, receipt }
-  const lines = { ...attempt.lines, [productId]: line }
-  const totalRupees = attempt.totalRupees + quantity * receipt.quotedPriceRupees
-  const checkoutHold = { saleId: attempt.saleId, attemptId: attempt.attemptId, line }
-  const status = await commitCatalog(attempt.actorUid, [
-    [attemptPath(attempt), { lines, totalRupees, lastProductId: productId }, { mask: true }],
-    [stockPath(productId), { ...head, checkoutHold }],
-  ], expected)
-  if (status === 200) Object.assign(attempt, { lines, totalRupees, lastProductId: productId })
-  return status
-}
-
-async function finishCheckout(attempt, expected = 200, receiptOverrides = {}, payloadExtras = {}) {
-  const { actorUid, datasetId, lines, saleId, requested, totalRupees } = attempt
-  const primaryProductId = Object.keys(requested)[0]
-  const payloadJson = JSON.stringify({ saleId, ...payloadExtras })
-  const receipt = { cartId: saleId, cartNumber: 1, customer: '', recordedAt: 100, totalRupees,
-    cashRupees: totalRupees + 50, changeRupees: 50, ...receiptOverrides }
-  const sale = { actorUid, datasetId, saleId, operationId: saleId, payloadJson,
-    stockLines: lines, outcome: 'confirmed', primaryProductId, receipt }
-  await commitCatalog(actorUid, [
-    [attemptPath(attempt), { state: 'committed' }, { mask: true }],
-    [salePath(saleId), sale],
-  ], expected)
-}
-
-async function materializeCheckout(attempt, productId, head, expected = 200) {
-  const line = attempt.lines[productId]
-  await commitCatalog('staff', [[stockPath(productId), {
-    ...head, onHand: line.resultBalance, revision: line.resultRevision, operationId: attempt.saleId,
-    allocationDesignationId: line.allocationDesignationAfter, allocatedQuantity: line.allocatedAfter,
-  }]], expected)
-}
-
-test('stock movements pair an authorized receipt with one atomic balance update', async () => {
-  const datasetId = 'stock-movements'
-  const productId = randomUUID()
-  const initial = stockHead(datasetId, 0)
-  const epoch = randomUUID()
-  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
-  await write(null, `liveGenerations/${epoch}/publicHeads/products-${productId}`,
-    { fields: { openingStock: { quantity: '0', recordedAtMillis: '0' }, archived: false }, deleted: false, revision: 1 })
-  await write(null, stockPath(productId), initial)
-  const arrivalId = randomUUID()
-  const arrival = { actorUid: 'admin', datasetId, productId, kind: 'arrival',
-    operationId: arrivalId, payloadJson: '{"quantity":3}', quantity: 3,
-    expectedBefore: 0, beforeBalance: 0, correctionKind: '', reason: '', saleId: '', designationId: '',
-    outcome: 'confirmed', conflict: '', resultBalance: 3, resultRevision: 1 }
-  const added = { ...initial, onHand: 3, revision: 1, operationId: arrivalId }
-  await commitCatalog('owner', [
-    [stockPath(productId), added], ['stockOperations/' + arrivalId, { ...arrival, actorUid: 'owner' }],
-  ], 403)
-  await commitCatalog('admin', [['stockOperations/' + arrivalId, arrival]], 403)
-  await commitCatalog('admin', [[stockPath(productId), added], ['stockOperations/' + arrivalId, arrival]])
-  await commitCatalog('admin', [[stockPath(productId), added], ['stockOperations/' + arrivalId, arrival]], 403)
-  assert.equal((await read('staff', stockPath(productId))).fields.onHand.integerValue, '3')
-
-  const correctionId = randomUUID()
-  const correction = { ...arrival, kind: 'correction', operationId: correctionId,
-    payloadJson: '{"quantity":1}', quantity: 1, expectedBefore: 3, beforeBalance: 3,
-    correctionKind: 'Loss', reason: 'Missing', resultBalance: 2, resultRevision: 2 }
-  const corrected = { ...added, onHand: 2, revision: 2, operationId: correctionId }
-  await commitCatalog('admin', [
-    [stockPath(productId), corrected], ['stockOperations/' + correctionId, correction],
-  ])
-  await commitCatalog('admin', [
-    [stockPath(productId), corrected], ['stockOperations/' + correctionId, correction],
-  ], 403)
-  assert.equal((await read('staff', stockPath(productId))).fields.onHand.integerValue, '2')
-})
-
-test('a new product stock head starts at the confirmed opening stock', async () => {
-  const datasetId = 'opening-stock-test'
-  const epoch = 'opening-stock-epoch'
-  const productId = 'opening-stock-product'
-  const head = { datasetId, onHand: 4, revision: 0, operationId: '',
-    allocationDesignationId: '', allocatedQuantity: 0 }
-  const path = 'stockBalances/' + productId
-
-  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
-  await denied('owner', path, head)
-  await write(null, `liveGenerations/${epoch}/publicHeads/products-${productId}`,
-    { fields: { openingStock: { quantity: '4' }, archived: false }, deleted: false, revision: 1 })
-  await denied('owner', path, { ...head, onHand: 5 })
-  await write('owner', path, head)
-  assert.equal((await read('staff', path)).fields.onHand.integerValue, '4')
-})
-
-test('only one competing online sale can commit for the last piece', async () => {
-  const datasetId = 'stock-competition'
-  const productId = randomUUID()
-  const initial = stockHead(datasetId, 1)
-  const epoch = randomUUID()
-  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
-  await write(null, `liveGenerations/${epoch}/publicHeads/products-${productId}`,
-    { fields: { openingStock: { quantity: '1' }, archived: false }, deleted: false, revision: 1 })
-  await write(null, member('owner'), membership('owner'))
-  await write(null, member('second-owner'), membership('owner'))
-  await write(null, stockPath(productId), initial)
-  const requested = { [productId]: 1 }
-  const attempts = await Promise.all([
-    beginCheckout('owner', datasetId, requested, { lifecycleFence: 0, lifecycleEpoch: epoch }),
-    beginCheckout('second-owner', datasetId, requested, { lifecycleFence: 0, lifecycleEpoch: epoch }),
-  ])
-  const statuses = await Promise.all(attempts.map(attempt => stageCheckout(attempt, productId, initial, [200, 403])))
-  assert.deepEqual(statuses.toSorted(), [200, 403])
-  const winner = attempts[statuses.indexOf(200)]
-  const loser = attempts[statuses.indexOf(403)]
-  await finishCheckout(loser, 403)
-  await finishCheckout(winner)
-  await finishCheckout(winner, 403)
-  await materializeCheckout(winner, productId, initial)
-  assert.equal((await read('staff', stockPath(productId))).fields.onHand.integerValue, '0')
-  assert.equal((await read('admin', stockPath(productId))).fields.operationId.stringValue, winner.saleId)
-  await read('admin', salePath(winner.saleId))
-  await denied('staff', salePath(winner.saleId))
-  await read('staff', attemptPath(winner))
-  await request('admin', salePath(loser.saleId), undefined, 404)
-})
-
-test('checkout stages every line of a large cart before one receipt can commit', async () => {
-  const datasetId = 'large-checkout'
-  const products = Array.from({ length: 24 }, () => randomUUID())
-  const initial = stockHead(datasetId, 2)
-  const epoch = randomUUID()
-  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
-  await Promise.all(products.map(productId => write(null, `liveGenerations/${epoch}/publicHeads/products-${productId}`,
-    { fields: { openingStock: { quantity: '2' }, archived: false }, deleted: false, revision: 1 })))
-  await Promise.all(products.map(productId => write(null, stockPath(productId), initial)))
-  const attempt = await beginCheckout('owner', datasetId,
-    Object.fromEntries(products.map(productId => [productId, 1])), { lifecycleFence: 0, lifecycleEpoch: epoch })
-  await stageCheckout(attempt, products[0], initial)
-  await stageCheckout(attempt, products[0], initial, 403)
-  await finishCheckout(attempt, 403)
-  await materializeCheckout(attempt, products[0], initial, 403)
-  assert.equal((await read('staff', stockPath(products[0]))).fields.onHand.integerValue, '2')
-  for (const productId of products.slice(1)) {
-    await stageCheckout(attempt, productId, initial)
-  }
-  await write('admin', member('owner'), membership('owner', [], false))
-  try {
-    await finishCheckout(attempt, 403)
-  } finally {
-    await write('admin', member('owner'), membership('owner'))
-  }
-  await finishCheckout(attempt, 403, { totalRupees: attempt.totalRupees - 1, changeRupees: 51 })
-  await finishCheckout(attempt, 403, { customerPhone: 123 })
-  await finishCheckout(attempt, 403, { customerPhone: '1'.repeat(41) })
-  const draftDisplay = { version: 1, day: '2028-02-29', ordinal: '1' }
-  await finishCheckout(attempt, 403, { draftDisplay })
-  await finishCheckout(attempt, 200, { customerPhone: '+1 202 555 0100' }, { originDeviceId: 'phone', draftDisplay })
-  await denied('staff', salePath(attempt.saleId))
-  const receipt = await read('owner', salePath(attempt.saleId))
-  assert.equal(receipt.fields.receipt.mapValue.fields.customerPhone.stringValue, '+1 202 555 0100')
-  assert.equal(receipt.fields.receipt.mapValue.fields.totalRupees.integerValue, '2880')
-  assert.deepEqual(Object.keys(receipt.fields.stockLines.mapValue.fields).sort(), products.toSorted())
-  for (const productId of products) {
-    await materializeCheckout(attempt, productId, initial)
-    assert.equal((await read('staff', stockPath(productId))).fields.onHand.integerValue, '1')
-  }
-})
-
-test('only the selected installation can consume its offline allocation exactly once', async () => {
-  const datasetId = 'allocated-checkout'
-  const productId = randomUUID()
-  const device = offlineDevice()
-  const otherPhone = offlineDevice()
-  const initial = stockHead(datasetId, 1)
-  const allocated = { ...initial, allocationDesignationId: device.designationId, allocatedQuantity: 1 }
-  const designation = { datasetId, designationId: device.designationId }
-  const epoch = randomUUID()
-  await write(null, 'sync/live', { datasetId, epoch, state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
-  await write(null, stockPath(productId), initial)
-  assert.equal((await read('staff', stockPath(productId))).fields.allocatedQuantity.integerValue, '0')
-  await denied('owner', offlineDesignationPath, designation)
-  await denied('admin', stockPath(productId), allocated)
-  await commitCatalog('admin', [[offlineDesignationPath, designation], [stockPath(productId), allocated]])
-
-  const requested = { [productId]: 1 }
-  const online = await beginCheckout('owner', datasetId, requested, { lifecycleFence: 0, lifecycleEpoch: epoch })
-  await stageCheckout(online, productId, allocated, 403)
-  await beginCheckout('owner', datasetId, requested, { designationId: device.designationId, expected: 403 })
-  await beginCheckout('owner', datasetId, requested, {
-    designationId: device.designationId, secret: otherPhone.secret, expected: 403,
-  })
-
-  const first = await beginCheckout('owner', datasetId, requested, device)
-  for (const uid of ['owner', 'staff', 'admin']) await denied(uid, offlineProofPath(first.saleId))
-  await stageCheckout(first, productId, allocated)
-  await commitCatalog('owner', [[attemptPath(first), { state: 'canceled' }, { mask: true }]])
-  await finishCheckout(first, 403)
-  const retry = await beginCheckout('owner', datasetId, requested, { ...device, saleId: first.saleId })
-  assert.notEqual(retry.attemptId, first.attemptId)
-  await commitCatalog('staff', [[stockPath(productId), allocated]])
-  assert.equal((await read('staff', stockPath(productId))).fields.allocatedQuantity.integerValue, '1')
-  await stageCheckout(retry, productId, allocated)
-  await finishCheckout(retry)
-  await finishCheckout(retry, 403)
-  await materializeCheckout(retry, productId, allocated)
-  await materializeCheckout(retry, productId, allocated, 403)
-  const settled = (await read('staff', stockPath(productId))).fields
-  assert.equal(settled.onHand.integerValue, '0')
-  assert.equal(settled.allocatedQuantity.integerValue, '0')
-  assert.equal(settled.allocationDesignationId.stringValue, '')
-  assert.equal((await read('owner', salePath(retry.saleId))).fields.operationId.stringValue, retry.saleId)
-})
-
-test('offline staging and commit revalidate the selected installation', async () => {
-  const datasetId = 'offline-selection'
-  const products = [randomUUID(), randomUUID()]
-  const device = offlineDevice()
-  const replacement = offlineDevice()
-  const allocated = { ...stockHead(datasetId, 1), allocationDesignationId: device.designationId, allocatedQuantity: 1 }
-  await write(null, 'sync/live', { datasetId, epoch: randomUUID(), state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
-  await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
-  await Promise.all(products.map(productId => write(null, stockPath(productId), allocated)))
-  const requested = Object.fromEntries(products.map(productId => [productId, 1]))
-  const attempt = await beginCheckout('owner', datasetId, requested, device)
-  await stageCheckout(attempt, products[0], allocated)
-  await write(null, offlineDesignationPath, { datasetId, designationId: replacement.designationId })
-  await stageCheckout(attempt, products[1], allocated, 403)
-  await beginCheckout('owner', datasetId, requested, { ...device, expected: 403 })
-
-  await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
-  await stageCheckout(attempt, products[1], allocated)
-  await write(null, offlineDesignationPath, { datasetId, designationId: replacement.designationId })
-  await finishCheckout(attempt, 403)
-  await request('admin', salePath(attempt.saleId), undefined, 404)
-  assert.equal((await read('staff', stockPath(products[0]))).fields.allocatedQuantity.integerValue, '1')
-})
-
-test('a revoked designated phone can submit a sale for Admin review only until its designation is retired', async () => {
-  const datasetId = 'revoked-offline-review'
-  const saleId = randomUUID()
-  const device = offlineDevice()
-  const productId = randomUUID()
-  await write(null, 'sync/live', { datasetId, epoch: randomUUID(), state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
-  await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
-  await write(null, stockPath(productId), {
-    ...stockHead(datasetId, 1), allocationDesignationId: device.designationId, allocatedQuantity: 1,
-  })
-  await write('admin', member('owner'), membership('owner', [], false))
-
-  const attemptId = randomUUID()
-  const payloadJson = JSON.stringify({ saleId, productId, quantity: 1, recordedAt: 100 })
-  const review = {
-    actorUid: 'owner', datasetId, saleId, attemptId,
-    fingerprint: createHash('sha256').update(payloadJson).digest('hex'),
-    designationId: device.designationId, payloadJson, state: 'pending',
-  }
-  await request('owner', offlineReviewPath(saleId), undefined, 404)
-  await commitCatalog('owner', [
-    [offlineReviewPath(saleId), review],
-    [offlineProofPath(saleId), { actorUid: 'owner', attemptId, secret: device.secret }],
-  ])
-  assert.equal((await read('admin', offlineReviewPath(saleId))).fields.state.stringValue, 'pending')
-  await denied('admin', offlineProofPath(saleId))
-
-  await write('admin', offlineDesignationPath, {
-    datasetId, designationId: '', retiredBy: 'admin', retiredAt: new Date(),
-  })
-  const lateSaleId = randomUUID()
-  const latePayload = JSON.stringify({ saleId: lateSaleId })
-  const lateAttemptId = randomUUID()
-  const lateReview = {
-    ...review, saleId: lateSaleId, attemptId: lateAttemptId,
-    fingerprint: createHash('sha256').update(latePayload).digest('hex'), payloadJson: latePayload,
-  }
-  await commitCatalog('owner', [
-    [offlineReviewPath(lateSaleId), lateReview],
-    [offlineProofPath(lateSaleId), { actorUid: 'owner', attemptId: lateAttemptId, secret: device.secret }],
-  ], 403)
-  await write('admin', member('owner'), membership('owner'))
-})
-
-test('only a checkout past the server deadline can expire and release its hold', async () => {
-  const datasetId = 'checkout-expiry'
-  const productId = randomUUID()
-  const device = offlineDevice()
-  const allocated = { ...stockHead(datasetId, 2), allocationDesignationId: device.designationId, allocatedQuantity: 2 }
-  await write(null, 'sync/live', { datasetId, epoch: randomUUID(), state: 'active', schemaVersion: 2, minimumClientProtocol: 2 })
-  await write(null, offlineDesignationPath, { datasetId, designationId: device.designationId })
-  await write(null, stockPath(productId), allocated)
-  const requested = { [productId]: 1 }
-  const attempt = await beginCheckout('owner', datasetId, requested, device)
-  await stageCheckout(attempt, productId, allocated)
-  const expire = [[attemptPath(attempt), { state: 'expired' }, { mask: true }]]
-  await commitCatalog('staff', expire, 403)
-  await commitCatalog('staff', [[stockPath(productId), allocated]], 403)
-
-  // Move the fixture's server start past the deadline without waiting ten minutes.
-  await write(null, attemptPath(attempt), {
-    ...attempt, lastProductId: productId, startedAt: new Date('2020-01-01T00:00:00Z'),
-  })
-  await commitCatalog('inactive', expire, 403)
-  await commitCatalog('staff', expire)
-  assert.equal((await read('staff', attemptPath(attempt))).fields.state.stringValue, 'expired')
-  await finishCheckout(attempt, 403)
-  await commitCatalog('staff', [[stockPath(productId), allocated]])
-  assert.deepEqual((await read('staff', stockPath(productId))).fields, firestoreFields(allocated))
-
-  const retry = await beginCheckout('owner', datasetId, requested, { ...device, saleId: attempt.saleId })
-  assert.notEqual(retry.attemptId, attempt.attemptId)
-})
-
-test('remotePhoneCannotCheckoutOriginOwnedCart', async () => {
-  const datasetId = randomUUID()
-  const epoch = randomUUID()
-  const saleId = randomUUID()
-  const deviceMismatchSaleId = randomUUID()
-  const originMismatchSaleId = randomUUID()
-  const productId = randomUUID()
-  const cartOrigin = '00000000-0000-4000-8000-00000000000a'
-  const phoneB = randomUUID()
-  await write(null, 'sync/live', {
-    schemaVersion: 2, minimumClientProtocol: 2, datasetId, epoch, state: 'active',
-  })
-  for (const attemptSaleId of [saleId, deviceMismatchSaleId, originMismatchSaleId]) {
-    await write(null, `liveGenerations/${epoch}/cartHeads/carts-${attemptSaleId}`, {
-      recordKey: `carts-${attemptSaleId}`,
-      fields: { cartId: attemptSaleId, number: '1', customer: '', lines: [], originDeviceId: cartOrigin,
-        originLabel: 'Phone A', editVersion: '1', terminal: false },
-      stamps: {}, deleted: false, dependencies: [],
-    })
-  }
-  const requested = { [productId]: 1 }
-  const matching = await beginCheckout('owner', datasetId, requested, {
-    saleId, originDeviceId: cartOrigin, deviceId: cartOrigin, lifecycleFence: 0, lifecycleEpoch: epoch,
-  })
-  assert.equal(matching.saleId, saleId)
-  await beginCheckout('owner', datasetId, requested, {
-    saleId: deviceMismatchSaleId, originDeviceId: cartOrigin, deviceId: phoneB,
-    lifecycleFence: 0, lifecycleEpoch: epoch, expected: 403,
-  })
-  await beginCheckout('owner', datasetId, requested, {
-    saleId: originMismatchSaleId, originDeviceId: phoneB, deviceId: phoneB,
-    lifecycleFence: 0, lifecycleEpoch: epoch, expected: 403,
-  })
 })
 
 // Pending self-signup: the real client sends FieldValue.serverTimestamp() for

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { compareStamp } from './lww.mjs'
 import { validateRequest, validateHead, dependencies, canWrite, fail, Rejection, recordType, categoryNameKey, CART_FIELDS, CART_IDENTITY_FIELDS, CART_GROUP_FIELDS, cartGroups } from './validate.mjs'
 import { digest, canonical, canMirror, buildCommit, snapshotIdentity } from './commit.mjs'
@@ -58,19 +59,18 @@ async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
         base.collection('managedPhotoCursor').doc('current'))
       if (photoProtocol.data()?.state==='active' || photoCursor.exists) return reject('managed-photo-active')
     }
-    // The future server-owned authority record freezes old product stock and
-    // lifecycle writers even in the preparing or retired state. Existing terminal
-    // results above remain replayable without effects. Pure metadata can continue.
+    // Stock and lifecycle commands must use the signed primary transaction,
+    // even when no device is configured. Old terminal results remain read-only.
     const stockAffecting=request.changes.some(c=>recordType(c.recordKey)==='products' &&
-      (['create','create-product','delete','restore'].includes(request.kind) || Object.hasOwn(c.fields,'archived')))
-    if(stockAffecting && !primary && (await tx.get(db.doc(`shops/${shopId}/checkoutAuthority/current`))).exists)
+      (['create-product','delete','restore'].includes(request.kind) || Object.hasOwn(c.fields,'archived')))
+    if(stockAffecting && !primary)
       return reject('primary-authority-required')
     if(primary===true && !stockAffecting)return reject('primary-catalog-operation-required')
     if(primary==='arrival-cost' && stockAffecting)return reject('primary-cost-operation-required')
     // Once checkout is requested or committed, an older shared cart edit
     // must not reopen or change that exact immutable checkout snapshot.
     const cartChanges=request.changes.filter(c=>recordType(c.recordKey)==='carts')
-    if(cartChanges.length && (await tx.get(db.doc(`shops/${shopId}/checkoutAuthority/current`))).exists){
+    if(cartChanges.length){
       for(const c of cartChanges){
         const cartId=c.recordKey.slice('carts-'.length)
         const [terminal,pointer]=await tx.getAll(db.doc(`shops/${shopId}/primaryCartTerminals/${cartId}`),
@@ -132,13 +132,31 @@ async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
             if(productId!==opening.productId||c.fields.openingOperationId!==request.operationId||
               c.fields.buyingPrice!==options.privateOpeningCost||BigInt(opening.quantity)<=0n)fail('invalid-opening-cost-evidence')
           }else{
-            const evidence=(await tx.get(db.doc(`shops/${shopId}/stockOperations/${c.fields.openingOperationId}`))).data()
+            // A direct Admin-primary opening publishes cost in a separate
+            // private metadata request. Require exact server-owned signed
+            // publication evidence; a retired legacy opening receipt alone
+            // can never grant this path. This cannot mutate stock.
+            const openingId=c.fields.openingOperationId
+            const [receiptSnap,commitSnap]=await tx.getAll(
+              db.doc(`shops/${shopId}/stockOperations/${openingId}`),
+              db.doc(`shops/${shopId}/primaryStockCommits/${openingId}`))
+            const receipt=receiptSnap.data(), proof=commitSnap.data()
             let original
-            try { original=JSON.parse(evidence?.payloadJson??'null') } catch { fail('invalid-opening-cost-evidence') }
-            if(!evidence || evidence.operationId!==c.fields.openingOperationId || evidence.actorUid!==request.actorUid ||
-               evidence.datasetId!==request.datasetId || evidence.productId!==productId || evidence.kind!=='opening' ||
-               evidence.outcome!=='confirmed' || original?.kind!=='opening' || typeof original.quantity!=='string' ||
-               !/^[1-9][0-9]*$/.test(original.quantity))fail('invalid-opening-cost-evidence')
+            try { original=JSON.parse(receipt?.payloadJson??'null') } catch { fail('invalid-opening-cost-evidence') }
+            if(!receipt||!proof||receipt.schemaVersion!==1||proof.schemaVersion!==1||
+              receipt.operationId!==openingId||proof.operationId!==openingId||
+              receipt.actorUid!==request.actorUid||proof.actorUid!==request.actorUid||
+              receipt.datasetId!==request.datasetId||proof.datasetId!==request.datasetId||
+              receipt.liveEpoch!==request.epoch||proof.liveEpoch!==request.epoch||
+              receipt.productId!==productId||receipt.kind!=='opening'||receipt.outcome!=='confirmed'||proof.outcome!=='confirmed'||
+              !Number.isSafeInteger(receipt.sequence)||receipt.sequence<1||receipt.sequence!==proof.sequence||
+              !Number.isSafeInteger(receipt.authorityEpoch)||receipt.authorityEpoch<1||receipt.authorityEpoch!==proof.authorityEpoch||
+              Object.hasOwn(receipt,'requestId')||receipt.privateCostIncluded!==false||
+              typeof receipt.primaryPayloadJson!=='string'||typeof receipt.payloadSha256!=='string'||
+              createHash('sha256').update(receipt.primaryPayloadJson,'utf8').digest('hex')!==receipt.payloadSha256||
+              receipt.payloadSha256!==proof.payloadSha256||original?.kind!=='opening'||
+              typeof original.quantity!=='string'||!/^[1-9][0-9]*$/.test(original.quantity)||
+              original.quantity!==receipt.quantity||original.quantity!==receipt.resultBalance)fail('invalid-opening-cost-evidence')
           }
         }
         if(recordKind==='carts') {
@@ -156,9 +174,10 @@ async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
         if(prior && recordType(c.recordKey)==='options' && c.fields.definitionId!==undefined && c.fields.definitionId!==prior.fields.definitionId)fail('immutable-option-definition')
         if(prior && recordType(c.recordKey)==='models' && c.fields.makeId!==undefined && c.fields.makeId!==prior.fields.makeId)fail('immutable-model-make')
         if (opening && c.recordKey===openingChange.recordKey && prior) fail('product-identity-exists')
-        if (request.kind==='edit' && recordType(c.recordKey)==='products') {
-          // Edit is not enrollment or restoration, even with a complete payload.
-          if (!prior) fail('missing-existing-product')
+        if (recordType(c.recordKey)==='products' && (request.kind==='edit' || request.kind==='create' && !primary)) {
+          // A metadata graph may create a lookup or attribute while editing an
+          // existing product. It must never create/revive the product itself.
+          if (!prior) fail(request.kind==='create'?'primary-authority-required':'missing-existing-product')
           if (prior.deleted) fail('product-deleted')
         }
         if(Object.hasOwn(c.fields,'sku') && c.fields.sku!==`BP-${c.recordKey.slice('products-'.length).toUpperCase()}`) fail('immutable-sku')
@@ -299,24 +318,7 @@ async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
         commits.push(buildCommit(request,audience,revision,planned.filter(p=>p.changed&&p.c.audience===audience).map(p=>p.next)))
       }
     } catch(e) {return reject(e.message)}
-    // Shop-wide lifecycle revision, not money. Only accepted live -> deleted
-    // product transitions invalidate online preparations, once per atomic request.
-    // Check before any business writes so overflow cannot publish an unfenced head.
-    const invalidatesCheckout=planned.some(p=>recordType(p.c.recordKey)==='products' && p.prior?.deleted===false && p.next.deleted===true)
-    const checkoutFence=Object.hasOwn(active,'checkoutFence') ? active.checkoutFence : 0
-    if(invalidatesCheckout && !primary && (!Number.isSafeInteger(checkoutFence) || checkoutFence<0 || checkoutFence===Number.MAX_SAFE_INTEGER)) return reject('checkout-fence-overflow')
     const value=outcome(commits.length?'applied':'superseded',null,{superseded,revisions:Object.fromEntries(commits.map(c=>[c.audience,c.revision]))})
-    if(invalidatesCheckout && !primary)tx.update(marker.ref,{checkoutFence:checkoutFence+1})
-    if(opening && !primary) {
-      const quantity=BigInt(opening.quantity)
-      tx.create(db.doc(`shops/${shopId}/stockBalances/${opening.productId}`),{datasetId:request.datasetId,onHand:quantity,revision:0,operationId:request.operationId,allocationDesignationId:'',allocatedQuantity:0n})
-      tx.create(db.doc(`shops/${shopId}/stockOperations/${request.operationId}`),{
-        actorUid:request.actorUid,datasetId:request.datasetId,productId:opening.productId,kind:'opening',
-        payloadJson:canonical({kind:'opening',quantity:opening.quantity,recordedAtMillis:opening.recordedAtMillis}),
-        operationId:request.operationId,quantity,expectedBefore:0,beforeBalance:0,correctionKind:'',reason:'',saleId:'',designationId:'',
-        outcome:'confirmed',conflict:'',resultBalance:quantity,resultRevision:0
-      })
-    }
     // Release only a claim still owned by this identity, in the head/result transaction.
     for (let i=0;i<releases.length;i++) if(releaseSnaps[i].data()?.recordKey===releases[i].recordKey) tx.delete(releases[i].ref)
     for (let i=0;i<namePlans.length;i++) tx.set(claims[i],{recordKey:namePlans[i].c.recordKey})

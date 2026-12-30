@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { getAuth } from 'firebase-admin/auth'
 import { initializeApp } from 'firebase-admin/app'
 import { db,fixture,project } from './helpers.mjs'
+import { catalogTestTransaction } from './helpers.mjs'
 import { processRequest } from '../src/process-request.mjs'
 import { assetReference } from '../src/managed-photo-assets.mjs'
 import { makeManagedPhotoMoveJobs } from '../src/managed-photo-move-jobs.mjs'
@@ -13,7 +14,7 @@ assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):
 assert.match(process.env.FIREBASE_AUTH_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/)
 async function setup(count,limit) {
   const f=await fixture(),create=f.req()
-  assert.equal((await processRequest(db,f.shopId,create)).status,'applied')
+  assert.equal((await catalogTestTransaction(db,f.shopId,create)).status,'applied')
   const productId=create.changes[0].recordKey.slice(9),scope={projectId:project,shopId:f.shopId,datasetId:f.datasetId,epoch:f.epoch}
   const auth=getAuth(initializeApp({projectId:project},randomUUID())),config={projectId:project,shopId:f.shopId}
   async function role(role){

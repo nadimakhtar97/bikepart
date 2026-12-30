@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { randomUUID } from 'node:crypto'
-import { db, fixture, until } from './helpers.mjs'
+import { randomUUID, createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { initializeApp, deleteApp } from 'firebase-admin/app'
+import { getAuth } from 'firebase-admin/auth'
+import { readDeviceKey, authorityProofBytes, publishPrimaryCatalog } from '../src/primary-checkout-authority.mjs'
+import { db, fixture, until, project, catalogTestTransaction, isPrimaryCatalogFixture } from './helpers.mjs'
 import { canonical, digest } from '../src/commit.mjs'
 import { processRequest } from '../src/process-request.mjs'
 import { validateRequest } from '../src/validate.mjs'
@@ -13,6 +16,7 @@ function opening(f, quantity=max) {
   return r
 }
 async function submit(f,r) {
+  if(isPrimaryCatalogFixture(r))return catalogTestTransaction(db,f.shopId,r)
   await f.base.collection('requests').doc(r.operationId).create(r)
   return until(async()=>(await f.base.collection('results').doc(r.operationId).get()).data(),'create-product exported trigger')
 }
@@ -38,21 +42,46 @@ test('existing live product identity rejects opening and rolls back its sibling 
   assert.equal((await receipt(f,r).get()).exists,false)
   assert.equal((await f.base.collection('publicCommits').get()).size,1)
 })
-test('opening retries after movement preserve immutable result and never reseed stock',async()=> {
-  const f=await fixture(),r=opening(f,'9'),first=await submit(f,r)
-  assert.equal(first.status,'applied')
-  await stock(f,r).update({onHand:3n,revision:1,operationId:randomUUID()})
-  const before=await raw(stock(f,r)),op=await raw(receipt(f,r))
-  for(let i=0;i<2;i++)assert.deepEqual(await processRequest(db,f.shopId,r),first)
-  const reused=structuredClone(r);reused.changes[0].fields.openingStock.quantity='8'
-  assert.equal((await processRequest(db,f.shopId,reused)).code,'identity-reuse')
-  assert.deepEqual((await f.base.collection('results').doc(r.operationId).get()).data(),first)
-  assert.deepEqual(await raw(stock(f,r)),before);assert.deepEqual(await raw(receipt(f,r)),op)
-  assert.equal((await f.base.collection('publicCommits').get()).size,1)
-  const other={...r,operationId:randomUUID()}
-  assert.equal((await processRequest(db,f.shopId,other)).status,'rejected')
+// Exact stock and retry behavior now runs through authenticated signed publication.
+async function withSignedOpening(f,r,run) {
+  const app=initializeApp({projectId:project},randomUUID()),auth=getAuth(app)
+  try {
+    const response=await fetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=synthetic`,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:`${randomUUID()}@example.test`,password:'synthetic-password-123',returnSecureToken:true})})
+    assert.equal(response.status,200)
+    const account=await response.json(), keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+    const publicKeySpki=keys.publicKey.export({type:'spki',format:'der'}).toString('base64url'),installationId=readDeviceKey(publicKeySpki).installationId
+    const scope={projectId:project,shopId:f.shopId,datasetId:f.datasetId,liveEpoch:f.epoch,checkoutFence:0}
+    const shop=db.doc('shops/'+f.shopId)
+    await shop.collection('members').doc(account.localId).set({active:true,role:'admin',permissions:[]})
+    await shop.collection('checkoutAuthority').doc('current').set({schemaVersion:1,state:'active',datasetId:f.datasetId,liveEpoch:f.epoch,
+      authorityEpoch:1,primaryInstallationId:installationId,publicKeySpki,lastConfirmedSequence:0})
+    r.actorUid=account.localId
+    const signed=catalog=>{
+      const payload=JSON.stringify({schemaVersion:1,kind:'catalog-stock',actorUid:r.actorUid,operationId:catalog.operationId,catalog})
+      const envelope={purpose:'publish-stock',scope,authorityEpoch:1,installationId,actorUid:r.actorUid,operationId:catalog.operationId,sequence:1,
+        payloadSha256:createHash('sha256').update(payload).digest('hex')}
+      return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),keys.privateKey).toString('base64url')}
+    }
+    const publish=catalog=>publishPrimaryCatalog({config:{projectId:project,shopId:f.shopId},db,auth,idToken:account.idToken},signed(catalog))
+    await run(publish,shop)
+  }finally{await deleteApp(app)}
+}
+test('signed opening retries preserve exact stock and immutable result',async()=>{
+  const f=await fixture(),r=opening(f,'9')
+  await withSignedOpening(f,r,async(publish,shop)=>{
+    const first=await publish(r)
+    const before=await raw(stock(f,r)),op=await raw(receipt(f,r))
+    assert.equal(before.onHand.stringValue,'9')
+    assert.deepEqual(await publish(r),first)
+    const reused=structuredClone(r);reused.changes[0].fields.openingStock.quantity='8'
+    await assert.rejects(()=>publish(reused))
+    assert.deepEqual(await raw(stock(f,r)),before);assert.deepEqual(await raw(receipt(f,r)),op)
+    assert.equal((await f.base.collection('publicCommits').get()).size,1)
+    assert.equal((await shop.collection('checkoutAuthority').doc('current').get()).data().lastConfirmedSequence,1)
+  })
 })
-test('missing category waits without opening effects then exported dependency trigger applies once',async()=> {
+test('missing category waits without opening effects until trusted composition retries',async()=> {
   const f=await fixture(),r=opening(f,'0'),categoryId=randomUUID()
   r.changes[0].fields.categoryAttributes.categoryId=categoryId
   assert.equal((await submit(f,r)).status,'waiting-dependency')
@@ -60,15 +89,15 @@ test('missing category waits without opening effects then exported dependency tr
   assert.equal((await f.base.collection('publicCommits').get()).size,0)
   const parent=f.req(`categories-${categoryId}`,{name:'Dependency'})
   assert.equal((await submit(f,parent)).status,'applied')
-  await until(async()=>(await f.base.collection('results').doc(r.operationId).get()).data()?.status==='applied','opening dependency wake')
-  assert.equal((await raw(stock(f,r))).onHand.integerValue,'0')
+  assert.equal((await submit(f,r)).status,'applied')
+  assert.equal((await stock(f,r).get()).exists,false,'catalog composition does not write stock')
 })
 test('permission revoked while dependency waits rejects without opening effects',async()=> {
   const f=await fixture(),r=opening(f,'5')
   r.changes[0].fields.categoryAttributes.categoryId=randomUUID()
   assert.equal((await submit(f,r)).status,'waiting-dependency')
   await db.doc(`shops/${f.shopId}/members/admin`).update({active:false})
-  assert.equal((await processRequest(db,f.shopId,r)).code,'permission-denied')
+  assert.equal((await catalogTestTransaction(db,f.shopId,r)).code,'permission-denied')
   assert.equal((await stock(f,r).get()).exists,false);assert.equal((await receipt(f,r).get()).exists,false)
 })
 test('opening scalar and privacy injection fail closed for commands and ordinary writers',async()=> {
@@ -106,7 +135,7 @@ test('create-product returns terminal rejection for prior stock balance or opera
   for(const target of [stock,receipt]) {
     const f=await fixture(),r=opening(f,'7'),ref=target(f,r)
     await ref.create({synthetic:'preserve'})
-    const result=await processRequest(db,f.shopId,r).catch(e=>({status:'transaction-error',code:e.code}))
+    const result=await catalogTestTransaction(db,f.shopId,r).catch(e=>({status:'transaction-error',code:e.code}))
     assert.equal(result.status,'rejected')
     assert.equal(result.code,'stock-identity-exists')
     assert.deepEqual(await submit(f,r),result)
@@ -132,9 +161,11 @@ test('archived product creation is terminally rejected without poisoning the pub
   r.changes[0].fields.archived=true
   r.changes[0].fields.categoryAttributes.categoryId=categoryId
   r.changes.push({audience:'public',recordKey:`categories-${categoryId}`,fields:{name:'Must roll back',position:'0'},dependencies:[]})
-  const result=await submit(f,r)
-  assert.equal(result.status,'rejected')
-  assert.equal(result.code,'unsupported-created-lifecycle')
+  await withSignedOpening(f,r,async(publish,shop)=>{
+    assert.throws(()=>validateRequest(r),/unsupported-created-lifecycle/)
+    await assert.rejects(()=>publish(r),/authority-denied/)
+    assert.equal((await shop.collection('checkoutAuthority').doc('current').get()).data().lastConfirmedSequence,0)
+  })
   assert.equal((await stock(f,r).get()).exists,false)
   assert.equal((await receipt(f,r).get()).exists,false)
   assert.equal((await f.base.collection('publicHeads').doc(r.changes[0].recordKey).get()).exists,false)
@@ -142,34 +173,41 @@ test('archived product creation is terminally rejected without poisoning the pub
   assert.equal((await f.base.collection('publicCommits').get()).size,0)
   assert.equal((await f.base.collection('head').doc('public').get()).exists,false)
 })
-test('create-product exported trigger atomically publishes sanitized product and exact int64 opening proof',async()=> {
-  const f=await fixture(),r=opening(f), key=r.changes[0].recordKey, productId=key.slice(9)
-  const result=await submit(f,r)
-  assert.equal(result.status,'applied',JSON.stringify(result))
-  const balance=await raw(stock(f,r)), operation=await raw(receipt(f,r))
-  assert.equal(balance.onHand.integerValue,max)
-  assert.equal(balance.revision.integerValue,'0')
-  assert.equal(balance.allocatedQuantity.integerValue,'0')
-  assert.equal(balance.datasetId.stringValue,f.datasetId)
-  assert.equal(balance.operationId.stringValue,r.operationId)
-  assert.equal(operation.quantity.integerValue,max)
-  assert.equal(operation.resultBalance.integerValue,max)
-  assert.equal(operation.kind.stringValue,'opening')
-  assert.deepEqual(Object.keys(operation).sort(),['actorUid','datasetId','productId','kind','payloadJson','operationId','quantity','expectedBefore','beforeBalance','correctionKind','reason','saleId','designationId','outcome','conflict','resultBalance','resultRevision'].sort())
-  for(const field of ['expectedBefore','beforeBalance','resultRevision'])assert.equal(operation[field].integerValue,'0')
-  for(const field of ['correctionKind','reason','saleId','designationId','conflict'])assert.equal(operation[field].stringValue,'')
-  assert.equal(operation.actorUid.stringValue,r.actorUid);assert.equal(operation.datasetId.stringValue,f.datasetId)
-  assert.equal(operation.productId.stringValue,productId);assert.equal(operation.operationId.stringValue,r.operationId)
-  assert.equal(operation.outcome.stringValue,'confirmed')
-  assert.equal(operation.payloadJson.stringValue,canonical({kind:'opening',...r.changes[0].fields.openingStock}))
-  for(const collection of ['publicHeads','publicRecords']) {
-    const data=(await f.base.collection(collection).doc(key).get()).data()
-    assert.equal(Object.hasOwn(data.fields??data,'openingStock'),false)
-  }
-  const commit=(await f.base.collection('publicCommits').get()).docs[0].data()
-  assert.deepEqual(commit.stockInitializations,[{productId,operationId:r.operationId,quantity:max,recordedAtMillis:max}])
-  const {digest:hash,...payload}=commit;assert.equal(hash,digest(payload))
-  assert.equal(JSON.stringify(commit.chunks).includes('openingStock'),false)
+test('signed opening atomically publishes sanitized catalog and exact int64 stock',async()=>{
+  const f=await fixture(),r=opening(f),key=r.changes[0].recordKey,productId=key.slice(9)
+  await withSignedOpening(f,r,async(publish,shop)=>{
+    const result=await publish(r)
+    assert.equal(result.outcome,'confirmed')
+    const balance=await raw(stock(f,r)),operation=await raw(receipt(f,r))
+    assert.equal(balance.onHand.stringValue,max)
+    assert.equal(balance.revision.integerValue,'1')
+    assert.equal(balance.authorityEpoch.integerValue,'1')
+    assert.equal(balance.datasetId.stringValue,f.datasetId)
+    assert.equal(balance.operationId.stringValue,r.operationId)
+    assert.equal(operation.quantity.stringValue,max)
+    assert.equal(operation.resultBalance.stringValue,max)
+    assert.equal(operation.kind.stringValue,'opening')
+    assert.equal(operation.actorUid.stringValue,r.actorUid)
+    assert.equal(operation.payloadJson.stringValue,canonical({kind:'opening',...r.changes[0].fields.openingStock}))
+    assert.equal((await shop.collection('checkoutAuthority').doc('current').get()).data().lastConfirmedSequence,1)
+    for(const collection of ['publicHeads','publicRecords']){
+      const data=(await f.base.collection(collection).doc(key).get()).data()
+      assert.equal(Object.hasOwn(data.fields??data,'openingStock'),false)
+    }
+    const commit=(await f.base.collection('publicCommits').get()).docs[0].data()
+    assert.deepEqual(commit.stockInitializations,[{productId,operationId:r.operationId,quantity:max,recordedAtMillis:max}])
+    const {digest:hash,...payload}=commit;assert.equal(hash,digest(payload))
+    assert.equal(JSON.stringify(commit.chunks).includes('openingStock'),false)
+  })
+})
+test('ordinary exported trigger rejects direct opening even before primary exists',async()=>{
+  const f=await fixture(),r=opening(f,'3')
+  await f.base.collection('requests').doc(r.operationId).create(r)
+  const result=await until(async()=>(await f.base.collection('results').doc(r.operationId).get()).data(),'old direct opening denied')
+  assert.equal(result.code,'primary-authority-required')
+  assert.equal((await stock(f,r).get()).exists,false)
+  assert.equal((await receipt(f,r).get()).exists,false)
+  assert.equal((await f.base.collection('publicHeads').doc(r.changes[0].recordKey).get()).exists,false)
 })
 test('create-product applies with a new category and retains its canonical claim across Node upgrades', async () => {
   const f = await fixture()
@@ -187,8 +225,9 @@ test('create-product applies with a new category and retains its canonical claim
 
 test('initial private cost and immutable opening history never leak publicly or reseed stock',async()=> {
   const f=await fixture(),r=opening(f,'3'),key=r.changes[0].recordKey,id=key.slice(9)
-  const created=await submit(f,r);assert.equal(created.status,'applied')
-  const cost=f.req(`productCosts-${id}`,{buyingPrice:'100'},{kind:'edit'})
+  await withSignedOpening(f,r,async publish=>{
+  const created=await publish(r);assert.equal(created.outcome,'confirmed')
+  const cost=f.req(`productCosts-${id}`,{buyingPrice:'100'},{kind:'edit',actorUid:r.actorUid,editedAtMillis:String(Date.now())})
   cost.changes[0].dependencies=[key]
   cost.changes.push({audience:'private',recordKey:`openingCosts-${id}`,fields:{openingOperationId:r.operationId,buyingPrice:'100'},dependencies:[key]})
   const first=await submit(f,cost);assert.equal(first.status,'applied')
@@ -198,7 +237,7 @@ test('initial private cost and immutable opening history never leak publicly or 
   const history=(await openingHead.get()).data()
   assert.equal(history.fields.buyingPrice,'100')
   assert.equal((await currentHead.get()).data().fields.buyingPrice,'100')
-  const later=f.req(`productCosts-${id}`,{buyingPrice:'180'},{kind:'edit',editedAtMillis:String(Number(cost.editedAtMillis)+1)})
+  const later=f.req(`productCosts-${id}`,{buyingPrice:'180'},{kind:'edit',actorUid:r.actorUid,editedAtMillis:String(Number(cost.editedAtMillis)+1)})
   later.changes[0].dependencies=[key]
   assert.equal((await submit(f,later)).status,'applied')
   assert.equal((await currentHead.get()).data().fields.buyingPrice,'180')
@@ -221,6 +260,7 @@ test('initial private cost and immutable opening history never leak publicly or 
       assert.equal(JSON.stringify(row.data()).includes('openingCosts-'),false)
     }
   }
-  assert.equal((await raw(stock(f,r))).onHand.integerValue,'3')
+  assert.equal((await raw(stock(f,r))).onHand.stringValue,'3')
   assert.equal((await db.collection(`shops/${f.shopId}/stockOperations`).get()).size,1)
+  })
 })

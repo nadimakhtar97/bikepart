@@ -5,7 +5,7 @@ import { initializeApp, deleteApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { processSecondaryStockRequest, processSecondaryCheckoutRequest, readDeviceKey, secondaryStockRequestProofBytes, secondaryRequestProofBytes, publishPrimaryMovement, authorityProofBytes, readPrimaryHistoryPage, requestPrimaryDrain, beginPrimarySeal, finishPrimarySeal, sealProofBytes, declarePrimaryLost, readLostRecoveryStatus, resolveLostRecoveryRequests, recordLostRecoveryCounts, readLostRecoveryCountPage, beginLostRecoveryVerification, verifyLostRecoveryPage } from '../src/primary-checkout-authority.mjs'
 import { fixture, db, project } from './helpers.mjs'
-import { processRequest } from '../src/process-request.mjs'
+import { processRequest, processAuthorizedPrimaryCatalog } from '../src/process-request.mjs'
 
 const host=process.env.FIRESTORE_EMULATOR_HOST,auth=process.env.FIREBASE_AUTH_EMULATOR_HOST
 const api=`http://${host}/v1/projects/${project}/databases/(default)/documents`
@@ -32,10 +32,10 @@ async function commit(token,shop,mutations,expected){
   const response=await fetch(api+':commit',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({writes})})
   assert.equal(response.status,expected,await response.text())
 }
-test('authority records cannot be written by a client, and presence freezes direct legacy stock writes',async()=>{
+test('authority records and removed direct stock routes cannot be written by a client',async()=>{
   const f=await fixture(),admin=await user(),shop=`shops/${f.shopId}`
   await db.doc(shop+'/members/'+admin.localId).set({active:true,role:'admin',permissions:[]})
-  const seed=f.req();assert.equal((await processRequest(db,f.shopId,seed)).status,'applied')
+  const seed=f.req();assert.equal((await db.runTransaction(tx=>processAuthorizedPrimaryCatalog(tx,db,f.shopId,seed))).status,'applied')
   const productId=seed.changes[0].recordKey.slice(9)
   const head={datasetId:f.datasetId,onHand:4,revision:0,operationId:'',allocationDesignationId:'',allocatedQuantity:0}
   const ref=db.doc(shop+'/stockBalances/'+productId)
@@ -48,14 +48,14 @@ test('authority records cannot be written by a client, and presence freezes dire
   await db.doc(privateFeedPath).set({sequence:1,private:'synthetic evidence'})
   assert.equal((await fetch(api+'/'+privateFeedPath,{headers:{Authorization:'Bearer '+admin.idToken}})).status,403)
   const designation={datasetId:f.datasetId,designationId:'b'.repeat(64)}
-  await commit(admin.idToken,f.shopId,[['offlineCheckout/current',designation]],200)
+  await commit(admin.idToken,f.shopId,[['offlineCheckout/current',designation]],403)
   const attempt=()=>{
     const saleId=randomUUID()
     return {actorUid:admin.localId,datasetId:f.datasetId,saleId,attemptId:randomUUID(),fingerprint:createHash('sha256').update(saleId).digest('hex'),
       designationId:'',reconciliationId:'',requested:{[productId]:1},lines:{},totalRupees:0,lastProductId:'',state:'pending',lifecycleEpoch:f.epoch,lifecycleFence:0}
   }
   const before=attempt()
-  await commit(admin.idToken,f.shopId,[[`stockCheckoutAttempts/${before.saleId}`,before,true]],200)
+  await commit(admin.idToken,f.shopId,[[`stockCheckoutAttempts/${before.saleId}`,before,true]],403)
   await db.doc(shop+'/checkoutAuthority/current').set(authority)
   await commit(admin.idToken,f.shopId,[['offlineCheckout/current',{...designation,designationId:'c'.repeat(64)}]],403)
   const next=attempt()
@@ -89,7 +89,7 @@ test('only active members can GET the one non-personal checkout wake document; n
 
 test('server trigger fences opening stock and product deletion while preserving pure catalog changes',async()=>{
   const f=await fixture(),shop=`shops/${f.shopId}`
-  const original=f.req();assert.equal((await processRequest(db,f.shopId,original)).status,'applied')
+  const original=f.req();assert.equal((await db.runTransaction(tx=>processAuthorizedPrimaryCatalog(tx,db,f.shopId,original))).status,'applied')
   const key=original.changes[0].recordKey
   await db.doc(shop+'/checkoutAuthority/current').set({state:'preparing'})
   const opening=f.req();opening.kind='create-product';opening.changes[0].fields.openingStock={quantity:'2',recordedAtMillis:'0'}
@@ -101,7 +101,7 @@ test('server trigger fences opening stock and product deletion while preserving 
 })
 
 
-test('private primary arrival costs remain Admin-only after a member is demoted',async()=>{
+test('raw history is unavailable to every client, including Admin',async()=>{
   const f=await fixture(),account=await user(),shop='shops/'+f.shopId
   const member=db.doc(shop+'/members/'+account.localId)
   await member.set({active:true,role:'admin',permissions:[]})
@@ -112,10 +112,10 @@ test('private primary arrival costs remain Admin-only after a member is demoted'
   await root.collection('stockOperations').doc(plainId).set({actorUid:account.localId,kind:'arrival',
     privateCostIncluded:false,payloadJson:'{"quantity":"1"}'})
   const get=async id=>(await fetch(api+'/'+shop+'/stockOperations/'+id,{headers:{Authorization:'Bearer '+account.idToken}})).status
-  assert.equal(await get(privateId),200)
+  assert.equal(await get(privateId),403)
   await member.set({active:true,role:'staff',permissions:['receiveStock']})
   assert.equal(await get(privateId),403)
-  assert.equal(await get(plainId),200)
+  assert.equal(await get(plainId),403)
 })
 
 

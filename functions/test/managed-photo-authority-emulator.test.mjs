@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { getAuth } from 'firebase-admin/auth'
 import { initializeApp } from 'firebase-admin/app'
-import { db, fixture, project } from './helpers.mjs'
+import { db, fixture, project, catalogTestTransaction } from './helpers.mjs'
 import { processRequest } from '../src/process-request.mjs'
 import { authorizeManagedPhoto, verifyManagedPhotoToken } from '../src/managed-photo-auth.mjs'
 
 async function setup() {
   const f=await fixture(), req=f.req()
-  assert.equal((await processRequest(db,f.shopId,req)).status,'applied')
+  assert.equal((await catalogTestTransaction(db,f.shopId,req)).status,'applied')
   const productId=req.changes[0].recordKey.slice(9)
   const scope={projectId:project,shopId:f.shopId,datasetId:f.datasetId,epoch:f.epoch}
   const config={projectId:project,shopId:f.shopId}

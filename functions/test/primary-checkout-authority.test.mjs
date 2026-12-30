@@ -460,6 +460,29 @@ test('signed first product opening publishes catalog, exact stock and next prima
     fields:{...p.opening.changes[0].fields,openingStock:{quantity:'11',recordedAtMillis:'1'}}}]})))
   assert.deepEqual(p.db.rows,before)
 })
+test('direct primary Admin opening allows its later private cost only from exact signed opening evidence',async()=>{
+  const {processRequest}=await import('../src/process-request.mjs')
+  const p=catalogFixture(),req=p.signed(p.opening)
+  await p.publish(req)
+  const costKey='openingCosts-'+p.productId,dependency=[p.key]
+  const cost={...p.opening,kind:'edit',operationId:randomUUID(),counter:'1',changes:[
+    {audience:'private',recordKey:'productCosts-'+p.productId,fields:{buyingPrice:'100'},dependencies:dependency},
+    {audience:'private',recordKey:costKey,fields:{openingOperationId:p.opening.operationId,buyingPrice:'100'},dependencies:dependency}]}
+  // Removing the signed commit must make a legacy-shaped operation insufficient.
+  const commitKey=p.base+'/primaryStockCommits/'+p.opening.operationId,original=p.db.rows.get(commitKey)
+  p.db.rows.delete(commitKey)
+  const forged={...cost,operationId:randomUUID()}
+  assert.equal((await processRequest(p.db,p.config.shopId,forged)).code,'invalid-opening-cost-evidence')
+  assert.equal(p.db.rows.has(p.generation+'/privateHeads/'+costKey),false)
+  p.db.rows.set(commitKey,original)
+  const result=await processRequest(p.db,p.config.shopId,cost)
+  assert.equal(result.status,'applied')
+  assert.equal(p.db.rows.get(p.generation+'/privateHeads/'+costKey).fields.buyingPrice,'100')
+  assert.deepEqual(await processRequest(p.db,p.config.shopId,cost),result)
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,1)
+})
+
 test('missing dependencies and unauthorized opening do not advance stock sequence or leave partial catalog',async()=>{
   const p=catalogFixture(),req=p.signed(p.opening)
   p.db.rows.delete(p.generation+'/publicHeads/'+p.category)
