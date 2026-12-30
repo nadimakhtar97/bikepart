@@ -273,6 +273,13 @@ class ShopViewModel @Inject internal constructor(
     internal val setupFailure = kotlinx.coroutines.flow.MutableStateFlow<SetupFailure?>(null)
     internal val setupPhotoConsent = kotlinx.coroutines.flow.MutableStateFlow<SetupPhotoAuthorizationRequest?>(null)
     internal val setupBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private val workspaceServerVerified = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    // Cached grants can authorize existing local work during a refresh. They
+    // are not proof for a new online checkout (network is checked separately).
+    private fun checkoutAccessStatus(): ShopAccess.Status = access.value.status.let {
+        if (it == ShopAccess.Status.Verified && !workspaceServerVerified.value) ShopAccess.Status.Offline else it
+    }
     private var setupJob: Job? = null
     private var setupSession = PhoneSetupSession()
 
@@ -327,7 +334,7 @@ class ShopViewModel @Inject internal constructor(
         primaryDeviceSetupJob = viewModelScope.launch {
             fun active() = readyShop.value === current && revision == accessRevision && access.value == account
             try {
-                val next = shopRepository.primaryDeviceSetup(current, member, account.status,
+                val next = shopRepository.primaryDeviceSetup(current, member, checkoutAccessStatus(),
                     com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Inspect, null, ::active)
                 if (active()) {
                     publishPrimaryDeviceSetup(next)
@@ -350,7 +357,7 @@ class ShopViewModel @Inject internal constructor(
         val account = access.value
         val member = account.membership ?: return
         val revision = accessRevision
-        if (account.status != ShopAccess.Status.Verified) return
+        if (account.status != ShopAccess.Status.Verified || !workspaceServerVerified.value) return
         val permitted = when (action) {
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select -> member.role == ShopRole.Admin
             com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Enroll -> member.mayRegisterPrimaryDevice()
@@ -362,7 +369,7 @@ class ShopViewModel @Inject internal constructor(
         primaryDeviceSetupError.value = null
         writeAuthorized(true, {
             fun active() = readyShop.value === current && revision == accessRevision && access.value == account
-            val next = shopRepository.primaryDeviceSetup(this, member, account.status, action, installationId, ::active)
+            val next = shopRepository.primaryDeviceSetup(this, member, checkoutAccessStatus(), action, installationId, ::active)
             if (active()) publishPrimaryDeviceSetup(next)
         }, { syncCoordinator.scheduleOutboxRecovery() }, {
             primaryDeviceSetupError.value = context.getString(R.string.primary_setup_action_failed)
@@ -443,7 +450,7 @@ class ShopViewModel @Inject internal constructor(
         var outcome: com.nadim.bikepart.sync.PrimaryStockOutcome? = null
         watchPrimaryStockRequest(operationId)
         write(permission, {
-            outcome = shopRepository.routeStockCommand(this, command(), actor, access.value.status) {
+            outcome = shopRepository.routeStockCommand(this, command(), actor, checkoutAccessStatus()) {
                 revision == accessRevision && readyShop.value === current && access.value.membership == actor
             }
         }, {
@@ -465,7 +472,7 @@ class ShopViewModel @Inject internal constructor(
         val revision = accessRevision
         val permission = if (request.kind == "arrival") ShopPermission.ReceiveStock else ShopPermission.CorrectStock
         write(permission, {
-            shopRepository.cancelPrimaryStockRequest(this, requestId, actor, access.value.status) {
+            shopRepository.cancelPrimaryStockRequest(this, requestId, actor, checkoutAccessStatus()) {
                 revision == accessRevision && access.value.membership == actor
             }
         }, { syncCoordinator.scheduleOutboxRecovery() }, { syncCoordinator.scheduleOutboxRecovery() })
@@ -523,6 +530,34 @@ class ShopViewModel @Inject internal constructor(
         setupFailure.value = null
         setupPhotoConsent.value = null
         setupBusy.value = false
+        workspaceServerVerified.value = false
+    }
+
+    private fun mayPreserveWorkspace(account: ShopAccess): Boolean =
+        phoneSetup.value == PhoneSetup.Ready && readyShop.value != null &&
+            account.membership?.uid == account.uid && account.uid != null && auth.currentUser?.uid == account.uid &&
+            account.status in setOf(ShopAccess.Status.Verified, ShopAccess.Status.Offline) &&
+            setupSession.mayKeepReady(latestSnapshot?.datasetId)
+
+    /** Close the gate and fence work already started under a now-invalid proof. */
+    private fun invalidateReadyWorkspace() {
+        if (phoneSetup.value != PhoneSetup.Ready) return
+        phoneSetup.value = null
+        workspaceServerVerified.value = false
+        accessRevision++
+        writeJob?.cancel()
+        driveJob?.cancel()
+        captureJob?.cancel()
+        exportJob?.cancel()
+        cartAutosave?.cancel()
+        afterCartSave = null
+        cartDraft.value = null
+        clearCustomerLookup()
+        clearCheckoutReceipt()
+        clearStockRequest()
+        primaryDeviceSetupJob?.cancel()
+        _primaryDeviceSetup.value = null
+        syncCoordinator.reset()
     }
 
     /** Recheck on grant or generation changes. Only a verified seed may claim a download. */
@@ -531,9 +566,13 @@ class ShopViewModel @Inject internal constructor(
         val member = account.membership ?: return
         val current = readyShop.value ?: return
         val session = setupSession
-        clearCustomerLookup()
+        val preserveReady = mayPreserveWorkspace(account)
+        if (!preserveReady) {
+            clearCustomerLookup()
+            phoneSetup.value = null
+        }
         setupJob?.cancel()
-        phoneSetup.value = null
+        workspaceServerVerified.value = false
         setupBusy.value = true
         val previousFailure = setupFailure.value
         val previousConsent = setupPhotoConsent.value
@@ -551,8 +590,10 @@ class ShopViewModel @Inject internal constructor(
                 val (setup, verified, failure) = session.checkPhoneSetup(
                     account, current, retry, ::active,
                 ) { shopSession.verifiedShop(member, ::active) } ?: return@launch
+                if (setup != PhoneSetup.Ready) invalidateReadyWorkspace()
                 phoneSetup.value = setup
-                if (setup == PhoneSetup.Ready && verified != null) mirrorMemberProfile(account)
+                workspaceServerVerified.value = setup == PhoneSetup.Ready && verified != null
+                if (workspaceServerVerified.value) mirrorMemberProfile(account)
                 setupFailure.value = failure
                 if (setup != PhoneSetup.NeedsSetup || verified == null) return@launch
                 val started = session.start(setup, verified, retry) {
@@ -566,6 +607,8 @@ class ShopViewModel @Inject internal constructor(
                 throw cancelled
             } catch (error: Exception) {
                 if (active()) {
+                    session.invalidateProof()
+                    invalidateReadyWorkspace()
                     Timber.w("step=access outcome=failed reason=unknown")
                     setupFailure.value = if (error is FirebaseFirestoreException) setupFailureFor(error)
                         else SetupFailure.LoadFailed
@@ -729,8 +772,9 @@ class ShopViewModel @Inject internal constructor(
 
     private fun updateAccess(next: ShopAccess) {
         val previous = _access.value
-        if (previous != next) clearCustomerLookup()
-        if (previous.uid != next.uid || previous.membership != next.membership) {
+        val changedGrant = previous.uid != next.uid || previous.membership != next.membership
+        if (previous != next) workspaceServerVerified.value = false
+        if (changedGrant) {
             accessRevision++
             writeJob?.cancel()
             driveJob?.cancel()
@@ -757,8 +801,13 @@ class ShopViewModel @Inject internal constructor(
             backupError.value = null
         }
         _state.value = latestSnapshot?.visibleTo(next.membership)
-        if (previous.uid != next.uid || previous.membership != next.membership) resetPhoneSetup()
-        if (previous != next) phoneSetup.value = null
+        if (changedGrant) resetPhoneSetup()
+        if (next.status !in setOf(ShopAccess.Status.Verified, ShopAccess.Status.Offline)) setupSession.invalidateProof()
+        if (previous != next && !mayPreserveWorkspace(next)) {
+            invalidateReadyWorkspace()
+            phoneSetup.value = null
+            clearCustomerLookup()
+        }
         _access.value = next
         val photoShop = shop
         val photoRevision = accessRevision
@@ -1081,7 +1130,7 @@ class ShopViewModel @Inject internal constructor(
         val dataset = state.value?.takeIf { it.managedPhotoMode }?.datasetId ?: return null
         val revision = accessRevision
         fun active() = readyShop.value === current && access.value == account && accessRevision == revision &&
-            account.status == ShopAccess.Status.Verified && auth.currentUser?.uid == member.uid && shopRepository.isCurrent(current) &&
+            account.status == ShopAccess.Status.Verified && workspaceServerVerified.value && auth.currentUser?.uid == member.uid && shopRepository.isCurrent(current) &&
             state.value?.datasetId == dataset && phoneSetup.value == PhoneSetup.Ready
         if (!active()) return null
         val client = shopSession.managedPhotoAccountClient(dataset, member, ::active) ?: return null
@@ -1096,7 +1145,7 @@ class ShopViewModel @Inject internal constructor(
         val dataset = state.value?.takeIf { it.managedPhotoMode }?.datasetId ?: return null
         val revision = accessRevision
         fun active() = readyShop.value === opened && access.value == account && accessRevision == revision &&
-            account.status == ShopAccess.Status.Verified && auth.currentUser?.uid == member.uid && shopRepository.isCurrent(opened) &&
+            account.status == ShopAccess.Status.Verified && workspaceServerVerified.value && auth.currentUser?.uid == member.uid && shopRepository.isCurrent(opened) &&
             state.value?.datasetId == dataset && phoneSetup.value == PhoneSetup.Ready
         if (!active()) return null
         val (source, client) = shopSession.portableBackupClient(dataset, member, ::active) ?: return null
@@ -1115,7 +1164,7 @@ class ShopViewModel @Inject internal constructor(
         val current = readyShop.value ?: return null
         if (shopSession.managedPhotosEnabled && !current.legacyPhotoModeConfirmed()) return null
         if (state.value?.managedPhotoMode == true) return null
-        if (member.uid != uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified ||
+        if (member.uid != uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified || !workspaceServerVerified.value ||
             state.value?.datasetId != datasetId || !shopRepository.isCurrent(current)) return null
         return PhotoAuthorizationRequest(uid, datasetId, account, current, accessRevision)
     }
@@ -1128,18 +1177,18 @@ class ShopViewModel @Inject internal constructor(
         val revision = accessRevision
         if (shopSession.managedPhotosEnabled && !current.legacyPhotoModeConfirmed()) return
         if (state.value?.managedPhotoMode == true) return
-        if (member.uid != request.uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified ||
+        if (member.uid != request.uid || member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified || !workspaceServerVerified.value ||
             state.value?.datasetId != request.datasetId || request.revision != revision ||
             request.account != account || request.shop !== current) return
         syncCoordinator.connectPhotos(viewModelScope, current, member, request.datasetId, token) {
-            readyShop.value === current && access.value == account && accessRevision == revision &&
+            readyShop.value === current && access.value == account && accessRevision == revision && workspaceServerVerified.value &&
                 state.value?.datasetId == request.datasetId
         }
     }
 
     init {
         viewModelScope.launch {
-            syncCoordinator.observe(readyShop, access, { accessRevision }, phoneSetup)
+            syncCoordinator.observe(readyShop, access, { accessRevision }, phoneSetup, workspaceServerVerified)
         }
         viewModelScope.launch {
             automaticBackup.workInfos().collect { work ->
@@ -1296,7 +1345,7 @@ class ShopViewModel @Inject internal constructor(
         val revision = accessRevision
         watchCheckoutReceipt(cart.id)
         val commit: suspend Shop.() -> Unit = {
-            completion = shopRepository.routeCheckout(this, cart.id, version, cash, actor, access.value.status) {
+            completion = shopRepository.routeCheckout(this, cart.id, version, cash, actor, checkoutAccessStatus()) {
                 revision == accessRevision && access.value.membership == actor && actor.allows(ShopPermission.Checkout)
             }
         }
@@ -1327,7 +1376,7 @@ class ShopViewModel @Inject internal constructor(
         val notice = checkoutRequest.value?.takeIf { it.cartId == cartId && it.requestId == requestId && it.canCancel } ?: return
         val revision = accessRevision
         write(ShopPermission.Checkout, {
-            shopRepository.cancelPrimaryCheckout(this, notice.cartId, notice.requestId, actor, access.value.status) {
+            shopRepository.cancelPrimaryCheckout(this, notice.cartId, notice.requestId, actor, checkoutAccessStatus()) {
                 revision == accessRevision && access.value.membership == actor
             }
         }, { syncCoordinator.scheduleOutboxRecovery() }, { syncCoordinator.scheduleOutboxRecovery() })

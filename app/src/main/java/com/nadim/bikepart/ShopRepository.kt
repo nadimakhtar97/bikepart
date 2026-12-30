@@ -260,6 +260,8 @@ internal class ShopRepository @Inject constructor(
         access: com.nadim.bikepart.sync.ShopAccess.Status, actorCurrent: () -> Boolean,
     ): com.nadim.bikepart.sync.PrimaryCheckoutOutcome {
         if (!session.primaryCheckoutEnabled) {
+            if (session.onlineCheckout() != null && connectivity.isValidated() && access != com.nadim.bikepart.sync.ShopAccess.Status.Verified)
+                throw com.nadim.bikepart.sync.PrimaryCheckoutFailure("authority-verification-pending")
             val old = checkoutCompletion(shop, cartId, expectedVersion, cash, member.uid, actorCurrent)
             return com.nadim.bikepart.sync.PrimaryCheckoutOutcome.Confirmed(old.sale, old.freshlyCommitted)
         }

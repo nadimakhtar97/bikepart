@@ -17,6 +17,9 @@ import com.nadim.bikepart.ui.ShopApp
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -61,6 +64,61 @@ class ShopNavigationAccessRecheckTest : VerifiedActivityTest() {
             search.assertDoesNotExist()
             compose.onNodeWithText("Checking this phone…").assertDoesNotExist()
             compose.onNode(hasText("Stock") and hasClickAction()).assertDoesNotExist()
+        }
+    }
+    @Test fun sameGrantReconnectPreservesSearchAndLocalWritesUntilEpochChanges() {
+        grantNotificationPermission()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dataset = runBlocking {
+            Shop.open(context, fixtureDatabase).use { shop ->
+                val category = shop.createCategory("Synthetic reconnect category")
+                shop.createProduct("still-here synthetic product", category, "", "2", "100")
+                shop.datasetId()
+            }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.waitUntil(20_000) { runCatching { compose.onAllNodesWithText("Quick actions").fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false) }
+            compose.onNode(hasText("Stock") and hasClickAction()).performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Search products").fetchSemanticsNodes().size == 1 }
+            val search = compose.onNodeWithContentDescription("Search products")
+            search.performTextInput("still-here")
+            androidx.test.espresso.Espresso.closeSoftKeyboard()
+            val started = AtomicBoolean(false)
+            val written = AtomicBoolean(false)
+            val release = CompletableDeferred<Unit>()
+            lateinit var model: ShopViewModel
+            lateinit var original: ShopAccess
+            scenario.onActivity {
+                model = ViewModelProvider(it)[ShopViewModel::class.java]
+                original = model.access.value
+                shopSession.beforeVerifiedShopRead = { started.set(true); release.await() }
+                shopSession.setTestAccess(original.copy(status = ShopAccess.Status.Offline))
+                shopSession.setTestAccess(original)
+            }
+            compose.waitUntil(10_000) { started.get() }
+            search.assertTextContains("still-here")
+            compose.onNodeWithText("Checking this phone…").assertDoesNotExist()
+            scenario.onActivity { model.write({ createCategory("during recheck") }, done = { written.set(true) }) }
+            compose.waitUntil(10_000) { written.get() }
+            release.complete(Unit)
+            compose.waitUntil(10_000) { !model.setupBusy.value }
+            search.assertTextContains("still-here")
+            runBlocking {
+                PhoneSetupFixture.seed(fixtureMarkerPath, JSONObject().put("schemaVersion", 2)
+                    .put("minimumClientProtocol", 2).put("state", "active").put("datasetId", dataset)
+                    .put("epoch", UUID.randomUUID().toString()))
+            }
+            scenario.onActivity {
+                shopSession.beforeVerifiedShopRead = null
+                shopSession.setTestAccess(original.copy(status = ShopAccess.Status.Offline))
+                shopSession.setTestAccess(original)
+            }
+            compose.waitUntil(15_000) { model.phoneSetup.value == PhoneSetup.BlockedDifferentDataset }
+            search.assertDoesNotExist()
+            scenario.onActivity { shopSession.setTestAccess(original.copy(status = ShopAccess.Status.Offline)) }
+            compose.waitUntil(10_000) { !model.setupBusy.value }
+            assertEquals(PhoneSetup.BlockedDifferentDataset, model.phoneSetup.value)
+            search.assertDoesNotExist()
         }
     }
     @Test fun scannerExitAndLateFramesCannotAddAnotherItem() {

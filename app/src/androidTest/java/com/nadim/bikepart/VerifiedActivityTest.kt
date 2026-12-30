@@ -22,6 +22,7 @@ abstract class VerifiedActivityTest : HiltShopTest() {
     protected open val fixtureDatabase = "shop.db"
     internal open fun fixtureMembership(uid: String) = TestShopSession.admin.copy(uid = uid)
     private var fixtureAuth: FirebaseAuth? = null
+    protected lateinit var fixtureMarkerPath: String
 
     @Before fun prepareVerifiedPhone() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -38,7 +39,8 @@ abstract class VerifiedActivityTest : HiltShopTest() {
             val root = "http://127.0.0.1:8080/v1/projects/demo-bikepart-ci/databases/(default)/documents/${shop.path}"
             PhoneSetupFixture.seed("$root/members/$uid", JSONObject().put("active", true)
                 .put("role", member.role.wireName).put("permissions", JSONArray(member.permissions.map { it.wireName })))
-            PhoneSetupFixture.seed("$root/sync/live", JSONObject().put("schemaVersion", 2)
+            fixtureMarkerPath = "$root/sync/live"
+            PhoneSetupFixture.seed(fixtureMarkerPath, JSONObject().put("schemaVersion", 2)
                 .put("minimumClientProtocol", 2).put("state", "active").put("datasetId", dataset)
                 .put("epoch", UUID.randomUUID().toString()))
             val reader = VerifiedShopReader(shop, auth)

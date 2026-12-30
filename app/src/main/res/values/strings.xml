@@ -1560,6 +1560,8 @@
     <string name="phone_setup_offline">Setup needs a connection. Reconnect and try again.</string>
     <string name="phone_setup_blocked_title">This phone has unsynced changes</string>
     <string name="phone_setup_blocked_body">This phone holds a different copy of the shop records with changes that have not synced. Nothing will be replaced or discarded. Ask the shop owner to review this phone before setting it up.</string>
+    <string name="phone_setup_identity_changed_title">Shop verification changed</string>
+    <string name="phone_setup_identity_changed_body">The shop identity changed since this phone was verified. Checkout and changes are paused. Ask the shop owner to review and safely set up this phone again. Nothing is discarded automatically.</string>
     <string name="phone_setup_no_access_title">No shop access</string>
     <string name="phone_setup_not_ready_title">Shop setup isn\'t ready</string>
     <string name="phone_setup_load_failed_title">Couldn\'t load shop data</string>
