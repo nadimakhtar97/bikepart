@@ -53,6 +53,15 @@ class PrimaryCheckoutProofTest {
     }
 
     @Test
+    fun activationChallengeCanonicalBytesMatchServerProtocol() {
+        val challenge = PrimaryActivationChallenge(
+            "00000000-0000-0000-0000-000000000004", scope, "owner", "a".repeat(64), 1L, "c".repeat(64), 301000L,
+        )
+        val expected = """["bikepart-primary-activation-v1","00000000-0000-0000-0000-000000000004","demo-bikepart-permissions","test-shop","00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002",7,"owner","${"a".repeat(64)}",1,"${"c".repeat(64)}",301000]"""
+        assertEquals(expected, challenge.canonicalBytes().decodeToString())
+    }
+
+    @Test
     fun rejectsNoncanonicalAndUnsafeFields() {
         for (candidate in listOf(
             envelope("a".repeat(64)).copy(actorUid = "bad\"uid"),

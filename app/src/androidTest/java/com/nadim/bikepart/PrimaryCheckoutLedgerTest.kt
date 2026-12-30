@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.LocalBackup
+import com.nadim.bikepart.shop.PrimaryLocalAuthorityRow
 import com.nadim.bikepart.sync.PrimaryAuthorityStatus
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
 import com.nadim.bikepart.sync.PrimaryCheckoutPublicKey
@@ -31,9 +32,15 @@ class PrimaryCheckoutLedgerTest {
         return PrimaryCheckoutDeviceSigner(PrimaryCheckoutPublicKey.from(keys.public), keys.private)
     }
 
-    private suspend fun bind(shop: Shop, device: PrimaryCheckoutDeviceSigner): PrimaryCheckoutScope {
+    private suspend fun bind(shop: Shop, context: Context, name: String, device: PrimaryCheckoutDeviceSigner): PrimaryCheckoutScope {
         val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
-        shop.acceptVerifiedPrimaryAuthority(scope, PrimaryAuthorityStatus("active", device.publicIdentity.installationId, 1L, 0L), device)
+        // Ledger-only synthetic fixture, not the real empty-shop activation path.
+        val db = Shop.openDatabase(context, name)
+        try {
+            db.dao().putPrimaryAuthority(PrimaryLocalAuthorityRow(projectId = scope.projectId, shopId = scope.shopId,
+                datasetId = scope.datasetId, liveEpoch = scope.liveEpoch, checkoutFence = scope.checkoutFence,
+                authorityEpoch = 1L, installationId = device.publicIdentity.installationId))
+        } finally { db.close() }
         return scope
     }
 
@@ -41,7 +48,7 @@ class PrimaryCheckoutLedgerTest {
         withShop { shop, context, name ->
             val product = shop.createProduct("Synthetic pad", shop.snapshot().categories.first().id, "", "10", "80")
             val device = signer()
-            val scope = bind(shop, device)
+            val scope = bind(shop, context, name, device)
             val cart = shop.createCart()
             val version = shop.saveCart(cart, 0, "", mapOf(product to "10"))
             val sale = shop.checkoutAsPrimary(scope, device, owner, cart, version, "800") { true }
@@ -73,10 +80,10 @@ class PrimaryCheckoutLedgerTest {
     }
 
     @Test fun twoCompetingPrimaryCartsCannotSellLastPieceAndLegacyPathIsBlocked() = runBlocking {
-        withShop { shop, _, _ ->
+        withShop { shop, context, name ->
             val product = shop.createProduct("Last part", shop.snapshot().categories.first().id, "", "1", "80")
             val device = signer()
-            val scope = bind(shop, device)
+            val scope = bind(shop, context, name, device)
             val a = shop.createCart(); val b = shop.createCart()
             val av = shop.saveCart(a, 0, "", mapOf(product to "1"))
             val bv = shop.saveCart(b, 0, "", mapOf(product to "1"))
@@ -99,7 +106,7 @@ class PrimaryCheckoutLedgerTest {
         withShop { shop, context, name ->
             val product = shop.createProduct("Synthetic rollback", shop.snapshot().categories.first().id, "", "2", "80")
             val device = signer()
-            val scope = bind(shop, device)
+            val scope = bind(shop, context, name, device)
             val cart = shop.createCart()
             val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
             SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
@@ -121,10 +128,10 @@ class PrimaryCheckoutLedgerTest {
 
 
     @Test fun remoteLegacyStockHistoryCannotCreatePrimaryStockAndBackupNeverCopiesAuthority() = runBlocking {
-        withShop { shop, context, _ ->
+        withShop { shop, context, name ->
             val product = shop.createProduct("Synthetic stock", shop.snapshot().categories.first().id, "", "10", "80")
             val device = signer()
-            val scope = bind(shop, device)
+            val scope = bind(shop, context, name, device)
             val cart = shop.createCart()
             val version = shop.saveCart(cart, 0, "", mapOf(product to "2"))
             shop.checkoutAsPrimary(scope, device, owner, cart, version, "160") { true }
@@ -149,11 +156,11 @@ class PrimaryCheckoutLedgerTest {
 
 
     @Test fun fullLongAmountsAreCanonicalDecimalStringsInNewSignedPayload() = runBlocking {
-        withShop { shop, _, _ ->
+        withShop { shop, context, name ->
             val max = Long.MAX_VALUE.toString()
             val product = shop.createProduct("Exact amount", shop.snapshot().categories.first().id, "", "1", max)
             val device = signer()
-            val scope = bind(shop, device)
+            val scope = bind(shop, context, name, device)
             val cart = shop.createCart()
             val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
             assertEquals(Long.MAX_VALUE, shop.checkoutAsPrimary(scope, device, owner, cart, version, max) { true }.cashRupees)
@@ -171,7 +178,7 @@ class PrimaryCheckoutLedgerTest {
         withShop { shop, context, name ->
             val product = shop.createProduct("Synthetic block", shop.snapshot().categories.first().id, "", "2", "80")
             val device = signer()
-            val scope = bind(shop, device)
+            val scope = bind(shop, context, name, device)
             val first = shop.createCart()
             val v1 = shop.saveCart(first, 0, "", mapOf(product to "1"))
             shop.checkoutAsPrimary(scope, device, owner, first, v1, "80") { true }
@@ -187,6 +194,18 @@ class PrimaryCheckoutLedgerTest {
                 assertEquals(1, reopened.salesForTest().size)
                 assertEquals(1L, reopened.snapshot().products.single { it.id == product }.quantity)
             }
+        }
+    }
+
+    @Test fun firstActivationRejectsNonemptyRoomEvenWithoutLegacyQueue() = runBlocking {
+        withShop { shop, _, _ ->
+            val device = signer()
+            val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
+            val active = PrimaryAuthorityStatus("active", device.publicIdentity.installationId, 1L, 0L)
+            assertTrue(!shop.hasLocalPrimaryAuthority())
+            shop.createProduct("Existing test product", shop.snapshot().categories.first().id, "", "0", "80")
+            assertTrue(runCatching { shop.acceptVerifiedPrimaryAuthority(scope, active, device) }.isFailure)
+            assertTrue(!shop.hasLocalPrimaryAuthority())
         }
     }
 

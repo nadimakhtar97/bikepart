@@ -3,6 +3,7 @@ package com.nadim.bikepart.sync
 import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.BuildConfig
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -30,6 +31,8 @@ internal data class PrimaryAuthorityStatus(
     val authorityEpoch: Long?,
     val lastConfirmedSequence: Long?,
 )
+
+internal data class PrimarySaleConfirmation(val operationId: String, val sequence: Long, val payloadSha256: String)
 
 private val fingerprint = Regex("[a-f0-9]{64}")
 private val identifier = Regex("[A-Za-z0-9_-]{1,128}")
@@ -66,11 +69,11 @@ private fun JSONObject.status(): PrimaryAuthorityStatus {
     return PrimaryAuthorityStatus(state, installation, epoch, strictLong("lastConfirmedSequence"))
 }
 
-/** Inactive enrollment client. No operation here activates stock authority.
+/** Inactive enrollment, activation and ordered sale client.
  * Device key creation happens only after explicit enrollment intent.
  */
 internal class PrimaryCheckoutClient(
-    private val scope: PrimaryCheckoutScope,
+    internal val scope: PrimaryCheckoutScope,
     private val actorUid: String,
     private val transport: PrimaryCheckoutTransport,
 ) {
@@ -97,6 +100,54 @@ internal class PrimaryCheckoutClient(
         return confirmed.strictString("installationId").also { require(it == key.installationId) }
     }
 
+    /** The caller checks the local empty baseline before activation, and checks
+     * it again transactionally before binding. A lost response can be recovered
+     * only for the exact selected key and still-empty first epoch. */
+    suspend fun activate(device: PrimaryCheckoutDeviceSigner): PrimaryAuthorityStatus {
+        val installation = device.publicIdentity.installationId
+        val current = status()
+        require(current.primaryInstallationId == installation && current.authorityEpoch == 1L &&
+            current.lastConfirmedSequence == 0L)
+        if (current.state == "active") return current
+        require(current.state == "preparing")
+        val reply = transport.call("BeginActivation", JSONObject().put("scope", scope.json()))
+        reply.exact("challengeId", "scope", "actorUid", "installationId", "authorityEpoch", "nonce", "expiresAt")
+        val challenge = PrimaryActivationChallenge(reply.strictString("challengeId"), reply.getJSONObject("scope").scope(),
+            reply.strictString("actorUid"), reply.strictString("installationId"), reply.strictLong("authorityEpoch"),
+            reply.strictString("nonce"), reply.strictLong("expiresAt"))
+        require(challenge.scope == scope && challenge.actorUid == actorUid && challenge.installationId == installation &&
+            challenge.authorityEpoch == 1L)
+        return transport.call("FinishActivation", JSONObject().put("scope", scope.json())
+            .put("challengeId", challenge.challengeId).put("signature", device.signActivation(challenge))).status().also {
+            require(it.state == "active" && it.primaryInstallationId == installation &&
+                it.authorityEpoch == 1L && it.lastConfirmedSequence == 0L)
+        }
+    }
+
+    /** Publish the exact signed journal bytes; a lost response must retry this
+     * original operation. Never sign modified receipt bytes or acknowledge a
+     * mismatched outcome. */
+    suspend fun publishSale(proof: PrimaryStockProof, payload: String, signature: String): PrimarySaleConfirmation {
+        proof.canonicalBytes()
+        require(proof.scope == scope && proof.actorUid == actorUid)
+        val bytes = payload.encodeToByteArray()
+        require(bytes.size in 1..PRIMARY_SALE_PAYLOAD_LIMIT_BYTES && MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) } == proof.payloadSha256)
+        require(signature.isNotBlank() && signature.length <= 144)
+        val envelope = JSONObject().put("purpose", "publish-stock").put("scope", scope.json())
+            .put("authorityEpoch", proof.authorityEpoch).put("installationId", proof.installationId)
+            .put("actorUid", proof.actorUid).put("operationId", proof.operationId).put("sequence", proof.sequence)
+            .put("payloadSha256", proof.payloadSha256)
+        val reply = transport.call("PublishSale", JSONObject().put("envelope", envelope)
+            .put("payload", payload).put("signature", signature))
+        reply.exact("outcome", "operationId", "sequence", "payloadSha256")
+        val confirmation = PrimarySaleConfirmation(reply.strictString("operationId"), reply.strictLong("sequence"),
+            reply.strictString("payloadSha256"))
+        require(reply.strictString("outcome") == "confirmed" && confirmation.operationId == proof.operationId &&
+            confirmation.sequence == proof.sequence && confirmation.payloadSha256 == proof.payloadSha256)
+        return confirmation
+    }
+
     suspend fun prepare(installationId: String): PrimaryAuthorityStatus {
         require(fingerprint.matches(installationId))
         return transport.call("PrepareAuthority", JSONObject().put("scope", scope.json())
@@ -115,9 +166,12 @@ private val checkoutCallableHttp = OkHttpClient.Builder()
     .retryOnConnectionFailure(false)
     .build()
 
+internal const val PRIMARY_SALE_PAYLOAD_LIMIT_BYTES = 480_000
 private const val PRIMARY_CALLABLE_LIMIT_BYTES = 16_384
-private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus")
-private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "invalid-authority-request", "retry")
+private const val PRIMARY_SALE_REQUEST_LIMIT_BYTES = 1_048_576
+private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus",
+    "BeginActivation", "FinishActivation", "PublishSale")
+private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "invalid-authority-request", "retry")
 
 /** The endpoint is derived from trusted project configuration, not from a
  * request or response. Plain HTTP is only available to the exact debug demo project.
@@ -147,7 +201,7 @@ internal class PrimaryCheckoutHttpTransport(
         val token = actor.getIdToken(false).awaitResult().token ?: throw PrimaryCheckoutFailure("authority-denied")
         if (auth.currentUser !== actor) throw PrimaryCheckoutFailure("authority-session-changed")
         val payload = JSONObject().put("data", data).toString().encodeToByteArray()
-        require(payload.size <= PRIMARY_CALLABLE_LIMIT_BYTES)
+        require(payload.size <= if (action == "PublishSale") PRIMARY_SALE_REQUEST_LIMIT_BYTES else PRIMARY_CALLABLE_LIMIT_BYTES)
         val request = Request.Builder().url(base + action).header("Authorization", "Bearer $token")
             .post(payload.toRequestBody("application/json".toMediaType())).build()
         val call = checkoutCallableHttp.newCall(request)
