@@ -489,6 +489,7 @@ private fun RestockRow(entry: RestockEntry, health: StockHealth, onClick: () -> 
         status = { ShopStatusChip(stringResource(health.label), tone) },
         actionLabel = stringResource(R.string.report_open_product, entry.title),
         onClick = onClick,
+        wrapText = true,
     )
 }
 
