@@ -32,7 +32,7 @@ internal data class PrimaryAuthorityStatus(
     val lastConfirmedSequence: Long?,
 )
 
-internal data class PrimarySaleConfirmation(val operationId: String, val sequence: Long, val payloadSha256: String)
+internal data class PrimaryStockConfirmation(val operationId: String, val sequence: Long, val payloadSha256: String)
 
 private val fingerprint = Regex("[a-f0-9]{64}")
 private val identifier = Regex("[A-Za-z0-9_-]{1,128}")
@@ -127,21 +127,23 @@ internal class PrimaryCheckoutClient(
     /** Publish the exact signed journal bytes; a lost response must retry this
      * original operation. Never sign modified receipt bytes or acknowledge a
      * mismatched outcome. */
-    suspend fun publishSale(proof: PrimaryStockProof, payload: String, signature: String): PrimarySaleConfirmation {
+    suspend fun publishStockOperation(kind: String, proof: PrimaryStockProof, payload: String, signature: String): PrimaryStockConfirmation {
+        require(kind in setOf("sale", "arrival", "correction"))
+        val limit = if (kind == "sale") PRIMARY_SALE_PAYLOAD_LIMIT_BYTES else PRIMARY_MOVEMENT_PAYLOAD_LIMIT_BYTES
         proof.canonicalBytes()
         require(proof.scope == scope && proof.actorUid == actorUid)
         val bytes = payload.encodeToByteArray()
-        require(bytes.size in 1..PRIMARY_SALE_PAYLOAD_LIMIT_BYTES && MessageDigest.getInstance("SHA-256").digest(bytes)
+        require(bytes.size in 1..limit && MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) } == proof.payloadSha256)
         require(signature.isNotBlank() && signature.length <= 144)
         val envelope = JSONObject().put("purpose", "publish-stock").put("scope", scope.json())
             .put("authorityEpoch", proof.authorityEpoch).put("installationId", proof.installationId)
             .put("actorUid", proof.actorUid).put("operationId", proof.operationId).put("sequence", proof.sequence)
             .put("payloadSha256", proof.payloadSha256)
-        val reply = transport.call("PublishSale", JSONObject().put("envelope", envelope)
+        val reply = transport.call(if (kind == "sale") "PublishSale" else "PublishMovement", JSONObject().put("envelope", envelope)
             .put("payload", payload).put("signature", signature))
         reply.exact("outcome", "operationId", "sequence", "payloadSha256")
-        val confirmation = PrimarySaleConfirmation(reply.strictString("operationId"), reply.strictLong("sequence"),
+        val confirmation = PrimaryStockConfirmation(reply.strictString("operationId"), reply.strictLong("sequence"),
             reply.strictString("payloadSha256"))
         require(reply.strictString("outcome") == "confirmed" && confirmation.operationId == proof.operationId &&
             confirmation.sequence == proof.sequence && confirmation.payloadSha256 == proof.payloadSha256)
@@ -167,10 +169,11 @@ private val checkoutCallableHttp = OkHttpClient.Builder()
     .build()
 
 internal const val PRIMARY_SALE_PAYLOAD_LIMIT_BYTES = 480_000
+internal const val PRIMARY_MOVEMENT_PAYLOAD_LIMIT_BYTES = 12_000
 private const val PRIMARY_CALLABLE_LIMIT_BYTES = 16_384
 private const val PRIMARY_SALE_REQUEST_LIMIT_BYTES = 1_048_576
 private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus",
-    "BeginActivation", "FinishActivation", "PublishSale")
+    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement")
 private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "invalid-authority-request", "retry")
 
 /** The endpoint is derived from trusted project configuration, not from a
@@ -201,7 +204,12 @@ internal class PrimaryCheckoutHttpTransport(
         val token = actor.getIdToken(false).awaitResult().token ?: throw PrimaryCheckoutFailure("authority-denied")
         if (auth.currentUser !== actor) throw PrimaryCheckoutFailure("authority-session-changed")
         val payload = JSONObject().put("data", data).toString().encodeToByteArray()
-        require(payload.size <= if (action == "PublishSale") PRIMARY_SALE_REQUEST_LIMIT_BYTES else PRIMARY_CALLABLE_LIMIT_BYTES)
+        val limit = when (action) {
+            "PublishSale" -> PRIMARY_SALE_REQUEST_LIMIT_BYTES
+            "PublishMovement" -> 32_768
+            else -> PRIMARY_CALLABLE_LIMIT_BYTES
+        }
+        require(payload.size <= limit)
         val request = Request.Builder().url(base + action).header("Authorization", "Bearer $token")
             .post(payload.toRequestBody("application/json".toMediaType())).build()
         val call = checkoutCallableHttp.newCall(request)

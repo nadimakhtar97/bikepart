@@ -6,12 +6,14 @@ import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.LocalBackup
 import com.nadim.bikepart.shop.PrimaryLocalAuthorityRow
+import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.sync.PrimaryAuthorityStatus
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
 import com.nadim.bikepart.sync.PrimaryCheckoutPublicKey
 import com.nadim.bikepart.sync.PrimaryCheckoutScope
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.ShopPermission
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
@@ -194,6 +196,98 @@ class PrimaryCheckoutLedgerTest {
                 assertEquals(1, reopened.salesForTest().size)
                 assertEquals(1L, reopened.snapshot().products.single { it.id == product }.quantity)
             }
+        }
+    }
+
+    @Test fun primaryStockMovementsShareSaleSequenceAndPreserveRolePermissions() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Synthetic movement", shop.snapshot().categories.first().id, "", "10", "80")
+            val device = signer()
+            val scope = bind(shop, context, name, device)
+            val authorized = owner.copy(permissions = setOf(ShopPermission.ReceiveStock, ShopPermission.CorrectStock))
+            val arrival = UUID.randomUUID().toString()
+            val correction = UUID.randomUUID().toString()
+            assertTrue(runCatching { shop.receiveStockAsPrimary(scope, device, owner, arrival, product, "3", "20") { true } }.isFailure)
+            shop.receiveStockAsPrimary(scope, device, authorized, arrival, product, "3", "20") { true }
+            shop.receiveStockAsPrimary(scope, device, authorized, arrival, product, "3", "20") { true }
+            assertEquals(13L, shop.snapshot().products.single().quantity)
+            val arrivalWire = org.json.JSONObject(shop.pendingPrimaryLedger().single().payload)
+            assertEquals("3", arrivalWire.getString("quantity"))
+            assertTrue(!arrivalWire.has("unitCostRupees"))
+            assertTrue(runCatching { shop.correctStockAsPrimary(scope, device, owner, correction, product,
+                CorrectionKind.Damage, "2", "Synthetic damage") { true } }.isFailure)
+            shop.correctStockAsPrimary(scope, device, authorized, correction, product,
+                CorrectionKind.Damage, "2", "Synthetic damage") { true }
+            shop.correctStockAsPrimary(scope, device, authorized, correction, product,
+                CorrectionKind.Damage, "2", "Synthetic damage") { true }
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0L, "", mapOf(product to "1"))
+            shop.checkoutAsPrimary(scope, device, authorized, cart, version, "80") { true }
+            val journal = shop.pendingPrimaryLedger()
+            assertEquals(listOf("arrival", "correction", "sale"), journal.map { it.kind })
+            assertEquals(listOf(1L, 2L, 3L), journal.map { it.sequence })
+            assertEquals(10L, shop.snapshot().products.single().quantity)
+            assertTrue(shop.stockSyncOutbox().isEmpty())
+            assertTrue(runCatching { shop.receiveStockAsPrimary(scope, device, authorized, arrival, product, "4", "20") { true } }.isFailure)
+        }
+    }
+
+    @Test fun primaryCorrectionAndSaleCompeteForLastPieceAndOnlyOneCommits() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Synthetic last", shop.snapshot().categories.first().id, "", "1", "80")
+            val device = signer()
+            val scope = bind(shop, context, name, device)
+            val authorized = owner.copy(permissions = setOf(ShopPermission.CorrectStock))
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0L, "", mapOf(product to "1"))
+            val outcomes = coroutineScope {
+                listOf(async { runCatching { shop.checkoutAsPrimary(scope, device, authorized, cart, version, "80") { true } } },
+                    async { runCatching { shop.correctStockAsPrimary(scope, device, authorized, UUID.randomUUID().toString(), product,
+                        CorrectionKind.Damage, "1", "Synthetic damage") { true } } }).map { it.await() }
+            }
+            assertEquals(1, outcomes.count { it.isSuccess })
+            assertEquals(1, shop.pendingPrimaryLedger().size)
+            assertEquals(0L, shop.snapshot().products.single().quantity)
+        }
+    }
+
+    @Test fun primaryArrivalCapturesOnlyAuthorizedPriceMetadataAndPrivateAdminCost() = runBlocking {
+        withShop { shop, context, name ->
+            val product = shop.createProduct("Synthetic cost", shop.snapshot().categories.first().id, "", "10", "80")
+            val device = signer()
+            val scope = bind(shop, context, name, device)
+            val admin = ShopMembership("admin", ShopRole.Admin, emptySet())
+            val receivingStaff = staff.copy(permissions = setOf(ShopPermission.ReceiveStock))
+            val arrival = UUID.randomUUID().toString()
+            assertTrue(runCatching { shop.receiveStockAsPrimary(scope, device, receivingStaff, arrival, product,
+                "2", "30", "90") { true } }.isFailure)
+            assertEquals(10L, shop.snapshot().products.single().quantity)
+            shop.receiveStockAsPrimary(scope, device, admin, arrival, product, "2", "30", "90") { true }
+            val productAfter = shop.snapshot().products.single()
+            assertEquals(12L, productAfter.quantity)
+            assertEquals(90L, productAfter.priceRupees)
+            assertEquals(30L, productAfter.buyingPriceRupees)
+            val wire = org.json.JSONObject(shop.pendingPrimaryLedger().single().payload)
+            assertEquals("30", wire.getString("unitCostRupees"))
+            val db = Shop.openDatabase(context, name)
+            try {
+                val capture = requireNotNull(db.dao().liveSyncOperation(arrival))
+                val changes = org.json.JSONObject(capture.payloadJson).getJSONArray("changes")
+                assertEquals(2, changes.length())
+                assertEquals("products-$product", changes.getJSONObject(0).getString("recordKey"))
+                assertEquals("90", changes.getJSONObject(0).getJSONObject("fields").getString("priceRupees"))
+                assertEquals("productCosts-$product", changes.getJSONObject(1).getString("recordKey"))
+                assertEquals("30", changes.getJSONObject(1).getJSONObject("fields").getString("buyingPrice"))
+                assertEquals("private", changes.getJSONObject(1).getString("audience"))
+            } finally { db.close() }
+            shop.receiveStockAsPrimary(scope, device, receivingStaff, UUID.randomUUID().toString(), product, "1", "40") { true }
+            assertEquals(13L, shop.snapshot().products.single().quantity)
+            assertTrue(!org.json.JSONObject(shop.pendingPrimaryLedger().last().payload).has("unitCostRupees"))
+            val cart = shop.createCart()
+            val version = shop.saveCart(cart, 0L, "", mapOf(product to "1"))
+            assertTrue(runCatching { shop.checkoutAsPrimary(scope, device, receivingStaff, cart, version, "90") { true } }.isFailure)
+            assertEquals(13L, shop.snapshot().products.single().quantity)
+            assertTrue(shop.stockSyncOutbox().isEmpty())
         }
     }
 

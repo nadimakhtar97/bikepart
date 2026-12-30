@@ -1,7 +1,7 @@
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 import { beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority,
-  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale } from './primary-checkout-authority.mjs'
+  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement } from './primary-checkout-authority.mjs'
 
 const actions={
   beginEnrollment:{keys:['scope','publicKeySpki'],run:beginPrimaryEnrollment},
@@ -11,6 +11,7 @@ const actions={
   beginActivation:{keys:['scope'],run:beginPrimaryActivation},
   finishActivation:{keys:['scope','challengeId','signature'],run:finishPrimaryActivation},
   publishSale:{keys:['envelope','payload','signature'],run:publishPrimarySale},
+  publishMovement:{keys:['envelope','payload','signature'],run:publishPrimaryMovement},
   // Name this endpoint primaryCheckoutAuthorityStatus to avoid exposing raw records.
   authorityStatus:{keys:['scope'],run:readPrimaryAuthorityStatus},
 }
@@ -20,8 +21,8 @@ function shape(value,keys){
 }
 function parse(action,data){
   shape(data,actions[action].keys)
-  if(action==='publishSale'){
-    if(typeof data.payload!=='string'||Buffer.byteLength(data.payload,'utf8')>480000||
+  if(action==='publishSale'||action==='publishMovement'){
+    if(typeof data.payload!=='string'||Buffer.byteLength(data.payload,'utf8')>(action==='publishSale'?480000:12000)||
       typeof data.signature!=='string'||data.signature.length>144)throw new Error('invalid-authority-request')
     return data // Strict signed envelope and complete receipt validation occurs in the transaction service.
   }

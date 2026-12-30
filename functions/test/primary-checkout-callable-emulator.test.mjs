@@ -121,6 +121,29 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,2)
   assert.deepEqual((await call('PublishSale',owner,request)).payload.result,one.payload.result)
   assert.equal((await stock.get()).data().onHand,'6')
+  const makeMovement=(body,sequence)=>{
+    const payload=JSON.stringify(body),envelope={purpose:'publish-stock',scope,authorityEpoch:1,
+      installationId:challenge.installationId,actorUid:owner.uid,operationId:body.operationId,sequence,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),first.privateKey).toString('base64url')}
+  }
+  const arrival={schemaVersion:1,kind:'arrival',actorUid:owner.uid,operationId:randomUUID(),productId,
+    quantity:'3',before:'6',after:'9',recordedAt:'12346'}
+  const arrivalRequest=makeMovement(arrival,3)
+  assert.equal((await call('PublishMovement',owner,arrivalRequest)).status,403)
+  await shop.collection('members').doc(owner.uid).update({permissions:['receiveStock','correctStock']})
+  assert.equal((await call('PublishMovement',owner,makeMovement({...arrival,unitCostRupees:'20'},3))).status,403)
+  const [a1,a2]=await Promise.all([call('PublishMovement',owner,arrivalRequest),call('PublishMovement',owner,arrivalRequest)])
+  assert.equal(a1.status,200);assert.equal(a2.status,200);assert.deepEqual(a1.payload.result,a2.payload.result)
+  assert.equal((await stock.get()).data().onHand,'9')
+  const correction={schemaVersion:1,kind:'correction',actorUid:owner.uid,operationId:randomUUID(),productId,
+    quantity:'1',before:'9',after:'8',correctionKind:'Damage',reason:'Synthetic damage',recordedAt:'12347'}
+  const corrected=await call('PublishMovement',owner,makeMovement(correction,4))
+  assert.equal(corrected.status,200)
+  assert.equal((await stock.get()).data().onHand,'8')
+  assert.equal((await shop.collection('primaryStockCommits').get()).size,4)
+  assert.equal((await shop.collection('stockOperations').get()).size,2)
+  assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,4)
   await shop.collection('members').doc(owner.uid).update({active:false})
   assert.equal((await call('AuthorityStatus',owner,{scope})).status,403)
   assert.equal((await call('PublishSale',owner,request)).status,403)

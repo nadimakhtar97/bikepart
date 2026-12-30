@@ -330,3 +330,79 @@ test('primary publication retains exact signed 64-bit quantities and denies a re
   p.db.rows.set(p.authority,{...p.db.rows.get(p.authority),state:'retired'})
   await assert.rejects(p.publish(req))
 })
+
+
+function movementFixture(){
+  const p=saleFixture(),productId=p.sale.lines[0].productId
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['receiveStock','correctStock']})
+  const arrival={schemaVersion:1,kind:'arrival',actorUid:'owner',operationId:randomUUID(),productId,quantity:'3',
+    before:'10',after:'13',recordedAt:'12345'}
+  const correction={schemaVersion:1,kind:'correction',actorUid:'owner',operationId:randomUUID(),productId,quantity:'2',
+    correctionKind:'Damage',reason:'Synthetic damage',before:'13',after:'11',recordedAt:'12346'}
+  const options={config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'}
+  const request=(body=arrival,sequence=1,key=p.f.keys.privateKey)=>{
+    const payload=JSON.stringify(body),envelope={...p.envelope,operationId:body.operationId,sequence,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),key).toString('base64url')}
+  }
+  const publish=req=>authority.publishPrimaryMovement(options,req)
+  return {...p,arrival,correction,request,publish,requestSale:(payload,sequence)=>p.request(payload,{sequence})}
+}
+test('primary arrival and correction share the ordered stock writer with sales; retries never duplicate movements',async()=>{
+  const p=movementFixture(),a=p.request(),c=p.request(p.correction,2)
+  const arrival=await p.publish(a)
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  assert.deepEqual(await p.publish(a),arrival)
+  await p.publish(c)
+  assert.equal(p.db.rows.get(p.stock).onHand,'11')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,2)
+  const sale={...p.sale,lines:[{...p.sale.lines[0],previousBalance:'11',resultingBalance:'9'}]}
+  // Verify the sale shares exactly the same sequence gate.
+  await authority.publishPrimarySale({config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'},p.requestSale(sale,3))
+  assert.equal(p.db.rows.get(p.stock).onHand,'9')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,3)
+  assert.deepEqual(await p.publish(a),arrival)
+  assert.equal(p.db.rows.get(p.base+'/stockOperations/'+p.arrival.operationId).payloadJson,a.payload)
+  assert.equal(p.db.rows.get(p.base+'/stockOperations/'+p.correction.operationId).kind,'correction')
+})
+test('stock movement requires operation-specific permission, exact balances and nonnegative safe arithmetic',async()=>{
+  const p=movementFixture(),req=p.request()
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:[]})
+  await assert.rejects(p.publish(req))
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:['receiveStock','correctStock']})
+  const initial=structuredClone(p.db.rows)
+  for(const request of [p.request({...p.arrival,after:'14'}),p.request({...p.arrival,quantity:'0',after:'10'}),
+    p.request({...p.arrival,unitCostRupees:'20'}),p.request({...p.arrival,actorUid:'another'}),
+    p.request({...p.arrival,before:'11',after:'14'}),p.request(p.arrival,2),
+    p.request({...p.correction,before:'10',after:'0',quantity:'11'}),p.request(p.arrival,1,p.f.other.privateKey)]){
+    await assert.rejects(p.publish(request));assert.deepEqual(p.db.rows,initial)
+  }
+  p.db.rows.set(p.head,{deleted:false,fields:{sku:p.sale.lines[0].sku,archived:true}})
+  await assert.rejects(p.publish(req))
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+})
+test('admin can publish exact arrival cost; physical count can set zero without negative movements',async()=>{
+  const p=movementFixture()
+  p.db.rows.set(p.membership,{active:true,role:'admin',permissions:[]})
+  const a={...p.arrival,unitCostRupees:'9007199254740993'}
+  await p.publish(p.request(a))
+  assert.equal(p.db.rows.get(p.base+'/stockOperations/'+a.operationId).privateCostIncluded,true)
+  const count={...p.correction,correctionKind:'PhysicalCount',quantity:'0',after:'0',reason:'Physical count'}
+  await p.publish(p.request(count,2))
+  assert.equal(p.db.rows.get(p.stock).onHand,'0')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,2)
+})
+
+
+test('a staff seller without checkout can publish only explicitly permitted primary stock movements',async()=>{
+  const p=movementFixture()
+  p.db.rows.set(p.membership,{active:true,role:'staff',permissions:['receiveStock']})
+  await p.publish(p.request())
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  await assert.rejects(p.publish(p.request(p.correction,2)))
+  const sale={...p.sale,lines:[{...p.sale.lines[0],previousBalance:'13',resultingBalance:'11'}]}
+  await assert.rejects(authority.publishPrimarySale({config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'},p.requestSale(sale,2)))
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+})

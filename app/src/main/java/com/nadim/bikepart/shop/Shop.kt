@@ -10,6 +10,7 @@ import com.nadim.bikepart.sync.PrimaryAuthorityStatus
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
 import com.nadim.bikepart.sync.PrimaryCheckoutClient
 import com.nadim.bikepart.sync.PRIMARY_SALE_PAYLOAD_LIMIT_BYTES
+import com.nadim.bikepart.sync.PRIMARY_MOVEMENT_PAYLOAD_LIMIT_BYTES
 import com.nadim.bikepart.sync.PrimaryCheckoutScope
 import com.nadim.bikepart.sync.PrimaryStockProof
 import com.nadim.bikepart.sync.DrivePhoto
@@ -1396,8 +1397,18 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      * and loss subtract pieces from the balance read in this transaction. Retry the same
      * correction with its original ID and inputs. Changed inputs under that ID are rejected.
      */
-    suspend fun correctStock(operationId: String, productId: String, kind: CorrectionKind, quantity: String, reason: String, actorUid: String? = null) = activeTransaction {
-        requireLegacyStockWriter()
+    suspend fun correctStock(operationId: String, productId: String, kind: CorrectionKind, quantity: String, reason: String, actorUid: String? = null) =
+        correctStockInternal(operationId, productId, kind, quantity, reason, actorUid, null)
+
+    internal suspend fun correctStockAsPrimary(scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, operationId: String, productId: String, kind: CorrectionKind, quantity: String,
+        reason: String, sessionCurrent: () -> Boolean) = correctStockInternal(operationId, productId, kind, quantity, reason,
+        member.uid, PrimaryCheckoutContext(scope, device, member, sessionCurrent))
+
+    private suspend fun correctStockInternal(operationId: String, productId: String, kind: CorrectionKind,
+        quantity: String, reason: String, actorUid: String?, primary: PrimaryCheckoutContext?) = activeTransaction {
+        val authority = if (primary == null) { requireLegacyStockWriter(); null }
+            else requirePrimaryStockAuthority(primary, ShopPermission.CorrectStock)
         require(operationId.isNotBlank()) { context.getString(R.string.a_correction_operation_identity_is_required) }
         val amount = parseWhole(context, quantity, ProductField.CorrectionQuantity)
         if (kind != CorrectionKind.PhysicalCount && amount == 0L) throw ShopValidation(ProductField.CorrectionQuantity, context.getString(R.string.enter_a_positive_whole_quantity_to))
@@ -1406,10 +1417,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val previous = dao.correction(operationId)
         if (previous != null) {
             require(previous.productId == productId && previous.kind == kind.name && previous.quantity == amount && previous.reason == explanation) { context.getString(R.string.this_operation_identity_already_belongs_to) }
+            if (primary != null) requirePrimaryReplay(primary, requireNotNull(authority), operationId, "correction")
             return@activeTransaction false
         }
         requireActiveProduct(productId)
-        val balance = dao.balances().singleOrNull { it.productId == productId }
+        val balance = dao.checkoutBalances(listOf(productId)).singleOrNull()
             ?: throw IllegalArgumentException(context.getString(R.string.choose_an_existing_stocked_product))
         val result = if (kind == CorrectionKind.PhysicalCount) amount else {
             if (amount > balance.quantity) throw ShopValidation(ProductField.CorrectionQuantity, context.getString(R.string.cannot_remove_more_than_the_current))
@@ -1420,11 +1432,17 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val revision = Math.addExact(requireNotNull(dao.state()).revision, 1)
         dao.insertCorrection(CorrectionRow(operationId, productId, kind.name, amount, explanation, balance.quantity, result, difference.takeIf { it != 0L }, recordedAt, revision))
         dao.updateBalance(balance.copy(quantity = result))
-        actorUid?.let { enqueueStockSync(operationId, productId, it, "correction", revision,
+        if (primary != null) {
+            check(explanation.encodeToByteArray().size <= 4096 && '\u0000' !in explanation)
+            val payload = primaryMovementPayload("correction", primary.member.uid, operationId, productId, amount,
+                balance.quantity, result, recordedAt).put("correctionKind", kind.name).put("reason", explanation)
+            appendPrimaryJournal(primary, requireNotNull(authority), operationId, "correction", payload.toString())
+        } else actorUid?.let { enqueueStockSync(operationId, productId, it, "correction", revision,
             org.json.JSONObject().put("kind", kind.name).put("quantity", amount).put("reason", explanation)
                 .put("before", balance.quantity).put("after", result).put("recordedAt", recordedAt)) }
-        if (result < balance.quantity) reduceOverstockedCarts(mapOf(productId to result))
+        if (result < balance.quantity) reduceOverstockedCarts(mapOf(productId to result), primary != null)
         advanceRevision()
+        if (primary != null && !primary.sessionCurrent()) throw CancellationException("Primary correction session changed")
         true
     }.let { changed ->
         StockWrite.Correction.report(changed)
@@ -1435,8 +1453,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      * The pieces are visible before Firestore confirms them. Reuse the operation ID for
      * a retry and give a second delivery its own ID even if the quantities match.
      */
-    suspend fun receiveStock(operationId: String, productId: String, pieces: String, unitCostRupees: String, sellingPriceRupees: String? = null, actorUid: String? = null, sharePrivateCost: Boolean = false) = activeTransaction {
-        requireLegacyStockWriter()
+    suspend fun receiveStock(operationId: String, productId: String, pieces: String, unitCostRupees: String,
+        sellingPriceRupees: String? = null, actorUid: String? = null, sharePrivateCost: Boolean = false) =
+        receiveStockInternal(operationId, productId, pieces, unitCostRupees, sellingPriceRupees, actorUid, sharePrivateCost, null)
+
+    internal suspend fun receiveStockAsPrimary(scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, operationId: String, productId: String, pieces: String, unitCostRupees: String,
+        sellingPriceRupees: String? = null, sessionCurrent: () -> Boolean) =
+        receiveStockInternal(operationId, productId, pieces, unitCostRupees, sellingPriceRupees, member.uid,
+            member.role == ShopRole.Admin, PrimaryCheckoutContext(scope, device, member, sessionCurrent))
+
+    private suspend fun receiveStockInternal(operationId: String, productId: String, pieces: String, unitCostRupees: String,
+        sellingPriceRupees: String?, actorUid: String?, sharePrivateCost: Boolean,
+        primary: PrimaryCheckoutContext?) = activeTransaction {
+        val authority = if (primary == null) { requireLegacyStockWriter(); null }
+            else requirePrimaryStockAuthority(primary, ShopPermission.ReceiveStock)
         require(operationId.isNotBlank()) { context.getString(R.string.an_arrival_operation_identity_is_required) }
         val quantity = parseWhole(context, pieces, ProductField.ArrivalQuantity)
         if (quantity == 0L) throw ShopValidation(ProductField.ArrivalQuantity, context.getString(R.string.enter_a_positive_whole_piece_quantity))
@@ -1446,16 +1477,19 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (previous != null) {
             require(previous.productId == productId && previous.quantity == quantity && previous.unitCostRupees == cost &&
                 previous.requestedSellingPriceRupees == requestedSellingPrice) { context.getString(R.string.this_operation_identity_already_belongs_to_2) }
+            if (primary != null) requirePrimaryReplay(primary, requireNotNull(authority), operationId, "arrival")
             return@activeTransaction false
         }
         val product = requireActiveProduct(productId)
-        val balance = dao.balances().single { it.productId == productId }
+        val balance = dao.checkoutBalances(listOf(productId)).single()
         val result = try {
             Math.multiplyExact(quantity, cost)
             Math.addExact(balance.quantity, quantity)
         } catch (_: ArithmeticException) { throw ShopValidation(ProductField.ArrivalQuantity, context.getString(R.string.arrival_exceeds_the_supported_quantity_or)) }
         val sellingPrice = requestedSellingPrice ?: product.priceRupees
-        val liveBefore = if (actorUid != null && (sellingPrice != product.priceRupees || sharePrivateCost && cost != product.buyingPriceRupees)) snapshot() else null
+        if (primary != null && sellingPrice != product.priceRupees) check(primary.member.allows(ShopPermission.EditProducts))
+        val liveBefore = if (primary == null && actorUid != null && (sellingPrice != product.priceRupees ||
+            sharePrivateCost && cost != product.buyingPriceRupees)) snapshot() else null
         repriceUnfinishedCarts(product, sellingPrice)
         dao.updateProduct(product.copy(priceRupees = sellingPrice, buyingPriceRupees = cost))
         val recordedAt = System.currentTimeMillis()
@@ -1463,7 +1497,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         dao.insertArrival(ArrivalRow(operationId, productId, quantity, cost, balance.quantity, result,
             recordedAt, revision, requestedSellingPrice))
         dao.updateBalance(balance.copy(quantity = result))
-        actorUid?.let {
+        if (primary != null) {
+            val payload = primaryMovementPayload("arrival", primary.member.uid, operationId, productId, quantity,
+                balance.quantity, result, recordedAt)
+            if (sharePrivateCost) payload.put("unitCostRupees", cost.toString())
+            appendPrimaryJournal(primary, requireNotNull(authority), operationId, "arrival", payload.toString())
+            dao.queuePrimaryArrivalMetadata(productId, primary.member.uid, operationId,
+                sellingPrice.takeIf { it != product.priceRupees },
+                cost.takeIf { sharePrivateCost && it != product.buyingPriceRupees })
+        } else actorUid?.let {
             val payload = org.json.JSONObject().put("quantity", quantity).put("before", balance.quantity)
                 .put("after", result).put("recordedAt", recordedAt)
             if (sharePrivateCost) payload.put("unitCostRupees", cost)
@@ -1471,6 +1513,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         liveBefore?.let { dao.queueLiveProductEdit(it, snapshot(), requireNotNull(actorUid), operationId, includePrivateCost = sharePrivateCost) }
         advanceRevision()
+        if (primary != null && !primary.sessionCurrent()) throw CancellationException("Primary arrival session changed")
         true
     }.let { changed ->
         StockWrite.Arrival.report(changed)
@@ -1639,7 +1682,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     /** One ordered journal element; no automatic fallback and no acknowledgement
      * if transport is uncertain or the current local authority/session changed. */
-    internal suspend fun publishNextPrimarySale(scope: PrimaryCheckoutScope, client: PrimaryCheckoutClient,
+    internal suspend fun publishNextPrimaryStock(scope: PrimaryCheckoutScope, client: PrimaryCheckoutClient,
         sessionCurrent: () -> Boolean): Boolean {
         require(client.scope == scope)
         val next = activeTransaction {
@@ -1647,14 +1690,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             check(!authority.blocked && authority.scope() == scope)
             if (!sessionCurrent()) throw CancellationException("Primary publication session changed")
             dao.pendingPrimaryLedger(1).singleOrNull()?.also {
-                check(it.kind == "sale" && it.sequence == authority.lastConfirmedSequence + 1 &&
+                check(it.kind in setOf("sale", "arrival", "correction") && it.sequence == authority.lastConfirmedSequence + 1 &&
                     it.authorityEpoch == authority.authorityEpoch && it.installationId == authority.installationId &&
                     it.datasetId == scope.datasetId && it.liveEpoch == scope.liveEpoch && it.checkoutFence == scope.checkoutFence)
             }
         } ?: return false
         val proof = PrimaryStockProof(scope, next.authorityEpoch, next.installationId, next.actorUid,
             next.operationId, next.sequence, next.payloadSha256)
-        val confirmation = client.publishSale(proof, next.payload, next.signature)
+        val confirmation = client.publishStockOperation(next.kind, proof, next.payload, next.signature)
         check(acknowledgePrimaryLedger(scope, next.authorityEpoch, confirmation.sequence,
             confirmation.operationId, confirmation.payloadSha256, sessionCurrent))
         return true
@@ -1705,6 +1748,43 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val scope: PrimaryCheckoutScope, val device: PrimaryCheckoutDeviceSigner,
         val member: ShopMembership, val sessionCurrent: () -> Boolean,
     )
+
+    private suspend fun requirePrimaryStockAuthority(primary: PrimaryCheckoutContext, permission: ShopPermission): PrimaryLocalAuthorityRow {
+        check(primary.sessionCurrent() && primary.member.allows(permission))
+        val authority = requireNotNull(dao.primaryAuthority())
+        check(!authority.blocked && authority.scope() == primary.scope && authority.datasetId == dao.datasetId() &&
+            authority.installationId == primary.device.publicIdentity.installationId)
+        return authority
+    }
+
+    private suspend fun requirePrimaryReplay(primary: PrimaryCheckoutContext, authority: PrimaryLocalAuthorityRow,
+        operationId: String, kind: String) {
+        val row = requireNotNull(dao.primaryLedgerOperation(operationId))
+        check(row.kind == kind && row.actorUid == primary.member.uid && row.authorityEpoch == authority.authorityEpoch &&
+            row.installationId == authority.installationId && row.datasetId == authority.datasetId &&
+            row.liveEpoch == authority.liveEpoch && row.checkoutFence == authority.checkoutFence && primary.sessionCurrent())
+    }
+
+    private fun primaryMovementPayload(kind: String, actorUid: String, operationId: String, productId: String,
+        quantity: Long, before: Long, after: Long, recordedAt: Long): JSONObject = JSONObject()
+        .put("schemaVersion", 1).put("kind", kind).put("actorUid", actorUid).put("operationId", operationId)
+        .put("productId", productId).put("quantity", quantity.toString()).put("before", before.toString())
+        .put("after", after.toString()).put("recordedAt", recordedAt.toString())
+
+    private suspend fun appendPrimaryJournal(primary: PrimaryCheckoutContext, authority: PrimaryLocalAuthorityRow,
+        operationId: String, kind: String, payload: String) {
+        val bytes = payload.encodeToByteArray()
+        val limit = if (kind == "sale") PRIMARY_SALE_PAYLOAD_LIMIT_BYTES else PRIMARY_MOVEMENT_PAYLOAD_LIMIT_BYTES
+        check(bytes.size in 1..limit)
+        val sequence = Math.addExact(authority.lastLocalSequence, 1L)
+        val sha256 = LocalBackup.hash(bytes)
+        val proof = PrimaryStockProof(primary.scope, authority.authorityEpoch, authority.installationId,
+            primary.member.uid, operationId, sequence, sha256)
+        val signature = primary.device.signStock(proof)
+        dao.insertPrimaryLedger(PrimaryStockLedgerRow(operationId, authority.authorityEpoch, sequence, authority.datasetId,
+            authority.liveEpoch, authority.checkoutFence, authority.installationId, primary.member.uid, kind, payload, sha256, signature))
+        dao.putPrimaryAuthority(authority.copy(lastLocalSequence = sequence))
+    }
 
     /** One stock writer: commit a primary checkout through the existing Room
      * receipt transaction, with an ordered signed publication instead of legacy outbox.
@@ -1858,12 +1938,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
         offline: Pair<String, String>?, includeExistingReceipt: Boolean = true, actorUid: String? = null,
         primary: PrimaryCheckoutContext? = null): Sale = activeTransaction {
-        val authority = dao.primaryAuthority()
-        if (primary == null) requireLegacyStockWriter() else {
-            check(primary.sessionCurrent() && primary.member.allows(ShopPermission.Checkout))
-            check(authority != null && !authority.blocked && authority.scope() == primary.scope &&
-                authority.datasetId == dao.datasetId() && authority.installationId == primary.device.publicIdentity.installationId)
-        }
+        val authority = if (primary == null) { requireLegacyStockWriter(); null }
+            else requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
         if (includeExistingReceipt) {
             val existing = if (offline == null) dao.saleForCart(cartId)
                 else dao.offlineReceiptForActor(cartId, offline.second, offline.first)
@@ -1897,17 +1973,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val actor = actorUid ?: offline?.second
         recordCompletedContact(sale, cart.customerAddress, actor)
         if (primary != null) {
-            val active = requireNotNull(authority)
-            val sequence = Math.addExact(active.lastLocalSequence, 1L)
             val payload = primaryCheckoutPayload(sale, snapshots, cartOriginDeviceId, primary.member.uid).toString()
-            check(payload.encodeToByteArray().size <= PRIMARY_SALE_PAYLOAD_LIMIT_BYTES)
-            val sha256 = LocalBackup.hash(payload.encodeToByteArray())
-            val proof = PrimaryStockProof(primary.scope, active.authorityEpoch, active.installationId,
-                primary.member.uid, sale.id, sequence, sha256)
-            val signature = primary.device.signStock(proof)
-            dao.insertPrimaryLedger(PrimaryStockLedgerRow(sale.id, active.authorityEpoch, sequence, active.datasetId,
-                active.liveEpoch, active.checkoutFence, active.installationId, primary.member.uid, "sale", payload, sha256, signature))
-            dao.putPrimaryAuthority(active.copy(lastLocalSequence = sequence))
+            appendPrimaryJournal(primary, requireNotNull(authority), sale.id, "sale", payload)
         } else actor?.let { actor ->
             enqueueStockSync(sale.id, "__sale__", actor, "sale", sale.revision,
                 checkoutPayload(sale, snapshots, offline?.first, cartOriginDeviceId))
@@ -2714,7 +2781,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     suspend fun openingHistory(id: String): List<OpeningStock> = dao.openings(id).map { OpeningStock(it.quantity, it.recordedAt, it.buyingPriceRupees) }
 
     private suspend fun requireActiveProduct(id: String): ProductRow {
-        val product = requireNotNull(dao.products().find { it.id == id }) { context.getString(R.string.choose_an_existing_stocked_product) }
+        val product = requireNotNull(dao.product(id)) { context.getString(R.string.choose_an_existing_stocked_product) }
         require(!product.deleted) { context.getString(R.string.product_lifecycle_read_only) }
         require(!product.archived) { context.getString(R.string.this_product_is_archived_choose_an) }
         return product

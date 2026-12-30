@@ -80,9 +80,12 @@ export function requireAuthorityScope(config,live,scope){
 /** Same role semantics as current FirebaseShopAccess and Firestore rules.
  * This checks user permission only; device identity is separately checked.
  */
+function requireActiveMember(member){
+  if(member?.active!==true||!['admin','owner','staff'].includes(member.role)||!Array.isArray(member.permissions))deny()
+}
 export function requireCheckoutMember(member){
-  if(member?.active!==true||!['admin','owner','staff'].includes(member.role)||!Array.isArray(member.permissions)||
-    (member.role==='staff'&&!member.permissions.includes('checkout')))deny()
+  requireActiveMember(member)
+  if(member.role==='staff'&&!member.permissions.includes('checkout'))deny()
 }
 
 /**
@@ -110,17 +113,18 @@ async function readAuthorizedPrimaryPublication(tx,db,config,{authenticatedUid,e
     shop.collection('members').doc(authenticatedUid),authorityRef)
   const authority=record.data()
   requireAuthorityScope(config,live.data(),scope)
-  requireCheckoutMember(member.data())
+  requireActiveMember(member.data())
   if(authority?.state!=='active'||authority.schemaVersion!==1||
     authority.datasetId!==scope.datasetId||authority.liveEpoch!==scope.liveEpoch||
     authority.authorityEpoch!==envelope.authorityEpoch||
     authority.primaryInstallationId!==envelope.installationId||
     !nonnegative(authority.lastConfirmedSequence))changed()
   if(!verifyAuthorityProof(authority.publicKeySpki,envelope,signature))deny()
-  return {authorityRef,authority,shop}
+  return {authorityRef,authority,shop,member:member.data()}
 }
 export async function authorizePrimaryPublication(tx,db,config,proof){
   const result=await readAuthorizedPrimaryPublication(tx,db,config,proof)
+  requireCheckoutMember(result.member)
   if(proof.envelope.sequence!==result.authority.lastConfirmedSequence+1)changed()
   return result
 }
@@ -418,14 +422,16 @@ export async function publishPrimarySale(options,request){
   let sale
   try{sale=validatePrimarySale(request.payload,envelope)}catch{deny()}
   return options.db.runTransaction(async tx=>{
-    const {authorityRef,authority,shop}=await readAuthorizedPrimaryPublication(tx,options.db,options.config,{
+    const {authorityRef,authority,shop,member}=await readAuthorizedPrimaryPublication(tx,options.db,options.config,{
       authenticatedUid:uid,envelope,payloadBytes,signature:request.signature})
+    requireCheckoutMember(member)
     const scope=envelope.scope,saleRef=shop.collection('sales').doc(sale.saleId)
     const commitRef=shop.collection('primaryStockCommits').doc(sale.saleId)
     const confirmation={outcome:'confirmed',operationId:sale.saleId,sequence:envelope.sequence,payloadSha256:envelope.payloadSha256}
     const evidence={schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
       authorityEpoch:envelope.authorityEpoch,installationId:envelope.installationId,actorUid:uid,...confirmation}
-    const [committed,priorSale]=await tx.getAll(commitRef,saleRef)
+    const [committed,priorSale,otherOperation]=await tx.getAll(commitRef,saleRef,shop.collection('stockOperations').doc(sale.saleId))
+    if(otherOperation.exists)changed()
     if(committed.exists){
       const original=committed.data(),receipt=priorSale.data()
       if(!exactShape(original,Object.keys(evidence))||Object.keys(evidence).some(key=>original[key]!==evidence[key])||
@@ -453,6 +459,80 @@ export async function publishPrimarySale(options,request){
       authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:sale.saleId,outcome:'confirmed',
       payloadSha256:envelope.payloadSha256,payloadJson:request.payload,
       receipt:{recordedAt:Number(sale.recordedAt),customer:sale.customer,customerPhone:sale.customerPhone??''}})
+    tx.create(commitRef,evidence)
+    tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
+    return confirmation
+  })
+}
+
+
+/** Stock mutations use the same installation, epoch and sequence as sale
+ * publication. Receive/correct permissions are independent from checkout.
+ * Only an administrator can publish private buying-cost evidence. */
+function validatePrimaryMovement(raw,envelope,member){
+  let body
+  try{body=JSON.parse(raw)}catch{deny()}
+  if(!['arrival','correction'].includes(body?.kind))deny()
+  const common=['schemaVersion','kind','actorUid','operationId','productId','quantity','before','after','recordedAt']
+  const keys=body.kind==='arrival'?(Object.hasOwn(body,'unitCostRupees')?[...common,'unitCostRupees']:common):
+    [...common,'correctionKind','reason']
+  if(!exactShape(body,keys)||body.schemaVersion!==1||body.actorUid!==envelope.actorUid||
+    body.operationId!==envelope.operationId||!uuid(body.productId))deny()
+  const permission=body.kind==='arrival'?'receiveStock':'correctStock'
+  if(member.role!=='admin'&&!member.permissions.includes(permission))deny()
+  const q=decimal(body.quantity),before=decimal(body.before),after=decimal(body.after)
+  if(decimal(body.recordedAt)>BigInt(Number.MAX_SAFE_INTEGER))deny()
+  if(body.kind==='arrival'){
+    if(q===0n||before+q!==after)deny()
+    if(Object.hasOwn(body,'unitCostRupees')&&(member.role!=='admin'||q*decimal(body.unitCostRupees)>9223372036854775807n))deny()
+  }else{
+    if(!['PhysicalCount','Damage','Loss'].includes(body.correctionKind)||typeof body.reason!=='string'||
+      body.reason.trim()!==body.reason||!body.reason.length||Buffer.byteLength(body.reason,'utf8')>4096||body.reason.includes('\0'))deny()
+    if(body.correctionKind==='PhysicalCount'?after!==q:q===0n||before<q||before-q!==after)deny()
+  }
+  return body
+}
+export async function publishPrimaryMovement(options,request){
+  if(!exactShape(request,['envelope','payload','signature'])||typeof request.payload!=='string'||
+    Buffer.byteLength(request.payload,'utf8')>12000)deny()
+  const uid=await verifiedUid(options),envelope=request.envelope
+  authorityProofBytes(envelope)
+  const payloadBytes=Buffer.from(request.payload,'utf8')
+  return options.db.runTransaction(async tx=>{
+    const {authorityRef,authority,shop,member}=await readAuthorizedPrimaryPublication(tx,options.db,options.config,{
+      authenticatedUid:uid,envelope,payloadBytes,signature:request.signature})
+    let movement
+    try{movement=validatePrimaryMovement(request.payload,envelope,member)}catch{deny()}
+    const scope=envelope.scope,id=movement.operationId,operationRef=shop.collection('stockOperations').doc(id)
+    const commitRef=shop.collection('primaryStockCommits').doc(id)
+    const confirmation={outcome:'confirmed',operationId:id,sequence:envelope.sequence,payloadSha256:envelope.payloadSha256}
+    const evidence={schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
+      authorityEpoch:envelope.authorityEpoch,installationId:envelope.installationId,actorUid:uid,...confirmation}
+    const [committed,prior,otherSale]=await tx.getAll(commitRef,operationRef,shop.collection('sales').doc(id))
+    if(otherSale.exists)changed()
+    if(committed.exists){
+      const original=committed.data(),receipt=prior.data()
+      if(!exactShape(original,Object.keys(evidence))||Object.keys(evidence).some(key=>original[key]!==evidence[key])||
+        envelope.sequence>authority.lastConfirmedSequence||receipt?.payloadJson!==request.payload||
+        receipt?.payloadSha256!==envelope.payloadSha256||receipt?.actorUid!==uid||receipt?.kind!==movement.kind)changed()
+      return confirmation
+    }
+    if(prior.exists||envelope.sequence!==authority.lastConfirmedSequence+1)changed()
+    const balanceRef=shop.collection('stockBalances').doc(movement.productId)
+    const headRef=shop.collection('liveGenerations').doc(scope.liveEpoch).collection('publicHeads').doc('products-'+movement.productId)
+    const [balanceSnapshot,productSnapshot]=await tx.getAll(balanceRef,headRef)
+    const balance=balanceSnapshot.data(),product=productSnapshot.data()
+    if(!exactShape(balance,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
+      balance.schemaVersion!==1||balance.datasetId!==scope.datasetId||balance.liveEpoch!==scope.liveEpoch||
+      balance.authorityEpoch!==envelope.authorityEpoch||balance.onHand!==movement.before||!uuid(balance.operationId)||
+      !nonnegative(balance.revision)||balance.revision>authority.lastConfirmedSequence||
+      product?.deleted!==false||product.fields?.archived!==false||product.fields.sku!=='BP-'+movement.productId.toUpperCase())changed()
+    tx.update(balanceRef,{onHand:movement.after,revision:envelope.sequence,operationId:id})
+    tx.create(operationRef,{schemaVersion:1,actorUid:uid,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+      authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:id,productId:movement.productId,
+      kind:movement.kind,outcome:'confirmed',payloadSha256:envelope.payloadSha256,payloadJson:request.payload,
+      privateCostIncluded:Object.hasOwn(movement,'unitCostRupees'),
+      quantity:movement.quantity,beforeBalance:movement.before,resultBalance:movement.after,resultRevision:envelope.sequence})
     tx.create(commitRef,evidence)
     tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
     return confirmation
