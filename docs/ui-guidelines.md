@@ -819,16 +819,18 @@ model.
   text and accessibility labels. For example, “1 product · 5 pieces”, “₹200 per
   piece” and “Product total: ₹1,000”. The open Cart omits stock and other-cart
   counts. Show stock limits in actionable errors.
-- Place Customer label (optional) and Customer phone (optional) together.
-  Use a phone keyboard and allow clearing. Use the shared capsule stepper
+- Group Customer label, Customer phone and Customer address under **Customer details**
+  with one Optional label. Retain the full optional-field accessibility descriptions,
+  use a phone keyboard and allow clearing. Use the shared capsule stepper
   (− | quantity | +) with 48dp targets and product-specific descriptions.
   Each tap changes one piece. At one, minus removes just that product.
 - Announce a single polite status for unsaved changes, saving, failure or
-  Saved on this phone. Keep retry and reload next to errors. The stepper shows
-  the draft. Product totals, the summary and Saved cart total reflect committed
-  values. Keep Add products in the scroll area. Stack the total and Checkout
-  when space is tight and move the footer into the scroll area with the keyboard.
-  Cart actions include Save and return to carts and Discard cart.
+  Saved on this phone near the top of the draft. Keep retry and reload next to errors.
+  The stepper shows the buffered draft; item totals, summary and Saved draft total
+  reflect committed values. Show quantity and saved item amount side by side when
+  they fit; stack at large fonts or narrow widths. Keep Add items above the fixed
+  Checkout footer; move both into the scroll area with the keyboard. Back saves
+  and returns to drafts; delete remains on the draft list.
 - Sales history groups receipts newest-first by device-local calendar day, with
   Today / Yesterday / date headings, count and exact whole-rupee daily total.
   Totals must support the sum of multiple maximum-value receipts without overflow.
