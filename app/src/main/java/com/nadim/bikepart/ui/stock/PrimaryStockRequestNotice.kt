@@ -16,7 +16,7 @@ import com.nadim.bikepart.ui.components.ShopSecondaryButton
 
 @Composable
 internal fun PrimaryStockRequestNotice(request: PrimaryStockNotice, busy: Boolean, canCancel: Boolean, onCancel: () -> Unit) {
-    val lifecycle = request.kind in catalogLifecycleRequestKinds
+    val lifecycle = request.kind == "opening" || request.kind in catalogLifecycleRequestKinds
     val title = when (request.state) {
         "unsent", "submit-pending" -> R.string.primary_checkout_sending_request
         "pending" -> R.string.primary_checkout_waiting_primary

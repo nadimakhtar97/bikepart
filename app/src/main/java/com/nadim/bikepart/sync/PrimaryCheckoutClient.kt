@@ -251,7 +251,7 @@ internal class PrimaryCheckoutHttpTransport(
             "PublishMovement" -> 32_768
             "PublishCatalog" -> 262_144
             "SecondaryRequest" -> 192_000
-            "SecondaryStockRequest" -> 64_000
+            "SecondaryStockRequest" -> 262_144
             else -> PRIMARY_CALLABLE_LIMIT_BYTES
         }
         require(payload.size <= limit)

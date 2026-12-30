@@ -130,10 +130,10 @@ private const val DASHBOARD_INCOMING = """r.direction = 'incoming' AND r.authori
     AND r.checkoutFence = :primaryFence AND r.projectId = :primaryProject AND r.shopId = :primaryShop"""
 private const val CHECKOUT_DASHBOARD = DASHBOARD_SCOPE + """ AND ((r.direction = 'outgoing' AND r.actorUid = :actorUid
     AND r.cashierUid = :actorUid AND r.originInstallationId = :installationId) OR (""" + DASHBOARD_INCOMING + "))"
-private const val STOCK_DASHBOARD = DASHBOARD_SCOPE + """ AND r.kind IN ('arrival','correction','archive','delete','restore') AND
+private const val STOCK_DASHBOARD = DASHBOARD_SCOPE + """ AND r.kind IN ('arrival','correction','archive','delete','restore','opening') AND
     ((r.direction = 'outgoing' AND r.actorUid = :actorUid AND r.requesterUid = :actorUid AND r.originInstallationId = :installationId
     AND ((r.kind = 'arrival' AND :canReceive) OR (r.kind = 'correction' AND :canCorrect) OR
-         (r.kind IN ('archive','delete') AND :canEdit) OR (r.kind = 'restore' AND :canRestore))) OR (""" + DASHBOARD_INCOMING + "))"
+         (r.kind IN ('archive','delete','opening') AND :canEdit) OR (r.kind = 'restore' AND :canRestore))) OR (""" + DASHBOARD_INCOMING + "))"
 
 @Dao
 internal interface ShopDao {

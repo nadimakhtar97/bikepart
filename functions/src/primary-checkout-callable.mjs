@@ -28,7 +28,7 @@ function shape(value,keys){
 function parse(action,data){
   shape(data,actions[action].keys)
   if(['publishSale','publishMovement','publishCatalog','secondaryRequest','secondaryStockRequest'].includes(action)){
-    if(typeof data.payload!=='string'||Buffer.byteLength(data.payload,'utf8')>(action==='publishSale'?480000:action==='publishCatalog'?120000:action==='secondaryRequest'?64000:12000)||
+    if(typeof data.payload!=='string'||Buffer.byteLength(data.payload,'utf8')>(action==='publishSale'?480000:(action==='publishCatalog'||action==='secondaryStockRequest')?120000:action==='secondaryRequest'?64000:12000)||
       typeof data.signature!=='string'||data.signature.length>144)throw new Error('invalid-authority-request')
     return data // Strict signed envelope and complete receipt validation occurs in the transaction service.
   }

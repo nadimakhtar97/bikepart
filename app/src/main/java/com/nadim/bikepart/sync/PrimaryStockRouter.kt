@@ -10,7 +10,7 @@ import timber.log.Timber
 internal data class PrimaryStockCommand(val intent: SecondaryStockIntent, val localUnitCostRupees: Long? = null,
     val sellingPriceRupees: Long? = null) {
     init {
-        require(intent == intent.withoutCostStamp())
+        require(intent == intent.withoutCostStamp() && intent !is SecondaryStockIntent.Opening)
         require(localUnitCostRupees == null || localUnitCostRupees >= 0)
         require(sellingPriceRupees == null || sellingPriceRupees >= 0)
         if (intent !is SecondaryStockIntent.Arrival) require(localUnitCostRupees == null && sellingPriceRupees == null)
@@ -21,6 +21,7 @@ internal data class PrimaryStockCommand(val intent: SecondaryStockIntent, val lo
 
     fun secondaryIntent(member: ShopMembership): SecondaryStockIntent = when (intent) {
         is SecondaryStockIntent.Correction, is SecondaryStockIntent.Lifecycle -> intent
+        is SecondaryStockIntent.Opening -> error("Use the complete opening form route")
         is SecondaryStockIntent.Arrival -> {
             if (sellingPriceRupees != null) throw PrimaryCheckoutFailure("secondary-stock-price-edit-separate")
             val cost = intent.unitCostRupees ?: localUnitCostRupees
@@ -75,6 +76,7 @@ internal class PrimaryStockRouter(private val device: PrimaryCheckoutDeviceSigne
                     command.sellingPriceRupees?.toString(), current)
                 is SecondaryStockIntent.Correction -> shop.correctStockAsPrimary(scope, signer, member, intent.operationId,
                     intent.productId, intent.correctionKind, intent.quantity.toString(), intent.reason, intent.expectedBalance, current)
+                is SecondaryStockIntent.Opening -> error("Use the complete opening form route")
                 is SecondaryStockIntent.Lifecycle -> when (intent.kind) {
                     "archive" -> shop.archiveProductAsPrimary(scope, signer, member, intent.operationId, intent.productId, current)
                     "delete" -> shop.deleteProductAsPrimary(scope, signer, member, intent.operationId, intent.productId, current)

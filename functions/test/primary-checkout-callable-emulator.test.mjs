@@ -516,8 +516,19 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
         fields:{owner:{categoryId,productId:delegatedId},name:'Variant',type:'SingleChoice',required:true,unit:'',retired:false},
         dependencies:[category,delegatedKey]},
       {audience:'public',recordKey:'options-'+optionId,fields:{definitionId:defId,name:'A',retired:false},dependencies:['attributes-'+defId]}]}
+  // A bounded rich catalog must not be rejected by the old 12 KiB
+  // stock-only callable transport cap.
+  for(let i=0;i<4;i++){
+    const field=randomUUID()
+    delegatedCatalog.changes[0].fields.categoryAttributes.attributes[field]={text:'X'.repeat(3500)}
+    delegatedCatalog.changes[0].dependencies.push('attributes-'+field)
+    delegatedCatalog.changes.push({audience:'public',recordKey:'attributes-'+field,
+      fields:{owner:{categoryId,productId:delegatedId},name:'Specification '+i,type:'Text',required:true,unit:'',retired:false},
+      dependencies:[category,delegatedKey]})
+  }
   const delegatedIntent=JSON.stringify({schemaVersion:1,kind:'opening',operationId:delegatedId,productId:delegatedId,
     catalog:delegatedCatalog,unitCostRupees:'17'})
+  assert.ok(Buffer.byteLength(delegatedIntent,'utf8')>12000)
   const delegatedSubmit=await call('SecondaryStockRequest',staff,stockCommand('submit',staff,staffKey,staffInstall,delegatedId,delegatedIntent))
   assert.equal(delegatedSubmit.status,200)
   const delegatedClaim=await call('SecondaryStockRequest',owner,stockCommand('claim',owner,first,challenge.installationId,delegatedId))

@@ -1958,12 +1958,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             (intent.unitCostRupees == null || member.role == ShopRole.Admin)
         is SecondaryStockIntent.Correction -> member.allows(ShopPermission.CorrectStock)
         is SecondaryStockIntent.Lifecycle -> member.allowsStockRequest(intent.kind)
+        is SecondaryStockIntent.Opening -> member.allowsStockRequest(intent.kind) &&
+            (intent.unitCostRupees == null || member.role == ShopRole.Admin)
     }
 
     /** Freeze a secondary inventory command before touching the network.
      * Capture never changes a local product balance, price or history. */
     internal suspend fun captureSecondaryStockRequest(scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus,
         device: PrimaryCheckoutDeviceSigner, member: ShopMembership, intent: SecondaryStockIntent,
+        sessionCurrent: () -> Boolean): SecondaryStockRequestRow {
+        check(intent !is SecondaryStockIntent.Opening)
+        return captureSecondaryStockRequestInternal(scope, status, device, member, intent, null, sessionCurrent)
+    }
+
+    private suspend fun captureSecondaryStockRequestInternal(scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, intent: SecondaryStockIntent, localInputSha256: String?,
         sessionCurrent: () -> Boolean): SecondaryStockRequestRow = activeTransaction {
         scope.validate()
         check(sessionCurrent() && canCaptureStockIntent(member, intent) && dao.datasetId() == scope.datasetId)
@@ -1973,7 +1982,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         check(intent == intent.withoutCostStamp()) // only this durable origin may issue the stamp
         dao.secondaryStockRequest(intent.operationId)?.let {
             val previous = requireOutgoingStockRequest(intent.operationId, scope, device, member, sessionCurrent)
-            check(previous.authorityEpoch == epoch && SecondaryStockIntent.read(previous.payload).withoutCostStamp() == intent)
+            check(previous.authorityEpoch == epoch && previous.localInputSha256 == localInputSha256 &&
+                SecondaryStockIntent.read(previous.payload).withoutCostStamp() == intent)
             return@activeTransaction previous
         }
         val captured = if (intent is SecondaryStockIntent.Arrival && intent.unitCostRupees != null) {
@@ -1991,11 +2001,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val payload = captured.payload()
         val next = SecondaryStockRequestRow(intent.operationId, intent.kind, intent.productId, "outgoing", scope.projectId,
             scope.shopId, scope.datasetId, scope.liveEpoch, scope.checkoutFence, epoch, device.publicIdentity.installationId,
-            member.uid, member.uid, device.publicIdentity.installationId, payload, secondaryPayloadHash(payload), "unsent")
+            member.uid, member.uid, device.publicIdentity.installationId, payload, secondaryPayloadHash(payload), "unsent",
+            localInputSha256 = localInputSha256)
         check(dao.primaryLedgerOperation(next.requestId) == null && dao.arrival(next.requestId) == null &&
             dao.correction(next.requestId) == null && dao.cart(next.requestId) == null && dao.saleForCart(next.requestId) == null &&
             dao.secondaryCheckoutRequest(next.requestId) == null)
-        if (intent is SecondaryStockIntent.Lifecycle) {
+        if (intent is SecondaryStockIntent.Opening) {
+            check(localInputSha256 != null && dao.product(intent.productId) == null &&
+                intent.catalog.datasetId == scope.datasetId && intent.catalog.epoch == scope.liveEpoch && intent.catalog.actorUid == member.uid)
+        } else if (intent is SecondaryStockIntent.Lifecycle) {
             val product = requireNotNull(dao.product(intent.productId))
             when (intent.kind) {
                 "restore" -> check(product.deleted)
@@ -2008,6 +2022,63 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         dao.insertSecondaryStockRequest(next)
         advanceRevision()
         next
+    }
+
+    private fun secondaryOpeningInputDigest(catalog: CatalogDraft, openingPieces: String, priceRupees: String,
+        buyingPriceRupees: String, allowSimilar: Boolean, locations: Set<String>): String =
+        LocalBackup.hash(canonicalLiveJson(JSONObject().put("catalog", JSONObject(catalog.encode()))
+            .put("opening", parseWhole(context, openingPieces, ProductField.OpeningStock).toString())
+            .put("price", parseWhole(context, priceRupees, ProductField.SellingPrice).toString())
+            .put("cost", parseWhole(context, buyingPriceRupees, ProductField.PurchaseCost).toString())
+            .put("locations", org.json.JSONArray(locations.sorted())).put("allowSimilar", allowSimilar)).encodeToByteArray())
+
+    /** Capture the complete origin form and edit clock once. Do not create a
+     * product, stock, historical opening or private metadata on this phone. */
+    internal suspend fun captureSecondaryCatalogOpening(scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, operationId: String, catalog: CatalogDraft,
+        openingPieces: String, priceRupees: String, allowSimilar: Boolean = false, locationIds: Set<String> = emptySet(),
+        buyingPriceRupees: String = "0", sessionCurrent: () -> Boolean): SecondaryStockRequestRow = activeTransaction {
+        check(member.allows(ShopPermission.EditProducts) && sessionCurrent() && dao.datasetId() == scope.datasetId)
+        check(catalog.photo == null) { "secondary-opening-photos-separate" }
+        val inputDigest = secondaryOpeningInputDigest(catalog, openingPieces, priceRupees, buyingPriceRupees, allowSimilar, locationIds)
+        dao.secondaryStockRequest(operationId)?.let {
+            val row = requireOutgoingStockRequest(operationId, scope, device, member, sessionCurrent)
+            check(row.kind == "opening" && row.localInputSha256 == inputDigest && row.authorityEpoch == status.authorityEpoch)
+            return@activeTransaction row
+        }
+        require(UUID.fromString(operationId).toString() == operationId)
+        validateCatalog(catalog)
+        if (!allowSimilar && dao.productsInCategory(catalog.categoryId).any { LookupNames.key(it.title) == LookupNames.key(catalog.title) })
+            throw SimilarProduct(context.getString(R.string.a_similar_product_already_exists_open))
+        val locations = dao.locations().associateBy { it.id }
+        require(locationIds.all { locations[it]?.retired == false })
+        val quantity = parseWhole(context, openingPieces, ProductField.OpeningStock)
+        val price = parseWhole(context, priceRupees, ProductField.SellingPrice)
+        val cost = parseWhole(context, buyingPriceRupees, ProductField.PurchaseCost)
+        require(member.role == ShopRole.Admin || cost == 0L)
+        val draft = catalog.independent()
+        val definitions = draft.customFields.map { it.row(draft.categoryId, operationId) }
+        val options = draft.customFields.flatMap { it.options }.map { OptionRow(it.id, it.definitionId, it.name, LookupNames.key(it.name)) }
+        val values = validateAttributes(draft.categoryId, draft.attributes, operationId, customDefinitions = definitions, customOptions = options)
+        val fields = Product(operationId, "BP-${operationId.uppercase(Locale.ROOT)}", draft.title.trim(), draft.categoryId,
+            draft.description.trim(), price, quantity, attributes = values.associate { it.definitionId to decodeValue(it) },
+            modelIds = draft.modelIds, locationIds = locationIds).liveProductFields()
+            .put("openingStock", JSONObject().put("quantity", quantity.toString()).put("recordedAtMillis", System.currentTimeMillis().toString()))
+        val captured = dao.capturePrimaryCatalog(scope.datasetId, scope.liveEpoch, member.uid, operationId,
+            "create-product", operationId, fields, primaryCatalogCustomChanges(draft, operationId))
+        val intent = SecondaryStockIntent.Opening(operationId, operationId, canonicalLiveJson(captured),
+            cost.takeIf { member.role == ShopRole.Admin })
+        captureSecondaryStockRequestInternal(scope, status, device, member, intent, inputDigest, sessionCurrent)
+    }
+
+    internal suspend fun recoverSecondaryCatalogOpening(operationId: String, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, catalog: CatalogDraft, openingPieces: String, priceRupees: String, allowSimilar: Boolean,
+        locationIds: Set<String>, buyingPriceRupees: String, sessionCurrent: () -> Boolean): SecondaryStockRequestRow? = activeTransaction {
+        val row = dao.secondaryStockRequest(operationId) ?: return@activeTransaction null
+        val verified = requireOutgoingStockRequest(operationId, row.scope(), device, member, sessionCurrent)
+        check(verified.kind == "opening" && verified.localInputSha256 ==
+            secondaryOpeningInputDigest(catalog, openingPieces, priceRupees, buyingPriceRupees, allowSimilar, locationIds))
+        verified
     }
 
     internal suspend fun secondaryStockRequest(requestId: String): SecondaryStockRequestRow? =
@@ -2031,6 +2102,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             row.executionPayloadSha256 == null && secondaryPayloadHash(row.payload) == row.payloadSha256)
         val intent = SecondaryStockIntent.read(row.payload)
         check(intent.operationId == row.requestId && intent.productId == row.productId && intent.kind == row.kind && canCaptureStockIntent(member, intent))
+        if (intent is SecondaryStockIntent.Opening) check(row.localInputSha256 != null &&
+            intent.catalog.datasetId == row.datasetId && intent.catalog.epoch == row.liveEpoch && intent.catalog.actorUid == row.actorUid)
         return row
     }
 
@@ -2652,14 +2725,16 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             primary.member.allows(ShopPermission.Checkout))
         val intent = SecondaryStockIntent.read(row.payload)
         requireStockExecution(row.payload, row.payloadSha256, row.executionPayloadSha256, intent)
-        check(intent.operationId == row.requestId && intent.productId == row.productId && intent.kind == row.kind)
+        check(intent.operationId == row.requestId && intent.productId == row.productId && intent.kind == row.kind && row.localInputSha256 == null)
+        if (intent is SecondaryStockIntent.Opening) check(intent.catalog.datasetId == row.datasetId &&
+            intent.catalog.epoch == row.liveEpoch && intent.catalog.actorUid == row.requesterUid)
         return row
     }
 
     private fun requireStockExecution(payload: String, originalHash: String, executionHash: String?, intent: SecondaryStockIntent) {
         check(originalHash.matches(Regex("[a-f0-9]{64}")) && secondaryPayloadHash(payload) == (executionHash ?: originalHash))
-        check(intent !is SecondaryStockIntent.Arrival || intent.unitCostRupees == null)
-        if (executionHash != null) check(intent is SecondaryStockIntent.Arrival && executionHash != originalHash)
+        check(intent.privateUnitCost() == null)
+        if (executionHash != null) check((intent is SecondaryStockIntent.Arrival || intent is SecondaryStockIntent.Opening) && executionHash != originalHash)
     }
 
     /** A server claim never changes stock. Persist the exact approved bytes
@@ -2687,6 +2762,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val payload = requireNotNull(claim.rawPayload)
             val origin = requireNotNull(claim.originInstallationId)
             requireStockExecution(payload, request.payloadSha256, claim.executionPayloadSha256, intent)
+            if (intent is SecondaryStockIntent.Opening) check(intent.catalog.datasetId == client.scope.datasetId &&
+                intent.catalog.epoch == client.scope.liveEpoch && intent.catalog.actorUid == claim.requesterUid)
             check(authority.authorityEpoch == claim.summary.authorityEpoch && origin != authority.installationId &&
                 claim.summary.payloadSha256 == request.payloadSha256 && intent.kind == request.kind &&
                 intent.operationId == request.requestId)
@@ -2732,6 +2809,37 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.cart(requestId) == null && dao.saleForCart(requestId) == null)
         val intent = SecondaryStockIntent.read(row.payload)
         val product = dao.product(intent.productId)
+        if (intent is SecondaryStockIntent.Opening) {
+            if (product != null) return@activeTransaction reject("product-unavailable")
+            val details = intent.catalog
+            val draft = details.draft
+            validateCatalog(draft)
+            // All exact public data is materialized together; the origin's
+            // private cost is available only through the later Admin head.
+            dao.insertProduct(ProductRow(intent.productId, "BP-${intent.productId.uppercase(Locale.ROOT)}",
+                draft.title, draft.categoryId, draft.description, details.priceRupees, lowStockThreshold = details.lowStockThreshold))
+            for (field in draft.customFields) {
+                dao.insertAttribute(field.row(draft.categoryId, intent.productId))
+                field.options.forEach { dao.insertOption(OptionRow(it.id, field.id, it.name, LookupNames.key(it.name))) }
+            }
+            val values = validateAttributes(draft.categoryId, draft.attributes, intent.productId)
+            dao.insertValues(values.map { it.copy(productId = intent.productId) })
+            saveFindingDetails(intent.productId, draft.modelIds, details.locationIds)
+            dao.insertBalance(BalanceRow(intent.productId, details.quantity))
+            if (details.quantity > 0L) dao.insertOpening(OpeningRow(intent.productId, details.quantity, details.recordedAtMillis, 0L))
+            val reference = JSONObject().put("requestId", requestId).put("payloadSha256", row.payloadSha256)
+            row.executionPayloadSha256?.let { reference.put("executionPayloadSha256", it) }
+            val body = canonicalLiveJson(JSONObject().put("schemaVersion", 1).put("kind", "catalog-stock")
+                .put("actorUid", row.requesterUid).put("operationId", requestId).put("catalog", JSONObject(intent.catalogPayload))
+                .put("secondaryRequest", reference))
+            appendPrimaryJournal(primary, authority, requestId, "catalog-stock", body, intent.productId)
+            val ledger = requireNotNull(dao.primaryLedgerOperation(requestId))
+            val next = row.copy(state = "local-movement", confirmationSha256 = ledger.payloadSha256, confirmationSequence = ledger.sequence)
+            dao.updateSecondaryStockRequest(next)
+            advanceRevision()
+            if (!sessionCurrent()) throw CancellationException("Primary opening request session changed")
+            return@activeTransaction next
+        }
         if (intent is SecondaryStockIntent.Lifecycle) {
             if (product == null) return@activeTransaction reject("product-unavailable")
             val changed = when (intent.kind) {
@@ -2776,7 +2884,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val after = when (intent) {
             is SecondaryStockIntent.Arrival -> try { Math.addExact(before, intent.quantity) }
                 catch (_: ArithmeticException) { return@activeTransaction reject("stock-changed") }
-            is SecondaryStockIntent.Lifecycle -> error("Lifecycle handled before stock calculation")
+            is SecondaryStockIntent.Lifecycle, is SecondaryStockIntent.Opening -> error("Catalog handled before stock calculation")
             is SecondaryStockIntent.Correction -> {
                 if (before != intent.expectedBalance) return@activeTransaction reject("stock-changed")
                 if (intent.correctionKind == CorrectionKind.PhysicalCount) intent.quantity else {
@@ -2800,7 +2908,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 dao.insertArrival(ArrivalRow(requestId, intent.productId, intent.quantity, 0L, before, after, recorded,
                     revision, authorityEpoch = authority.authorityEpoch, authoritySequence = sequence, historyCostVerified = false))
             }
-            is SecondaryStockIntent.Lifecycle -> error("Lifecycle handled before stock calculation")
+            is SecondaryStockIntent.Lifecycle, is SecondaryStockIntent.Opening -> error("Catalog handled before stock calculation")
             is SecondaryStockIntent.Correction -> {
                 val difference = Math.subtractExact(after, before)
                 dao.insertCorrection(CorrectionRow(requestId, intent.productId, intent.correctionKind.name, intent.quantity,
@@ -2947,7 +3055,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (row.kind in setOf("arrival", "correction", "catalog-stock")) {
             val movement = JSONObject(row.payload)
             val requestKind = if (row.kind == "catalog-stock") movement.getJSONObject("catalog").getString("kind")
-                .let { if (it == "edit") "archive" else it } else row.kind
+                .let { when (it) { "edit" -> "archive"; "create-product" -> "opening"; else -> it } } else row.kind
             movement.optJSONObject("secondaryRequest")?.let { reference ->
                 val request = requireNotNull(dao.secondaryStockRequest(reference.getString("requestId")))
                 check(request.requestId == operationId && request.direction == "incoming" && request.state == "local-movement" &&

@@ -1784,4 +1784,9 @@
     <string name="primary_catalog_secondary">Save this stock-changing product action on the primary phone.</string>
     <string name="primary_stock_price_separate">Change the selling price from Edit product before sending this stock request.</string>
     <string name="primary_stock_cost_unavailable">This phone cannot send a private buying price. An Admin must manage that price.</string>
+    <string name="primary_requests_opening">New product</string>
+    <string name="primary_opening_photos_separate">Create the product first, then add photos after catalog sync, or create it on the primary phone.</string>
+    <string name="primary_opening_wait_catalog">Waiting for the confirmed product to sync to this phone.</string>
+    <string name="primary_opening_open_product">Open product</string>
+    <string name="primary_opening_review_product">Review product</string>
 </resources>

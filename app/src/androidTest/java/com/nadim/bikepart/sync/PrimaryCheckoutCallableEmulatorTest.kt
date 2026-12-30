@@ -630,6 +630,47 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertEquals((before.quantity + 1).toString(), serverString("$root/stockBalances/$productId", "onHand"))
         processor.drainOnce(primaryShop) { true }
         assertTrue(primaryShop.pendingPrimaryLedger().isEmpty())
+        // Both phones must have the same accepted category identity.
+        val categoryId = primaryShop.snapshot().products.single { it.id == productId }.categoryId
+        val catalogDb = Shop.openDatabase(context, followerDbName)
+        try {
+            if (catalogDb.dao().categories().none { it.id == categoryId })
+                catalogDb.dao().insertCategory(com.nadim.bikepart.shop.CategoryRow(categoryId,
+                    "Synthetic shared category", "synthetic shared category", 99))
+        } finally { catalogDb.close() }
+        val field = UUID.randomUUID().toString()
+        val draft = com.nadim.bikepart.shop.CatalogDraft("Synthetic delegated part", categoryId, "",
+            attributes = mapOf(field to com.nadim.bikepart.shop.AttributeValue.Text("Variant A")),
+            customFields = listOf(com.nadim.bikepart.shop.DraftField(field, "Variant",
+                com.nadim.bikepart.shop.AttributeType.Text, true, "")))
+        val openingId = UUID.randomUUID().toString()
+        val opening = follower.captureSecondaryCatalogOpening(scope, authority.status(), staffSigner, admin,
+            openingId, draft, "4", "30", buyingPriceRupees = "17") { true }
+        assertTrue(!follower.snapshot().products.any { it.id == openingId })
+        assertTrue(opening.localInputSha256 != null)
+        Shop.open(context, followerDbName).use { reopened ->
+            assertEquals(opening, reopened.captureSecondaryCatalogOpening(scope, authority.status(), staffSigner, admin,
+                openingId, draft, "4", "30", buyingPriceRupees = "17") { true })
+        }
+        assertTrue(runCatching { follower.captureSecondaryCatalogOpening(scope, authority.status(), staffSigner, admin,
+            openingId, draft, "4", "30", buyingPriceRupees = "18") { true } }.isFailure)
+        val openingCommand = PrimaryCatalogOpeningCommand(openingId, draft, "4", "30", false, emptySet(),
+            com.nadim.bikepart.shop.PhotoChange.Keep, emptyList(), "17")
+        val openingRouter = PrimaryCatalogRouter(staffSigner) { error("Existing request needs no transport") }
+        assertEquals(PrimaryStockOutcome.Requested(openingId, "unsent"), openingRouter.submitOpening(follower,
+            admin, ShopAccess.Status.Offline, false, { true }, openingCommand))
+        assertEquals("pending", follower.submitSecondaryStockRequest(openingId, staff, staffSigner, admin) { true }.state)
+        processor.drainOnce(primaryShop) { true }
+        val opened = primaryShop.snapshot().products.single { it.id == openingId }
+        assertEquals(4L, opened.quantity)
+        assertEquals(0L, opened.buyingPriceRupees) // private value never reaches Owner
+        assertEquals(com.nadim.bikepart.shop.AttributeValue.Text("Variant A"), opened.attributes.values.single())
+        assertEquals("confirmed", follower.refreshSecondaryStockRequest(openingId, staff, staffSigner, admin) { true }.state)
+        assertTrue(!follower.snapshot().products.any { it.id == openingId })
+        assertEquals("4", serverString("$root/stockBalances/$openingId", "onHand"))
+        assertEquals("17", serverString("$root/liveGenerations/${scope.liveEpoch}/privateHeads/productCosts-$openingId", "fields.buyingPrice"))
+        processor.drainOnce(primaryShop) { true }
+        assertTrue(primaryShop.pendingPrimaryLedger().isEmpty())
     }
 
     private suspend fun verifyAutomaticStockCommands(primaryShop: Shop, follower: Shop, scope: PrimaryCheckoutScope,
