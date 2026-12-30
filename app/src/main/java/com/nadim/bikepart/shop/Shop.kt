@@ -18,6 +18,9 @@ import com.nadim.bikepart.sync.SecondaryDraftDisplay
 import com.nadim.bikepart.sync.SecondaryCheckoutClient
 import com.nadim.bikepart.sync.SecondaryCheckoutSummary
 import com.nadim.bikepart.sync.SecondaryCheckoutReply
+import com.nadim.bikepart.sync.SecondaryStockIntent
+import com.nadim.bikepart.sync.SecondaryStockRequestClient
+import com.nadim.bikepart.sync.SecondaryStockReply
 import com.nadim.bikepart.sync.SecondaryReceiptProjection
 import com.nadim.bikepart.sync.SecondarySoldTerminal
 import com.nadim.bikepart.sync.PrimaryStockProjection
@@ -1840,6 +1843,128 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return true
     }
 
+    private fun canCaptureStockIntent(member: ShopMembership, intent: SecondaryStockIntent): Boolean = when (intent) {
+        is SecondaryStockIntent.Arrival -> member.allows(ShopPermission.ReceiveStock) &&
+            (intent.unitCostRupees == null || member.role == ShopRole.Admin)
+        is SecondaryStockIntent.Correction -> member.allows(ShopPermission.CorrectStock)
+    }
+
+    /** Freeze a secondary inventory command before touching the network.
+     * Capture never changes a local product balance, price or history. */
+    internal suspend fun captureSecondaryStockRequest(scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, intent: SecondaryStockIntent,
+        sessionCurrent: () -> Boolean): SecondaryStockRequestRow = activeTransaction {
+        scope.validate()
+        check(sessionCurrent() && canCaptureStockIntent(member, intent) && dao.datasetId() == scope.datasetId)
+        check(dao.primaryAuthority() == null && status.state == "active" &&
+            status.primaryInstallationId != null && status.primaryInstallationId != device.publicIdentity.installationId)
+        val epoch = requireNotNull(status.authorityEpoch).also { require(it > 0) }
+        val payload = intent.payload()
+        val next = SecondaryStockRequestRow(intent.operationId, intent.kind, intent.productId, "outgoing", scope.projectId,
+            scope.shopId, scope.datasetId, scope.liveEpoch, scope.checkoutFence, epoch, device.publicIdentity.installationId,
+            member.uid, member.uid, device.publicIdentity.installationId, payload, secondaryPayloadHash(payload), "unsent")
+        dao.secondaryStockRequest(next.requestId)?.let { previous ->
+            check(previous.copy(state = "unsent", rejectionReason = null, confirmationSha256 = null, confirmationSequence = null) == next)
+            return@activeTransaction previous
+        }
+        check(dao.primaryLedgerOperation(next.requestId) == null && dao.arrival(next.requestId) == null &&
+            dao.correction(next.requestId) == null && dao.cart(next.requestId) == null && dao.saleForCart(next.requestId) == null &&
+            dao.secondaryCheckoutRequest(next.requestId) == null)
+        requireActiveProduct(intent.productId)
+        if (intent is SecondaryStockIntent.Correction) check(dao.checkoutBalances(listOf(intent.productId)).single().quantity == intent.expectedBalance)
+        if (!sessionCurrent()) throw CancellationException("Secondary stock request session changed")
+        dao.insertSecondaryStockRequest(next)
+        advanceRevision()
+        next
+    }
+
+    internal suspend fun secondaryStockRequest(requestId: String): SecondaryStockRequestRow? =
+        activeTransaction { dao.secondaryStockRequest(requestId) }
+
+    internal suspend fun pendingActorSecondaryStockRequests(direction: String, scope: PrimaryCheckoutScope,
+        epoch: Long, installationId: String, actorUid: String, limit: Int = 20): List<SecondaryStockRequestRow> = activeTransaction {
+        require(direction in setOf("outgoing", "incoming") && limit in 1..20)
+        check(dao.datasetId() == scope.datasetId)
+        dao.pendingActorSecondaryStockRequests(direction, actorUid, installationId, scope.datasetId, scope.liveEpoch,
+            epoch, scope.checkoutFence, limit).also { rows -> check(rows.all { it.scope() == scope }) }
+    }
+
+    private suspend fun requireOutgoingStockRequest(requestId: String, scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow {
+        check(sessionCurrent() && dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+        val row = requireNotNull(dao.secondaryStockRequest(requestId))
+        check(row.direction == "outgoing" && row.scope() == scope && row.actorUid == member.uid && row.requesterUid == member.uid &&
+            row.installationId == device.publicIdentity.installationId && row.originInstallationId == row.installationId &&
+            secondaryPayloadHash(row.payload) == row.payloadSha256)
+        val intent = SecondaryStockIntent.read(row.payload)
+        check(intent.operationId == row.requestId && intent.productId == row.productId && intent.kind == row.kind && canCaptureStockIntent(member, intent))
+        return row
+    }
+
+    /** Mark attempted before sending; a restart replays the exact original bytes. */
+    internal suspend fun submitSecondaryStockRequest(requestId: String, client: SecondaryStockRequestClient,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow {
+        require(client.actorUid == member.uid)
+        val sending = activeTransaction {
+            val row = requireOutgoingStockRequest(requestId, client.scope, device, member, sessionCurrent)
+            if (row.state == "unsent") row.copy(state = "submit-pending").also {
+                dao.updateSecondaryStockRequest(it); advanceRevision()
+            } else row
+        }
+        if (sending.state != "submit-pending") return sending
+        val reply = client.submitExact(device, sending.authorityEpoch, requestId, sending.kind, sending.payload)
+        return settleSecondaryStockReply(requestId, reply, client, device, member, sessionCurrent)
+    }
+
+    internal suspend fun refreshSecondaryStockRequest(requestId: String, client: SecondaryStockRequestClient,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow {
+        require(client.actorUid == member.uid)
+        val row = activeTransaction { requireOutgoingStockRequest(requestId, client.scope, device, member, sessionCurrent) }
+        if (row.state in setOf("unsent", "submit-pending")) return submitSecondaryStockRequest(requestId, client, device, member, sessionCurrent)
+        if (row.state in setOf("cancelled", "rejected", "confirmed")) return row
+        return settleSecondaryStockReply(requestId, client.status(device, row.summary()), client, device, member, sessionCurrent)
+    }
+
+    internal suspend fun cancelSecondaryStockRequest(requestId: String, client: SecondaryStockRequestClient,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow {
+        require(client.actorUid == member.uid)
+        val row = activeTransaction {
+            val current = requireOutgoingStockRequest(requestId, client.scope, device, member, sessionCurrent)
+            if (current.state == "unsent") current.copy(state = "cancelled").also {
+                if (!sessionCurrent()) throw CancellationException("Secondary stock request session changed")
+                dao.updateSecondaryStockRequest(it); advanceRevision()
+            } else current
+        }
+        if (row.state == "cancelled") return row
+        check(row.state == "pending")
+        return settleSecondaryStockReply(requestId, client.cancel(device, row.summary()), client, device, member, sessionCurrent)
+    }
+
+    /** Confirmation is durable evidence only. A separate current stock feed
+     * owns follower quantities, so delayed confirmation cannot overwrite them. */
+    private suspend fun settleSecondaryStockReply(requestId: String, reply: SecondaryStockReply, client: SecondaryStockRequestClient,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryStockRequestRow = activeTransaction {
+        val row = requireOutgoingStockRequest(requestId, client.scope, device, member, sessionCurrent)
+        val result = reply.summary
+        check(result.requestId == row.requestId && result.kind == row.kind && result.authorityEpoch == row.authorityEpoch &&
+            result.payloadSha256 == row.payloadSha256 && reply.rawPayload == null)
+        val confirmation = reply.confirmation
+        check((result.state == "confirmed") == (confirmation != null) && (confirmation == null || confirmation.operationId == row.requestId))
+        if (row.state in setOf("cancelled", "rejected", "confirmed")) {
+            check(result.state == row.state || result.state in setOf("pending", "claimed"))
+            if (result.state == row.state) check(row.rejectionReason == result.rejectionReason &&
+                row.confirmationSha256 == confirmation?.payloadSha256 && row.confirmationSequence == confirmation?.sequence)
+            return@activeTransaction row
+        }
+        if (row.state == "claimed" && result.state == "pending") return@activeTransaction row
+        check(row.state in setOf("submit-pending", "pending", "claimed") && (row.state != "claimed" || result.state != "cancelled"))
+        val next = row.copy(state = result.state, rejectionReason = result.rejectionReason,
+            confirmationSha256 = confirmation?.payloadSha256, confirmationSequence = confirmation?.sequence)
+        if (!sessionCurrent()) throw CancellationException("Secondary stock request session changed")
+        if (next != row) { dao.updateSecondaryStockRequest(next); advanceRevision() }
+        next
+    }
+
     /**
      * Freeze the exact origin cart before any network call. A response loss
      * never creates a new request or lets this phone independently sell it.
@@ -2412,7 +2537,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun primaryLocalAuthority(): PrimaryLocalAuthorityRow? = activeTransaction { dao.primaryAuthority() }
 
     internal fun observePrimaryDrainWork() = kotlinx.coroutines.flow.combine(
-        dao.observePendingPrimaryLedgerIds(), dao.observePendingPrimaryRequestStates()) { ledger, requests -> ledger to requests }
+        dao.observePendingPrimaryLedgerIds(), dao.observePendingPrimaryRequestStates(), dao.observePendingPrimaryStockRequestStates()) { ledger, requests, stock ->
+        ledger to (requests + stock.map { "stock:$it" })
+    }
 
     /** A customer contact derived from a primary local sale cannot publish
      * before the matching signed server receipt is durably acknowledged. */

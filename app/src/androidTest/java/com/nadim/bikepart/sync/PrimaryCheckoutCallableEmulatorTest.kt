@@ -331,14 +331,14 @@ class PrimaryCheckoutCallableEmulatorTest {
             verifyAutomaticProcessing(localShop, secondaryShop, scope, signer, elevated, ownerClient, ownerTransport,
                 primary, staffSigner, staffMember.copy(permissions = staffMember.permissions + ShopPermission.ReadSales),
                 PrimaryCheckoutClient(scope, staffUid, staffTransport), secondary, transportProduct, root)
-            verifyStockCommandTransport(scope, signer, staffSigner, ownerUid, staffUid, ownerTransport, staffTransport, transportProduct, root)
+            verifyStockCommandTransport(secondaryShop, secondaryDbName, scope, signer, staffSigner, ownerUid, staffUid, ownerTransport, staffTransport, transportProduct, root)
         } finally {
             secondaryShop.close()
             context.deleteDatabase(secondaryDbName)
         }
     }
 
-    private suspend fun verifyStockCommandTransport(scope: PrimaryCheckoutScope, primarySigner: PrimaryCheckoutDeviceSigner,
+    private suspend fun verifyStockCommandTransport(follower: Shop, followerDbName: String, scope: PrimaryCheckoutScope, primarySigner: PrimaryCheckoutDeviceSigner,
         staffSigner: PrimaryCheckoutDeviceSigner, ownerUid: String, staffUid: String, ownerTransport: PrimaryCheckoutTransport,
         staffTransport: PrimaryCheckoutTransport, productId: String, root: String) {
         seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff", "permissions" to listOf("receiveStock", "correctStock")))
@@ -346,9 +346,36 @@ class PrimaryCheckoutCallableEmulatorTest {
         val primary = SecondaryStockRequestClient(scope, ownerUid, ownerTransport)
         val authority = PrimaryCheckoutClient(scope, ownerUid, ownerTransport)
         val epoch = requireNotNull(authority.status().authorityEpoch)
+        val member = ShopMembership(staffUid, ShopRole.Staff, setOf(ShopPermission.ReceiveStock, ShopPermission.CorrectStock))
+        val status = authority.status()
+        val before = follower.snapshot().products.single { it.id == productId }.quantity
+        val cancelled = SecondaryStockIntent.Correction(UUID.randomUUID().toString(), productId, before,
+            before, CorrectionKind.PhysicalCount, "Locally reviewed count")
+        val localCancel = follower.captureSecondaryStockRequest(scope, status, staffSigner, member, cancelled) { true }
+        assertEquals("unsent", localCancel.state)
+        assertEquals("cancelled", follower.cancelSecondaryStockRequest(localCancel.requestId, staff, staffSigner, member) { true }.state)
         val intent = SecondaryStockIntent.Arrival(UUID.randomUUID().toString(), productId, 2L)
+        val captured = follower.captureSecondaryStockRequest(scope, status, staffSigner, member, intent) { true }
+        assertEquals("unsent", captured.state)
+        assertEquals(captured, follower.captureSecondaryStockRequest(scope, status, staffSigner, member, intent) { true })
+        assertTrue(runCatching { follower.captureSecondaryStockRequest(scope, status, staffSigner, member, intent.copy(quantity = 3)) { true } }.isFailure)
+        val lost = SecondaryStockRequestClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
+            staffTransport.call(action, data).also {
+                if (data.optJSONObject("envelope")?.optString("action") == "submit") throw PrimaryCheckoutFailure("retry")
+            }
+        })
+        assertTrue(runCatching { follower.submitSecondaryStockRequest(captured.requestId, lost, staffSigner, member) { true } }.isFailure)
+        assertEquals("submit-pending", follower.secondaryStockRequest(captured.requestId)?.state)
+        val recovered = Shop.open(context, followerDbName).use { reopened ->
+            assertEquals(captured.payload, reopened.secondaryStockRequest(captured.requestId)?.payload)
+            reopened.refreshSecondaryStockRequest(captured.requestId, staff, staffSigner, member) { true }
+        }
+        assertEquals("pending", recovered.state)
+        assertTrue(runCatching { follower.refreshSecondaryStockRequest(captured.requestId, staff, staffSigner,
+            member.copy(uid = "different-actor")) { true } }.isFailure)
         val submitted = staff.submit(staffSigner, epoch, intent)
-        assertEquals("pending", submitted.summary.state)
+        assertEquals(recovered.summary(), submitted.summary)
+        assertEquals(before, follower.snapshot().products.single { it.id == productId }.quantity)
         assertEquals(submitted, staff.submit(staffSigner, epoch, intent))
         assertNull(submitted.rawPayload)
         assertTrue(runCatching { staff.claim(staffSigner, submitted.summary) }.isFailure)
@@ -370,6 +397,11 @@ class PrimaryCheckoutCallableEmulatorTest {
             intent.operationId, sequence, secondaryPayloadHash(payload))
         val confirmation = authority.publishStockOperation("arrival", proof, payload, primarySigner.signStock(proof))
         assertEquals(confirmation, staff.status(staffSigner, submitted.summary).confirmation)
+        val locallyConfirmed = follower.refreshSecondaryStockRequest(captured.requestId, staff, staffSigner, member) { true }
+        assertEquals("confirmed", locallyConfirmed.state)
+        assertEquals(confirmation.sequence, locallyConfirmed.confirmationSequence)
+        assertEquals(confirmation.payloadSha256, locallyConfirmed.confirmationSha256)
+        assertEquals(before, follower.snapshot().products.single { it.id == productId }.quantity)
         assertTrue(primary.list(primarySigner, epoch).isEmpty())
         val invalid = SecondaryStockRequestClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
             staffTransport.call(action, data).also { response ->
