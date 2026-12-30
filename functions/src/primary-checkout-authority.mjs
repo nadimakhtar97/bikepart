@@ -670,26 +670,45 @@ export async function publishPrimaryMovement(options,request){
  * The same Firestore transaction publishes catalog, stock and authority cursor.
  */
 function validatePrimaryCatalog(raw,envelope,member){
-  const body=JSON.parse(raw)
-  if(!exactShape(body,['schemaVersion','kind','actorUid','operationId','catalog'])||
-    body.schemaVersion!==1||body.kind!=='catalog-stock'||body.actorUid!==envelope.actorUid||
-    body.operationId!==envelope.operationId)deny()
-  if(member.role!=='admin'&&!member.permissions.includes('editProducts'))deny()
+  const body=JSON.parse(raw),mediated=Object.hasOwn(body,'secondaryRequest')
+  const keys=['schemaVersion','kind','actorUid','operationId','catalog']
+  if(!exactShape(body,mediated?[...keys,'secondaryRequest']:keys)||
+    body.schemaVersion!==1||body.kind!=='catalog-stock'||!userId(body.actorUid)||
+    (!mediated&&body.actorUid!==envelope.actorUid)||body.operationId!==envelope.operationId)deny()
+  if(mediated&&(!exactShape(body.secondaryRequest,['requestId','payloadSha256'])||
+    body.secondaryRequest.requestId!==body.operationId||!hashHex(body.secondaryRequest.payloadSha256)))deny()
+  if(member){
+    if(mediated)requireCheckoutMember(member)
+    else if(member.role!=='admin'&&!member.permissions.includes('editProducts'))deny()
+  }
   const request=validateRequest(body.catalog),scope=envelope.scope
-  if(request.actorUid!==envelope.actorUid||request.operationId!==envelope.operationId||
+  if(request.actorUid!==body.actorUid||request.operationId!==envelope.operationId||
     request.datasetId!==scope.datasetId||request.epoch!==scope.liveEpoch||
     !['create-product','edit','delete','restore'].includes(request.kind))deny()
   const products=request.changes.filter(c=>c.recordKey.startsWith('products-'))
   if(products.length!==1||products[0].audience!=='public')deny()
-  const product=products[0],productId=product.recordKey.slice('products-'.length)
-  if(request.kind==='create-product')return {request,productId,kind:'opening',opening:product.fields.openingStock}
+  const product=products[0],productId=product.recordKey.slice('products-'.length),secondaryRequest=body.secondaryRequest
+  if(request.kind==='create-product'){
+    if(mediated)deny() // rich creation uses a separate exact intent contract
+    return {request,productId,kind:'opening',opening:product.fields.openingStock}
+  }
   if(request.changes.length!==1||product.dependencies.length!==0)deny()
   if(request.kind==='edit'){
     if(!exactShape(product.fields,['archived'])||product.fields.archived!==true)deny()
-    return {request,productId,kind:'archive'}
+    return {request,productId,kind:'archive',secondaryRequest}
   }
-  if(!exactShape(product.fields,[])||(request.kind==='restore'&&member.role!=='admin'))deny()
-  return {request,productId,kind:request.kind}
+  if(!exactShape(product.fields,[])||(request.kind==='restore'&&!mediated&&member&&member.role!=='admin'))deny()
+  return {request,productId,kind:request.kind,secondaryRequest}
+}
+function catalogLifecycleKind(kind){return ['archive','delete','restore'].includes(kind)}
+function matchesCatalogIntent(catalog,row){
+  if(!catalogLifecycleKind(catalog.kind)||!catalog.secondaryRequest||row.requesterUid!==catalog.request.actorUid||
+    row.kind!==catalog.kind||row.requestId!==catalog.request.operationId||
+    row.payloadSha256!==catalog.secondaryRequest.payloadSha256||typeof row.payload!=='string'||
+    createHash('sha256').update(row.payload,'utf8').digest('hex')!==row.payloadSha256)deny()
+  const intent=validateSecondaryStockIntent(row.payload,row.requestId)
+  if(intent.kind!==catalog.kind||intent.productId!==catalog.productId)deny()
+  return intent
 }
 export async function publishPrimaryCatalog(options,request){
   if(!exactShape(request,['envelope','payload','signature'])||typeof request.payload!=='string'||
@@ -708,19 +727,36 @@ export async function publishPrimaryCatalog(options,request){
     const confirmation={outcome:'confirmed',operationId:id,sequence:envelope.sequence,payloadSha256:envelope.payloadSha256}
     const evidence={schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
       authorityEpoch:envelope.authorityEpoch,installationId:envelope.installationId,actorUid:uid,...confirmation}
-    const [committed,prior,otherSale,priorCatalog,stockRequest]=await tx.getAll(commitRef,operationRef,shop.collection('sales').doc(id),catalogResultRef,
-      shop.collection('primaryStockRequests').doc(id))
-    if(otherSale.exists||stockRequest.exists)changed()
+    const requestRef=shop.collection('primaryStockRequests').doc(id)
+    const [committed,prior,otherSale,priorCatalog,stockRequest,checkoutRequest,cartRequest]=await tx.getAll(commitRef,operationRef,
+      shop.collection('sales').doc(id),catalogResultRef,requestRef,shop.collection('primaryCheckoutRequests').doc(id),
+      shop.collection('primaryCheckoutCartRequests').doc(id))
+    if(otherSale.exists||checkoutRequest.exists||cartRequest.exists)changed()
+    const mediated=Boolean(catalog.secondaryRequest),row=stockRequest.data()
+    let intent=null,queueRef=null
+    if(mediated){
+      if(!sameRequestScope(row,scope,envelope.authorityEpoch)||row.requestId!==id||
+        row.claimedInstallationId!==authority.primaryInstallationId)deny()
+      intent=matchesCatalogIntent(catalog,row)
+      queueRef=shop.collection('primaryStockQueue').doc(String(envelope.authorityEpoch)).collection('requests').doc(id)
+    }else if(stockRequest.exists)changed()
     if(committed.exists){
       const original=committed.data(),receipt=prior.data(),result=priorCatalog.data()
       if(!exactShape(original,Object.keys(evidence))||Object.keys(evidence).some(key=>original[key]!==evidence[key])||
         envelope.sequence>authority.lastConfirmedSequence||receipt?.primaryPayloadJson!==request.payload||
-        receipt?.payloadSha256!==envelope.payloadSha256||receipt?.actorUid!==uid||receipt?.kind!==catalog.kind||
-        result?.status!=='applied'||result.requestDigest!==digest(catalog.request))changed()
+        receipt?.payloadSha256!==envelope.payloadSha256||receipt?.actorUid!==catalog.request.actorUid||receipt?.kind!==catalog.kind||
+        result?.status!=='applied'||result.actorUid!==catalog.request.actorUid||result.requestDigest!==digest(catalog.request)||
+        (mediated&&(receipt.executorUid!==uid||receipt.requestId!==id||row.state!=='confirmed'||
+          row.confirmationSha256!==envelope.payloadSha256||row.sequence!==envelope.sequence)))changed()
       return confirmation
     }
     // A legacy terminal result cannot be used to manufacture a new ordered stock event.
     if(prior.exists||priorCatalog.exists||envelope.sequence!==authority.lastConfirmedSequence+1)changed()
+    if(mediated){
+      if(row.state!=='claimed')changed()
+      const requester=(await tx.get(shop.collection('members').doc(row.requesterUid))).data()
+      if(!canStockIntent(requester,intent))deny()
+    }
     const balanceRef=shop.collection('stockBalances').doc(catalog.productId)
     const headRef=generation.collection('publicHeads').doc('products-'+catalog.productId)
     const [balanceSnapshot,productSnapshot]=await tx.getAll(balanceRef,headRef)
@@ -755,11 +791,16 @@ export async function publishPrimaryCatalog(options,request){
     // payload is separately retained for idempotency and audit.
     const payloadJson=catalog.kind==='opening'?canonical({kind:'opening',quantity:catalog.opening.quantity,
       recordedAtMillis:catalog.opening.recordedAtMillis}):request.payload
-    tx.create(operationRef,{schemaVersion:1,actorUid:uid,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+    tx.create(operationRef,{schemaVersion:1,actorUid:catalog.request.actorUid,...(mediated?{executorUid:uid,requestId:id}:{}),
+      datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
       authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:id,productId:catalog.productId,
       kind:catalog.kind,outcome:'confirmed',payloadSha256:envelope.payloadSha256,payloadJson,primaryPayloadJson:request.payload,
       privateCostIncluded:false,quantity:catalog.kind==='opening'?after:'0',
       beforeBalance:before,resultBalance:after,resultRevision:envelope.sequence})
+    if(mediated){
+      tx.update(requestRef,{state:'confirmed',confirmationSha256:envelope.payloadSha256,sequence:envelope.sequence})
+      tx.delete(queueRef)
+    }
     tx.create(commitRef,evidence)
     writeProjectionEvent(tx,shop,evidence,catalog.kind,[{productId:catalog.productId,before,after}])
     tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
@@ -1228,7 +1269,12 @@ const stockRequestRejectionReasons=new Set(['stock-changed','insufficient-stock'
 function validateSecondaryStockIntent(raw,requestId){
   let body
   try{body=JSON.parse(raw)}catch{deny()}
-  if(!['arrival','correction'].includes(body?.kind))deny()
+  if(!['arrival','correction'].includes(body?.kind)&&!catalogLifecycleKind(body?.kind))deny()
+  if(catalogLifecycleKind(body.kind)){
+    if(!exactShape(body,['schemaVersion','kind','operationId','productId'])||body.schemaVersion!==1||
+      body.operationId!==requestId||!uuid(body.productId))deny()
+    return body
+  }
   const common=['schemaVersion','kind','operationId','productId','quantity']
   const fields=body.kind==='arrival'?[...common,...(Object.hasOwn(body,'unitCostRupees')?['unitCostRupees']:[]),
     ...(Object.hasOwn(body,'costStamp')?['costStamp']:[])]:[...common,'expectedBalance','correctionKind','reason']
@@ -1251,7 +1297,9 @@ function validateSecondaryStockIntent(raw,requestId){
 }
 function canExecuteStockIntent(member,body){
   if(member?.active!==true||!['admin','owner','staff'].includes(member.role)||!Array.isArray(member.permissions))return false
-  return member.role==='admin'||member.permissions.includes(body.kind==='arrival'?'receiveStock':'correctStock')
+  if(body.kind==='restore')return member.role==='admin'
+  const permission=catalogLifecycleKind(body.kind)?'editProducts':body.kind==='arrival'?'receiveStock':'correctStock'
+  return member.role==='admin'||member.permissions.includes(permission)
 }
 function canStockIntent(member,body){
   return canExecuteStockIntent(member,body)&&(!Object.hasOwn(body,'unitCostRupees')||member.role==='admin')
@@ -1270,14 +1318,15 @@ function stockExecutionPayload(row){
 // This is routing metadata, not authorization; claim still validates the
 // original signed intent and current requester/executor permissions.
 function stockQueueClass(intent){
-  return intent.kind==='correction'?'correction':Object.hasOwn(intent,'unitCostRupees')?'arrival-admin-cost':'arrival-public'
+  return catalogLifecycleKind(intent.kind)?'catalog-lifecycle':intent.kind==='correction'?'correction':
+    Object.hasOwn(intent,'unitCostRupees')?'arrival-admin-cost':'arrival-public'
 }
 // Every selected checkout-authorized seller can execute an exact delegated
 // operation. The original requester still needs its operation-specific grant;
 // this does not authorize an independent stock edit by the primary user.
 function eligibleStockQueueClasses(member){
   requireCheckoutMember(member)
-  return ['arrival-public','arrival-admin-cost','correction']
+  return ['arrival-public','arrival-admin-cost','correction','catalog-lifecycle']
 }
 /** The primary may calculate current resulting balances, but it cannot change
  * the claimed operator, item, requested quantity, cost or correction meaning. */
@@ -1347,6 +1396,14 @@ async function verifiedStockRequestConfirmation(tx,shop,row,scope,authority){
     op.sequence!==row.sequence||commit.sequence!==row.sequence||op.payloadSha256!==row.confirmationSha256||
     commit.payloadSha256!==row.confirmationSha256||typeof op.payloadJson!=='string'||
     createHash('sha256').update(op.payloadJson,'utf8').digest('hex')!==row.confirmationSha256)changed()
+  if(catalogLifecycleKind(row.kind)){
+    const catalog=validatePrimaryCatalog(op.payloadJson,{scope,actorUid:commit.actorUid,operationId:row.requestId},null)
+    matchesCatalogIntent(catalog,row)
+    if(op.kind!==catalog.kind||op.primaryPayloadJson!==op.payloadJson||op.privateCostIncluded!==false)changed()
+    const result=(await tx.get(shop.collection('liveGenerations').doc(scope.liveEpoch).collection('results').doc(row.requestId))).data()
+    if(result?.status!=='applied'||result.actorUid!==row.requesterUid||result.requestDigest!==digest(catalog.request))changed()
+    return {operationId:row.requestId,sequence:row.sequence,payloadSha256:row.confirmationSha256}
+  }
   const movement=JSON.parse(op.payloadJson),intent=matchesStockIntent(movement,row)
   const separate=Object.hasOwn(intent,'unitCostRupees')
   if((op.privateCostSeparate===true)!==separate)changed()
@@ -1401,8 +1458,10 @@ export async function processSecondaryStockRequest(options,request){
       const pending=await tx.get(queue.where('executorClass','in',eligible).limit(20))
       return {requests:pending.docs.map(doc=>{
         const entry=doc.data()
-        if(!sameRequestScope(entry,scope,epoch)||!['pending','claimed'].includes(entry.state)||!['arrival','correction'].includes(entry.kind)||
-          !eligible.includes(entry.executorClass)||(entry.kind==='correction')!==(entry.executorClass==='correction'))changed()
+        if(!sameRequestScope(entry,scope,epoch)||!['pending','claimed'].includes(entry.state)||
+          (!['arrival','correction'].includes(entry.kind)&&!catalogLifecycleKind(entry.kind))||
+          !eligible.includes(entry.executorClass)||(entry.kind==='correction')!==(entry.executorClass==='correction')||
+          catalogLifecycleKind(entry.kind)!==(entry.executorClass==='catalog-lifecycle'))changed()
         return stockRequestResult(entry)
       })}
     }

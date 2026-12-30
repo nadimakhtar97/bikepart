@@ -1345,3 +1345,93 @@ test('private cost stamp cannot be forged by a stock-only requester or added wit
   await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...p.arrival,costStamp:stamp}))))
   assert.equal(p.db.rows.has(p.base+'/primaryStockRequests/'+p.requestId),false)
 })
+
+function mediatedCatalogFixture(){
+  const p=privatePriceFixture()
+  const path=p.generation+'/publicHeads/'+p.key
+  const head=p.db.rows.get(path),stamp={editedAtMillis:'1000',counter:'0',actorId:'owner',operationId:randomUUID()}
+  p.db.rows.set(path,{...head,stamps:Object.fromEntries(Object.keys(head.fields).map(k=>[k,stamp]))})
+  p.db.rows.set(p.generation+'/publicRecords/'+p.key,head.fields)
+  const intent=(kind,id=p.requestId,productId=p.productId)=>({schemaVersion:1,kind,operationId:id,productId})
+  const command=(kind,id=p.requestId,productId=p.productId,actor=p.staff)=>({schemaVersion:2,datasetId:p.f.scope.datasetId,
+    epoch:p.f.scope.liveEpoch,operationId:id,actorUid:actor,deviceId:p.f.device.installationId,kind:kind==='archive'?'edit':kind,
+    editedAtMillis:String(Date.now()),counter:'0',changes:[{audience:'public',recordKey:'products-'+productId,
+      fields:kind==='archive'?{archived:true}:{},dependencies:[]}]})
+  const signCatalog=(catalog,hash,sequence=1)=>{
+    const payload=JSON.stringify({schemaVersion:1,kind:'catalog-stock',actorUid:catalog.actorUid,operationId:catalog.operationId,
+      catalog,secondaryRequest:{requestId:catalog.operationId,payloadSha256:hash}})
+    const envelope={...p.envelope,operationId:catalog.operationId,sequence,payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),p.f.keys.privateKey).toString('base64url')}
+  }
+  const publishCatalog=request=>authority.publishPrimaryCatalog({config:p.config,db:p.db,
+    auth:{app:{options:{projectId:p.f.scope.projectId}},verifyIdToken:async()=>({uid:'owner',aud:p.f.scope.projectId})},idToken:'owner'},request)
+  return {...p,path,intent,command,signCatalog,publishCatalog}
+}
+test('checkout-only primary publishes an exact authorized secondary delete and retains stock',async()=>{
+  const p=mediatedCatalogFixture(),body=p.intent('delete'),catalog=p.command('delete')
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['editProducts']})
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(body)))
+  assert.equal(submitted.kind,'delete')
+  assert.equal(p.db.rows.get(p.path).deleted,false)
+  const signed=p.signCatalog(catalog,submitted.payloadSha256)
+  await assert.rejects(p.publishCatalog(signed))
+  const claim=await p.call(p.make('claim','owner'))
+  assert.deepEqual(JSON.parse(claim.payload),body)
+  await assert.rejects(p.publishCatalog(p.signCatalog(p.command('restore'),submitted.payloadSha256)))
+  const result=await p.publishCatalog(signed)
+  assert.equal(p.db.rows.get(p.path).deleted,true)
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,1)
+  const record=p.db.rows.get(p.base+'/stockOperations/'+p.requestId)
+  assert.equal(record.actorUid,p.staff);assert.equal(record.executorUid,'owner')
+  assert.deepEqual(await p.publishCatalog(signed),result)
+  const status=await p.call(p.make('status',p.staff))
+  assert.equal(status.state,'confirmed')
+  assert.deepEqual(status.confirmation,{operationId:p.requestId,sequence:1,payloadSha256:result.payloadSha256})
+})
+
+test('secondary catalog restore requires Admin and a claimed lifecycle never changes quantity',async()=>{
+  const p=mediatedCatalogFixture(),body=p.intent('restore')
+  p.db.rows.set(p.path,{...p.db.rows.get(p.path),deleted:true})
+  p.db.rows.delete(p.generation+'/publicRecords/'+p.key)
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['editProducts']})
+  await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(body))))
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'admin',permissions:[]})
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(body)))
+  await p.call(p.make('claim','owner'))
+  const signed=p.signCatalog(p.command('restore'),submitted.payloadSha256)
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['editProducts']})
+  await assert.rejects(p.publishCatalog(signed))
+  assert.equal(p.db.rows.get(p.path).deleted,true)
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'admin',permissions:[]})
+  await p.publishCatalog(signed)
+  assert.equal(p.db.rows.get(p.path).deleted,false)
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+})
+
+test('claimed secondary archive requires zero stock and rejects tampered product or operation',async()=>{
+  const p=mediatedCatalogFixture(),body=p.intent('archive')
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(body)))
+  await p.call(p.make('claim','owner'))
+  const command=p.command('archive'),signed=p.signCatalog(command,submitted.payloadSha256)
+  await assert.rejects(p.publishCatalog(signed))
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  await assert.rejects(p.publishCatalog(p.signCatalog(p.command('archive',p.requestId,randomUUID()),submitted.payloadSha256)))
+  await assert.rejects(p.publishCatalog(p.signCatalog({...command,changes:[{...command.changes[0],fields:{archived:true,title:'changed'}}]},submitted.payloadSha256)))
+  p.db.rows.set(p.stock,{...p.db.rows.get(p.stock),onHand:'0'})
+  await p.publishCatalog(signed)
+  assert.equal(p.db.rows.get(p.path).fields.archived,true)
+  assert.equal(p.db.rows.get(p.stock).onHand,'0')
+  assert.equal((await p.call(p.make('status',p.staff))).state,'confirmed')
+  p.db.rows.delete(p.generation+'/results/'+p.requestId)
+  await assert.rejects(p.call(p.make('status',p.staff)))
+})
+
+test('a direct primary catalog operation cannot steal a pending checkout operation ID',async()=>{
+  const p=catalogFixture()
+  p.db.rows.set(p.base+'/primaryCheckoutRequests/'+p.opening.operationId,{state:'pending'})
+  await assert.rejects(p.publish(p.signed(p.opening)))
+  assert.equal(p.db.rows.has(p.stock),false)
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+})

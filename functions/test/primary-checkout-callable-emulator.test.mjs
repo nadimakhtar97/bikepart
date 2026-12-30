@@ -477,6 +477,33 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
     assert.equal(result.status,200)
     assert.equal(JSON.parse(result.payload.result.entries.find(entry=>entry.sequence===13).payload).unitCostRupees,expected)
   }
+  // Actual Owner with checkout only executes original Admin lifecycle requests.
+  // Use the previously created accepted catalog product, not an incomplete seed.
+  let lifecycleSequence=14
+  for(const kind of ['delete','restore']){
+    const id=randomUUID(),intent=JSON.stringify({schemaVersion:1,kind,operationId:id,productId:newProduct})
+    const submitted=await call('SecondaryStockRequest',staff,stockCommand('submit',staff,staffKey,staffInstall,id,intent))
+    assert.equal(submitted.status,200)
+    const claimed=await call('SecondaryStockRequest',owner,stockCommand('claim',owner,first,challenge.installationId,id))
+    assert.equal(claimed.status,200)
+    assert.equal(claimed.payload.result.payload,intent)
+    const catalog={schemaVersion:2,datasetId:scope.datasetId,epoch:scope.liveEpoch,operationId:id,actorUid:staff.uid,
+      deviceId:challenge.installationId,kind,editedAtMillis:String(Date.now()),counter:String(lifecycleSequence),
+      changes:[{audience:'public',recordKey:'products-'+newProduct,fields:{},dependencies:[]}]}
+    const body={schemaVersion:1,kind:'catalog-stock',actorUid:staff.uid,operationId:id,catalog,
+      secondaryRequest:{requestId:id,payloadSha256:submitted.payload.result.payloadSha256}}
+    const signed=makeMovement(body,lifecycleSequence++)
+    const result=await call('PublishCatalog',owner,signed)
+    assert.equal(result.status,200)
+    assert.equal((await generation.collection('publicHeads').doc(productKey).get()).data().deleted,kind==='delete')
+    assert.equal((await newStock.get()).data().onHand,'0')
+    assert.equal((await call('PublishCatalog',owner,signed)).status,200)
+    const status=await call('SecondaryStockRequest',staff,stockCommand('status',staff,staffKey,staffInstall,id))
+    assert.equal(status.status,200);assert.equal(status.payload.result.state,'confirmed')
+    assert.equal(status.payload.result.confirmation.payloadSha256,signed.envelope.payloadSha256)
+    const operation=(await shop.collection('stockOperations').doc(id).get()).data()
+    assert.equal(operation.actorUid,staff.uid);assert.equal(operation.executorUid,owner.uid)
+  }
   await shop.collection('members').doc(staff.uid).update({active:false})
   assert.equal((await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})).status,403)
   assert.equal((await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:2})).status,403)
