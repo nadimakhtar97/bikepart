@@ -3,8 +3,10 @@
 // verify Firebase Auth, current authority record, membership and operation
 // sequence in the same transaction before applying a mutation.
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
-import { uuid } from './validate.mjs'
+import { uuid, validateRequest } from './validate.mjs'
 import { decimal } from './lww.mjs'
+import { canonical, digest } from './commit.mjs'
+import { processAuthorizedPrimaryCatalog } from './process-request.mjs'
 
 const hashHex=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
 const identifier=value=>typeof value==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -533,6 +535,108 @@ export async function publishPrimaryMovement(options,request){
       kind:movement.kind,outcome:'confirmed',payloadSha256:envelope.payloadSha256,payloadJson:request.payload,
       privateCostIncluded:Object.hasOwn(movement,'unitCostRupees'),
       quantity:movement.quantity,beforeBalance:movement.before,resultBalance:movement.after,resultRevision:envelope.sequence})
+    tx.create(commitRef,evidence)
+    tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
+    return confirmation
+  })
+}
+
+
+/** A signed catalog operation can open a new stock head, archive, delete or
+ * restore a product. Reuse the existing trusted catalog validator and commit
+ * builder; it cannot be invoked by an old live request to bypass the fence.
+ * The same Firestore transaction publishes catalog, stock and authority cursor.
+ */
+function validatePrimaryCatalog(raw,envelope,member){
+  const body=JSON.parse(raw)
+  if(!exactShape(body,['schemaVersion','kind','actorUid','operationId','catalog'])||
+    body.schemaVersion!==1||body.kind!=='catalog-stock'||body.actorUid!==envelope.actorUid||
+    body.operationId!==envelope.operationId)deny()
+  if(member.role!=='admin'&&!member.permissions.includes('editProducts'))deny()
+  const request=validateRequest(body.catalog),scope=envelope.scope
+  if(request.actorUid!==envelope.actorUid||request.operationId!==envelope.operationId||
+    request.datasetId!==scope.datasetId||request.epoch!==scope.liveEpoch||
+    !['create-product','edit','delete','restore'].includes(request.kind))deny()
+  const products=request.changes.filter(c=>c.recordKey.startsWith('products-'))
+  if(products.length!==1||products[0].audience!=='public')deny()
+  const product=products[0],productId=product.recordKey.slice('products-'.length)
+  if(request.kind==='create-product')return {request,productId,kind:'opening',opening:product.fields.openingStock}
+  if(request.changes.length!==1||product.dependencies.length!==0)deny()
+  if(request.kind==='edit'){
+    if(!exactShape(product.fields,['archived'])||product.fields.archived!==true)deny()
+    return {request,productId,kind:'archive'}
+  }
+  if(!exactShape(product.fields,[])||(request.kind==='restore'&&member.role!=='admin'))deny()
+  return {request,productId,kind:request.kind}
+}
+export async function publishPrimaryCatalog(options,request){
+  if(!exactShape(request,['envelope','payload','signature'])||typeof request.payload!=='string'||
+    Buffer.byteLength(request.payload,'utf8')>120000)deny()
+  const uid=await verifiedUid(options),envelope=request.envelope
+  authorityProofBytes(envelope)
+  const payloadBytes=Buffer.from(request.payload,'utf8')
+  return options.db.runTransaction(async tx=>{
+    const {authorityRef,authority,shop,member}=await readAuthorizedPrimaryPublication(tx,options.db,options.config,{
+      authenticatedUid:uid,envelope,payloadBytes,signature:request.signature})
+    let catalog
+    try{catalog=validatePrimaryCatalog(request.payload,envelope,member)}catch{deny()}
+    const scope=envelope.scope,id=envelope.operationId,operationRef=shop.collection('stockOperations').doc(id)
+    const commitRef=shop.collection('primaryStockCommits').doc(id),generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+    const catalogResultRef=generation.collection('results').doc(id)
+    const confirmation={outcome:'confirmed',operationId:id,sequence:envelope.sequence,payloadSha256:envelope.payloadSha256}
+    const evidence={schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
+      authorityEpoch:envelope.authorityEpoch,installationId:envelope.installationId,actorUid:uid,...confirmation}
+    const [committed,prior,otherSale,priorCatalog]=await tx.getAll(commitRef,operationRef,shop.collection('sales').doc(id),catalogResultRef)
+    if(otherSale.exists)changed()
+    if(committed.exists){
+      const original=committed.data(),receipt=prior.data(),result=priorCatalog.data()
+      if(!exactShape(original,Object.keys(evidence))||Object.keys(evidence).some(key=>original[key]!==evidence[key])||
+        envelope.sequence>authority.lastConfirmedSequence||receipt?.primaryPayloadJson!==request.payload||
+        receipt?.payloadSha256!==envelope.payloadSha256||receipt?.actorUid!==uid||receipt?.kind!==catalog.kind||
+        result?.status!=='applied'||result.requestDigest!==digest(catalog.request))changed()
+      return confirmation
+    }
+    // A legacy terminal result cannot be used to manufacture a new ordered stock event.
+    if(prior.exists||priorCatalog.exists||envelope.sequence!==authority.lastConfirmedSequence+1)changed()
+    const balanceRef=shop.collection('stockBalances').doc(catalog.productId)
+    const headRef=generation.collection('publicHeads').doc('products-'+catalog.productId)
+    const [balanceSnapshot,productSnapshot]=await tx.getAll(balanceRef,headRef)
+    let before='0',after='0'
+    if(catalog.kind==='opening'){
+      if(balanceSnapshot.exists||productSnapshot.exists)changed()
+      after=catalog.opening.quantity
+    }else{
+      const balance=balanceSnapshot.data(),product=productSnapshot.data()
+      if(!exactShape(balance,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
+        balance.schemaVersion!==1||balance.datasetId!==scope.datasetId||balance.liveEpoch!==scope.liveEpoch||
+        balance.authorityEpoch!==envelope.authorityEpoch||!uuid(balance.operationId)||
+        !nonnegative(balance.revision)||balance.revision>authority.lastConfirmedSequence||
+        !product||typeof product.deleted!=='boolean'||typeof product.fields?.archived!=='boolean'||
+        product.fields.sku!=='BP-'+catalog.productId.toUpperCase())changed()
+      try{decimal(balance.onHand)}catch{changed()}
+      if(catalog.kind==='restore'?!product.deleted:product.deleted)changed()
+      if(catalog.kind==='archive'&&(product.fields.archived||balance.onHand!=='0'))changed()
+      before=after=balance.onHand
+    }
+    const result=await processAuthorizedPrimaryCatalog(tx,options.db,scope.shopId,catalog.request)
+    // A dependency wait or superseded lifecycle must not consume the primary
+    // sequence. Throwing rolls back even the catalog result written by its
+    // processor, allowing the exact original signed operation to retry.
+    if(result.status!=='applied')throw new Error(result.status?.startsWith('waiting-')?'authority-catalog-waiting':'authority-session-changed')
+    if(catalog.kind==='opening'){
+      tx.create(balanceRef,{schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,authorityEpoch:envelope.authorityEpoch,
+        onHand:after,revision:envelope.sequence,operationId:id})
+    }else tx.update(balanceRef,{revision:envelope.sequence,operationId:id})
+    // Retain the existing public opening evidence shape for the separately
+    // authorized immutable Admin opening-cost metadata. The exact signed
+    // payload is separately retained for idempotency and audit.
+    const payloadJson=catalog.kind==='opening'?canonical({kind:'opening',quantity:catalog.opening.quantity,
+      recordedAtMillis:catalog.opening.recordedAtMillis}):request.payload
+    tx.create(operationRef,{schemaVersion:1,actorUid:uid,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+      authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:id,productId:catalog.productId,
+      kind:catalog.kind,outcome:'confirmed',payloadSha256:envelope.payloadSha256,payloadJson,primaryPayloadJson:request.payload,
+      privateCostIncluded:false,quantity:catalog.kind==='opening'?after:'0',
+      beforeBalance:before,resultBalance:after,resultRevision:envelope.sequence})
     tx.create(commitRef,evidence)
     tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
     return confirmation
