@@ -37,12 +37,18 @@ internal sealed interface SecondaryStockIntent {
     val quantity: Long
     val kind: String
 
+    data class CostStamp(val editedAtMillis: Long, val counter: Long) {
+        init { require(editedAtMillis >= 0 && counter >= 0) }
+    }
+
     data class Arrival(override val operationId: String, override val productId: String,
-        override val quantity: Long, val unitCostRupees: Long? = null) : SecondaryStockIntent {
+        override val quantity: Long, val unitCostRupees: Long? = null,
+        val costStamp: CostStamp? = null) : SecondaryStockIntent {
         override val kind = "arrival"
         init {
             stockId(operationId); stockId(productId); require(quantity > 0)
             unitCostRupees?.let { require(it >= 0); Math.multiplyExact(quantity, it) }
+            require(costStamp == null || unitCostRupees != null)
         }
     }
 
@@ -58,10 +64,21 @@ internal sealed interface SecondaryStockIntent {
         }
     }
 
+    /** Compare reviewed business input on retry; the durable origin stamp is
+     * generated once and never rebuilt from a form. */
+    fun withoutCostStamp(): SecondaryStockIntent = when (this) {
+        is Arrival -> copy(costStamp = null)
+        is Correction -> this
+    }
+
     fun payload(): String = JSONObject().put("schemaVersion", 1).put("kind", kind).put("operationId", operationId)
         .put("productId", productId).put("quantity", quantity.toString()).also { body ->
             when (this) {
-                is Arrival -> unitCostRupees?.let { body.put("unitCostRupees", it.toString()) }
+                is Arrival -> {
+                    unitCostRupees?.let { body.put("unitCostRupees", it.toString()) }
+                    costStamp?.let { body.put("costStamp", JSONObject().put("editedAtMillis", it.editedAtMillis.toString())
+                        .put("counter", it.counter.toString())) }
+                }
                 is Correction -> body.put("expectedBalance", expectedBalance.toString())
                     .put("correctionKind", correctionKind.name).put("reason", reason)
             }
@@ -78,8 +95,12 @@ internal sealed interface SecondaryStockIntent {
             val quantity = body.stockDecimal("quantity")
             return when (body.stockString("kind")) {
                 "arrival" -> {
-                    body.stockKeys(common, setOf("unitCostRupees"))
-                    Arrival(id, product, quantity, if (body.has("unitCostRupees")) body.stockDecimal("unitCostRupees") else null)
+                    body.stockKeys(common, setOf("unitCostRupees", "costStamp"))
+                    val stamp = if (body.has("costStamp")) body.getJSONObject("costStamp").let {
+                        it.stockKeys(setOf("editedAtMillis", "counter"))
+                        CostStamp(it.stockDecimal("editedAtMillis"), it.stockDecimal("counter"))
+                    } else null
+                    Arrival(id, product, quantity, if (body.has("unitCostRupees")) body.stockDecimal("unitCostRupees") else null, stamp)
                 }
                 "correction" -> {
                     body.stockKeys(common + setOf("expectedBalance", "correctionKind", "reason"))

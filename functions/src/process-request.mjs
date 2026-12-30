@@ -16,10 +16,26 @@ export async function processAuthorizedPrimaryCatalog(tx,db,shopId,request){
   return processCatalogTransaction(tx,db,shopId,request,{},true)
 }
 
+/** Internal-only composition for the exact signed Admin arrival cost. The
+ * authority publisher derives this one-field private edit from the original
+ * requester; the primary executor never receives or supplies the amount. */
+export async function processAuthorizedPrimaryArrivalCost(tx,db,shopId,request){
+  validateRequest(request)
+  const c=request.changes[0]
+  if(request.kind!=='edit'||request.changes.length!==1||c.audience!=='private'||recordType(c.recordKey)!=='productCosts'||
+    Object.keys(c.fields).length!==1||!Object.hasOwn(c.fields,'buyingPrice')||
+    c.dependencies.length!==1||c.dependencies[0]!==`products-${c.recordKey.slice('productCosts-'.length)}`)fail('invalid-primary-arrival-cost')
+  return processCatalogTransaction(tx,db,shopId,request,{},'arrival-cost')
+}
+
 async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
   const base=db.doc(`shops/${shopId}/liveGenerations/${request.epoch}`)
   const resultRef=base.collection('results').doc(request.operationId), bodyDigest=digest(request)
     const [marker,member,result]=await tx.getAll(db.doc(`shops/${shopId}/sync/live`),db.doc(`shops/${shopId}/members/${request.actorUid}`),resultRef)
+    // An ordinary metadata write may not steal a reserved stock request ID.
+    // Do not write a result on its behalf: the signed movement owns that ID.
+    if(!primary&&!result.exists&&(await tx.get(db.doc(`shops/${shopId}/primaryStockRequests/${request.operationId}`))).exists)
+      return {status:'rejected',code:'primary-stock-request-reserved'}
     if (result.exists && result.data().requestDigest !== bodyDigest) return {status:'rejected',code:'identity-reuse'}
     if (result.exists && !['waiting-dependency','waiting-console-deletion'].includes(result.data().status)) return result.data()
     const outcome=(status,code,extra={})=>({operationId:request.operationId,actorUid:request.actorUid,requestDigest:bodyDigest,status,...(code?{code}:{}),...extra})
@@ -43,7 +59,8 @@ async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
       (['create','create-product','delete','restore'].includes(request.kind) || Object.hasOwn(c.fields,'archived')))
     if(stockAffecting && !primary && (await tx.get(db.doc(`shops/${shopId}/checkoutAuthority/current`))).exists)
       return reject('primary-authority-required')
-    if(primary && !stockAffecting)return reject('primary-catalog-operation-required')
+    if(primary===true && !stockAffecting)return reject('primary-catalog-operation-required')
+    if(primary==='arrival-cost' && stockAffecting)return reject('primary-cost-operation-required')
     // Once checkout is requested or committed, an older shared cart edit
     // must not reopen or change that exact immutable checkout snapshot.
     const cartChanges=request.changes.filter(c=>recordType(c.recordKey)==='carts')

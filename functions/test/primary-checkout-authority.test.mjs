@@ -1274,3 +1274,74 @@ test('selected checkout-only Owner executes only an exact separately authorized 
   assert.equal(p.db.rows.get(p.base+'/stockOperations/'+p.requestId).actorUid,p.staff)
   assert.equal(p.db.rows.get(p.base+'/stockOperations/'+p.requestId).executorUid,'owner')
 })
+
+function privatePriceFixture(){
+  const p=mediatedMovementFixture(),scope=p.f.scope,generation=p.base+'/liveGenerations/'+scope.liveEpoch
+  const categoryId=randomUUID(),category='categories-'+categoryId,key='products-'+p.productId,privateKey='productCosts-'+p.productId
+  const fields={title:'Synthetic part',sku:'BP-'+p.productId.toUpperCase(),description:'',priceRupees:'25',threshold:null,
+    archived:false,categoryAttributes:{categoryId,attributes:{}}}
+  p.db.rows.set(generation+'/publicHeads/'+category,{recordKey:category,deleted:false,fields:{name:'Synthetic category',position:'0'},stamps:{},dependencies:[]})
+  p.db.rows.set(generation+'/publicHeads/'+key,{recordKey:key,deleted:false,fields,stamps:{},dependencies:[category]})
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'admin',permissions:[]})
+  p.db.rows.set(p.membership,{active:true,role:'owner',permissions:[]})
+  return {...p,generation,key,privateKey}
+}
+test('a signed Admin arrival price updates only its private LWW head atomically with the public movement',async()=>{
+  const p=privatePriceFixture()
+  const costStamp={editedAtMillis:String(Date.now()-2000),counter:'0'}
+  const original=JSON.stringify({...p.arrival,unitCostRupees:'0',costStamp})
+  const submit=await p.call(p.make('submit',p.staff,p.requestId,original))
+  const claim=await p.call(p.make('claim','owner'))
+  assert.equal(JSON.parse(claim.payload).unitCostRupees,undefined)
+  assert.equal(JSON.parse(claim.payload).costStamp,undefined)
+  const movement={...p.movement,secondaryRequest:{requestId:p.requestId,payloadSha256:submit.payloadSha256,
+    executionPayloadSha256:claim.executionPayloadSha256}}
+  const result=await p.publish(p.signed(movement))
+  const cost=p.db.rows.get(p.generation+'/privateHeads/'+p.privateKey)
+  assert.equal(cost.fields.buyingPrice,'0')
+  assert.deepEqual(cost.stamps.buyingPrice,{...costStamp,actorId:p.staff,operationId:p.requestId})
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  assert.equal(p.db.rows.get(p.generation+'/results/'+p.requestId).actorUid,p.staff)
+  const after=structuredClone(p.db.rows)
+  assert.deepEqual(await p.publish(p.signed(movement)),result)
+  assert.deepEqual(p.db.rows,after)
+})
+
+test('a delayed arrival never overwrites newer Admin metadata and the reserved ID cannot be stolen',async()=>{
+  const {processRequest}=await import('../src/process-request.mjs')
+  const p=privatePriceFixture(),now=Date.now()
+  const original=JSON.stringify({...p.arrival,unitCostRupees:'41',costStamp:{editedAtMillis:String(now-5000),counter:'0'}})
+  const submitted=await p.call(p.make('submit',p.staff,p.requestId,original))
+  const edit={schemaVersion:2,datasetId:p.f.scope.datasetId,epoch:p.f.scope.liveEpoch,operationId:p.requestId,
+    actorUid:p.staff,deviceId:p.installationId,kind:'edit',editedAtMillis:String(now),counter:'0',
+    changes:[{audience:'private',recordKey:p.privateKey,fields:{buyingPrice:'99'},dependencies:[p.key]}]}
+  assert.equal((await processRequest(p.db,p.config.shopId,edit)).code,'primary-stock-request-reserved')
+  assert.equal(p.db.rows.has(p.generation+'/results/'+p.requestId),false)
+  const newer={...edit,operationId:randomUUID()}
+  assert.equal((await processRequest(p.db,p.config.shopId,newer)).status,'applied')
+  const claim=await p.call(p.make('claim','owner'))
+  const movement={...p.movement,secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.payloadSha256,
+    executionPayloadSha256:claim.executionPayloadSha256}}
+  await p.publish(p.signed(movement))
+  assert.equal(p.db.rows.get(p.generation+'/privateHeads/'+p.privateKey).fields.buyingPrice,'99')
+  assert.equal(p.db.rows.get(p.generation+'/results/'+p.requestId).status,'superseded')
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  assert.equal(JSON.parse(p.db.rows.get(p.base+'/primaryStockPrivateCosts/'+p.requestId).originalPayloadJson).unitCostRupees,'41')
+  assert.equal((await p.call(p.make('status',p.staff))).state,'confirmed')
+  p.db.rows.delete(p.generation+'/results/'+p.requestId)
+  await assert.rejects(p.call(p.make('status',p.staff)))
+  await assert.rejects(p.publish(p.signed(movement)))
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+})
+
+test('private cost stamp cannot be forged by a stock-only requester or added without cost',async()=>{
+  const p=secondaryStockFixture(),stamp={editedAtMillis:String(Date.now()),counter:'0'}
+  for(const body of [{...p.arrival,costStamp:stamp},{...p.arrival,unitCostRupees:'1',costStamp:stamp},
+    {...p.arrival,unitCostRupees:'1',costStamp:{...stamp,actorUid:'owner'}},
+    {...p.arrival,unitCostRupees:'1',costStamp:{...stamp,editedAtMillis:String(Date.now()+600000)}}]){
+    await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify(body))))
+  }
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'admin',permissions:[]})
+  await assert.rejects(p.call(p.make('submit',p.staff,p.requestId,JSON.stringify({...p.arrival,costStamp:stamp}))))
+  assert.equal(p.db.rows.has(p.base+'/primaryStockRequests/'+p.requestId),false)
+})

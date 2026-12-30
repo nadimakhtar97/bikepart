@@ -1916,14 +1916,28 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         check(dao.primaryAuthority() == null && status.state == "active" &&
             status.primaryInstallationId != null && status.primaryInstallationId != device.publicIdentity.installationId)
         val epoch = requireNotNull(status.authorityEpoch).also { require(it > 0) }
-        val payload = intent.payload()
+        check(intent == intent.withoutCostStamp()) // only this durable origin may issue the stamp
+        dao.secondaryStockRequest(intent.operationId)?.let {
+            val previous = requireOutgoingStockRequest(intent.operationId, scope, device, member, sessionCurrent)
+            check(previous.authorityEpoch == epoch && SecondaryStockIntent.read(previous.payload).withoutCostStamp() == intent)
+            return@activeTransaction previous
+        }
+        val captured = if (intent is SecondaryStockIntent.Arrival && intent.unitCostRupees != null) {
+            // This is the same monotonic edit clock as ordinary catalog price
+            // edits. No primary or retry may assign a new stamp to this input.
+            dao.initializeLiveSyncClock(LiveSyncClockRow(deviceId = UUID.randomUUID().toString()))
+            val clock = requireNotNull(dao.liveSyncClock())
+            val (stamp, nextClock) = issueLiveEditStamp(
+                LiveClockState(clock.lastIssuedMillis, clock.counter, clock.serverTimeOffsetMillis),
+                System.currentTimeMillis(), member.uid, intent.operationId,
+            )
+            dao.putLiveSyncClock(clock.copy(lastIssuedMillis = nextClock.lastIssuedMillis, counter = nextClock.counter))
+            intent.copy(costStamp = SecondaryStockIntent.CostStamp(stamp.editedAtMillis, stamp.counter))
+        } else intent
+        val payload = captured.payload()
         val next = SecondaryStockRequestRow(intent.operationId, intent.kind, intent.productId, "outgoing", scope.projectId,
             scope.shopId, scope.datasetId, scope.liveEpoch, scope.checkoutFence, epoch, device.publicIdentity.installationId,
             member.uid, member.uid, device.publicIdentity.installationId, payload, secondaryPayloadHash(payload), "unsent")
-        dao.secondaryStockRequest(next.requestId)?.let { previous ->
-            check(previous.copy(state = "unsent", rejectionReason = null, confirmationSha256 = null, confirmationSequence = null) == next)
-            return@activeTransaction previous
-        }
         check(dao.primaryLedgerOperation(next.requestId) == null && dao.arrival(next.requestId) == null &&
             dao.correction(next.requestId) == null && dao.cart(next.requestId) == null && dao.saleForCart(next.requestId) == null &&
             dao.secondaryCheckoutRequest(next.requestId) == null)

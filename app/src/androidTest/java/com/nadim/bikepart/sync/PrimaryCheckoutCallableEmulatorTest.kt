@@ -481,6 +481,19 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertEquals(before.quantity, primaryShop.snapshot().products.single { it.id == productId }.quantity)
         val intent = SecondaryStockIntent.Arrival(UUID.randomUUID().toString(), productId, 2L, 41L)
         val row = follower.captureSecondaryStockRequest(scope, status, staffSigner, admin, intent) { true }
+        val stamp = JSONObject(row.payload).getJSONObject("costStamp")
+        assertTrue(stamp.getString("editedAtMillis").toLong() > 0)
+        assertEquals(row, follower.captureSecondaryStockRequest(scope, status, staffSigner, admin, intent) { true })
+        Shop.open(context, followerDbName).use { reopened ->
+            assertEquals(row, reopened.captureSecondaryStockRequest(scope, status, staffSigner, admin, intent) { true })
+        }
+        val requesterRouter = PrimaryStockRouter(staffSigner) {
+            error("Existing offline request must not need transport")
+        }
+        assertEquals(PrimaryStockOutcome.Requested(row.requestId, "unsent"),
+            requesterRouter.submit(follower, PrimaryStockCommand(intent), admin, ShopAccess.Status.Offline, false) { true })
+        assertTrue(runCatching { follower.captureSecondaryStockRequest(scope, status, staffSigner, admin,
+            intent.copy(unitCostRupees = 42L)) { true } }.isFailure)
         follower.submitSecondaryStockRequest(row.requestId, staff, staffSigner, admin) { true }
         val summary = primary.list(primarySigner, epoch).single()
         assertEquals(row.payloadSha256, summary.payloadSha256)
@@ -516,6 +529,7 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertTrue(primaryShop.publishNextPrimaryStock(scope, authority) { true })
         assertTrue(!primaryShop.publishNextPrimaryStock(scope, authority) { true })
         assertEquals((before.quantity + 2).toString(), serverString("$root/stockBalances/$productId", "onHand"))
+        assertEquals("41", serverString("$root/liveGenerations/${scope.liveEpoch}/privateHeads/productCosts-$productId", "fields.buyingPrice"))
         assertEquals("confirmed", follower.refreshSecondaryStockRequest(row.requestId, staff, staffSigner, admin) { true }.state)
         suspend fun history(client: PrimaryCheckoutClient): JSONObject {
             var page = client.historyPage(epoch, 0, null)
@@ -933,7 +947,10 @@ class PrimaryCheckoutCallableEmulatorTest {
             connection.setRequestProperty("Authorization", "Bearer owner")
             assertEquals(200, connection.responseCode)
             val result = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-            result.getJSONObject("fields").getJSONObject(key).getString("stringValue")
+            var fields = result.getJSONObject("fields")
+            val keys = key.split(".")
+            for (part in keys.dropLast(1)) fields = fields.getJSONObject(part).getJSONObject("mapValue").getJSONObject("fields")
+            fields.getJSONObject(keys.last()).getString("stringValue")
         } finally { connection.disconnect() }
     }
 

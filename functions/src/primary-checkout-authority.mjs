@@ -6,7 +6,7 @@ import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'no
 import { uuid, validateRequest } from './validate.mjs'
 import { decimal } from './lww.mjs'
 import { canonical, digest } from './commit.mjs'
-import { processAuthorizedPrimaryCatalog } from './process-request.mjs'
+import { processAuthorizedPrimaryCatalog, processAuthorizedPrimaryArrivalCost } from './process-request.mjs'
 
 const hashHex=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
 const identifier=value=>typeof value==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -601,7 +601,7 @@ export async function publishPrimaryMovement(options,request){
     const [committed,prior,otherSale,requestSnap,privateSnap]=await tx.getAll(commitRef,operationRef,shop.collection('sales').doc(id),requestRef,privateRef)
     if(otherSale.exists)changed()
     const mediated=movement.secondaryRequest,row=requestSnap.data()
-    let intent=null,queueRef=null,privateEvidence=null
+    let intent=null,queueRef=null,privateEvidence=null,costRequest=null
     if(mediated){
       requireCheckoutMember(member)
       if(!sameRequestScope(row,scope,envelope.authorityEpoch)||row.requestId!==id||
@@ -609,6 +609,7 @@ export async function publishPrimaryMovement(options,request){
       intent=matchesStockIntent(movement,row)
       if(Object.hasOwn(intent,'unitCostRupees'))privateEvidence=privateArrivalEvidence(movement,row,scope,
         envelope.authorityEpoch,envelope.sequence,envelope.payloadSha256)
+      costRequest=arrivalCostRequest(intent,row,scope)
       queueRef=shop.collection('primaryStockQueue').doc(String(envelope.authorityEpoch)).collection('requests').doc(id)
     }else if(requestSnap.exists)changed()
     if(committed.exists){
@@ -620,6 +621,7 @@ export async function publishPrimaryMovement(options,request){
         receipt?.payloadSha256!==envelope.payloadSha256||receipt?.actorUid!==movement.actorUid||receipt?.kind!==movement.kind||
         (mediated&&(receipt.executorUid!==uid||receipt.requestId!==id||row.state!=='confirmed'||
           row.confirmationSha256!==envelope.payloadSha256||row.sequence!==envelope.sequence)))changed()
+      if(costRequest)await verifyArrivalCostResult(tx,shop,costRequest)
       return confirmation
     }
     if(prior.exists||privateSnap.exists||envelope.sequence!==authority.lastConfirmedSequence+1)changed()
@@ -637,6 +639,10 @@ export async function publishPrimaryMovement(options,request){
       balance.authorityEpoch!==envelope.authorityEpoch||balance.onHand!==movement.before||!uuid(balance.operationId)||
       !nonnegative(balance.revision)||balance.revision>authority.lastConfirmedSequence||
       product?.deleted!==false||product.fields?.archived!==false||product.fields.sku!=='BP-'+movement.productId.toUpperCase())changed()
+    if(costRequest){
+      const result=await processAuthorizedPrimaryArrivalCost(tx,options.db,scope.shopId,costRequest)
+      if(!['applied','superseded'].includes(result.status))throw new Error(result.status?.startsWith('waiting-')?'authority-catalog-waiting':'authority-session-changed')
+    }
     tx.update(balanceRef,{onHand:movement.after,revision:envelope.sequence,operationId:id})
     tx.create(operationRef,{schemaVersion:1,actorUid:movement.actorUid,...(mediated?{executorUid:uid,requestId:id}:{}),
       datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
@@ -1224,12 +1230,17 @@ function validateSecondaryStockIntent(raw,requestId){
   try{body=JSON.parse(raw)}catch{deny()}
   if(!['arrival','correction'].includes(body?.kind))deny()
   const common=['schemaVersion','kind','operationId','productId','quantity']
-  const fields=body.kind==='arrival'?(Object.hasOwn(body,'unitCostRupees')?[...common,'unitCostRupees']:common):
-    [...common,'expectedBalance','correctionKind','reason']
+  const fields=body.kind==='arrival'?[...common,...(Object.hasOwn(body,'unitCostRupees')?['unitCostRupees']:[]),
+    ...(Object.hasOwn(body,'costStamp')?['costStamp']:[])]:[...common,'expectedBalance','correctionKind','reason']
   if(!exactShape(body,fields)||body.schemaVersion!==1||body.operationId!==requestId||!uuid(body.productId))deny()
   const q=decimal(body.quantity)
   if(body.kind==='arrival'){
     if(q===0n||Object.hasOwn(body,'unitCostRupees')&&q*decimal(body.unitCostRupees)>9223372036854775807n)deny()
+    if(Object.hasOwn(body,'costStamp')){
+      if(!Object.hasOwn(body,'unitCostRupees')||!exactShape(body.costStamp,['editedAtMillis','counter'])||
+        decimal(body.costStamp.editedAtMillis)>BigInt(Date.now())+300000n)deny()
+      decimal(body.costStamp.counter)
+    }
   }else{
     const expected=decimal(body.expectedBalance)
     if(!['PhysicalCount','Damage','Loss'].includes(body.correctionKind)||typeof body.reason!=='string'||
@@ -1251,7 +1262,7 @@ function stockExecutionPayload(row){
   if(typeof row.payload!=='string'||createHash('sha256').update(row.payload,'utf8').digest('hex')!==row.payloadSha256)deny()
   const intent=validateSecondaryStockIntent(row.payload,row.requestId)
   if(!Object.hasOwn(intent,'unitCostRupees'))return {payload:row.payload}
-  const {unitCostRupees,...publicIntent}=intent,payload=JSON.stringify(publicIntent)
+  const {unitCostRupees,costStamp,...publicIntent}=intent,payload=JSON.stringify(publicIntent)
   return {payload,executionPayloadSha256:createHash('sha256').update(payload,'utf8').digest('hex')}
 }
 // Server-owned single-field queue class: filter before the bounded query,
@@ -1285,6 +1296,22 @@ function matchesStockIntent(movement,row){
   }else if(intent.expectedBalance!==movement.before||intent.correctionKind!==movement.correctionKind||intent.reason!==movement.reason)deny()
   return intent
 }
+// Narrow original-requester metadata; this is not signed by or attributed to
+// the executing Owner. Its stamp was captured by the origin before submission.
+function arrivalCostRequest(intent,row,scope){
+  if(!intent.costStamp)return null
+  if(intent.kind!=='arrival'||!Object.hasOwn(intent,'unitCostRupees')||!hashHex(row.originInstallationId))deny()
+  return {schemaVersion:2,datasetId:scope.datasetId,epoch:scope.liveEpoch,operationId:row.requestId,
+    actorUid:row.requesterUid,deviceId:row.originInstallationId,kind:'edit',...intent.costStamp,
+    changes:[{audience:'private',recordKey:'productCosts-'+intent.productId,fields:{buyingPrice:intent.unitCostRupees},
+      dependencies:['products-'+intent.productId]}]}
+}
+async function verifyArrivalCostResult(tx,shop,request){
+  const result=(await tx.get(shop.collection('liveGenerations').doc(request.epoch).collection('results').doc(request.operationId))).data()
+  if(!result||result.operationId!==request.operationId||result.actorUid!==request.actorUid||
+    result.requestDigest!==digest(request)||!['applied','superseded'].includes(result.status))changed()
+}
+
 /** Immutable private evidence is independent of the request queue retention
  * and is bound to both the original request and signed public movement. */
 function privateArrivalEvidence(movement,row,scope,epoch,sequence,movementPayloadSha256){
@@ -1329,6 +1356,8 @@ async function verifiedStockRequestConfirmation(tx,shop,row,scope,authority){
       row.authorityEpoch,row.sequence,row.confirmationSha256)))changed()
     verifiedPrivateArrivalCost(privateDoc,movement,scope,row.authorityEpoch,row.sequence,row.confirmationSha256)
   }
+  const costRequest=arrivalCostRequest(intent,row,scope)
+  if(costRequest)await verifyArrivalCostResult(tx,shop,costRequest)
   return {operationId:row.requestId,sequence:row.sequence,payloadSha256:row.confirmationSha256}
 }
 function stockRequestResult(row,includePayload=false){
