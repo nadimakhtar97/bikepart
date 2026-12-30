@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
+import { initializeApp, deleteApp } from 'firebase-admin/app'
+import { getAuth } from 'firebase-admin/auth'
+import { processSecondaryStockRequest, processSecondaryCheckoutRequest, readDeviceKey, secondaryStockRequestProofBytes, secondaryRequestProofBytes } from '../src/primary-checkout-authority.mjs'
 import { fixture, db, project } from './helpers.mjs'
 import { processRequest } from '../src/process-request.mjs'
 
@@ -113,4 +116,61 @@ test('private primary arrival costs remain Admin-only after a member is demoted'
   await member.set({active:true,role:'staff',permissions:['receiveStock']})
   assert.equal(await get(privateId),403)
   assert.equal(await get(plainId),200)
+})
+
+
+// Runs the real signed request processor, real emulator Auth token validation
+// and real Firestore transactions independently of the HTTP Functions wrapper.
+test('real eligible queue query and concurrent cross-namespace reservations are bounded and atomic',async()=>{
+  const f=await fixture(),owner=await user(),staff=await user(),shop=db.doc('shops/'+f.shopId)
+  const authApp=initializeApp({projectId:project},randomUUID()), verifier=getAuth(authApp)
+  try{
+    const scope={projectId:project,shopId:f.shopId,datasetId:f.datasetId,liveEpoch:f.epoch,checkoutFence:0}
+    const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),secondary=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+    const primaryKey=keys.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+    const secondaryKey=secondary.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+    const primaryId=readDeviceKey(primaryKey).installationId, secondaryId=readDeviceKey(secondaryKey).installationId
+    await shop.collection('members').doc(owner.localId).set({active:true,role:'owner',permissions:['receiveStock']})
+    await shop.collection('members').doc(staff.localId).set({active:true,role:'staff',permissions:['checkout','receiveStock','correctStock']})
+    await shop.collection('checkoutAuthority').doc('current').set({schemaVersion:1,state:'active',datasetId:f.datasetId,
+      liveEpoch:f.epoch,authorityEpoch:1,primaryInstallationId:primaryId,publicKeySpki:primaryKey,lastConfirmedSequence:0})
+    await shop.collection('checkoutInstallations').doc(secondaryId).set({schemaVersion:1,installationId:secondaryId,
+      publicKeySpki:secondaryKey,enrolledUid:staff.localId,datasetId:f.datasetId,liveEpoch:f.epoch})
+    const make=(action,account,key,installationId,id,payload,stock=true)=>{
+      const envelope={action,scope,authorityEpoch:1,installationId,actorUid:account.localId,requestId:id,
+        payloadSha256:createHash('sha256').update(payload).digest('hex')}
+      return {envelope,payload,signature:sign('sha256',(stock?secondaryStockRequestProofBytes:secondaryRequestProofBytes)(envelope),key.privateKey).toString('base64url')}
+    }
+    const call=(account,request,stock=true)=>(stock?processSecondaryStockRequest:processSecondaryCheckoutRequest)(
+      {config:{projectId:project,shopId:f.shopId},db,auth:verifier,idToken:account.idToken},request)
+    const productId=randomUUID()
+    for(let i=1;i<=21;i++){
+      const id=`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`
+      const body=JSON.stringify({schemaVersion:1,kind:'correction',operationId:id,productId,quantity:'3',expectedBalance:'3',
+        correctionKind:'PhysicalCount',reason:'Synthetic count'})
+      assert.equal((await call(staff,make('submit',staff,secondary,secondaryId,id,body))).state,'pending')
+    }
+    const arrivalId='ffffffff-ffff-4fff-8fff-ffffffffffff'
+    const arrival=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:arrivalId,productId,quantity:'1'})
+    await call(staff,make('submit',staff,secondary,secondaryId,arrivalId,arrival))
+    const page=await call(owner,make('list',owner,keys,primaryId,randomUUID(),''))
+    assert.deepEqual(page.requests.map(row=>row.requestId),[arrivalId])
+    assert.equal(page.requests[0].payload,undefined)
+    await assert.rejects(call(owner,make('claim',owner,keys,primaryId,'00000000-0000-4000-8000-000000000001','')))
+    assert.equal((await call(owner,make('claim',owner,keys,primaryId,arrivalId,''))).state,'claimed')
+    await call(owner,make('reject',owner,keys,primaryId,arrivalId,'stock-changed'))
+    assert.deepEqual((await call(owner,make('list',owner,keys,primaryId,randomUUID(),''))).requests,[])
+    // Both transaction paths read the opposing namespace. Concurrent submit
+    // cannot reserve the same operation identity twice.
+    const id=randomUUID(),stockBody=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:id,productId,quantity:'1'})
+    const cartBody=JSON.stringify({schemaVersion:1,cartId:randomUUID(),cartNumber:'1',editVersion:'1',originDeviceId:randomUUID(),
+      originLabel:'Synthetic',customer:'',customerPhone:'',customerAddress:'',cashRupees:'1',lines:[{productId,quantity:'1',quotedPriceRupees:'1'}]})
+    const both=await Promise.allSettled([call(staff,make('submit',staff,secondary,secondaryId,id,stockBody)),
+      call(staff,make('submit',staff,secondary,secondaryId,id,cartBody,false),false)])
+    assert.equal(both.filter(r=>r.status==='fulfilled').length,1)
+    const [stock,checkout]=await Promise.all([shop.collection('primaryStockRequests').doc(id).get(),shop.collection('primaryCheckoutRequests').doc(id).get()])
+    assert.notEqual(stock.exists,checkout.exists)
+    assert.equal((await shop.collection('checkoutAuthority').doc('current').get()).data().lastConfirmedSequence,0)
+    assert.equal((await shop.collection('stockBalances').doc(productId).get()).exists,false)
+  }finally{await deleteApp(authApp)}
 })
