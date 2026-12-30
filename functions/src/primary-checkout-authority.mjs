@@ -90,6 +90,13 @@ export function requireCheckoutMember(member){
   if(member.role==='staff'&&!member.permissions.includes('checkout'))deny()
 }
 
+// Registering a key is not a checkout grant. Existing stock-only staff
+// need their own proof to submit stock commands without gaining sales access.
+function requireEnrollmentMember(member){
+  requireActiveMember(member)
+  if(member.role==='staff'&&!member.permissions.some(p=>['checkout','editProducts','receiveStock','correctStock'].includes(p)))deny()
+}
+
 /**
  * Precondition for a new ordered publication; no writes are performed here.
  * authenticatedUid comes only from verified Firebase authentication. The caller
@@ -176,7 +183,7 @@ export async function beginPrimaryEnrollment(options,request){
   return options.db.runTransaction(async tx=>{
     const [live,member]=await tx.getAll(shop.collection('sync').doc('live'),shop.collection('members').doc(uid))
     requireAuthorityScope(options.config,live.data(),challenge.scope)
-    requireCheckoutMember(member.data())
+    requireEnrollmentMember(member.data())
     tx.create(shop.collection('checkoutEnrollmentChallenges').doc(challenge.challengeId),
       {schemaVersion:1,challenge,publicKeySpki:request.publicKeySpki,state:'pending'})
     return challenge
@@ -192,7 +199,7 @@ export async function finishPrimaryEnrollment(options,request){
       shop.collection('members').doc(uid),challengeRef)
     const saved=snapshot.data(),challenge=saved?.challenge
     requireAuthorityScope(options.config,live.data(),request.scope)
-    requireCheckoutMember(member.data())
+    requireEnrollmentMember(member.data())
     if(saved?.schemaVersion!==1||!['pending','consumed'].includes(saved.state)||
       challenge?.actorUid!==uid||challenge.challengeId!==request.challengeId||
       challenge.expiresAt<=time(options))deny()

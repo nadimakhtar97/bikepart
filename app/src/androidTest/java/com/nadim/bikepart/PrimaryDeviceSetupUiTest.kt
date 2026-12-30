@@ -44,6 +44,14 @@ class PrimaryDeviceSetupUiTest {
         compose.onNodeWithText("Register this phone").performScrollTo().performClick()
         assertEquals(1, enrolled)
         compose.onNodeWithText("Select primary phone").assertDoesNotExist()
+        compose.runOnIdle { member.value = ShopMembership("stock-staff", ShopRole.Staff, setOf(ShopPermission.ReceiveStock)) }
+        compose.onNodeWithText("Register this phone").performScrollTo().performClick()
+        assertEquals(2, enrolled)
+        compose.onNodeWithText("Select primary phone").assertDoesNotExist()
+        compose.onNodeWithText("Activate this phone").assertDoesNotExist()
+        compose.runOnIdle { member.value = ShopMembership("reader", ShopRole.Staff, setOf(ShopPermission.ReadSales)) }
+        compose.onNodeWithText("Register this phone").assertDoesNotExist()
+        compose.runOnIdle { member.value = owner }
         compose.runOnIdle { state.value = state.value.copy(deviceCode = code, enrollmentVerified = true) }
         compose.onNodeWithText("Copy phone code").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { member.value = TestShopSession.admin }

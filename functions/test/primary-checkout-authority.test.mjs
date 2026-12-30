@@ -1108,3 +1108,17 @@ test('stock request IDs cannot reserve a known shared cart or previous catalog o
     p.db.rows.delete(path)
   }
 })
+
+test('stock-only staff can enroll for inventory commands but cannot be designated as checkout primary',async()=>{
+  const e=enrollmentFixture(),scope=e.f.scope,path=e.base+'/members/staff'
+  e.db.rows.set(path,{active:true,role:'staff',permissions:['receiveStock']})
+  const challenge=await beginPrimaryEnrollment({...e.options,idToken:'staff'},{scope,publicKeySpki:e.f.key})
+  const enrolled=await e.finish(challenge,{idToken:'staff'})
+  assert.equal(enrolled.installationId,e.f.device.installationId)
+  assert.equal(e.db.rows.get(e.base+'/checkoutInstallations/'+enrolled.installationId).enrolledUid,'staff')
+  await assert.rejects(e.select(enrolled.installationId))
+  e.db.rows.set(path,{active:true,role:'staff',permissions:['readSales']})
+  await assert.rejects(beginPrimaryEnrollment({...e.options,idToken:'staff'},{scope,publicKeySpki:e.f.key}))
+  await assert.rejects(e.finish(challenge,{idToken:'staff'}))
+  assert.equal(e.db.rows.has(e.base+'/checkoutAuthority/current'),false)
+})

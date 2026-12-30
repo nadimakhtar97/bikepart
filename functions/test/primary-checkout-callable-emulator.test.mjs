@@ -40,6 +40,17 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   const unauthenticated=await call('BeginEnrollment',null,{scope,publicKeySpki})
   assert.ok([401,403].includes(unauthenticated.status))
   assert.equal((await call('BeginEnrollment',staff,{scope,publicKeySpki})).status,403)
+  await shop.collection('members').doc(staff.uid).update({permissions:['receiveStock']})
+  const stockOnlyKey=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+  const stockOnlyBegin=await call('BeginEnrollment',staff,{scope,publicKeySpki:stockOnlyKey.publicKey.export({type:'spki',format:'der'}).toString('base64url')})
+  assert.equal(stockOnlyBegin.status,200)
+  const stockOnlyChallenge=stockOnlyBegin.payload.result
+  const stockOnlyFinish=await call('FinishEnrollment',staff,{scope,challengeId:stockOnlyChallenge.challengeId,
+    signature:sign('sha256',enrollmentProofBytes(stockOnlyChallenge),stockOnlyKey.privateKey).toString('base64url')})
+  assert.equal(stockOnlyFinish.status,200)
+  assert.equal((await call('PrepareAuthority',admin,{scope,installationId:stockOnlyChallenge.installationId})).status,403)
+  assert.equal((await call('AuthorityStatus',staff,{scope})).payload.result.state,'unconfigured')
+
   assert.equal((await call('BeginEnrollment',owner,{scope,publicKeySpki,actorUid:admin.uid})).status,400)
   const begun=await call('BeginEnrollment',owner,{scope,publicKeySpki})
   assert.equal(begun.status,200)
