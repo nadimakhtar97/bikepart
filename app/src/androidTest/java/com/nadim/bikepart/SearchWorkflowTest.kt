@@ -226,7 +226,14 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithContentDescription("Back").performClick()
                 await("Sort: Fewest pieces first")
                 compose.onNodeWithContentDescription("Search products").assertTextContains("$token 8.000")
-                compose.onNodeWithText("Category: $categoryName").performScrollTo().assertIsDisplayed()
+                // The summary combines all active filters in one text node.
+                compose.onNode(
+                    hasText("Category: $categoryName", substring = true) and
+                        hasText("Make: $makeName", substring = true) and
+                        hasText("Model: Touring", substring = true) and
+                        hasText("Location: $locationName", substring = true) and
+                        hasText("Diameter: 8.000", substring = true),
+                ).performScrollTo().assertIsDisplayed()
                 await("1 matching product")
                 compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
                 scenario.close()
