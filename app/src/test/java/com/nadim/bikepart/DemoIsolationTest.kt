@@ -40,7 +40,7 @@ class DemoIsolationTest {
         assertTrue(code.contains("addDummyData()"))
         assertTrue(code.contains("checkoutNew("))
         assertTrue(code.contains("app.noBackupFilesDir"))
-        assertTrue(code.contains("Shop.open(app, file.absolutePath)"))
+        assertTrue(code.contains("Shop.open(app, file.absolutePath, primarySharedRuntime = false)"))
         assertTrue(code.contains("SQLiteDatabase.deleteDatabase"))
         assertTrue(code.contains("ShopRole.Staff"))
         for (name in listOf("com.google.firebase", "ShopRepository", "ShopSession", "ShopViewModel",

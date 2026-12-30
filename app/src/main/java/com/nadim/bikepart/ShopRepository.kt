@@ -68,6 +68,7 @@ internal class ShopRepository @Inject constructor(
     val openFailure = _openFailure.asStateFlow()
     val validatedConnectivity = connectivity.changes
     private var openedName: String? = null
+    private var openedPrimarySharedRuntime: Boolean? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val generationObserver = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -93,16 +94,18 @@ internal class ShopRepository @Inject constructor(
     suspend fun currentShop(): Shop = withContext(Dispatchers.IO) {
         storageMutex.withLock {
             val name = session.databaseName
+            val primaryRuntime = session.primaryCheckoutEnabled
             val previous = activeShop.value
-            if (previous != null && openedName == name && isCurrent(previous)) return@withLock previous
+            if (previous != null && openedName == name && openedPrimarySharedRuntime == primaryRuntime && isCurrent(previous)) return@withLock previous
 
             // Finish publishing a replacement even if the caller leaves during the open.
             withContext(NonCancellable) {
                 _activeShop.value = null
                 previous?.close()
                 try {
-                    opener.open(name).also {
+                    opener.open(name, primaryRuntime).also {
                         openedName = name
+                        openedPrimarySharedRuntime = primaryRuntime
                         _openFailure.value = null
                         _activeShop.value = it
                     }

@@ -4,6 +4,7 @@ import timber.log.Timber
 import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
+import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.R
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.PrimaryAuthorityStatus
@@ -85,7 +86,7 @@ internal suspend fun ShopDao.projectProductPhotos(datasetId: String, id: String,
     return true
 }
 
-class Shop private constructor(private val database: ShopDatabase, private val photos: ProductPhotos, private val backupDirectory: java.io.File, private val driveDirectory: java.io.File, private val context: Context, private val storage: ShopStorage? = null, private val generation: String? = null) : AutoCloseable {
+class Shop private constructor(private val database: ShopDatabase, private val photos: ProductPhotos, private val backupDirectory: java.io.File, private val driveDirectory: java.io.File, private val context: Context, private val storage: ShopStorage? = null, private val generation: String? = null, private val primarySharedRuntime: Boolean = false) : AutoCloseable {
     val driveBackup = DriveBackup(this, driveDirectory, context)
     private val dao = database.dao()
     private var cartActorUid: String? = null
@@ -544,6 +545,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                     dao.product(opening.productId) != null && (opening.quantity == 0L || history != null)) { "primary-opening-evidence-mismatch" }
                 continue
             }
+            if (primarySharedRuntime) continue // Current follower stock comes only from the verified primary feed.
             if (dao.product(opening.productId) != null && dao.stockSyncHead(opening.productId) == null) {
                 val projected = projectPendingStock(commit.datasetId, opening.productId, opening.quantity, opening.operationId)
                 if (projected == null || dao.balances().single { it.productId == opening.productId }.quantity != projected) {
@@ -560,6 +562,18 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             if (dao.primaryAuthority() != null) {
                 // The signed opening was checked before catalog application. The
                 // local balance may already include later sales and corrections.
+                dao.putLiveRecordVersion(LiveRecordVersionRow("public", "openingStock-${opening.productId}",
+                    canonicalLiveJson(opening.json()), "{}", false, commit.revision))
+                continue
+            }
+            if (primarySharedRuntime) {
+                // Opening evidence is immutable history, not today's stock. A
+                // metadata-only new product has a zero placeholder until the
+                // current authoritative snapshot/feed arrives.
+                if (opening.quantity > 0 && dao.openings(opening.productId).isEmpty()) {
+                    dao.insertOpening(OpeningRow(opening.productId, opening.quantity, opening.recordedAtMillis))
+                    changed = true
+                }
                 dao.putLiveRecordVersion(LiveRecordVersionRow("public", "openingStock-${opening.productId}",
                     canonicalLiveJson(opening.json()), "{}", false, commit.revision))
                 continue
@@ -664,6 +678,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     /** Add a visibly labeled demo batch through the normal stock and checkout paths. */
     internal suspend fun addDummyData(): Unit = activeTransaction {
+        requireLegacyStockWriter()
         val batch = context.getString(R.string.demo, UUID.randomUUID().toString().take(8))
         val category = createCategory(context.getString(R.string.parts, batch))
         val make = createMake(context.getString(R.string.motorcycles, batch))
@@ -2871,7 +2886,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     private suspend fun requireLegacyStockWriter() {
-        check(dao.primaryAuthority() == null) { "Primary checkout authority requires the new stock ledger" }
+        check(!primarySharedRuntime && dao.primaryAuthority() == null) { "Primary checkout authority requires the new stock ledger" }
     }
 
     internal suspend fun installOfflineAllocation(designationId: String, quantities: Map<String, Long>) =
@@ -3464,7 +3479,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     private suspend fun applyConfirmedStockProjection(datasetId: String, productId: String, quantity: Long, revision: Long,
         operationId: String, allocationDesignationId: String?, allocatedQuantity: Long?, sessionCurrent: () -> Boolean,
         advanceVisibleRevision: Boolean = true): Boolean = activeTransaction {
-        if (!sessionCurrent() || dao.primaryAuthority() != null) return@activeTransaction false
+        if (!sessionCurrent() || primarySharedRuntime || dao.primaryAuthority() != null) return@activeTransaction false
         val state = requireNotNull(dao.state())
         val hasAllocation = allocationDesignationId != null || allocatedQuantity != null
         val previousRemote = dao.stockSyncHead(productId)
@@ -3577,7 +3592,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         remoteLines: Map<String, Map<String, Any>>, sessionCurrent: () -> Boolean = { true },
         settleStock: Boolean = false, acknowledgeQueuedSale: Boolean = false,
         confirmedActorUid: String? = null): Boolean = activeTransaction {
-        if (!sessionCurrent() || dao.primaryAuthority() != null) return@activeTransaction false
+        if (!sessionCurrent() || primarySharedRuntime || dao.primaryAuthority() != null) return@activeTransaction false
         val state = requireNotNull(dao.state())
         if (state.datasetId != datasetId) return@activeTransaction false
         val payload = JSONObject(payloadJson)
@@ -3682,7 +3697,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun applyConfirmedStockOperation(datasetId: String, operationId: String, actorUid: String,
         kind: String, productId: String, payloadJson: String, before: Long, after: Long,
         sessionCurrent: () -> Boolean = { true }): Boolean = activeTransaction {
-        if (!sessionCurrent() || dao.primaryAuthority() != null) return@activeTransaction false
+        if (!sessionCurrent() || primarySharedRuntime || dao.primaryAuthority() != null) return@activeTransaction false
         val state = requireNotNull(dao.state())
         if (state.datasetId != datasetId || before < 0 || after < 0) return@activeTransaction false
         val payload = JSONObject(payloadJson)
@@ -4014,13 +4029,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     override fun close() = database.close()
 
     companion object {
-        suspend fun open(context: Context, name: String = "shop.db"): Shop {
+        // Shared runtime is a property of the opened session, not the existence
+        // of a local primary grant. The Debug demo opts into a separate local shop.
+        suspend fun open(context: Context, name: String = "shop.db", primarySharedRuntime: Boolean = BuildConfig.PRIMARY_CHECKOUT_RUNTIME): Shop {
             val storage = ShopStorage(context.applicationContext, name)
             return storage.exclusive {
                 val generation = storage.active
                 val database = openDatabase(context, storage.database(generation))
                 Shop(database, ProductPhotos(storage.photos(generation), context), storage.backups(generation), storage.drive(generation),
-                    context.applicationContext, storage, generation).also {
+                    context.applicationContext, storage, generation, primarySharedRuntime).also {
                     try {
                         it.initialize()
                         ManagedRestoreStaging.cleanAbandoned(context, it.managedRestoreStagingDirectory())
