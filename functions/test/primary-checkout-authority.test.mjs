@@ -736,7 +736,7 @@ test('projection caps each page at 200 distinct products, rejects gaps and retur
   const ids=Array.from({length:201},()=>randomUUID())
   const set=(sequence,productIds,after)=>{
     const operationId=randomUUID()
-    p.db.rows.set(base+'/primaryStockProjectionFeed/'+epoch+'/entries/'+String(sequence).padStart(16,'0'),
+    p.db.rows.set(base+'/primaryStockProjectionFeed/'+String(sequence).padStart(16,'0'),
       {schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
         authorityEpoch:epoch,sequence,operationId,payloadSha256:'a'.repeat(64),kind:'correction',
         stock:productIds.map(productId=>({productId,before:'10',after}))})
@@ -754,7 +754,7 @@ test('projection caps each page at 200 distinct products, rejects gaps and retur
   const second=await read(1)
   assert.equal(second.nextSequence,3);assert.equal(second.stockHeads.length,2)
   assert.deepEqual((await read(3)).stockHeads,[])
-  p.db.rows.delete(base+'/primaryStockProjectionFeed/'+epoch+'/entries/'+String(2).padStart(16,'0'))
+  p.db.rows.delete(base+'/primaryStockProjectionFeed/'+String(2).padStart(16,'0'))
   await assert.rejects(read(1))
 })
 test('fresh stock snapshot pages by stable product ID and catches late inserts through feed cursor',async()=>{
@@ -773,7 +773,7 @@ test('fresh stock snapshot pages by stable product ID and catches late inserts t
   assert.deepEqual(first.stockHeads.map(h=>h.productId),[id(10),id(20)])
   const operationId=randomUUID()
   head(id(5),4,'5',operationId)
-  p.db.rows.set(base+'/primaryStockProjectionFeed/'+epoch+'/entries/'+String(4).padStart(16,'0'),
+  p.db.rows.set(base+'/primaryStockProjectionFeed/'+String(4).padStart(16,'0'),
     {schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
       authorityEpoch:epoch,sequence:4,operationId,payloadSha256:'b'.repeat(64),kind:'opening',
       stock:[{productId:id(5),before:'0',after:'5'}]})
@@ -815,7 +815,7 @@ test('history audience permits own receipt but conceals other cashier and resets
     {scope,authorityEpoch:epoch,afterSequence,limit:20,audienceKey})
   const restricted=await read()
   assert.equal(restricted.entries[0].payload,first.payload)
-  assert.deepEqual(restricted.entries[1],{sequence:2,kind:'hidden'})
+  assert.deepEqual(restricted.entries[1],{sequence:2,authorityEpoch:p.record.authorityEpoch,kind:'hidden'})
   assert.equal(restricted.nextSequence,2)
   assert.deepEqual((await read(2,restricted.audienceKey)).entries,[])
   // Android ignores legacy empty/unknown names; the effective audience must match.
@@ -1553,4 +1553,35 @@ test('secondary opening can include its own custom fields but not unrelated shar
   assert.equal(p.db.rows.get(p.generation+'/publicHeads/attributes-'+def).fields.owner.productId,p.productId)
   assert.deepEqual(p.db.rows.get(p.generation+'/publicHeads/'+p.key).fields.categoryAttributes.attributes[def],{choices:[option]})
   assert.equal(p.db.rows.get(p.generation+'/privateHeads/productCosts-'+p.productId).fields.buyingPrice,'0')
+})
+test('authority epochs share one sequence; new signed writer can use untouched old head and history preserves original epochs',async()=>{
+  const p=movementFixture(),scope=p.f.scope,priorEpoch=p.record.authorityEpoch,nextEpoch=priorEpoch+1
+  const first=p.request();await p.publish(first)
+  const newKey=p.f.other.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  const nextInstallation=readDeviceKey(newKey).installationId
+  // Explicit synthetic authority handoff: recovery transition itself is tested separately.
+  p.db.rows.set(p.authority,{...p.db.rows.get(p.authority),authorityEpoch:nextEpoch,primaryInstallationId:nextInstallation,
+    publicKeySpki:newKey,lastConfirmedSequence:1})
+  assert.equal(p.db.rows.get(p.stock).authorityEpoch,priorEpoch)
+  const options={config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'}
+  const snapshot=()=>authority.readPrimaryStockSnapshotPage(options,{scope,authorityEpoch:nextEpoch,
+    snapshotSequence:null,afterProductId:null,limit:200})
+  assert.equal((await snapshot()).stockHeads[0].authorityEpoch,nextEpoch) // read-only re-fence, no server rewrite
+  assert.equal(p.db.rows.get(p.stock).authorityEpoch,priorEpoch)
+  const base=p.request(p.correction,2),envelope={...base.envelope,authorityEpoch:nextEpoch,installationId:nextInstallation}
+  const next={...base,envelope,signature:sign('sha256',authorityProofBytes(envelope),p.f.other.privateKey).toString('base64url')}
+  await assert.rejects(p.publish(base))
+  await p.publish(next)
+  assert.equal(p.db.rows.get(p.stock).authorityEpoch,nextEpoch)
+  assert.equal(p.db.rows.get(p.stock).onHand,'11')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,2)
+  const projection=await authority.readPrimaryProjectionPage(options,{scope,authorityEpoch:nextEpoch,afterSequence:0,limit:20})
+  assert.deepEqual(projection.entries.map(e=>e.sequence),[1,2]);assert.equal(projection.stockHeads[0].onHand,'11')
+  const history=await authority.readPrimaryHistoryPage(options,{scope,authorityEpoch:nextEpoch,afterSequence:0,limit:20,audienceKey:null})
+  assert.deepEqual(history.entries.map(e=>[e.sequence,e.authorityEpoch]),[[1,priorEpoch],[2,nextEpoch]])
+  assert.equal(history.entries[0].kind,'arrival');assert.equal(history.entries[1].kind,'correction')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,2)
+  p.db.rows.set(p.stock,{...p.db.rows.get(p.stock),authorityEpoch:nextEpoch+1})
+  await assert.rejects(snapshot())
 })

@@ -217,7 +217,7 @@ internal fun primaryHistoryAudience(member: ShopMembership): String {
         .put("role", member.role.wireName).put("permissions", JSONArray(member.permissions.map { it.wireName }.sorted()))))
 }
 
-internal data class PrimaryHistoryEntry(val sequence: Long, val kind: String,
+internal data class PrimaryHistoryEntry(val sequence: Long, val authorityEpoch: Long, val kind: String,
     val operationId: String? = null, val payload: String? = null, val payloadSha256: String? = null)
 
 internal data class PrimaryHistoryPage(val scope: PrimaryCheckoutScope, val authorityEpoch: Long,
@@ -243,18 +243,22 @@ internal data class PrimaryHistoryPage(val scope: PrimaryCheckoutScope, val auth
             require(next in after..last && next - after <= limit && (next > after || next == last))
             val rows = body.getJSONArray("entries")
             require(rows.length().toLong() == next - after && rows.toString().encodeToByteArray().size <= 1_048_576)
+            var previousEpoch = 0L
             val entries = (0 until rows.length()).map { index ->
                 val row = rows.getJSONObject(index)
                 val sequence = row.wireLong("sequence")
+                val originalEpoch = row.wireLong("authorityEpoch")
+                require(originalEpoch in 1..epoch && originalEpoch >= previousEpoch)
+                previousEpoch = originalEpoch
                 require(sequence == after + index + 1)
                 val kind = row.string("kind")
                 when (kind) {
                     "catalog", "hidden" -> {
-                        row.keysExactly(setOf("sequence", "kind"))
-                        PrimaryHistoryEntry(sequence, kind)
+                        row.keysExactly(setOf("sequence", "authorityEpoch", "kind"))
+                        PrimaryHistoryEntry(sequence, originalEpoch, kind)
                     }
                     "sale", "arrival", "correction" -> {
-                        row.keysExactly(setOf("sequence", "kind", "operationId", "payload", "payloadSha256"))
+                        row.keysExactly(setOf("sequence", "authorityEpoch", "kind", "operationId", "payload", "payloadSha256"))
                         val id = row.string("operationId").also(::requireRequestId)
                         val payload = row.string("payload")
                         val hash = row.string("payloadSha256")
@@ -262,7 +266,7 @@ internal data class PrimaryHistoryPage(val scope: PrimaryCheckoutScope, val auth
                         val event = JSONObject(payload)
                         require(event.get("schemaVersion") == 1 && event.string("kind") == kind &&
                             event.string(if (kind == "sale") "saleId" else "operationId") == id)
-                        PrimaryHistoryEntry(sequence, kind, id, payload, hash)
+                        PrimaryHistoryEntry(sequence, originalEpoch, kind, id, payload, hash)
                     }
                     else -> error("invalid-primary-history")
                 }

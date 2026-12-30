@@ -114,7 +114,7 @@ service cloud.firestore {
       match /primaryStockCommits/{operationId} {
         allow read, write: if false;
       }
-      match /primaryStockProjectionFeed/{epoch}/entries/{sequence} {
+      match /primaryStockProjectionFeed/{sequence} {
         allow read, write: if false;
       }
 

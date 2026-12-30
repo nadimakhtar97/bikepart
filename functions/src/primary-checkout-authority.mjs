@@ -516,12 +516,12 @@ export async function publishPrimarySale(options,request){
       const line=sale.lines[i],balance=balances[i].data(),product=products[i].data()
       if(!exactShape(balance,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
         balance.schemaVersion!==1||balance.datasetId!==scope.datasetId||balance.liveEpoch!==scope.liveEpoch||
-        balance.authorityEpoch!==envelope.authorityEpoch||balance.onHand!==line.previousBalance||!uuid(balance.operationId)||
+        (!positive(balance.authorityEpoch)||balance.authorityEpoch>envelope.authorityEpoch)||balance.onHand!==line.previousBalance||!uuid(balance.operationId)||
         !nonnegative(balance.revision)||balance.revision>authority.lastConfirmedSequence||
         product?.deleted!==false||product.fields?.archived!==false||product.fields.sku!==line.sku)changed()
     }
     for(let i=0;i<sale.lines.length;i++){
-      tx.update(refs[i],{onHand:sale.lines[i].resultingBalance,revision:envelope.sequence,operationId:sale.saleId})
+      tx.update(refs[i],{authorityEpoch:envelope.authorityEpoch,onHand:sale.lines[i].resultingBalance,revision:envelope.sequence,operationId:sale.saleId})
     }
     tx.create(saleRef,{schemaVersion:1,actorUid:sale.cashierUid,...(mediated?{executorUid:uid,requestId:mediated.requestId}:{}),datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
       authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:sale.saleId,outcome:'confirmed',
@@ -636,14 +636,14 @@ export async function publishPrimaryMovement(options,request){
     const balance=balanceSnapshot.data(),product=productSnapshot.data()
     if(!exactShape(balance,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
       balance.schemaVersion!==1||balance.datasetId!==scope.datasetId||balance.liveEpoch!==scope.liveEpoch||
-      balance.authorityEpoch!==envelope.authorityEpoch||balance.onHand!==movement.before||!uuid(balance.operationId)||
+      (!positive(balance.authorityEpoch)||balance.authorityEpoch>envelope.authorityEpoch)||balance.onHand!==movement.before||!uuid(balance.operationId)||
       !nonnegative(balance.revision)||balance.revision>authority.lastConfirmedSequence||
       product?.deleted!==false||product.fields?.archived!==false||product.fields.sku!=='BP-'+movement.productId.toUpperCase())changed()
     if(costRequest){
       const result=await processAuthorizedPrimaryArrivalCost(tx,options.db,scope.shopId,costRequest)
       if(!['applied','superseded'].includes(result.status))throw new Error(result.status?.startsWith('waiting-')?'authority-catalog-waiting':'authority-session-changed')
     }
-    tx.update(balanceRef,{onHand:movement.after,revision:envelope.sequence,operationId:id})
+    tx.update(balanceRef,{authorityEpoch:envelope.authorityEpoch,onHand:movement.after,revision:envelope.sequence,operationId:id})
     tx.create(operationRef,{schemaVersion:1,actorUid:movement.actorUid,...(mediated?{executorUid:uid,requestId:id}:{}),
       datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
       authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:id,productId:movement.productId,
@@ -786,7 +786,7 @@ export async function publishPrimaryCatalog(options,request){
       const balance=balanceSnapshot.data(),product=productSnapshot.data()
       if(!exactShape(balance,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
         balance.schemaVersion!==1||balance.datasetId!==scope.datasetId||balance.liveEpoch!==scope.liveEpoch||
-        balance.authorityEpoch!==envelope.authorityEpoch||!uuid(balance.operationId)||
+        (!positive(balance.authorityEpoch)||balance.authorityEpoch>envelope.authorityEpoch)||!uuid(balance.operationId)||
         !nonnegative(balance.revision)||balance.revision>authority.lastConfirmedSequence||
         !product||typeof product.deleted!=='boolean'||typeof product.fields?.archived!=='boolean'||
         product.fields.sku!=='BP-'+catalog.productId.toUpperCase())changed()
@@ -804,7 +804,7 @@ export async function publishPrimaryCatalog(options,request){
     if(catalog.kind==='opening'){
       tx.create(balanceRef,{schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,authorityEpoch:envelope.authorityEpoch,
         onHand:after,revision:envelope.sequence,operationId:id})
-    }else tx.update(balanceRef,{revision:envelope.sequence,operationId:id})
+    }else tx.update(balanceRef,{authorityEpoch:envelope.authorityEpoch,revision:envelope.sequence,operationId:id})
     // Retain the existing public opening evidence shape for the separately
     // authorized immutable Admin opening-cost metadata. The exact signed
     // payload is separately retained for idempotency and audit.
@@ -880,13 +880,12 @@ function requestResult(row,includePayload=false){
 // A bounded, append-only sequence index avoids listing or scanning the
 // entire inventory on every follower sync. This projection carries no PII,
 // buying price, cashier or raw signed payload.
-function projectionRef(shop,epoch,sequence){
-  return shop.collection('primaryStockProjectionFeed').doc(String(epoch)).collection('entries')
-    .doc(String(sequence).padStart(16,'0'))
+function projectionRef(shop,sequence){
+  return shop.collection('primaryStockProjectionFeed').doc(String(sequence).padStart(16,'0'))
 }
 function writeProjectionEvent(tx,shop,evidence,kind,stock){
   const {datasetId,liveEpoch,checkoutFence,authorityEpoch,sequence,operationId,payloadSha256}=evidence
-  tx.create(projectionRef(shop,authorityEpoch,sequence),{schemaVersion:1,datasetId,liveEpoch,checkoutFence,
+  tx.create(projectionRef(shop,sequence),{schemaVersion:1,datasetId,liveEpoch,checkoutFence,
     authorityEpoch,sequence,operationId,payloadSha256,kind,stock})
   writeCheckoutWake(tx,shop,evidence,authorityEpoch)
 }
@@ -907,16 +906,18 @@ export async function readPrimaryProjectionPage(options,request){
       authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==epoch||!nonnegative(authority.lastConfirmedSequence)||
       after>authority.lastConfirmedSequence)changed()
     const through=Math.min(authority.lastConfirmedSequence,after+request.limit)
-    const refs=Array.from({length:through-after},(_,i)=>projectionRef(shop,epoch,after+i+1))
+    const refs=Array.from({length:through-after},(_,i)=>projectionRef(shop,after+i+1))
     const snapshots=refs.length?await tx.getAll(...refs):[]
     const entries=[],affected=new Map()
+    let previousEpoch=0
     for(let i=0;i<snapshots.length;i++){
       const e=snapshots[i].data()
       if(!exactShape(e,['schemaVersion','datasetId','liveEpoch','checkoutFence','authorityEpoch','sequence','operationId',
         'payloadSha256','kind','stock'])||e.schemaVersion!==1||e.datasetId!==scope.datasetId||e.liveEpoch!==scope.liveEpoch||
-        e.checkoutFence!==scope.checkoutFence||e.authorityEpoch!==epoch||e.sequence!==after+i+1||
+        e.checkoutFence!==scope.checkoutFence||!positive(e.authorityEpoch)||e.authorityEpoch>epoch||e.authorityEpoch<previousEpoch||e.sequence!==after+i+1||
         !uuid(e.operationId)||!hashHex(e.payloadSha256)||!['sale','arrival','correction','opening','archive','delete','restore'].includes(e.kind)||
         !Array.isArray(e.stock)||e.stock.length<1||e.stock.length>200)changed()
+      previousEpoch=e.authorityEpoch
       const ids=new Set()
       for(const line of e.stock){
         if(!exactShape(line,['productId','before','after'])||!uuid(line.productId)||ids.has(line.productId))changed()
@@ -925,7 +926,7 @@ export async function readPrimaryProjectionPage(options,request){
       const count=new Set([...affected.keys(),...ids]).size
       if(count>200)break
       entries.push(e)
-      for(const line of e.stock)affected.set(line.productId,{sequence:e.sequence,operationId:e.operationId,onHand:line.after})
+      for(const line of e.stock)affected.set(line.productId,{sequence:e.sequence,authorityEpoch:e.authorityEpoch,operationId:e.operationId,onHand:line.after})
     }
     if(refs.length&&!entries.length)changed()
     const ids=[...affected.keys()].sort(),headRefs=ids.map(id=>shop.collection('stockBalances').doc(id))
@@ -933,11 +934,11 @@ export async function readPrimaryProjectionPage(options,request){
     const stockHeads=heads.map((snap,i)=>{
       const head=snap.data(),expected=affected.get(ids[i])
       if(!exactShape(head,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
-        head.schemaVersion!==1||head.datasetId!==scope.datasetId||head.liveEpoch!==scope.liveEpoch||head.authorityEpoch!==epoch||
+        head.schemaVersion!==1||head.datasetId!==scope.datasetId||head.liveEpoch!==scope.liveEpoch||!positive(head.authorityEpoch)||head.authorityEpoch>epoch||head.authorityEpoch<expected.authorityEpoch||
         !positive(head.revision)||head.revision<expected.sequence||head.revision>authority.lastConfirmedSequence||!uuid(head.operationId)||
-        (head.revision===expected.sequence&&(head.operationId!==expected.operationId||head.onHand!==expected.onHand)))changed()
+        (head.revision===expected.sequence&&(head.authorityEpoch!==expected.authorityEpoch||head.operationId!==expected.operationId||head.onHand!==expected.onHand)))changed()
       decimal(head.onHand)
-      return {productId:ids[i],...head}
+      return {productId:ids[i],...head,authorityEpoch:epoch}
     })
     return {authorityEpoch:epoch,afterSequence:after,nextSequence:after+entries.length,lastConfirmedSequence:authority.lastConfirmedSequence,
       entries:entries.map(e=>({sequence:e.sequence,operationId:e.operationId,productIds:e.stock.map(line=>line.productId)})),stockHeads}
@@ -974,9 +975,9 @@ export async function readPrimaryStockSnapshotPage(options,request){
       if(!uuid(productId)||(previous!==null&&productId<=previous)||
         !exactShape(head,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
         head.schemaVersion!==1||head.datasetId!==scope.datasetId||head.liveEpoch!==scope.liveEpoch||
-        head.authorityEpoch!==epoch||!positive(head.revision)||head.revision>authority.lastConfirmedSequence||!uuid(head.operationId))changed()
+        !positive(head.authorityEpoch)||head.authorityEpoch>epoch||!positive(head.revision)||head.revision>authority.lastConfirmedSequence||!uuid(head.operationId))changed()
       decimal(head.onHand);previous=productId
-      return {productId,...head}
+      return {productId,...head,authorityEpoch:epoch}
     })
     return {authorityEpoch:epoch,snapshotSequence:start,lastConfirmedSequence:authority.lastConfirmedSequence,
       afterProductId:request.afterProductId,nextProductId:previous,done:page.docs.length<=request.limit,stockHeads}
@@ -1007,27 +1008,28 @@ export async function readPrimaryHistoryPage(options,request){
     const audienceKey=createHash('sha256').update(canonical({uid,role:member.role,permissions:granted})).digest('hex')
     if(request.audienceKey!==null&&request.audienceKey!==audienceKey)changed()
     const end=Math.min(status.lastConfirmedSequence,after+request.limit)
-    const refs=Array.from({length:end-after},(_,i)=>projectionRef(shop,epoch,after+i+1))
+    const refs=Array.from({length:end-after},(_,i)=>projectionRef(shop,after+i+1))
     const events=refs.length?await tx.getAll(...refs):[]
     const entries=[]
-    let encodedBytes=0
+    let encodedBytes=0,previousEpoch=0
     for(let i=0;i<events.length;i++){
       const e=events[i].data(),sequence=after+i+1
       if(!e||e.schemaVersion!==1||e.datasetId!==scope.datasetId||e.liveEpoch!==scope.liveEpoch||
-        e.checkoutFence!==scope.checkoutFence||e.authorityEpoch!==epoch||e.sequence!==sequence||
+        e.checkoutFence!==scope.checkoutFence||!positive(e.authorityEpoch)||e.authorityEpoch>epoch||e.authorityEpoch<previousEpoch||e.sequence!==sequence||
         !uuid(e.operationId)||!hashHex(e.payloadSha256)||!['sale','arrival','correction','opening','archive','delete','restore'].includes(e.kind))changed()
-      let entry={sequence,kind:'catalog'}
+      previousEpoch=e.authorityEpoch
+      let entry={sequence,authorityEpoch:e.authorityEpoch,kind:'catalog'}
       if(e.kind==='sale'||e.kind==='arrival'||e.kind==='correction'){
         const original=(await tx.get(shop.collection(e.kind==='sale'?'sales':'stockOperations').doc(e.operationId))).data()
         if(!original||original.schemaVersion!==1||original.datasetId!==scope.datasetId||original.liveEpoch!==scope.liveEpoch||
-          original.authorityEpoch!==epoch||original.sequence!==sequence||original.operationId!==e.operationId||
+          original.authorityEpoch!==e.authorityEpoch||original.sequence!==sequence||original.operationId!==e.operationId||
           original.outcome!=='confirmed'||original.payloadSha256!==e.payloadSha256||typeof original.payloadJson!=='string'||
           createHash('sha256').update(original.payloadJson,'utf8').digest('hex')!==e.payloadSha256)changed()
         if(e.kind==='sale'){
           const canRead=member.role==='admin'||member.permissions.includes('readSales')
           const own=original.actorUid===uid&&(member.role==='admin'||member.role==='owner'||member.permissions.includes('checkout'))
-          entry=canRead||own?{sequence,kind:'sale',operationId:e.operationId,payload:original.payloadJson,
-            payloadSha256:e.payloadSha256}:{sequence,kind:'hidden'}
+          entry=canRead||own?{sequence,authorityEpoch:e.authorityEpoch,kind:'sale',operationId:e.operationId,payload:original.payloadJson,
+            payloadSha256:e.payloadSha256}:{sequence,authorityEpoch:e.authorityEpoch,kind:'hidden'}
         }else{
           const raw=JSON.parse(original.payloadJson)
           if(raw.kind!==e.kind||raw.operationId!==e.operationId||raw.productId!==original.productId||
@@ -1040,7 +1042,7 @@ export async function readPrimaryHistoryPage(options,request){
             if(original.privateCostSeparate===true){
               if(original.privateCostIncluded!==true||Object.hasOwn(raw,'unitCostRupees'))changed()
               const privateDoc=(await tx.get(shop.collection('primaryStockPrivateCosts').doc(e.operationId))).data()
-              unitCost=verifiedPrivateArrivalCost(privateDoc,raw,scope,epoch,sequence,e.payloadSha256)
+              unitCost=verifiedPrivateArrivalCost(privateDoc,raw,scope,e.authorityEpoch,sequence,e.payloadSha256)
             }else if(Object.hasOwn(raw,'unitCostRupees')){
               if(original.privateCostIncluded!==true)changed()
               unitCost=raw.unitCostRupees
@@ -1052,7 +1054,7 @@ export async function readPrimaryHistoryPage(options,request){
             ...(e.kind==='correction'?{correctionKind:raw.correctionKind,reason:raw.reason}:{}),
             ...(unitCost!==undefined?{unitCostRupees:unitCost}:{})}
           const payload=JSON.stringify(clean)
-          entry={sequence,kind:e.kind,operationId:e.operationId,payload,
+          entry={sequence,authorityEpoch:e.authorityEpoch,kind:e.kind,operationId:e.operationId,payload,
             payloadSha256:createHash('sha256').update(payload,'utf8').digest('hex')}
         }
       }
