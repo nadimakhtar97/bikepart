@@ -1,38 +1,53 @@
-# Saved carts
+# Save, reopen and remove a draft
 
 ## Pause and reopen a sale
 
-1. Tap **New sale** from Home or Carts. Add a customer label if it helps you
-   recognize the cart. Tap **Add products**, select a product, enter the
-   number of pieces, then tap **Add to cart**.
-2. Open **Cart actions** (the three-dot menu) and choose **Save and return to
-   carts**. When the customer comes back, open that cart from **Carts** and check
-   the quantity, price, and total before taking cash.
-3. For an available product, tap **+** or **−** to change its quantity by one.
-   Tapping **−** at one piece removes that product when the edit saves; it
-   does not delete the cart. To cancel the entire unfinished bill, choose
-   **Discard cart** in **Cart actions** and confirm. Neither action changes stock.
+1. Tap **New sale** on Home or on the **Sales → Drafts** page. Enter a customer
+   name, phone or address if needed. Tap **Add items**, search or scan a part,
+   and tap an available result to add one piece and return to the draft.
+2. Use **+** and **−** on the item to adjust its quantity. The plus button
+   stops at the available stock. The minus button at one piece removes that
+   line. Use the item’s three-dot menu and **Remove product** to remove all its
+   pieces at once; other lines and the draft remain.
+3. Go **Back** when the customer needs more time. BikePart saves pending
+   valid edits before leaving. There is no separate editor save menu. A
+   completely untouched new draft disappears; a saved customer-only draft
+   stays. Open the draft from **Sales → Drafts** when the customer returns.
+4. Check the items, quantities and current selling prices, then use
+   **Checkout** when ready. The draft is not a sale until checkout completes.
 
-**Saved on this phone** means your latest edits are saved. If you see
-**Changes not saved**, fix the highlighted input or use **Retry saving cart**
-when offered. If BikePart reports that the saved cart changed, **Reload saved
-cart** loads the saved version instead of keeping your unsaved edits.
+To cancel an unfinished bill, return to the Drafts list. Use its row’s three-dot
+menu, choose **Delete draft**, and confirm **Delete**. For several drafts,
+long-press a row, select the others, and use **Delete selected**. Read the
+confirmation before deleting. Deleting a draft or removing an item does not
+change stock or create a receipt.
 
-An unfinished cart does not reserve or deduct stock. Two carts can both ask for
-the last piece. BikePart checks stock again at [cash checkout](cash-checkout.md),
-so check the final cart before taking payment. A selling-price update can change
-the amount on an unfinished cart; it cannot rewrite a completed receipt.
+**Saved on this phone** means the latest valid edit is saved locally, not that
+checkout has completed or that a backup exists. If you see **Changes not saved**,
+correct the highlighted input or use **Retry saving draft** when offered. When
+another edit conflicts, review both versions before choosing retry or **Reload
+saved draft**. Reload replaces your unsaved edits with the saved version.
+Back waits for a successful save when changes are pending.
 
-Like [Odoo POS's active-order list](https://www.odoo.com/documentation/saas-19.1/applications/sales/point_of_sale/use.html#access-the-orders-overview),
-BikePart lets you return to an unfinished sale. The steps above describe the
-same-phone workflow; saving a cart is not the same as completing a sale.
+A draft does not reserve stock. For example, with five brake pads available,
+two drafts may each contain five pads; their saved total quantities are not ten
+reserved pieces. Checkout checks stock again, and only a confirmed sale deducts
+it. In a shared shop, only the designated primary phone can sell offline;
+other phones must send an online request to the primary. See
+[cash checkout](cash-checkout.md) before taking payment.
 
-## What the cart shows
+[Odoo POS 19.0's order workflow](https://www.odoo.com/documentation/19.0/applications/sales/point_of_sale/use.html)
+provides a comparable way to return to ongoing orders. BikePart uses its own
+same-phone draft workflow and primary checkout authority. Fresh-phone setup
+does not restore unfinished drafts from other phones.
 
-Cart rows show the product name, its price per piece, the quantity in this
-cart, and the product total. While a quantity edit is pending, **Saved product
-total** still reflects the last saved quantity. The cart total uses Indian
-number grouping and whole rupees. Cart names use a durable increasing number.
+## What the draft shows
+
+Each line shows the item, quoted selling price, quantity and line total. When
+an edit is not yet saved, the saved total reflects the last committed value.
+The draft total uses Indian number grouping and whole rupees. Draft labels are
+numbered per day and installation; use the customer and date to tell repeated
+labels apart. See [daily draft numbers](daily-drafts.md).
 
 Each new line captures the current selling price in its database transaction.
 Changing a product's selling price updates matching lines in unfinished carts.
@@ -42,10 +57,10 @@ Completed sale snapshots are unchanged by later price edits.
 
 ## Persistence and save behavior
 
-Room schema 9 introduced carts, product-referencing lines and a durable
-numbering sequence. See the [schema history](../app/schemas/README.md) for the
-current table and transaction contract and [local backup](local-backup.md) for
-how to save a copy of the shop.
+The current pre-release Room schema is version 1. See the [schema baseline](../app/schemas/README.md)
+for its lifecycle policy and [local backup](local-backup.md) for how to save a
+copy of the shop. Earlier schema versions are historical, not supported
+migration paths.
 
 Field edits autosave after a 450 ms pause. During a local commit, structural
 actions and navigation are disabled. The screen reports unsaved/saving state until commit
@@ -77,6 +92,12 @@ saved cart and stock. Other-cart demand uses an exact arbitrary-precision sum
 because independent valid carts can together exceed one 64-bit quantity.
 
 ## Historical implementation verification
+
+The original November 2026 checks below describe the earlier cart UI and
+pre-release schemas. They are historical evidence, not current acceptance
+results. Today, start with [CartEditorMenuRemovalWorkflowTest](../app/src/androidTest/java/com/nadim/bikepart/CartEditorMenuRemovalWorkflowTest.kt),
+[CartStockCapStaffWorkflowTest](../app/src/androidTest/java/com/nadim/bikepart/CartStockCapStaffWorkflowTest.kt),
+and [CartWorkflowTest](../app/src/androidTest/java/com/nadim/bikepart/CartWorkflowTest.kt).
 
 The tests use the public `Shop` boundary and actual app UI with file-backed Room;
 there are no mocked cart repositories. `CartsTest` covers all-cart repricing,
