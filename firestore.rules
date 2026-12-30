@@ -97,6 +97,9 @@ service cloud.firestore {
       match /primaryStockCommits/{operationId} {
         allow read, write: if false;
       }
+      match /primaryStockProjectionFeed/{epoch}/entries/{sequence} {
+        allow read, write: if false;
+      }
 
       match /members/{uid} {
         allow get: if admin(shopId) || (request.auth != null && request.auth.uid == uid);

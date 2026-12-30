@@ -285,6 +285,29 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   assert.equal(terminal.payload.result.receipt,undefined)
   assert.deepEqual(terminal.payload.result.terminal,{saleId:raceCartId,sequence:11,payloadSha256:signedDirect.envelope.payloadSha256})
   assert.equal((await stock.get()).data().onHand,'4')
+  await shop.collection('members').doc(staff.uid).update({permissions:[]})
+  let cursor=0
+  const sequences=[]
+  while(cursor<11){
+    const page=await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:cursor,limit:2})
+    assert.equal(page.status,200)
+    const result=page.payload.result
+    assert.equal(result.afterSequence,cursor)
+    assert.equal(result.lastConfirmedSequence,11)
+    assert.ok(result.nextSequence>cursor&&result.nextSequence<=cursor+2)
+    for(const entry of result.entries){
+      assert.deepEqual(Object.keys(entry).sort(),['operationId','productIds','sequence'])
+      sequences.push(entry.sequence)
+    }
+    assert.ok(result.stockHeads.length<=200)
+    const current=result.stockHeads.find(h=>h.productId===productId)
+    if(current)assert.equal(current.onHand,'4')
+    cursor=result.nextSequence
+  }
+  assert.deepEqual(sequences,Array.from({length:11},(_,i)=>i+1))
+  assert.deepEqual((await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:11,limit:2})).payload.result.entries,[])
+  await shop.collection('members').doc(staff.uid).update({active:false})
+  assert.equal((await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:2})).status,403)
   await shop.collection('members').doc(owner.uid).update({active:false})
   assert.equal((await call('AuthorityStatus',owner,{scope})).status,403)
   assert.equal((await call('PublishSale',owner,request)).status,403)
