@@ -262,6 +262,7 @@ internal fun ShopTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions(),
     contentDescription: String = label,
     singleLine: Boolean = true,
+    leadingIcon: Int? = null,
 ) {
     OutlinedTextField(
         value = value,
@@ -272,6 +273,7 @@ internal fun ShopTextField(
         },
         enabled = enabled,
         label = { Text(label) },
+        leadingIcon = leadingIcon?.let { icon -> { Icon(painterResource(icon), contentDescription = null) } },
         supportingText = supporting?.let { { Text(it) } },
         isError = error != null,
         keyboardOptions = keyboardOptions,
