@@ -1,7 +1,8 @@
 # Count and correct stock
 
-In **Stock**, open the part you want to correct. If the app shows 10 pieces,
-choose the action that matches what happened:
+In **Stock**, open the part you want to correct. Tap **Correct stock** under
+Product actions for a correction, or **Receive stock** for a new delivery. If
+the app shows 10 pieces, choose the action that matches what happened:
 
 | What happened | What to enter | Expected stock |
 | --- | --- | --- |
@@ -16,12 +17,16 @@ current stock. Count all bins holding that part before entering the total.
 
 ## Check that it saved
 
-Reopen the part and look under **Stock correction history**. Find your
-reason and the before/after quantities (for example, **10 → 8 pieces**).
+Reopen the part, open its three-dot menu (**More product actions**) and choose
+**Stock correction history** to see the dedicated list. Find your reason and
+the before/after quantities (for example, **10 → 8 pieces**).
 Counting the same quantity still records a check with **No stock change**.
 If a save is uncertain, check history before entering damage or loss again.
-In a shared shop, a correction visible on this phone may still be waiting to
-sync. See [Sync status](sync/live-sync-explainer.md#9-using-it-day-to-day).
+In a shared shop, only the selected primary can commit a correction offline.
+An authorized online secondary submits a request to the primary; waiting or
+processing does not confirm a correction. Check the original request and
+history instead of entering another movement. See
+[Sync status](sync/live-sync-explainer.md#using-sync-status-day-to-day).
 After reducing stock, recheck any open cart for that part: BikePart can lower
 a cart quantity that now exceeds stock.
 

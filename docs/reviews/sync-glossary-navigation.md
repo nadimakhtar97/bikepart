@@ -7,8 +7,8 @@ conflict examples appeared as rows in the glossary.
 own table, and a shop-notebook example separates dataset ID, epoch and revision.
 
 **How to try it:** Open the [sync guide](../sync/live-sync-explainer.md#contents).
-Follow **Small glossary**, then **Conflicts and awkward cases**. In the example,
-a normal edit advances the commit revision without changing the epoch.
+For the current strict primary model, follow **Glossary** and **Using Sync status
+day to day**. The former example described the pre-cutover sync guide.
 
 The [Android offline-first guide](https://developer.android.com/topic/architecture/data-layer/offline-first#model-data)
 explains the local-data pattern. The diary terms describe BikePart's own sync
