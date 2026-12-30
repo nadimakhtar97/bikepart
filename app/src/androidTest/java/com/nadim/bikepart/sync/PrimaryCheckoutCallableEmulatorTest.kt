@@ -52,7 +52,7 @@ class PrimaryCheckoutCallableEmulatorTest {
         val dbName = "primary-activation-" + UUID.randomUUID() + ".db"
         val localShop = Shop.open(context, dbName)
         try {
-            withTimeout(150_000) {
+            withTimeout(240_000) {
                 val owner = FirebaseAuth.getInstance(ownerApp).apply { useEmulator("127.0.0.1", authPort) }
                 val admin = FirebaseAuth.getInstance(adminApp).apply { useEmulator("127.0.0.1", authPort) }
                 val ownerUid = requireNotNull(owner.signInAnonymously().awaitResult().user).uid
@@ -86,7 +86,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 seed("$generation/publicHeads/$categoryKey", mapOf("recordKey" to categoryKey,
                     "fields" to mapOf("name" to category.name, "position" to "0"),
                     "stamps" to mapOf("name" to stamp, "position" to stamp), "deleted" to false,
-                    "dependencies" to emptyList<String>()))
+                    "dependencies" to emptyList<String>(), "recordedAtMillis" to 1000))
                 val cart = localShop.createCart()
                 val version = localShop.saveCart(cart, 0L, "Synthetic", mapOf(productId to "3"))
                 val router = PrimaryCheckoutRouter(signer) { throw PrimaryCheckoutFailure("retry") }
@@ -236,6 +236,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                     localShop.archiveProductAsPrimary(verifiedScope, device, elevated, UUID.randomUUID().toString(), id, active)
                 } }.isFailure)
                 assertTrue(!localShop.snapshot().products.single { it.id == id }.archived)
+                verifyFreshFollower(localShop, scope, root, staffUid, staff, staffApp, firestorePort, functionPort)
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }
@@ -249,6 +250,44 @@ class PrimaryCheckoutCallableEmulatorTest {
             adminApp.delete()
             staffApp.delete()
         }
+    }
+
+    private suspend fun verifyFreshFollower(localShop: Shop, scope: PrimaryCheckoutScope, root: String,
+        staffUid: String, staff: FirebaseAuth, staffApp: FirebaseApp, firestorePort: Int, functionPort: Int) {
+        // A new Staff phone with no receipt/stock-history permission
+        // must still get authoritative stock and must not receive
+        // another cashier's history or the primary's authority.
+        seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff", "permissions" to emptyList<String>()))
+        val readOnly = ShopMembership(staffUid, ShopRole.Staff, emptySet())
+        val staffFirestore = FirebaseFirestore.getInstance(staffApp).apply { useEmulator("127.0.0.1", firestorePort) }
+        val followerClient = PrimaryCheckoutClient(scope, staffUid, PrimaryCheckoutHttpTransport(staff, staffUid, project, functionPort))
+        val downloader = PhoneSetupDownloader(context, staffFirestore.collection("shops").document(shop), staff,
+            primaryProjectionFactory = { verified, actor, current ->
+                check(verified == VerifiedShop(scope.datasetId, scope.liveEpoch) && actor == readOnly && current())
+                PrimaryFreshSetupProjection(followerClient, actor)
+            })
+        val targetName = "real-primary-fresh-phone-" + UUID.randomUUID() + ".db"
+        try {
+            Shop.open(context, targetName, primarySharedRuntime = true).use { target ->
+                val result = downloader.setup(target, readOnly, { true }, { dataset -> downloader.productionStagedShop(dataset) },
+                    VerifiedShop(scope.datasetId, scope.liveEpoch), validateAndActivate = { _, _ ->
+                        error("Strict setup must not use the portable restore path")
+                    })
+                assertEquals(SetupResult.Ready, result)
+            }
+            Shop.open(context, targetName, primarySharedRuntime = true).use { follower ->
+                val status = followerClient.status()
+                val confirmed = requireNotNull(status.lastConfirmedSequence)
+                val epoch = requireNotNull(status.authorityEpoch)
+                assertEquals(localShop.snapshot().products.associate { it.id to it.quantity },
+                    follower.snapshot().products.associate { it.id to it.quantity })
+                assertTrue(follower.salesForTest().isEmpty())
+                assertEquals(confirmed, follower.primaryProjectionSequence(scope, epoch))
+                assertEquals(confirmed, follower.primaryHistorySequence(scope, epoch, readOnly))
+                assertNull(follower.primaryLocalAuthority())
+                assertNull(follower.restoreOrigin())
+            }
+        } finally { context.deleteDatabase(targetName) }
     }
 
     private suspend fun verifySecondaryRequestTransport(localShop: Shop, scope: PrimaryCheckoutScope,
