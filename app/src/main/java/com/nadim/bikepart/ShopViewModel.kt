@@ -316,6 +316,36 @@ class ShopViewModel @Inject internal constructor(
     private val _primaryDeviceSetup = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryDeviceSetupState?>(null)
     internal val primaryDeviceSetup = _primaryDeviceSetup.asStateFlow()
     internal val primaryDeviceSetupError = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal val primaryRequestDashboard = combine(readyShop, access.map { it.membership }.distinctUntilChanged(), phoneSetup,
+        primaryDeviceSetup.map { it?.deviceCode }.distinctUntilChanged()) { opened, member, setup, _ -> Triple(opened, member, setup) }
+        .flatMapLatest { (opened, member, setup) ->
+            if (opened == null || member == null || setup != PhoneSetup.Ready) flowOf(null)
+            else shopRepository.observePrimaryRequestDashboard(opened, member)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), null)
+
+    /** Re-read the durable row before cancelling; an uncertain or claimed
+     * request must never be cancelled using an old dashboard row. */
+    internal fun cancelDashboardRequest(item: com.nadim.bikepart.sync.PrimaryRequestDashboardItem) {
+        if (!primaryCheckoutEnabled || !item.canCancel) return
+        val member = access.value.membership ?: return
+        val current = readyShop.value ?: return
+        val revision = accessRevision
+        if (!member.allows(item.permission)) return
+        write(item.permission, {
+            fun active() = readyShop.value === current && revision == accessRevision && access.value.membership == member
+            if (item.kind == "checkout") {
+                val row = requireNotNull(secondaryCheckoutRequest(item.requestId))
+                check(row.cartId == item.subjectId && row.actorUid == member.uid && row.direction == "outgoing" && row.state == item.state)
+                shopRepository.cancelPrimaryCheckout(this, item.subjectId, item.requestId, member, checkoutAccessStatus(), ::active)
+            } else {
+                val row = requireNotNull(secondaryStockRequest(item.requestId))
+                check(row.productId == item.subjectId && row.kind == item.kind && row.actorUid == member.uid && row.direction == "outgoing" && row.state == item.state)
+                shopRepository.cancelPrimaryStockRequest(this, item.requestId, member, checkoutAccessStatus(), ::active)
+            }
+        }, { syncCoordinator.scheduleOutboxRecovery() }, { syncCoordinator.scheduleOutboxRecovery() })
+    }
+
     private var primaryDeviceSetupJob: Job? = null
 
     private fun publishPrimaryDeviceSetup(next: com.nadim.bikepart.sync.PrimaryDeviceSetupState) {

@@ -1040,6 +1040,7 @@ private fun AuthorizedShopApp(
                                             val primarySetup by model.primaryDeviceSetup.collectAsStateWithLifecycle()
                                             val primarySetupError by model.primaryDeviceSetupError.collectAsStateWithLifecycle()
                                             val accessRechecking by model.setupBusy.collectAsStateWithLifecycle()
+                                            val requestDashboard by model.primaryRequestDashboard.collectAsStateWithLifecycle()
                                             LaunchedEffect(primaryCheckoutEnabled, checkoutAccess, remoteAccessVerified, primaryCheckoutStatus?.state, busy) {
                                                 if (primaryCheckoutEnabled && !busy) model.refreshPrimaryDeviceSetup()
                                             }
@@ -1051,6 +1052,8 @@ private fun AuthorizedShopApp(
                                                 primarySetup = primarySetup,
                                                 primarySetupVerifiedAccess = checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified,
                                                 accessRechecking = accessRechecking,
+                                                requestDashboard = requestDashboard,
+                                                onCancelDashboardRequest = model::cancelDashboardRequest,
                                                 primarySetupError = primarySetupError,
                                                 onRefreshPrimarySetup = { model.refreshPrimaryDeviceSetup(clearError = true) },
                                                 onEnrollPrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Enroll) },

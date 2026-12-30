@@ -12,6 +12,7 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.mayRegisterPrimaryDevice
 import com.nadim.bikepart.sync.ShopPermission
 import java.time.ZoneId
 import javax.inject.Inject
@@ -158,6 +159,12 @@ internal class ShopRepository @Inject constructor(
         actorUid: String,
         actorCurrent: () -> Boolean,
     ): Sale = checkoutCompletion(shop, cartId, expectedVersion, cash, actorUid, actorCurrent).sale
+
+    internal fun observePrimaryRequestDashboard(shop: Shop, member: ShopMembership): Flow<com.nadim.bikepart.sync.PrimaryRequestDashboard?> {
+        if (!session.primaryCheckoutEnabled || !isCurrent(shop) || !member.mayRegisterPrimaryDevice()) return flowOf(null)
+        val device = try { session.primaryCheckoutDevice() } catch (_: Exception) { null } ?: return flowOf(null)
+        return shop.observePrimaryRequestDashboard(member, device.publicIdentity.installationId).untilShopReplaced(null)
+    }
 
     internal fun observePrimaryCheckoutNotice(shop: Shop, cartId: String, member: ShopMembership):
         Flow<com.nadim.bikepart.sync.PrimaryCheckoutNotice?> =

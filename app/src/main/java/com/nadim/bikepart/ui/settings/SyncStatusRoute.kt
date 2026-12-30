@@ -56,6 +56,8 @@ internal fun SyncStatusRoute(
     onSelectPrimaryDevice: (String) -> Unit = {},
     onActivatePrimaryDevice: () -> Unit = {},
     accessRechecking: Boolean = false,
+    requestDashboard: com.nadim.bikepart.sync.PrimaryRequestDashboard? = null,
+    onCancelDashboardRequest: (com.nadim.bikepart.sync.PrimaryRequestDashboardItem) -> Unit = {},
 ) {
     val member = LocalShopMembership.current
     val adminCards = !primaryCheckoutEnabled || member?.role == ShopRole.Admin
@@ -71,9 +73,12 @@ internal fun SyncStatusRoute(
             if (adminCards || member?.allows(ShopPermission.EditProducts) == true) ProductEditsCard(liveSync)
             ConnectionCard(liveSync)
             if (adminCards) PhotoSyncCard(photoStatus, shop.managedPhotoMode, shop.managedPhotoPendingCount)
-            if (primaryCheckoutEnabled) PrimaryDeviceControls(primarySetup, primarySetupVerifiedAccess, busy,
-                primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice)
-            else OfflineCheckoutControls(
+            if (primaryCheckoutEnabled) {
+                PrimaryDeviceControls(primarySetup, primarySetupVerifiedAccess, busy,
+                    primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice)
+                PrimaryRequestsCard(requestDashboard?.takeIf { it.member == member && it.datasetId == shop.datasetId },
+                    primarySetupVerifiedAccess, busy, onCancelDashboardRequest)
+            } else OfflineCheckoutControls(
                 shop = shop,
                 stockSync = stockSync,
                 busy = busy,

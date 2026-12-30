@@ -60,6 +60,8 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     var photoReceiver: PrivateProductPhotoSync? = null
     override var managedPhotosEnabled: Boolean = false
     override var primaryCheckoutEnabled: Boolean = false
+    var primaryDeviceOverride: com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner? = null
+    override fun primaryCheckoutDevice() = primaryDeviceOverride
     var primaryCheckoutRunner: com.nadim.bikepart.sync.PrimaryCheckoutDrainRunner? = null
     override fun primaryCheckoutRunner(datasetId: String, marker: LiveMarker, member: ShopMembership,
         current: () -> Boolean) = primaryCheckoutRunner
