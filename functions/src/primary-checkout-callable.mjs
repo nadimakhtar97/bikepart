@@ -1,7 +1,7 @@
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 import { beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority,
-  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation } from './primary-checkout-authority.mjs'
+  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale } from './primary-checkout-authority.mjs'
 
 const actions={
   beginEnrollment:{keys:['scope','publicKeySpki'],run:beginPrimaryEnrollment},
@@ -10,6 +10,7 @@ const actions={
     primaryAuthorityStatus(await preparePrimaryAuthority(options,data))},
   beginActivation:{keys:['scope'],run:beginPrimaryActivation},
   finishActivation:{keys:['scope','challengeId','signature'],run:finishPrimaryActivation},
+  publishSale:{keys:['envelope','payload','signature'],run:publishPrimarySale},
   // Name this endpoint primaryCheckoutAuthorityStatus to avoid exposing raw records.
   authorityStatus:{keys:['scope'],run:readPrimaryAuthorityStatus},
 }
@@ -19,6 +20,11 @@ function shape(value,keys){
 }
 function parse(action,data){
   shape(data,actions[action].keys)
+  if(action==='publishSale'){
+    if(typeof data.payload!=='string'||Buffer.byteLength(data.payload,'utf8')>480000||
+      typeof data.signature!=='string'||data.signature.length>144)throw new Error('invalid-authority-request')
+    return data // Strict signed envelope and complete receipt validation occurs in the transaction service.
+  }
   shape(data.scope,['projectId','shopId','datasetId','liveEpoch','checkoutFence'])
   if(Object.entries(data.scope).some(([key,value])=>key==='checkoutFence'?!Number.isSafeInteger(value):
     typeof value!=='string'||value.length<1||value.length>128))throw new Error('invalid-authority-request')
@@ -42,8 +48,8 @@ const errorMap={
 }
 
 /** Actual callable transport, deliberately NOT exported from deployed index.mjs.
- * This API can prepare and activate an empty first installation; there is no stock
- * write callable in this phase. Only trusted config provides project/shop.
+ * This API permits empty first activation and ordered signed sale publication.
+ * No deployed export or live client uses it yet. Only trusted config provides project/shop.
  */
 export function primaryCheckoutCallableHandler(options,action){
   if(!Object.hasOwn(actions,action))throw new Error('invalid-authority-request')

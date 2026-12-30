@@ -4,6 +4,7 @@
 // sequence in the same transaction before applying a mutation.
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
 import { uuid } from './validate.mjs'
+import { decimal } from './lww.mjs'
 
 const hashHex=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
 const identifier=value=>typeof value==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -95,7 +96,7 @@ export function requireCheckoutMember(member){
  * A previously published operation needs immutable receipt lookup by its
  * original ID; this gate deliberately does not permit replaying its deduction.
  */
-export async function authorizePrimaryPublication(tx,db,config,{authenticatedUid,envelope,payloadBytes,signature}){
+async function readAuthorizedPrimaryPublication(tx,db,config,{authenticatedUid,envelope,payloadBytes,signature}){
   // Shape validation also ensures safe paths and safe integer sequence.
   authorityProofBytes(envelope)
   if(!userId(authenticatedUid)||authenticatedUid!==envelope.actorUid||
@@ -114,10 +115,14 @@ export async function authorizePrimaryPublication(tx,db,config,{authenticatedUid
     authority.datasetId!==scope.datasetId||authority.liveEpoch!==scope.liveEpoch||
     authority.authorityEpoch!==envelope.authorityEpoch||
     authority.primaryInstallationId!==envelope.installationId||
-    !nonnegative(authority.lastConfirmedSequence)||
-    envelope.sequence!==authority.lastConfirmedSequence+1)changed()
+    !nonnegative(authority.lastConfirmedSequence))changed()
   if(!verifyAuthorityProof(authority.publicKeySpki,envelope,signature))deny()
-  return {authorityRef,authority}
+  return {authorityRef,authority,shop}
+}
+export async function authorizePrimaryPublication(tx,db,config,proof){
+  const result=await readAuthorizedPrimaryPublication(tx,db,config,proof)
+  if(proof.envelope.sequence!==result.authority.lastConfirmedSequence+1)changed()
+  return result
 }
 
 const ENROLLMENT_TTL_MILLIS=5*60*1000
@@ -352,5 +357,104 @@ export async function finishPrimaryActivation(options,request){
     tx.update(authorityRef,{state:'active'})
     tx.update(challengeRef,{state:'consumed'})
     return primaryAuthorityStatus(active)
+  })
+}
+
+
+/** Parse only the signed local-sale protocol. This deliberately does not accept
+ * a secondary cashier different from the authenticated primary executor;
+ * mediated requests will require separate committed request evidence.
+ * Exact decimal strings survive the Android Long / JavaScript boundary.
+ */
+function validatePrimarySale(raw,envelope){
+  let sale
+  try{sale=JSON.parse(raw)}catch{deny()}
+  const optional=['customerPhone','draftDisplay']
+  const required=['schemaVersion','kind','cashierUid','saleId','cartId','cartNumber','customer','recordedAt',
+    'totalRupees','cashRupees','changeRupees','originDeviceId','originLabel','deviceId','lines']
+  if(!exactShape(sale,[...required,...optional.filter(key=>sale&&Object.hasOwn(sale,key))])||
+    sale.schemaVersion!==1||sale.kind!=='sale'||sale.cashierUid!==envelope.actorUid||
+    sale.saleId!==envelope.operationId||sale.cartId!==sale.saleId||!uuid(sale.deviceId)||!uuid(sale.originDeviceId)||
+    !Array.isArray(sale.lines)||sale.lines.length<1||sale.lines.length>200)deny()
+  const boundedText=(value,max)=>typeof value==='string'&&Buffer.byteLength(value,'utf8')<=max&&!value.includes('\0')
+  if(!boundedText(sale.customer,512)||!boundedText(sale.originLabel,512)||
+    (Object.hasOwn(sale,'customerPhone')&&!boundedText(sale.customerPhone,128)))deny()
+  if(Object.hasOwn(sale,'draftDisplay')){
+    const d=sale.draftDisplay
+    if(!exactShape(d,['version','day','ordinal'])||d.version!==1||typeof d.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.day)||
+      decimal(d.ordinal)<1n||decimal(d.ordinal)>=9223372036854775807n)deny()
+  }
+  if(decimal(sale.cartNumber)<1n||decimal(sale.recordedAt)>BigInt(Number.MAX_SAFE_INTEGER))deny()
+  const total=decimal(sale.totalRupees),cash=decimal(sale.cashRupees),change=decimal(sale.changeRupees)
+  if(cash<total||cash-total!==change)deny()
+  const seen=new Set()
+  let sum=0n
+  for(const line of sale.lines){
+    if(!exactShape(line,['productId','sku','title','category','description','fitment','quantity','quotedPriceRupees','previousBalance','resultingBalance','movement'])||
+      !uuid(line.productId)||seen.has(line.productId)||line.sku!=='BP-'+line.productId.toUpperCase()||
+      !['title','category','description','fitment'].every(key=>boundedText(line[key],4096)))deny()
+    seen.add(line.productId)
+    const quantity=decimal(line.quantity),before=decimal(line.previousBalance),after=decimal(line.resultingBalance)
+    if(quantity<1n||before<quantity||before-quantity!==after||line.movement!==('-'+quantity.toString()))deny()
+    sum+=quantity*decimal(line.quotedPriceRupees)
+    if(sum>9223372036854775807n)deny()
+  }
+  if(sum!==total)deny()
+  return sale
+}
+
+/** Atomic ordered server projection of one signed primary Room sale. The new
+ * balance representation uses exact decimal strings; no legacy allocations or
+ * checkout holds are carried forward. A primary opening/stock mutation writer
+ * must initialize these balances before this sale writer can consume them.
+ * Only the local test harness exposes this until the complete runtime cutover.
+ */
+export async function publishPrimarySale(options,request){
+  if(!exactShape(request,['envelope','payload','signature'])||typeof request.payload!=='string'||
+    Buffer.byteLength(request.payload,'utf8')>480000)deny()
+  const uid=await verifiedUid(options),envelope=request.envelope
+  authorityProofBytes(envelope)
+  const payloadBytes=Buffer.from(request.payload,'utf8')
+  let sale
+  try{sale=validatePrimarySale(request.payload,envelope)}catch{deny()}
+  return options.db.runTransaction(async tx=>{
+    const {authorityRef,authority,shop}=await readAuthorizedPrimaryPublication(tx,options.db,options.config,{
+      authenticatedUid:uid,envelope,payloadBytes,signature:request.signature})
+    const scope=envelope.scope,saleRef=shop.collection('sales').doc(sale.saleId)
+    const commitRef=shop.collection('primaryStockCommits').doc(sale.saleId)
+    const confirmation={outcome:'confirmed',operationId:sale.saleId,sequence:envelope.sequence,payloadSha256:envelope.payloadSha256}
+    const evidence={schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
+      authorityEpoch:envelope.authorityEpoch,installationId:envelope.installationId,actorUid:uid,...confirmation}
+    const [committed,priorSale]=await tx.getAll(commitRef,saleRef)
+    if(committed.exists){
+      const original=committed.data(),receipt=priorSale.data()
+      if(!exactShape(original,Object.keys(evidence))||Object.keys(evidence).some(key=>original[key]!==evidence[key])||
+        envelope.sequence>authority.lastConfirmedSequence||receipt?.payloadJson!==request.payload||
+        receipt?.payloadSha256!==envelope.payloadSha256||receipt?.actorUid!==uid)changed()
+      return confirmation
+    }
+    if(priorSale.exists||envelope.sequence!==authority.lastConfirmedSequence+1)changed()
+    const generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+    const refs=sale.lines.map(line=>shop.collection('stockBalances').doc(line.productId))
+    const heads=sale.lines.map(line=>generation.collection('publicHeads').doc('products-'+line.productId))
+    const balances=await tx.getAll(...refs),products=await tx.getAll(...heads)
+    for(let i=0;i<sale.lines.length;i++){
+      const line=sale.lines[i],balance=balances[i].data(),product=products[i].data()
+      if(!exactShape(balance,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
+        balance.schemaVersion!==1||balance.datasetId!==scope.datasetId||balance.liveEpoch!==scope.liveEpoch||
+        balance.authorityEpoch!==envelope.authorityEpoch||balance.onHand!==line.previousBalance||!uuid(balance.operationId)||
+        !nonnegative(balance.revision)||balance.revision>authority.lastConfirmedSequence||
+        product?.deleted!==false||product.fields?.archived!==false||product.fields.sku!==line.sku)changed()
+    }
+    for(let i=0;i<sale.lines.length;i++){
+      tx.update(refs[i],{onHand:sale.lines[i].resultingBalance,revision:envelope.sequence,operationId:sale.saleId})
+    }
+    tx.create(saleRef,{schemaVersion:1,actorUid:uid,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+      authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:sale.saleId,outcome:'confirmed',
+      payloadSha256:envelope.payloadSha256,payloadJson:request.payload,
+      receipt:{recordedAt:Number(sale.recordedAt),customer:sale.customer,customerPhone:sale.customerPhone??''}})
+    tx.create(commitRef,evidence)
+    tx.update(authorityRef,{lastConfirmedSequence:envelope.sequence})
+    return confirmation
   })
 }

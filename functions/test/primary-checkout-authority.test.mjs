@@ -267,3 +267,66 @@ test('activation expiry, permission revocation, and changed checkout fence are f
   await assert.rejects(e.finish(next))
   assert.equal(e.db.rows.get(e.path).state,'preparing')
 })
+
+
+function saleFixture(){
+  const p=publicationFixture(),base='shops/'+p.config.shopId
+  const productId=randomUUID(),saleId=randomUUID(),deviceId=randomUUID()
+  const stock=base+'/stockBalances/'+productId
+  const head=base+'/liveGenerations/'+p.f.scope.liveEpoch+'/publicHeads/products-'+productId
+  const record={schemaVersion:1,datasetId:p.f.scope.datasetId,liveEpoch:p.f.scope.liveEpoch,authorityEpoch:p.record.authorityEpoch,
+    onHand:'10',revision:0,operationId:randomUUID()}
+  p.db.rows.set(stock,record)
+  p.db.rows.set(head,{deleted:false,fields:{sku:'BP-'+productId.toUpperCase(),archived:false}})
+  const sale={schemaVersion:1,kind:'sale',cashierUid:'owner',saleId,cartId:saleId,cartNumber:'1',customer:'Synthetic',
+    recordedAt:'12345',totalRupees:'50',cashRupees:'100',changeRupees:'50',originDeviceId:deviceId,originLabel:'Counter',
+    deviceId,lines:[{productId,sku:'BP-'+productId.toUpperCase(),title:'Part',category:'Synthetic',description:'',fitment:'',
+      quantity:'2',quotedPriceRupees:'25',previousBalance:'10',resultingBalance:'8',movement:'-2'}]}
+  const options={config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'}
+  const request=(payload=sale,overrides={},key=p.f.keys.privateKey)=>{
+    const body=JSON.stringify(payload),envelope={...p.envelope,operationId:payload.saleId,payloadSha256:createHash('sha256').update(body).digest('hex'),...overrides}
+    return {envelope,payload:body,signature:sign('sha256',authorityProofBytes(envelope),key).toString('base64url')}
+  }
+  const publish=(req=request())=>authority.publishPrimarySale(options,req)
+  return {...p,base,stock,head,record,sale,request,publish}
+}
+
+test('primary sale commits exact stock, immutable receipt and sequence once; retries return same confirmation',async()=>{
+  const p=saleFixture(),req=p.request()
+  const result=await p.publish(req)
+  assert.deepEqual(result,{outcome:'confirmed',operationId:p.sale.saleId,sequence:1,payloadSha256:req.envelope.payloadSha256})
+  assert.equal(p.db.rows.get(p.stock).onHand,'8')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,1)
+  const saved=p.db.rows.get(p.base+'/sales/'+p.sale.saleId)
+  assert.equal(saved.actorUid,'owner')
+  assert.equal(saved.payloadJson,req.payload)
+  const after=structuredClone(p.db.rows)
+  assert.deepEqual(await p.publish(req),result)
+  await assert.rejects(p.publish(p.request({...p.sale,customer:'altered'})))
+  assert.deepEqual(p.db.rows,after)
+})
+
+test('primary publication rejects sequence jumps, stale/invalid balances, modified payload, incorrect cashier and totals without partial writes',async()=>{
+  const p=saleFixture(),initial=structuredClone(p.db.rows)
+  const invalid=[p.request(p.sale,{sequence:2}),p.request(p.sale,{},p.f.other.privateKey),
+    p.request({...p.sale,cashierUid:'different'}),p.request({...p.sale,totalRupees:'51'}),
+    p.request({...p.sale,lines:[{...p.sale.lines[0],previousBalance:'11',resultingBalance:'9'}]}),
+    p.request({...p.sale,lines:[p.sale.lines[0],p.sale.lines[0]]}),
+    {...p.request(),payload:JSON.stringify({...p.sale,customer:'altered'})}]
+  for(const req of invalid){await assert.rejects(p.publish(req));assert.deepEqual(p.db.rows,initial)}
+  p.db.rows.set(p.head,{deleted:true,fields:{sku:p.sale.lines[0].sku,archived:false}})
+  await assert.rejects(p.publish())
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+})
+
+test('primary publication retains exact signed 64-bit quantities and denies a retired epoch',async()=>{
+  const p=saleFixture(),large='9007199254740993',remaining='9007199254740991'
+  p.db.rows.set(p.stock,{...p.record,onHand:large})
+  const sale={...p.sale,lines:[{...p.sale.lines[0],previousBalance:large,resultingBalance:remaining}]}
+  const req=p.request(sale)
+  await p.publish(req)
+  assert.equal(p.db.rows.get(p.stock).onHand,remaining)
+  p.db.rows.set(p.authority,{...p.db.rows.get(p.authority),state:'retired'})
+  await assert.rejects(p.publish(req))
+})

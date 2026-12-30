@@ -39,7 +39,7 @@ test('authority records cannot be written by a client, and presence freezes dire
   await ref.set(head)
   const authority={schemaVersion:1,state:'preparing',datasetId:f.datasetId,liveEpoch:f.epoch,authorityEpoch:1,
     primaryInstallationId:'a'.repeat(64),publicKeySpki:'opaque-test-only',lastConfirmedSequence:0}
-  for(const path of ['checkoutAuthority/current','checkoutInstallations/'+randomUUID(),'checkoutEnrollmentChallenges/'+randomUUID(),'checkoutActivationChallenges/'+randomUUID()])
+  for(const path of ['checkoutAuthority/current','checkoutInstallations/'+randomUUID(),'checkoutEnrollmentChallenges/'+randomUUID(),'checkoutActivationChallenges/'+randomUUID(),'primaryStockCommits/'+randomUUID()])
     await commit(admin.idToken,f.shopId,[[path,authority]],403)
   const designation={datasetId:f.datasetId,designationId:'b'.repeat(64)}
   await commit(admin.idToken,f.shopId,[['offlineCheckout/current',designation]],200)
