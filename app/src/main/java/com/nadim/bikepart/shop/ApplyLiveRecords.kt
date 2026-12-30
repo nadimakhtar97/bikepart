@@ -98,31 +98,41 @@ private suspend fun ShopDao.applyLiveCartRecords(commit: LiveCommit, session: Li
 }
 
 /** Private projections are fetched/applied only for a verified Admin audience. */
+internal suspend fun ShopDao.applyTrustedSetupPrivate(records: List<com.nadim.bikepart.sync.SetupCatalogVersion>,
+    session: LiveSyncSession, verifyPhoto: suspend (PhotoReference) -> Boolean): Boolean {
+    var changed = false
+    for ((revision, record) in records) {
+        changed = applyLivePrivateRecords(LiveCommit(session.datasetId, session.epoch, "private", revision,
+            listOf(record), "", ""), session, verifyPhoto, trustedSetup = true) || changed
+    }
+    return changed
+}
+
 private suspend fun ShopDao.applyLivePrivateRecords(commit: LiveCommit, session: LiveSyncSession,
-    verifyPhoto: suspend (PhotoReference) -> Boolean,
+    verifyPhoto: suspend (PhotoReference) -> Boolean, trustedSetup: Boolean = false,
 ): Boolean {
     require(session.member.role == ShopRole.Admin) { "private-audience-denied" }
     // Preflight the new immutable evidence before applying any record in its private commit.
     // A delayed public opening must not leave a partially applied current-price change.
-    commit.records.filter { it.recordKey.startsWith("openingCosts-") }.forEach { verifyLiveOpeningCost(it) }
+    commit.records.filter { it.recordKey.startsWith("openingCosts-") }.forEach { verifyLiveOpeningCost(it, trustedSetup) }
     var changed = false
     for (incoming in commit.records) {
         changed = when (incoming.recordKey.substringBefore('-')) {
-            "productCosts" -> applyLivePrivateCost(incoming, commit.revision) || changed
-            "openingCosts" -> applyLiveOpeningCost(incoming, commit.revision) || changed
-            "productPhotos" -> applyLivePrivatePhotos(incoming, commit.revision, verifyPhoto) || changed
+            "productCosts" -> applyLivePrivateCost(incoming, commit.revision, trustedSetup) || changed
+            "openingCosts" -> applyLiveOpeningCost(incoming, commit.revision, trustedSetup) || changed
+            "productPhotos" -> applyLivePrivatePhotos(incoming, commit.revision, verifyPhoto, trustedSetup) || changed
             else -> throw IllegalArgumentException("private-audience-shape")
         }
     }
     return changed
 }
 
-private suspend fun ShopDao.applyLivePrivateCost(incoming: LiveRecord, revision: Long): Boolean {
+private suspend fun ShopDao.applyLivePrivateCost(incoming: LiveRecord, revision: Long, trustedSetup: Boolean): Boolean {
     require(incoming.recordKey.startsWith("productCosts-")) { "private-audience-shape" }
     require(incoming.fields.length() == 1 && incoming.fields.has("buyingPrice")) { "invalid-private-cost" }
     val productId = incoming.recordKey.removePrefix("productCosts-")
     val product = product(productId) ?: throw LiveApplyDeferred("waiting-dependency")
-    require(!product.deleted) { "product-deleted" }
+    require(trustedSetup || !product.deleted) { "product-deleted" }
     val accepted = mergeLiveAccepted(incoming, liveRecordVersion("private", incoming.recordKey))
     val buyingPrice = accepted.fields.liveDecimal("buyingPrice")
     var changed = false
@@ -136,12 +146,12 @@ private suspend fun ShopDao.applyLivePrivateCost(incoming: LiveRecord, revision:
 }
 
 /** Bind historical cost to the accepted original opening, never a later stock movement. */
-private suspend fun ShopDao.verifyLiveOpeningCost(incoming: LiveRecord): OpeningRow {
+private suspend fun ShopDao.verifyLiveOpeningCost(incoming: LiveRecord, trustedSetup: Boolean): OpeningRow {
     require(incoming.recordKey.startsWith("openingCosts-") && !incoming.deleted) { "invalid-opening-cost" }
     validateLiveFields(incoming.recordKey, incoming.fields, complete = true)
     val productId = incoming.recordKey.removePrefix("openingCosts-")
     val product = product(productId) ?: throw LiveApplyDeferred("waiting-dependency")
-    require(!product.deleted) { "product-deleted" }
+    require(trustedSetup || !product.deleted) { "product-deleted" }
     val evidence = liveRecordVersion("public", "openingStock-$productId")
         ?: throw LiveApplyDeferred("waiting-opening-evidence")
     val opening = openings(productId).singleOrNull() ?: throw LiveApplyDeferred("waiting-opening-history")
@@ -155,8 +165,8 @@ private suspend fun ShopDao.verifyLiveOpeningCost(incoming: LiveRecord): Opening
     return opening
 }
 
-private suspend fun ShopDao.applyLiveOpeningCost(incoming: LiveRecord, revision: Long): Boolean {
-    val opening = verifyLiveOpeningCost(incoming)
+private suspend fun ShopDao.applyLiveOpeningCost(incoming: LiveRecord, revision: Long, trustedSetup: Boolean): Boolean {
+    val opening = verifyLiveOpeningCost(incoming, trustedSetup)
     val value = incoming.fields.liveDecimal("buyingPrice")
     val changed = opening.buyingPriceRupees != value
     if (changed) check(applyVerifiedOpeningCost(opening.productId, value) == 1)
@@ -166,12 +176,12 @@ private suspend fun ShopDao.applyLiveOpeningCost(incoming: LiveRecord, revision:
 }
 
 private suspend fun ShopDao.applyLivePrivatePhotos(incoming: LiveRecord, revision: Long,
-    verifyPhoto: suspend (PhotoReference) -> Boolean,
+    verifyPhoto: suspend (PhotoReference) -> Boolean, trustedSetup: Boolean,
 ): Boolean {
     require(incoming.recordKey.startsWith("productPhotos-")) { "private-audience-shape" }
     val productId = incoming.recordKey.removePrefix("productPhotos-")
     val product = product(productId) ?: throw LiveApplyDeferred("waiting-dependency")
-    require(!product.deleted) { "product-deleted" }
+    require(trustedSetup || !product.deleted) { "product-deleted" }
     val accepted = mergeLiveAccepted(incoming, liveRecordVersion("private", incoming.recordKey))
     val references = if (accepted.deleted) emptyList() else parseLivePhotoReferences(accepted.fields.getJSONArray("photos"))
     val version = accepted.fields.liveDecimal("version")
@@ -223,8 +233,15 @@ internal suspend fun ShopDao.applyAcceptedHeadRecords(
     newProducts: Set<String>,
 ): Boolean = projectLiveRecords(records, session, newProducts)
 
+/** Materialize an already proven, complete fresh-setup graph once. This is
+ * unavailable to normal incremental and optimistic record application. */
+internal suspend fun ShopDao.applyTrustedSetupHeads(records: List<Pair<Long, LiveRecord>>, session: LiveSyncSession,
+    newProducts: Set<String>, retainedHistory: Map<String, JSONArray>): Boolean =
+    projectLiveRecords(records, session, newProducts, trustedSetup = true, retainedHistory = retainedHistory)
+
 private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveRecord>>, session: LiveSyncSession,
-    newProducts: Set<String> = emptySet()): Boolean {
+    newProducts: Set<String> = emptySet(), trustedSetup: Boolean = false,
+    retainedHistory: Map<String, JSONArray> = emptyMap()): Boolean {
     val accepted = mutableListOf<Pair<Long, LiveRecord>>()
     val visible = mutableListOf<LiveRecord>()
     val outbox = liveSyncOutbox()
@@ -235,6 +252,9 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
     }
     // Reconcile verified rejections in the same projection as incoming records,
     // not against a stale graph before catch-up. Keep immutable intent evidence.
+    if (trustedSetup) check(outbox.isEmpty() && primaryAuthority() == null && liveRecordVersions().isEmpty() && products().isEmpty()) {
+        "setup-graph-not-pristine"
+    }
     val incomingKeys = records.map { it.second.recordKey }.toSet()
     val recovering = outbox.filter { it.datasetId == session.datasetId && it.actorUid == session.member.uid &&
         it.epoch == session.epoch && it.state == "rejected-awaiting-apply" }
@@ -244,6 +264,14 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
     } }
     // Resolve every accepted stamp and every optimistic overlay before planning any SQL mutation.
     for ((revision, incoming) in records + recoveryRecords) {
+        if (trustedSetup) {
+            accepted += revision to incoming
+            val retained = retainedHistory[incoming.recordKey]
+            visible += if (retained == null) incoming else incoming.copy(fields = JSONObject(incoming.fields.toString()).apply {
+                getJSONObject("categoryAttributes").put("historicalAttributes", retained)
+            })
+            continue
+        }
         val record = mergeLiveAccepted(incoming, liveRecordVersion("public", incoming.recordKey))
         accepted += revision to record
         val fields = JSONObject(record.fields.toString())
@@ -290,6 +318,8 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
     }
     val oldCategories = categories().associateBy { it.id }
     val oldProducts = products().associateBy { it.id }
+    val stockByProduct = balances().associateBy { it.productId }
+    val draftProductIds = cartLines().mapTo(mutableSetOf()) { it.productId }
     val oldAttributes = attributes().associateBy { it.id }
     val oldOptions = options().associateBy { it.id }
     val oldValues = values().groupBy { it.productId }
@@ -407,8 +437,11 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
                     fields.getString("description"), fields.liveDecimal("priceRupees"))
                 require(existing.sku == fields.getString("sku")) { "immutable-sku" }
                 val archived = fields.getBoolean("archived")
-                require(!archived || balances().singleOrNull { it.productId == id }?.quantity == 0L &&
-                    cartLines().none { it.productId == id }) { "unsafe-archive" }
+                // A pristine follower gets zero placeholders only here. The
+                // mandatory authoritative stock proof validates archived/deleted
+                // stock before this isolated setup can become active.
+                require(!archived || (trustedSetup && stored == null) ||
+                    stockByProduct[id]?.quantity == 0L && id !in draftProductIds) { "unsafe-archive" }
                 productRows[id] = existing.copy(title = fields.getString("title"), description = fields.getString("description"),
                     priceRupees = fields.liveDecimal("priceRupees"), categoryId = category,
                     lowStockThreshold = if (fields.isNull("threshold")) null else fields.liveDecimal("threshold"),
@@ -475,12 +508,12 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
     requireUniqueLiveNames(locationRows.values.map { "locations" to it.normalizedName }, "duplicate-location-name")
     for ((product, ids) in fitmentSets) for (modelId in ids) {
         val model = modelRows.getValue(modelId)
-        require(!model.retired && !makeRows.getValue(model.makeId).retired || modelId in retainedFitments[product].orEmpty()) {
+        require(!model.retired && !makeRows.getValue(model.makeId).retired || trustedSetup || modelId in retainedFitments[product].orEmpty()) {
             "retired-model-selection"
         }
     }
     for ((product, ids) in locationSets) for (locationId in ids) {
-        require(!locationRows.getValue(locationId).retired || locationId in retainedLocations[product].orEmpty()) {
+        require(!locationRows.getValue(locationId).retired || trustedSetup || locationId in retainedLocations[product].orEmpty()) {
             "retired-location-selection"
         }
     }
@@ -490,7 +523,7 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
         val product = definition.productId ?: continue
         // A retained custom definition keeps its original category metadata when its product moves.
         // A newly established product scope, however, must start in the product's current category.
-        if (previousAttributes[id]?.productId != product) {
+        if (!trustedSetup && previousAttributes[id]?.productId != product) {
             require(definition.categoryId == productRows.getValue(product).categoryId) { "attribute-owner-mismatch" }
         }
     }
@@ -520,7 +553,7 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
                                 (0 until ids.length()).any { ids.getString(it) == option.id }
                             } == true
                         }
-                        require(previouslySelected) { "retired-option-selection" }
+                        require(trustedSetup || previouslySelected) { "retired-option-selection" }
                     }
                 }
             }
@@ -529,7 +562,7 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
     return LiveProjection(categoryRows, productRows, attributeRows, optionRows, valueRows,
         makeRows, modelRows, locationRows, templateRows, fitmentSets, locationSets)
     }
-    plan((acceptedHeads + accepted.associate { it.second.recordKey to it.second }).values.toList(),
+    if (!trustedSetup) plan((acceptedHeads + accepted.associate { it.second.recordKey to it.second }).values.toList(),
         acceptedPreviousAttributes, acceptedPreviousValues, acceptedPreviousFitments, acceptedPreviousLocations)
     val projection = try {
         plan(visible, oldAttributes, oldValues, oldFitments, oldProductLocations,
@@ -643,6 +676,45 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
             canonicalLiveJson(record.fields), canonicalLiveJson(stamps), record.deleted, revision))
     }
     return changed
+}
+
+internal suspend fun ShopDao.applyTrustedSetupAliasHistory(
+    finalVersions: List<com.nadim.bikepart.sync.SetupCatalogVersion>,
+    transitions: List<com.nadim.bikepart.sync.SetupCatalogVersion>,
+): Boolean {
+    check(barcodeAliases().isEmpty()) { "setup-alias-not-pristine" }
+    if (finalVersions.isEmpty()) {
+        check(transitions.isEmpty())
+        return false
+    }
+    val heads = finalVersions.associateBy { it.record.recordKey }
+    val targets = mutableMapOf<String, BarcodeTarget>()
+    val productIds = products().mapTo(mutableSetOf()) { it.id }
+    val templateIds = templates().mapTo(mutableSetOf()) { it.id }
+    var revision = requireNotNull(state()).revision
+    for ((_, record) in transitions) {
+        require(record.recordKey in heads && !record.deleted)
+        val namespace = record.fields.getString("namespace")
+        val code = record.fields.getString("code")
+        require(record.recordKey == "aliases-${liveAliasId(namespace, code)}") { "alias-identity-mismatch" }
+        val target = BarcodeTarget(BarcodeTargetKind.valueOf(record.fields.getString("targetKind")), record.fields.getString("targetId"))
+        require(if (target.kind == BarcodeTargetKind.Product) target.id in productIds else target.id in templateIds) { "alias-history-target-missing" }
+        val previous = targets.put(record.recordKey, target)
+        require(previous != target) { "duplicate-alias-transition" }
+        revision = Math.addExact(revision, 1L)
+        putBarcodeAlias(BarcodeAliasRow(namespace, code, target.kind.name, target.id, revision))
+        insertBarcodeAssignment(BarcodeAssignmentRow(revision, namespace, code, previous?.kind?.name, previous?.id,
+            target.kind.name, target.id, record.stamps["targetId"]?.editedAtMillis ?: record.stamps.values.maxOfOrNull { it.editedAtMillis } ?: 0L))
+    }
+    require(targets.keys == heads.keys) { "alias-history-incomplete" }
+    for ((acceptedRevision, record) in finalVersions) {
+        val expected = BarcodeTarget(BarcodeTargetKind.valueOf(record.fields.getString("targetKind")), record.fields.getString("targetId"))
+        require(targets.getValue(record.recordKey) == expected)
+        putLiveRecordVersion(LiveRecordVersionRow("public", record.recordKey, canonicalLiveJson(record.fields),
+            acceptedStampsJson(record), record.deleted, acceptedRevision))
+    }
+    if (transitions.isNotEmpty()) putState(requireNotNull(state()).copy(revision = revision))
+    return transitions.isNotEmpty()
 }
 
 private fun liveGroupRows(product: String, group: JSONObject, previous: List<AttributeValueRow>): List<AttributeValueRow> {

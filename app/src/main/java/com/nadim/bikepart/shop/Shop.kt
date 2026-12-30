@@ -3811,6 +3811,47 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         if (changed) advanceRevision()
     }
 
+    /** Apply a complete, server-proven catalog in an isolated strict setup.
+     * This never writes current stock or grants authority. The separate stock
+     * and history proof must complete before the generation can be activated. */
+    internal suspend fun applyTrustedPrimarySetupCatalog(proof: com.nadim.bikepart.sync.PrimarySetupCatalogProof,
+        current: () -> Boolean) = activeTransaction {
+        val session = proof.session
+        check(primarySharedRuntime && current() && dao.datasetId() == session.datasetId && !dao.hasPrimarySetupLocalWrites())
+        check(proof.revision >= 0L && dao.liveSyncCheckpoint(session.epoch, proof.audience) == null)
+        check(proof.records.all { it.revision in 0L..proof.revision } &&
+            proof.records.map { it.record.recordKey }.toSet().size == proof.records.size)
+        var changed: Boolean
+        when (proof.audience) {
+            "public" -> {
+                check(!dao.hasNonemptyPrimaryBaseline()) { "setup-public-not-pristine" }
+                val graph = proof.records.filterNot { it.record.recordKey.startsWith("aliases-") }
+                val ordering = listOf("makes", "models", "locations", "categories", "products", "attributes", "options", "templates")
+                val products = graph.filter { it.record.recordKey.startsWith("products-") }.mapTo(mutableSetOf()) { it.record.recordKey.substringAfter('-') }
+                check(proof.openings.map { it.opening.productId }.toSet() == products && proof.openings.size == products.size)
+                changed = dao.applyTrustedSetupHeads(graph.sortedBy { ordering.indexOf(it.record.recordKey.substringBefore('-')) }
+                    .map { it.revision to it.record }, session, products, proof.retainedHistory)
+                for ((revision, opening) in proof.openings) {
+                    if (!current()) throw CancellationException("Primary setup session changed")
+                    check(revision in 1L..proof.revision && opening.quantity >= 0L && opening.recordedAtMillis >= 0L)
+                    if (opening.quantity > 0L) dao.insertOpening(OpeningRow(opening.productId, opening.quantity, opening.recordedAtMillis))
+                    dao.putLiveRecordVersion(LiveRecordVersionRow("public", "openingStock-${opening.productId}",
+                        canonicalLiveJson(opening.json()), "{}", false, revision))
+                }
+                changed = dao.applyTrustedSetupAliasHistory(proof.records.filter { it.record.recordKey.startsWith("aliases-") }, proof.aliases) || changed
+            }
+            "private" -> {
+                check(session.member.role == ShopRole.Admin && dao.liveSyncCheckpoint(session.epoch, "public") != null &&
+                    proof.openings.isEmpty() && proof.aliases.isEmpty() && proof.retainedHistory.isEmpty() && !dao.hasPrivateSetupRecords())
+                changed = dao.applyTrustedSetupPrivate(proof.records, session) { reference -> photos.read(reference) != null }
+            }
+            else -> error("setup-catalog-audience")
+        }
+        if (!current()) throw CancellationException("Primary setup session changed")
+        dao.putLiveSyncCheckpoint(LiveSyncCheckpointRow(session.epoch, proof.audience, proof.revision))
+        if (changed) advanceRevision()
+    }
+
     /** Patches a staged sale's numbering origin from its verified payload (#156). */
     internal suspend fun retargetSaleOrigin(saleId: String, originDeviceId: String) {
         require(originDeviceId.isNotBlank())
