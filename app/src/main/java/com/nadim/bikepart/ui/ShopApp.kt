@@ -1067,7 +1067,8 @@ private fun AuthorizedShopApp(
                                                 onRefreshPrimarySetup = { model.refreshPrimaryDeviceSetup(clearError = true) },
                                                 onEnrollPrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Enroll) },
                                                 onSelectPrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select, it) },
-                                                onActivatePrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Activate) })
+                                                onActivatePrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Activate) },
+                                                onDrainPrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Drain, expectedAuthority = it) })
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()

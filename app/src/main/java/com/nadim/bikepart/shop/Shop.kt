@@ -185,9 +185,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             check(privateRevision == 0L && dao.liveSyncCheckpoint(scope.liveEpoch, "private") == null &&
                 !dao.hasPrivateSetupRecords() && dao.productPhotos().isEmpty())
         }
-        when (proof.status.state) {
-            "unconfigured", "preparing" -> requireEmptyPrimarySetup(scope)
-            "active" -> {
+        when {
+            proof.status.state == "unconfigured" || proof.status.state == "preparing" && proof.status.authorityEpoch == 1L -> requireEmptyPrimarySetup(scope)
+            proof.status.state == "active" || proof.status.state == "preparing" && requireNotNull(proof.status.authorityEpoch) > 1L -> {
                 val epoch = requireNotNull(proof.status.authorityEpoch)
                 val sequence = requireNotNull(proof.status.lastConfirmedSequence)
                 requirePrimarySetupAudience(scope, epoch, member)
@@ -1971,7 +1971,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      */
     internal suspend fun acceptVerifiedPrimaryAuthority(
         scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus, device: PrimaryCheckoutDeviceSigner,
-        sessionCurrent: () -> Boolean = { true },
+        member: ShopMembership? = null, sessionCurrent: () -> Boolean = { true },
     ) = activeTransaction {
         if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
         scope.validate()
@@ -1981,30 +1981,55 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         require(dao.datasetId() == scope.datasetId && epoch in 1..9_007_199_254_740_991L)
         val previous = dao.primaryAuthority()
         if (previous != null) {
-            check(!previous.blocked && previous.scope() == scope && previous.authorityEpoch == epoch &&
+            check(!previous.blocked && previous.drainState == "active" && previous.scope() == scope && previous.authorityEpoch == epoch &&
                 previous.installationId == device.publicIdentity.installationId &&
                 confirmed in previous.lastConfirmedSequence..previous.lastLocalSequence)
             return@activeTransaction
         }
-        check(epoch == 1L && confirmed == 0L && !dao.hasNonemptyPrimaryBaseline())
+        requirePrimaryActivationBaseline(scope, status, member)
         dao.putPrimaryAuthority(PrimaryLocalAuthorityRow(projectId = scope.projectId, shopId = scope.shopId,
             datasetId = scope.datasetId, liveEpoch = scope.liveEpoch, checkoutFence = scope.checkoutFence,
-            authorityEpoch = epoch, installationId = device.publicIdentity.installationId))
+            authorityEpoch = epoch, installationId = device.publicIdentity.installationId,
+            lastLocalSequence = confirmed, lastConfirmedSequence = confirmed))
         if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
+        advanceRevision()
     }
 
-    /** Never bind a nonempty phone or accept a stale setup result. The server
-     * activation itself fences legacy stock writes; final runtime must also
-     * gate local writes while preparation/verification is pending. */
+    private suspend fun requirePrimaryActivationBaseline(scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus,
+        member: ShopMembership?) {
+        check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null && status.state in setOf("preparing", "active"))
+        val epoch = requireNotNull(status.authorityEpoch)
+        val confirmed = requireNotNull(status.lastConfirmedSequence)
+        if (epoch == 1L) {
+            check(confirmed == 0L && !dao.hasNonemptyPrimaryBaseline())
+        } else {
+            check(primarySharedRuntime && epoch > 1L && member != null && member.allows(ShopPermission.Checkout) &&
+                !dao.hasUnresolvedPrimaryReplacementWork())
+            requirePrimarySetupStock(scope, epoch, confirmed)
+            check(primaryHistorySequence(scope, epoch, requireNotNull(member)) == confirmed)
+        }
+    }
+
+    internal suspend fun canActivatePrimaryBaseline(scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus,
+        member: ShopMembership): Boolean = try {
+        activeTransaction { requirePrimaryActivationBaseline(scope, status, member) }
+        true
+    } catch (e: CancellationException) { throw e }
+    catch (_: Exception) { false }
+
+    /** Bind only the exact verified empty first baseline or complete replacement
+     * projection, both before and after the signed activation round trip. */
     internal suspend fun activatePrimaryCheckout(scope: PrimaryCheckoutScope, client: PrimaryCheckoutClient,
-        device: PrimaryCheckoutDeviceSigner, sessionCurrent: () -> Boolean) {
-        require(client.scope == scope)
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership? = null, sessionCurrent: () -> Boolean) {
+        require(client.scope == scope && (member == null || client.actorUid == member.uid))
+        val prepared = client.status()
         activeTransaction {
-            check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null && !dao.hasNonemptyPrimaryBaseline())
+            check(prepared.primaryInstallationId == device.publicIdentity.installationId)
+            requirePrimaryActivationBaseline(scope, prepared, member)
             if (!sessionCurrent()) throw CancellationException("Primary activation session changed")
         }
-        val status = client.activate(device)
-        acceptVerifiedPrimaryAuthority(scope, status, device, sessionCurrent)
+        val status = client.activate(device, prepared)
+        acceptVerifiedPrimaryAuthority(scope, status, device, member, sessionCurrent)
     }
 
     /** One ordered journal element; no automatic fallback and no acknowledgement

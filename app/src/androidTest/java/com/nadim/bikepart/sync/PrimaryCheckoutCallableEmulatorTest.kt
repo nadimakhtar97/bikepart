@@ -187,57 +187,10 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals(8L, ownerClient.status().lastConfirmedSequence)
                 verifySecondaryRequestTransport(localShop, scope, signer, elevated, category, ownerClient, root, staffUid,
                     staff, functionPort, alias, ownerUid, ownerTransport)
-                // The real product form includes product-owned custom fields.
-                seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "admin", "permissions" to emptyList<String>()))
-                val fieldId = UUID.randomUUID().toString()
-                val optionId = UUID.randomUUID().toString()
-                val draft = com.nadim.bikepart.shop.CatalogDraft("Synthetic custom opening", category.id, "Synthetic",
-                    attributes = mapOf(fieldId to com.nadim.bikepart.shop.AttributeValue.Choices(setOf(optionId))),
-                    customFields = listOf(com.nadim.bikepart.shop.DraftField(fieldId, "Variant",
-                        com.nadim.bikepart.shop.AttributeType.SingleChoice, true, "",
-                        listOf(com.nadim.bikepart.shop.AttributeOption(optionId, fieldId, "Synthetic choice")))))
-                val operation = UUID.randomUUID().toString()
-                val connection = PrimaryCheckoutConnection(ownerClient,
-                    SecondaryCheckoutClient(scope, ownerUid, ownerTransport), signer)
-                val catalogRouter = PrimaryCatalogRouter(signer) { connection }
-                val failedRouter = PrimaryCatalogRouter(signer) { throw PrimaryCheckoutFailure("retry") }
-                assertTrue(runCatching { failedRouter.execute(localShop, elevated, ShopAccess.Status.Verified, true, { true }) { _, _, _ ->
-                    error("online failure must never become a local catalog write")
-                } }.isFailure)
-                assertTrue(localShop.pendingPrimaryLedger().isEmpty())
-                val id = catalogRouter.execute(localShop, elevated, ShopAccess.Status.Offline, false, { true }) { verifiedScope, device, active ->
-                    localShop.createFromCatalogAsPrimary(verifiedScope, device, elevated, operation, draft, "4", "28",
-                        buyingPriceRupees = "13", sessionCurrent = active)
-                }
-                assertEquals(operation, id)
-                assertEquals(id, catalogRouter.execute(localShop, elevated, ShopAccess.Status.Verified, true, { true }) { verifiedScope, device, active ->
-                    localShop.createFromCatalogAsPrimary(verifiedScope, device, elevated, operation, draft, "4", "28",
-                        buyingPriceRupees = "13", sessionCurrent = active)
-                })
-                assertTrue(runCatching { localShop.createFromCatalogAsPrimary(scope, signer, elevated, operation,
-                    draft, "5", "28", buyingPriceRupees = "13") { true } }.isFailure)
-                val catalogOpening = localShop.pendingPrimaryLedger().single()
-                assertEquals(id, catalogOpening.operationId)
-                val changes = JSONObject(catalogOpening.payload).getJSONObject("catalog").getJSONArray("changes")
-                assertEquals(3, changes.length())
-                val snapshot = localShop.snapshot()
-                val actual = snapshot.products.single { it.id == id }
-                assertEquals(4L, actual.quantity)
-                val custom = snapshot.attributes.single { it.productId == id }
-                assertEquals(com.nadim.bikepart.shop.AttributeType.SingleChoice, custom.type)
-                assertEquals(1, actual.attributes.size)
-                assertEquals(setOf(custom.id), actual.attributes.keys)
-                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
-                assertEquals("4", serverString("$root/stockBalances/$id", "onHand"))
-                assertEquals("Variant", serverString("$generation/publicHeads/attributes-${custom.id}", "fields.name"))
-                assertEquals("Synthetic custom opening", serverString("$generation/publicHeads/products-$id", "fields.title"))
-                assertTrue(!localShop.publishNextPrimaryStock(scope, ownerClient) { true })
-                assertTrue(runCatching { catalogRouter.execute(localShop, elevated, ShopAccess.Status.Verified, true, { true }) { verifiedScope, device, active ->
-                    localShop.archiveProductAsPrimary(verifiedScope, device, elevated, UUID.randomUUID().toString(), id, active)
-                } }.isFailure)
-                assertTrue(!localShop.snapshot().products.single { it.id == id }.archived)
+                val id = verifyRichCatalogOpening(localShop, scope, signer, elevated, category.id, ownerClient, ownerTransport, ownerUid, root, generation)
+                verifyRetainedDeletedProduct(localShop, scope, signer, elevated, category.id, ownerClient, root)
                 verifyFreshFollower(localShop, scope, root, staffUid, staff, staffApp, firestorePort, functionPort)
-                verifyCrossEpochFeed(localShop, scope, root, ownerUid, ownerClient, adminClient, ownerTransport, signer, alias, id)
+                verifyCrossEpochFeed(localShop, scope, root, ownerUid, ownerClient, adminClient, ownerTransport, ownerApp, owner, signer, alias, id)
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }
@@ -253,11 +206,76 @@ class PrimaryCheckoutCallableEmulatorTest {
         }
     }
 
-    /** A synthetic server handoff isolates the cross-epoch feed contract; the
-     * actual drain/seal/activation protocol is implemented separately. */
+    private suspend fun verifyRichCatalogOpening(localShop: Shop, scope: PrimaryCheckoutScope,
+        signer: PrimaryCheckoutDeviceSigner, elevated: ShopMembership, categoryId: String, ownerClient: PrimaryCheckoutClient,
+        ownerTransport: PrimaryCheckoutTransport, ownerUid: String, root: String, generation: String): String {
+        // The real product form includes product-owned custom fields.
+        seed("$root/members/$ownerUid", mapOf("active" to true, "role" to "admin", "permissions" to emptyList<String>()))
+        val fieldId = UUID.randomUUID().toString()
+        val optionId = UUID.randomUUID().toString()
+        val draft = com.nadim.bikepart.shop.CatalogDraft("Synthetic custom opening", categoryId, "Synthetic",
+            attributes = mapOf(fieldId to com.nadim.bikepart.shop.AttributeValue.Choices(setOf(optionId))),
+            customFields = listOf(com.nadim.bikepart.shop.DraftField(fieldId, "Variant",
+                com.nadim.bikepart.shop.AttributeType.SingleChoice, true, "",
+                listOf(com.nadim.bikepart.shop.AttributeOption(optionId, fieldId, "Synthetic choice")))))
+        val operation = UUID.randomUUID().toString()
+        val connection = PrimaryCheckoutConnection(ownerClient,
+            SecondaryCheckoutClient(scope, ownerUid, ownerTransport), signer)
+        val catalogRouter = PrimaryCatalogRouter(signer) { connection }
+        val failedRouter = PrimaryCatalogRouter(signer) { throw PrimaryCheckoutFailure("retry") }
+        assertTrue(runCatching { failedRouter.execute(localShop, elevated, ShopAccess.Status.Verified, true, { true }) { _, _, _ ->
+            error("online failure must never become a local catalog write")
+        } }.isFailure)
+        assertTrue(localShop.pendingPrimaryLedger().isEmpty())
+        val id = catalogRouter.execute(localShop, elevated, ShopAccess.Status.Offline, false, { true }) { verifiedScope, device, active ->
+            localShop.createFromCatalogAsPrimary(verifiedScope, device, elevated, operation, draft, "4", "28",
+                buyingPriceRupees = "13", sessionCurrent = active)
+        }
+        assertEquals(operation, id)
+        assertEquals(id, catalogRouter.execute(localShop, elevated, ShopAccess.Status.Verified, true, { true }) { verifiedScope, device, active ->
+            localShop.createFromCatalogAsPrimary(verifiedScope, device, elevated, operation, draft, "4", "28",
+                buyingPriceRupees = "13", sessionCurrent = active)
+        })
+        assertTrue(runCatching { localShop.createFromCatalogAsPrimary(scope, signer, elevated, operation,
+            draft, "5", "28", buyingPriceRupees = "13") { true } }.isFailure)
+        val catalogOpening = localShop.pendingPrimaryLedger().single()
+        assertEquals(id, catalogOpening.operationId)
+        val changes = JSONObject(catalogOpening.payload).getJSONObject("catalog").getJSONArray("changes")
+        assertEquals(3, changes.length())
+        val snapshot = localShop.snapshot()
+        val actual = snapshot.products.single { it.id == id }
+        assertEquals(4L, actual.quantity)
+        val custom = snapshot.attributes.single { it.productId == id }
+        assertEquals(com.nadim.bikepart.shop.AttributeType.SingleChoice, custom.type)
+        assertEquals(1, actual.attributes.size)
+        assertEquals(setOf(custom.id), actual.attributes.keys)
+        assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+        assertEquals("4", serverString("$root/stockBalances/$id", "onHand"))
+        assertEquals("Variant", serverString("$generation/publicHeads/attributes-${custom.id}", "fields.name"))
+        assertEquals("Synthetic custom opening", serverString("$generation/publicHeads/products-$id", "fields.title"))
+        assertTrue(!localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+        assertTrue(runCatching { catalogRouter.execute(localShop, elevated, ShopAccess.Status.Verified, true, { true }) { verifiedScope, device, active ->
+            localShop.archiveProductAsPrimary(verifiedScope, device, elevated, UUID.randomUUID().toString(), id, active)
+        } }.isFailure)
+        assertTrue(!localShop.snapshot().products.single { it.id == id }.archived)
+        return id
+    }
+
+    private suspend fun verifyRetainedDeletedProduct(localShop: Shop, scope: PrimaryCheckoutScope,
+        signer: PrimaryCheckoutDeviceSigner, elevated: ShopMembership, categoryId: String, client: PrimaryCheckoutClient, root: String) {
+        val retained = localShop.createProductAsPrimary(scope, signer, elevated, UUID.randomUUID().toString(),
+            "Synthetic retained deleted stock", categoryId, "", "2", "25") { true }
+        assertTrue(localShop.publishNextPrimaryStock(scope, client) { true })
+        localShop.deleteProductAsPrimary(scope, signer, elevated, UUID.randomUUID().toString(), retained) { true }
+        assertTrue(localShop.publishNextPrimaryStock(scope, client) { true })
+        assertEquals("2", serverString("$root/stockBalances/$retained", "onHand"))
+    }
+
+    /** Real normal handoff: old local seal, verified replacement setup, activation
+     * and a new signed stock mutation with the global sequence preserved. */
     private suspend fun verifyCrossEpochFeed(localShop: Shop, scope: PrimaryCheckoutScope, root: String,
         ownerUid: String, client: PrimaryCheckoutClient, admin: PrimaryCheckoutClient, transport: PrimaryCheckoutTransport,
-        oldSigner: PrimaryCheckoutDeviceSigner, alias: String, productId: String) {
+        ownerApp: FirebaseApp, owner: FirebaseAuth, oldSigner: PrimaryCheckoutDeviceSigner, alias: String, productId: String) {
         val prior = client.status()
         val oldEpoch = requireNotNull(prior.authorityEpoch)
         val beforeSequence = requireNotNull(prior.lastConfirmedSequence)
@@ -287,11 +305,12 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertEquals("sealed", localShop.primaryLocalAuthority()?.drainState)
         assertTrue(requireNotNull(localShop.primaryLocalAuthority()).blocked)
         assertEquals(beforeSequence, client.status().lastConfirmedSequence)
-        // Synthetic replacement selector until the separate prepared-baseline
-        // activation protocol is implemented. The old local seal is real.
-        seed("$root/checkoutAuthority/current", mapOf("schemaVersion" to 1, "state" to "active", "datasetId" to scope.datasetId,
-            "liveEpoch" to scope.liveEpoch, "authorityEpoch" to epoch, "primaryInstallationId" to replacement.publicIdentity.installationId,
-            "publicKeySpki" to replacement.publicIdentity.spkiBase64Url, "lastConfirmedSequence" to beforeSequence))
+        assertEquals(replacement.publicIdentity.installationId, client.enroll(replacement))
+        val prepared = admin.prepare(replacement.publicIdentity.installationId)
+        assertEquals("preparing", prepared.state)
+        assertEquals(epoch, prepared.authorityEpoch)
+        assertEquals(beforeSequence, prepared.lastConfirmedSequence)
+        assertEquals(prepared, client.status())
         val before = localShop.snapshot().products.single { it.id == productId }.quantity
         val snapshot = client.stockSnapshotPage(epoch, null, null)
         assertEquals(before, snapshot.heads.single { it.productId == productId }.onHand)
@@ -304,7 +323,50 @@ class PrimaryCheckoutCallableEmulatorTest {
             beforeSequence + 1, secondaryPayloadHash(payload))
         assertTrue(runCatching { client.publishStockOperation("arrival", oldProof, payload, oldSigner.signStock(oldProof)) }.isFailure)
         val proof = oldProof.copy(authorityEpoch = epoch, installationId = replacement.publicIdentity.installationId)
-        assertEquals(beforeSequence + 1, client.publishStockOperation("arrival", proof, payload, replacement.signStock(proof)).sequence)
+        assertTrue(runCatching { client.publishStockOperation("arrival", proof, payload, replacement.signStock(proof)) }.isFailure)
+        val targetName = "real-primary-replacement-" + UUID.randomUUID() + ".db"
+        val firestore = FirebaseFirestore.getInstance(ownerApp)
+        val downloader = PhoneSetupDownloader(context, firestore.collection("shops").document(shop), owner,
+            primaryProjectionFactory = { verified, actor, current ->
+                check(verified == VerifiedShop(scope.datasetId, scope.liveEpoch) && actor == member && current())
+                PrimaryFreshSetupProjection(client, actor)
+            })
+        try {
+            // Cannot activate an empty or incomplete local store against the
+            // nonzero confirmed past; actual verified fresh setup is mandatory.
+            Shop.open(context, targetName, primarySharedRuntime = true).use { target ->
+                assertTrue(runCatching { target.activatePrimaryCheckout(scope, client, replacement, member) { true } }.isFailure)
+                assertEquals("preparing", client.status().state)
+                assertEquals(SetupResult.Ready, downloader.setup(target, member, { true },
+                    { error("Replacement must use strict verified staging") }, VerifiedShop(scope.datasetId, scope.liveEpoch),
+                    validateAndActivate = { _, _ -> error("Replacement must not use portable restore") }))
+            }
+            Shop.open(context, targetName, primarySharedRuntime = true).use { target ->
+                assertEquals(localShop.snapshot().products.associate { it.id to it.quantity },
+                    target.snapshot().products.associate { it.id to it.quantity })
+                assertNull(target.primaryLocalAuthority())
+                assertEquals(beforeSequence, target.primaryProjectionSequence(scope, epoch))
+                assertEquals(beforeSequence, target.primaryHistorySequence(scope, epoch, member))
+                val setup = PrimaryDeviceSetup(member, { replacement }, { error("Already enrolled") }) { client }
+                assertTrue(setup.inspect(target, true) { true }.mayActivate)
+                val lost = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, body ->
+                    transport.call(action, body).also { if (action == "FinishActivation") throw PrimaryCheckoutFailure("retry") }
+                })
+                assertTrue(runCatching { target.activatePrimaryCheckout(scope, lost, replacement, member) { true } }.isFailure)
+                assertNull(target.primaryLocalAuthority())
+                assertEquals("active", client.status().state)
+                assertTrue(setup.activate(target) { true }.localReady)
+                val grant = requireNotNull(target.primaryLocalAuthority())
+                assertEquals(beforeSequence, grant.lastLocalSequence)
+                assertEquals(beforeSequence, grant.lastConfirmedSequence)
+                assertEquals(epoch, grant.authorityEpoch)
+                target.receiveStockAsPrimary(scope, replacement, member, operation, productId, "1", "0") { true }
+                assertEquals(beforeSequence + 1, target.pendingPrimaryLedger().single().sequence)
+                assertTrue(target.publishNextPrimaryStock(scope, client) { true })
+                assertEquals(before + 1, target.snapshot().products.single { it.id == productId }.quantity)
+                assertEquals(beforeSequence + 1, client.status().lastConfirmedSequence)
+            }
+        } finally { context.deleteDatabase(targetName) }
         val projection = client.projectionPage(epoch, beforeSequence)
         assertEquals(beforeSequence + 1, projection.nextSequence)
         assertEquals(before + 1, projection.heads.single().onHand)

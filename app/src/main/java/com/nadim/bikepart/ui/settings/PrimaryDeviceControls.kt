@@ -11,12 +11,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.nadim.bikepart.R
+import com.nadim.bikepart.sync.PrimaryAuthorityStatus
 import com.nadim.bikepart.sync.PrimaryDeviceSetupState
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
@@ -33,7 +35,8 @@ import com.nadim.bikepart.ui.components.ShopTextField
  * steps. No quantity list, stock allocation or implicit device replacement. */
 @Composable
 internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAccess: Boolean, busy: Boolean,
-    error: String?, onRefresh: () -> Unit, onEnroll: () -> Unit, onSelect: (String) -> Unit, onActivate: () -> Unit) {
+    error: String?, onRefresh: () -> Unit, onEnroll: () -> Unit, onSelect: (String) -> Unit, onActivate: () -> Unit,
+    onDrain: (PrimaryAuthorityStatus) -> Unit = {}) {
     val member = LocalShopMembership.current ?: return
     val context = LocalContext.current
     val code = state?.deviceCode
@@ -41,12 +44,17 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
     val online = verifiedAccess && remote != null
     val seller = member.allows(ShopPermission.Checkout)
     val admin = member.role == ShopRole.Admin
-    var targetCode by rememberSaveable(member.uid, state?.scope) { mutableStateOf("") }
-    var confirmCode by rememberSaveable(member.uid, state?.scope) { mutableStateOf<String?>(null) }
-    val selecting = admin && online && remote?.state == "unconfigured"
+    var targetCode by rememberSaveable(member.uid, state?.scope, remote?.authorityEpoch, remote?.state) { mutableStateOf("") }
+    var confirmCode by rememberSaveable(member.uid, state?.scope, remote?.authorityEpoch, remote?.state) { mutableStateOf<String?>(null) }
+    val selecting = admin && online && remote?.state in setOf("unconfigured", "retired")
+    val mayDrain = admin && online && remote?.state == "active"
+    var confirmDrain by remember(member.uid, state?.scope, remote?.authorityEpoch, remote?.primaryInstallationId, remote?.state) { mutableStateOf(false) }
     val primaryReady = state?.localReady == true
     val status = when {
         state == null -> R.string.primary_setup_checking to ShopStatusTone.Neutral
+        online && remote?.state == "draining" -> R.string.primary_setup_draining to ShopStatusTone.Warning
+        online && remote?.state == "retired" -> R.string.primary_setup_retired to ShopStatusTone.Warning
+        online && remote?.state == "recovery-required" -> R.string.primary_setup_recovery_required to ShopStatusTone.Warning
         primaryReady -> R.string.primary_setup_ready to ShopStatusTone.Success
         remote == null -> R.string.primary_setup_status_unavailable to ShopStatusTone.Warning
         remote.state == "unconfigured" -> R.string.primary_setup_no_primary to ShopStatusTone.Warning
@@ -77,19 +85,30 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
             if (seller && state?.mayActivate == true) ShopPrimaryButton(stringResource(R.string.primary_setup_activate),
                 enabled = !busy && online, onClick = onActivate)
         }
+        if (mayDrain) ShopSecondaryButton(onClick = { confirmDrain = true }, enabled = !busy) {
+            Text(stringResource(R.string.primary_setup_start_drain))
+        }
+        if (online && remote?.state == "draining") Text(stringResource(R.string.primary_setup_draining_help), style = MaterialTheme.typography.bodyMedium)
+        if (online && remote?.state == "retired") Text(stringResource(R.string.primary_setup_retired_help), style = MaterialTheme.typography.bodyMedium)
         if (selecting) {
-            if (code != null && state?.enrollmentVerified == true) ShopSecondaryButton(onClick = { targetCode = code },
+            if (code != null && state?.enrollmentVerified == true && code != remote?.primaryInstallationId) ShopSecondaryButton(onClick = { targetCode = code },
                 enabled = !busy) { Text(stringResource(R.string.primary_setup_use_this_phone)) }
             ShopTextField(targetCode, { targetCode = it.trim().lowercase() },
                 stringResource(R.string.primary_setup_target_code), enabled = !busy,
                 supporting = stringResource(R.string.primary_setup_target_help))
             ShopPrimaryButton(stringResource(R.string.primary_setup_select),
-                enabled = !busy && targetCode.matches(Regex("[a-f0-9]{64}")), onClick = { confirmCode = targetCode })
+                enabled = !busy && targetCode.matches(Regex("[a-f0-9]{64}")) && targetCode != remote?.primaryInstallationId, onClick = { confirmCode = targetCode })
         }
         ShopSecondaryButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
             Text(stringResource(R.string.primary_setup_refresh))
         }
     }
+    if (mayDrain && confirmDrain && remote != null) AlertDialog(onDismissRequest = { confirmDrain = false },
+        title = { Text(stringResource(R.string.primary_setup_start_drain)) },
+        text = { Text(stringResource(R.string.primary_setup_drain_confirmation)) },
+        confirmButton = { TextButton(onClick = { confirmDrain = false; onDrain(remote) }, enabled = !busy) {
+            Text(stringResource(R.string.primary_setup_confirm_drain))
+        } }, dismissButton = { TextButton(onClick = { confirmDrain = false }) { Text(stringResource(R.string.cancel)) } })
     if (selecting && confirmCode != null) AlertDialog(onDismissRequest = { confirmCode = null },
         title = { Text(stringResource(R.string.primary_setup_select)) },
         text = { Text(stringResource(R.string.primary_setup_confirm_select, confirmCode.orEmpty())) },

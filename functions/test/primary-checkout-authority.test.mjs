@@ -1658,3 +1658,42 @@ test('seal canonical vector matches Android and binds confirmed sequence',()=>{
     '["bikepart-primary-seal-v1","demo-bikepart-permissions","test-shop","00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002",7,"00000000-0000-0000-0000-000000000004","owner","'+'a'.repeat(64)+'",3,91]')
   assert.notDeepEqual(authority.sealProofBytes({...challenge,lastConfirmedSequence:92}),authority.sealProofBytes(challenge))
 })
+test('a sealed primary can be replaced at the same global baseline without rewriting old stock or enabling preparation writes',async()=>{
+  const p=movementFixture(),scope=p.f.scope,oldEpoch=p.record.authorityEpoch,oldInstallation=p.f.device.installationId
+  p.db.rows.set(p.base+'/members/admin',{active:true,role:'admin',permissions:[]})
+  const options=uid=>({config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid,aud:p.config.projectId})},idToken:uid})
+  await p.publish(p.request())
+  const newKey=p.f.other.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  const enrollment=await authority.beginPrimaryEnrollment(options('owner'),{scope,publicKeySpki:newKey})
+  const enrolled=await authority.finishPrimaryEnrollment(options('owner'),{scope,challengeId:enrollment.challengeId,
+    signature:sign('sha256',authority.enrollmentProofBytes(enrollment),p.f.other.privateKey).toString('base64url')})
+  const select=id=>authority.preparePrimaryAuthority(options('admin'),{scope,installationId:id})
+  await assert.rejects(select(enrolled.installationId))
+  await authority.requestPrimaryDrain(options('admin'),{scope,authorityEpoch:oldEpoch,installationId:oldInstallation})
+  await assert.rejects(select(enrolled.installationId))
+  const seal=await authority.beginPrimarySeal(options('owner'),{scope})
+  await authority.finishPrimarySeal(options('owner'),{scope,challenge:seal,signature:sign('sha256',authority.sealProofBytes(seal),p.f.keys.privateKey).toString('base64url')})
+  await assert.rejects(select(oldInstallation))
+  const before=structuredClone(p.db.rows.get(p.stock)),prepared=await select(enrolled.installationId),epoch=oldEpoch+1
+  assert.equal(prepared.state,'preparing');assert.equal(prepared.authorityEpoch,epoch);assert.equal(prepared.lastConfirmedSequence,1)
+  assert.deepEqual(await select(enrolled.installationId),prepared)
+  assert.deepEqual(p.db.rows.get(p.stock),before)
+  const snapshot=await authority.readPrimaryStockSnapshotPage(options('owner'),{scope,authorityEpoch:epoch,snapshotSequence:null,afterProductId:null,limit:200})
+  assert.equal(snapshot.stockHeads[0].onHand,'13');assert.equal(snapshot.stockHeads[0].authorityEpoch,epoch)
+  const history=await authority.readPrimaryHistoryPage(options('owner'),{scope,authorityEpoch:epoch,afterSequence:0,limit:20,audienceKey:null})
+  assert.equal(history.entries[0].authorityEpoch,oldEpoch)
+  const body=p.request(p.correction,2),envelope={...body.envelope,authorityEpoch:epoch,installationId:enrolled.installationId}
+  const next={...body,envelope,signature:sign('sha256',authority.authorityProofBytes(envelope),p.f.other.privateKey).toString('base64url')}
+  await assert.rejects(p.publish(next))
+  const challenge=await authority.beginPrimaryActivation(options('owner'),{scope})
+  assert.equal(challenge.authorityEpoch,epoch);assert.equal(challenge.baselineSequence,1)
+  const finish=key=>authority.finishPrimaryActivation(options('owner'),{scope,challengeId:challenge.challengeId,
+    signature:sign('sha256',authority.activationProofBytes(challenge),key).toString('base64url')})
+  await assert.rejects(finish(p.f.keys.privateKey))
+  assert.equal((await finish(p.f.other.privateKey)).state,'active')
+  assert.deepEqual(p.db.rows.get(p.stock),before)
+  await p.publish(next)
+  assert.equal(p.db.rows.get(p.stock).onHand,'11');assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,2)
+  assert.equal((await finish(p.f.other.privateKey)).lastConfirmedSequence,2) // lost activation response after movement
+})
