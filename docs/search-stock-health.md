@@ -8,11 +8,16 @@
 2. Compare the on-hand quantity, shelf and fitment on the matching rows. The
    list leaves shelf and fitment blank when they haven’t been recorded. Open the
    product for details and confirm the part and shelf before handing it over.
-3. Tap **Filters** to narrow by category, make, model or location, then tap
-   **Show results**. The filters apply to your typed search, and the selected
-   category appears under the filter buttons. Use **Clear filters** inside the
-   panel to keep your search text, or **Clear search and filters** on the Stock
-   screen to start over. If more matches are available, use **Show more products**.
+3. Tap **More filters** to narrow by category, make, model, location or an
+   exact decimal field, then tap **Show results**. The filters apply together
+   with your typed search. All selected filters appear in one summary below
+   the controls. Use **Clear filters** inside the panel to keep your search
+   text, or **Clear search and filters** on the Stock screen to start over.
+4. Tap the **Sort: Catalog order** control (its label shows your current
+   choice) to choose Catalog order, Name A–Z, Fewest pieces first or Lowest
+   price first. The app sorts all matches, not just the first 40. Use
+   **Show more products** for the next group. Opening a product and returning
+   keeps the search, filters and sort.
 
 ### Which stock filter should I use?
 
@@ -29,7 +34,7 @@ For example, a brake shoe with 2 pieces and a threshold of 3 appears in
 stock. Archived and deleted items are not part of this search.
 
 The workflow of narrowing a stock list and checking quantity is comparable to
-[Odoo’s stock report](https://www.odoo.com/documentation/18.0/applications/inventory_and_mrp/inventory/warehouses_storage/reporting/stock.html).
+[Odoo’s stock report](https://www.odoo.com/documentation/19.0/applications/inventory_and_mrp/inventory/warehouses_storage/reporting/stock.html).
 BikePart’s filters here are for finding parts in the shop, not for forecasting.
 
 ## Search decision
@@ -104,20 +109,31 @@ actions and empty states. Product rows show category, on-hand quantity, selling
 price, shelf and fitment summaries, and applicable status labels. The permanent
 SKU is searchable but is not printed on the Stock result row.
 
-Product details offer a labelled whole-piece threshold editor. Blank clears the
-setting, zero is valid, and invalid fractional, negative, grouped or overflowing
-input is rejected with announced errors and scrolling to the field. A saved
-threshold is announced inline; edits disable during save. A positive balance at
-or below the setting is Low stock. Zero is always Out of stock. Alerts do not
-open blocking dialogs. Schema 8, its preserving migration, and revision behavior
-are documented in [schema history](../app/schemas/README.md).
+### Set a low-stock alert
 
-These additions reuse existing native Material components, shared spacing,
-shapes, typography, semantic colors and bundled stock icons. They introduce no
-new theme tokens or changes to inherited Figma design decisions. Searchable
-choice dialogs and grouped threshold settings are deliberate shop adaptations.
+With permission to edit an active product, open its details and tap the
+**Low-stock alert** row to expand it. Enter a whole-piece value in
+**Low-stock threshold** and tap **Save threshold**. The default and minimum threshold are 1 piece.
+Saving a blank or 0 resets it to 1; it does not disable the alert. Invalid
+fractional, negative, grouped or overflowing input is rejected.
+
+For example, set a threshold of 3 on a part with 2 pieces: it appears under
+Low stock. Reset the threshold to 1 and the same 2 pieces are In stock.
+At 0 pieces it is always Out of stock. Changing the alert changes neither
+the stock quantity nor the selling price. A saved threshold is announced
+inline and the form is disabled during save.
+
+For a real stock change, use the [count and correct stock guide](stock-corrections-validation.md).
+The app is still pre-release and uses the [current Room baseline](../app/schemas/README.md);
+the historical engineering evidence below predates that baseline.
+
+The search and threshold controls use native Material components, shared
+spacing, shapes, typography, semantic colors and bundled stock icons.
 
 ## Review
+
+The review and validation below are historical evidence from 2026-11-11,
+not verification of the current primary-authority build or schema.
 
 ### Standards
 
