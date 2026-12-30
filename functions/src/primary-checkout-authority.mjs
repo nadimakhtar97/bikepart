@@ -249,8 +249,18 @@ export async function preparePrimaryAuthority(options,request){
     }
     await requireEmptyStockBaseline(tx,shop,request.scope)
     tx.create(authorityRef,next)
+    writeCheckoutWake(tx,shop,request.scope,next.authorityEpoch)
     return next
   })
+}
+
+/** Single server-owned non-PII wake hint. Tokens may coalesce; clients must
+ * fetch verified status, queue and stock pages instead of trusting a hint.
+ * Write only when the authoritative mutation commits, never on idempotent reads. */
+function writeCheckoutWake(tx,shop,scope,epoch){
+  tx.set(shop.collection('primaryCheckoutSignals').doc('current'),{schemaVersion:1,
+    datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
+    authorityEpoch:epoch,token:randomUUID()})
 }
 
 /** Minimal status projection; never disclose key material, challenge, enrolled
@@ -362,6 +372,7 @@ export async function finishPrimaryActivation(options,request){
     const active={...record,state:'active'}
     tx.update(authorityRef,{state:'active'})
     tx.update(challengeRef,{state:'consumed'})
+    writeCheckoutWake(tx,shop,request.scope,record.authorityEpoch)
     return primaryAuthorityStatus(active)
   })
 }
@@ -766,6 +777,7 @@ function writeProjectionEvent(tx,shop,evidence,kind,stock){
   const {datasetId,liveEpoch,checkoutFence,authorityEpoch,sequence,operationId,payloadSha256}=evidence
   tx.create(projectionRef(shop,authorityEpoch,sequence),{schemaVersion:1,datasetId,liveEpoch,checkoutFence,
     authorityEpoch,sequence,operationId,payloadSha256,kind,stock})
+  writeCheckoutWake(tx,shop,evidence,authorityEpoch)
 }
 /** Server-authenticated follower read. Events are historical; heads are the
  * current absolute balances, read in the same transaction. Never send private
@@ -1023,6 +1035,7 @@ export async function processSecondaryCheckoutRequest(options,request){
         const body=JSON.parse(sale.data().payloadJson)
         if(body.cartId!==cart.cartId||body.originDeviceId!==cart.originDeviceId||body.cartNumber!==cart.cartNumber)changed()
         tx.create(requestRef,candidate)
+        writeCheckoutWake(tx,shop,scope,envelope.authorityEpoch)
         return requestResult(candidate)
       }
       if(head.exists){
@@ -1046,6 +1059,7 @@ export async function processSecondaryCheckoutRequest(options,request){
       tx.create(queueRef,queueEntry)
       tx.set(pointerRef,{schemaVersion:1,cartId:cart.cartId,requestId:envelope.requestId,datasetId:scope.datasetId,
         liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,authorityEpoch:envelope.authorityEpoch})
+      writeCheckoutWake(tx,shop,scope,envelope.authorityEpoch)
       return requestResult(next)
     }
     if(!sameRequestScope(row,scope,envelope.authorityEpoch)||row.requestId!==envelope.requestId)changed()
@@ -1088,6 +1102,7 @@ export async function processSecondaryCheckoutRequest(options,request){
       if(row.state!=='pending')changed()
       tx.update(requestRef,{state:'cancelled'})
       tx.delete(queueRef)
+      writeCheckoutWake(tx,shop,scope,envelope.authorityEpoch)
       return requestResult({...row,state:'cancelled'})
     }
     if(!isPrimary)deny()
@@ -1107,12 +1122,14 @@ export async function processSecondaryCheckoutRequest(options,request){
         const rejected={...row,state:'rejected',rejectionReason:'permission-denied'}
         tx.update(requestRef,{state:'rejected',rejectionReason:'permission-denied'})
         tx.delete(queueRef)
+        writeCheckoutWake(tx,shop,scope,envelope.authorityEpoch)
         return requestResult(rejected)
       }
       if(row.state==='claimed'&&row.claimedInstallationId===installationId)return requestResult(row,true)
       if(row.state!=='pending')changed()
       tx.update(requestRef,{state:'claimed',claimedInstallationId:installationId})
       tx.update(queueRef,{state:'claimed'})
+      writeCheckoutWake(tx,shop,scope,envelope.authorityEpoch)
       return requestResult({...row,state:'claimed',claimedInstallationId:installationId},true)
     }
     if(action==='reject'){
@@ -1123,6 +1140,7 @@ export async function processSecondaryCheckoutRequest(options,request){
       // calling this command. Never use it after a local commit/unknown outcome.
       tx.update(requestRef,{state:'rejected',rejectionReason:request.payload})
       tx.delete(queueRef)
+      writeCheckoutWake(tx,shop,scope,envelope.authorityEpoch)
       return requestResult({...row,state:'rejected',rejectionReason:request.payload})
     }
     deny()
