@@ -202,7 +202,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
     recoveredReplacement: Int? = null,
     persistCameraDraft: ((String?, Int?, Map<String, String>) -> Boolean)? = null,
     onPreparingCamera: (Boolean) -> Unit = {},
-    compactCreate: Boolean = false,
+    compactForm: Boolean = false,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -443,24 +443,26 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                         itemsIndexed(editDraft.items) { index, item ->
                             DraftPhotoPreview(item.reference, item.uri, index + 1, load, photoBusy,
                                 view = { viewing = index }, replace = { replacing = index; showSourceDialog = true },
-                                remove = { updateDraft(editDraft.remove(index)) }, compact = compactCreate)
+                                remove = { updateDraft(editDraft.remove(index)) }, compact = compactForm)
                         }
                     } else {
-                        if (inheritedPhoto != null) item { DraftPhotoPreview(inheritedPhoto, null, 1, load, photoBusy, compact = compactCreate, remove = remove) }
+                        if (inheritedPhoto != null) item { DraftPhotoPreview(inheritedPhoto, null, 1, load, photoBusy, compact = compactForm, remove = remove) }
                         itemsIndexed(multipleUris, key = { _, selected -> selected }) { index, selected ->
                             val number = index + if (inheritedPhoto == null) 1 else 2
-                            DraftPhotoPreview(null, selected, number, load, photoBusy, compact = compactCreate) { removeSelected(selected) }
+                            DraftPhotoPreview(null, selected, number, load, photoBusy, compact = compactForm) { removeSelected(selected) }
                         }
                     }
                 }
             }
-            if (compactCreate) {
+            if (compactForm) {
                 // Keep the Add control outside the horizontal preview scroller so it is always reachable.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (hasMultiple) previews(Modifier.weight(1f))
+                    else if (editDraft != null) ProductPhoto(null, load, Modifier.size(ShopSpacing.touchTarget))
                     ShopSecondaryButton(enabled = canAdd, onClick = { replacing = null; showSourceDialog = true },
-                        modifier = (if (hasMultiple) Modifier.width(DraftPhotoThumbnailSize) else Modifier.fillMaxWidth())
+                        modifier = (if (hasMultiple) Modifier.width(DraftPhotoThumbnailSize)
+                            else if (editDraft != null) Modifier.weight(1f) else Modifier.fillMaxWidth())
                             .heightIn(min = DraftPhotoThumbnailSize), shape = MaterialTheme.shapes.medium) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(painterResource(R.drawable.ic_add), contentDescription = null)
@@ -481,7 +483,8 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                         Text(stringResource(R.string.photo_choose_gallery), Modifier.padding(start = ShopSpacing.small))
                     }
                 }
-                Text(stringResource(R.string.photos_create_description), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(if (editDraft == null) R.string.photos_create_description else R.string.photos_edit_description),
+                    style = MaterialTheme.typography.bodySmall)
             } else {
                 if (hasMultiple) previews(Modifier) else if (editDraft != null) ProductPhoto(null, load, Modifier.size(ShopSpacing.touchTarget))
                 Text(stringResource(R.string.photos_description), style = MaterialTheme.typography.bodyMedium)
@@ -622,11 +625,21 @@ private fun DraftPhotoPreview(
     Box(Modifier.size(DraftPhotoThumbnailSize)) {
         val preview = Modifier.fillMaxSize()
         ProductPhoto(reference, load, if (view == null) preview else preview.viewPhoto(number - 1) { view() }, selectedUri = uri)
-        if (replace != null) FilledIconButton(
-            onClick = replace, enabled = !busy,
-            modifier = Modifier.align(Alignment.BottomStart).size(ShopSpacing.touchTarget),
-        ) {
-            Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.photos_replace, number))
+        if (replace != null) {
+            if (compact) IconButton(onClick = replace, enabled = !busy,
+                modifier = Modifier.align(Alignment.BottomStart).size(ShopSpacing.touchTarget)) {
+                Surface(Modifier.size(28.dp), shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.photos_replace, number),
+                            tint = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.size(18.dp))
+                    }
+                }
+            } else FilledIconButton(
+                onClick = replace, enabled = !busy,
+                modifier = Modifier.align(Alignment.BottomStart).size(ShopSpacing.touchTarget),
+            ) {
+                Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.photos_replace, number))
+            }
         }
         if (compact) IconButton(onClick = remove, enabled = !busy,
             modifier = Modifier.align(Alignment.TopEnd).size(ShopSpacing.touchTarget)) {

@@ -49,7 +49,7 @@ internal fun ProductFormRoute(
     initialCatalog: CatalogDraft? = null,
 ) {
     Column(
-        if (mode == ProductFormMode.Create) Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxSize() else Modifier.fillMaxWidth(),
+        if (mode != ProductFormMode.Template) Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxSize() else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(ShopSpacing.content),
     ) {
         context.stateHolder.SaveableStateProvider(context.stateKey) {
@@ -68,7 +68,7 @@ internal fun ProductFormRoute(
                     templateMode = mode == ProductFormMode.Template,
                     recoveredCameraDraft = context.recoveredCameraDraft,
                     persistCameraDraft = context.persistCameraDraft,
-                    createLayout = mode == ProductFormMode.Create,
+                    compactLayout = mode != ProductFormMode.Template,
                     save = { context.onSave(mode, it) },
                 )
             }

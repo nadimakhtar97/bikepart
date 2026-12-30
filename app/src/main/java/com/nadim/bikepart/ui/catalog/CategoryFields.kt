@@ -161,7 +161,6 @@ internal fun CategoryFields(shop: ShopSnapshot, categoryId: String, values: Map<
                         if (definition.type == AttributeType.Decimal) Text(stringResource(R.string.up_to_18_whole_and_12_decimal), style = MaterialTheme.typography.bodySmall)
                     }
                     AttributeType.SingleChoice, AttributeType.MultipleChoice -> {
-                        if (footer == null) Text(label, style = MaterialTheme.typography.labelLarge)
                         val selected = (value as? AttributeValue.Choices)?.optionIds.orEmpty()
                         fun select(id: String) {
                             val next = if (definition.type == AttributeType.SingleChoice) (if (id in selected) emptySet() else setOf(id))
@@ -169,8 +168,11 @@ internal fun CategoryFields(shop: ShopSnapshot, categoryId: String, values: Map<
                             onValue(definition.id, AttributeValue.Choices(next))
                         }
                         val canCreateOption = definition.productId != null
+                        // Product-only fields still need the inline search-and-create action.
+                        val dropdown = useDropdown && !(canCreateOption && productId != "catalog-draft")
+                        if (footer == null || !dropdown) Text(label, style = MaterialTheme.typography.labelLarge)
                         LookupSelector(
-                            if (canCreateOption && !useDropdown) stringResource(R.string.search_or_add_option, definition.name) else stringResource(R.string.search_options, definition.name),
+                            if (canCreateOption && !dropdown) stringResource(R.string.search_or_add_option, definition.name) else stringResource(R.string.search_options, definition.name),
                             stringResource(R.string.add_option),
                             shop.options.filter { it.definitionId == definition.id && (!it.retired || it.id in selected) }
                                 .map { it.id to (if (it.retired) stringResource(R.string.retired_suffix_2, it.name) else it.name) },
@@ -184,9 +186,9 @@ internal fun CategoryFields(shop: ShopSnapshot, categoryId: String, values: Map<
                                 }
                             } else null,
                             emptyMessage = stringResource(R.string.lookup_no_matching_field_options, definition.name),
-                            useDropdown = useDropdown,
+                            useDropdown = dropdown,
                             dropdownSingleChoice = definition.type == AttributeType.SingleChoice,
-                            formLabel = label.takeIf { footer != null },
+                            formLabel = label.takeIf { footer != null && dropdown },
                         )
                     }
                 }
