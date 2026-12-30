@@ -19,6 +19,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -389,6 +390,8 @@ class PrimaryCheckoutCallableEmulatorTest {
         val revoked = router.checkout(follower, revokedCart, revokedVersion, "100", staffMember, ShopAccess.Status.Verified, true) { true }
             as PrimaryCheckoutOutcome.Pending
         assertEquals("pending", follower.secondaryCheckoutRequest(revoked.requestId)?.state)
+        assertEquals(revoked.requestId, follower.observePrimaryCheckoutNotice(revokedCart, staffMember.uid).first()?.requestId)
+        assertEquals(null, follower.observePrimaryCheckoutNotice(revokedCart, primaryMember.uid).first())
         val retry = router.checkout(follower, revokedCart, revokedVersion, "100", staffMember, ShopAccess.Status.Offline, false) { true }
             as PrimaryCheckoutOutcome.Pending
         assertEquals(revoked.requestId, retry.requestId)
@@ -404,6 +407,9 @@ class PrimaryCheckoutCallableEmulatorTest {
         secondaryProcessor.drainOnce(follower) { true }
         assertEquals("rejected", follower.secondaryCheckoutRequest(revoked.requestId)?.state)
         assertEquals("permission-denied", follower.secondaryCheckoutRequest(revoked.requestId)?.rejectionReason)
+        val refusedNotice = requireNotNull(follower.observePrimaryCheckoutNotice(revokedCart, staffMember.uid).first())
+        assertEquals("rejected", refusedNotice.state)
+        assertTrue(!refusedNotice.frozen)
         val first = follower.createDailyDraft()
         val second = follower.createDailyDraft()
         val v1 = follower.saveCart(first, 0L, "First automatic checkout", mapOf(productId to "1"))

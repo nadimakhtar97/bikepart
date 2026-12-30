@@ -155,6 +155,34 @@ internal class ShopRepository @Inject constructor(
         actorCurrent: () -> Boolean,
     ): Sale = checkoutCompletion(shop, cartId, expectedVersion, cash, actorUid, actorCurrent).sale
 
+    internal fun observePrimaryCheckoutNotice(shop: Shop, cartId: String, member: ShopMembership):
+        Flow<com.nadim.bikepart.sync.PrimaryCheckoutNotice?> =
+        if (session.primaryCheckoutEnabled && member.allows(ShopPermission.Checkout) && isCurrent(shop))
+            shop.observePrimaryCheckoutNotice(cartId, member.uid).untilShopReplaced(null)
+        else flowOf(null)
+
+    /** Cancel a captured but unclaimed intent only. An uncertain or already
+     * claimed request remains durable for the worker to recover. */
+    internal suspend fun cancelPrimaryCheckout(shop: Shop, cartId: String, requestId: String, member: ShopMembership,
+        access: com.nadim.bikepart.sync.ShopAccess.Status, actorCurrent: () -> Boolean) {
+        check(session.primaryCheckoutEnabled && member.allows(ShopPermission.Checkout))
+        fun current() = isCurrent(shop) && actorCurrent()
+        val row = requireNotNull(shop.pendingPrimaryCheckoutForCart(cartId, member.uid))
+        val device = requireNotNull(session.primaryCheckoutDevice())
+        check(current() && row.requestId == requestId && row.installationId == device.publicIdentity.installationId)
+        if (row.state == "unsent") {
+            shop.cancelUnsentSecondaryCheckoutRequest(requestId, row.scope(), device, member, ::current)
+        } else {
+            check(row.state == "pending" && connectivity.isValidated() && access == com.nadim.bikepart.sync.ShopAccess.Status.Verified)
+            val marker = requireNotNull(session.liveMarker(shop.datasetId()))
+            val connection = requireNotNull(session.primaryCheckoutConnection(shop.datasetId(), marker, member, ::current))
+            check(connection.client.scope == row.scope() && current())
+            withRemoteSubmissions(shop, ::current) {
+                shop.cancelSecondaryCheckoutRequest(requestId, connection.requests, device, member, ::current)
+            }
+        }
+    }
+
     /** Typed checkout result for the new shared mode. The old API remains
      * only for still-inactive demo/legacy test use until the final cutover. */
     internal suspend fun routeCheckout(

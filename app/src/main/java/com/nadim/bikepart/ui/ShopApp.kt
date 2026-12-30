@@ -385,6 +385,10 @@ private fun AuthorizedShopApp(
         recoveredCameraDraft = null
     }
     val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
+    val checkoutRequest by model.checkoutRequest.collectAsStateWithLifecycle()
+    val primaryCheckoutEnabled = model.primaryCheckoutEnabled
+    val primaryCheckoutStatus by model.primaryCheckoutStatus.collectAsStateWithLifecycle()
+    val checkoutAccess by model.access.collectAsStateWithLifecycle()
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
     val salesSession = readSession?.takeIf { it.member == membership }
     fun mayOpen(screen: Screen): Boolean = if (screen == Screen.DeveloperOption) diagnosticAvailable
@@ -464,14 +468,21 @@ private fun AuthorizedShopApp(
     var checkoutVersion by rememberSaveable { mutableLongStateOf(0L) }
     var attemptedCheckoutCart by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(route, selectedId, attemptedCheckoutCart, state != null, membership) {
-        if (route == Screen.Checkout && state != null && selectedId.isNotEmpty() && selectedId == attemptedCheckoutCart) {
+        if (state != null && selectedId.isNotEmpty() &&
+            ((primaryCheckoutEnabled && route in listOf(Screen.Cart, Screen.Checkout)) ||
+                (route == Screen.Checkout && selectedId == attemptedCheckoutCart))) {
             model.watchCheckoutReceipt(selectedId)
         }
     }
     val currentCheckoutReceipt = checkoutReceipt?.takeIf { it.cartId == selectedId }
+    val currentCheckoutRequest = checkoutRequest?.takeIf { it.cartId == selectedId }
+    LaunchedEffect(route, currentCheckoutRequest) {
+        if (primaryCheckoutEnabled && route == Screen.Cart &&
+            currentCheckoutRequest?.let { it.frozen || it.state == "terminal-closed" } == true) navigateTo(Screen.Checkout)
+    }
     val historicalReceipt = if (
         salesSession != null && selectedId.isNotBlank() &&
-        route in listOf(Screen.Cart, Screen.Checkout, Screen.Receipt) && currentCheckoutReceipt == null
+        (route == Screen.Receipt || (!primaryCheckoutEnabled && route in listOf(Screen.Cart, Screen.Checkout))) && currentCheckoutReceipt == null
     ) key(salesSession, selectedId) {
         val results = remember(salesSession, selectedId) {
             salesSession.receipt(selectedId)
@@ -580,6 +591,13 @@ private fun AuthorizedShopApp(
             } else {
                 model.flushCart { newCartId = ""; selectTab(Screen.Carts) }
             }
+            return
+        }
+        if (primaryCheckoutEnabled && route == Screen.Checkout &&
+            currentCheckoutRequest?.let { it.frozen || it.state == "terminal-closed" } == true) {
+            attemptedCheckoutCart = ""
+            selectedId = ""
+            selectTab(Screen.Carts)
             return
         }
         if (route == Screen.Receipt && backStack.getOrNull(backStack.lastIndex - 1) in
@@ -1322,6 +1340,12 @@ private fun AuthorizedShopApp(
                                                     model.error.value = null
                                                     navigateTo(Screen.Sales)
                                                 },
+                                                allowReceiptShare = !primaryCheckoutEnabled || primaryCheckoutStatus?.state == "primary",
+                                                request = currentCheckoutRequest,
+                                                canCancelRequest = currentCheckoutRequest?.let {
+                                                    it.state == "unsent" || checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified
+                                                } == true,
+                                                onCancelRequest = { currentCheckoutRequest?.let { model.cancelPrimaryCheckout(it.cartId, it.requestId) } },
                                             )
                                         }
                                         Screen.Sales, is Screen.SalesForRange -> {

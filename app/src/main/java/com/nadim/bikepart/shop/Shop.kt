@@ -1657,6 +1657,9 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun pendingPrimaryCheckoutForCart(cartId: String, actorUid: String): SecondaryCheckoutRequestRow? =
         activeTransaction { dao.pendingPrimaryCheckoutForCart(cartId, actorUid) }
 
+    internal fun observePrimaryCheckoutNotice(cartId: String, actorUid: String) =
+        dao.observePrimaryCheckoutNotice(cartId, actorUid)
+
     internal suspend fun salesForTest(): List<Sale> = activeTransaction {
         val lines = dao.saleLines().groupBy { it.saleId }
         dao.sales().map { sale -> sale.displaySale(lines[sale.id].orEmpty()) }

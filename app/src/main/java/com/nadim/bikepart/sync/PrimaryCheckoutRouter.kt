@@ -13,6 +13,15 @@ internal sealed interface PrimaryCheckoutOutcome {
     data class Pending(val requestId: String, val cartId: String, val state: String) : PrimaryCheckoutOutcome
 }
 
+/** Small UI-only projection. Never expose signed payloads or another cashier's data. */
+internal data class PrimaryCheckoutNotice(
+    val requestId: String, val cartId: String, val state: String, val rejectionReason: String? = null,
+) {
+    val frozen: Boolean get() = state in setOf("unsent", "submit-pending", "pending", "claimed", "confirmed", "applied") ||
+        (state == "rejected" && rejectionReason == "cart-already-sold")
+    val canCancel: Boolean get() = state in setOf("unsent", "pending")
+}
+
 internal data class PrimaryCheckoutConnection(
     val client: PrimaryCheckoutClient,
     val requests: SecondaryCheckoutClient,

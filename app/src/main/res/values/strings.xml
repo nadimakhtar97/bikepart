@@ -1686,4 +1686,22 @@
     <string name="managed_restore_preview">Validated %1$d products at revision %2$d. Current shop is unchanged; live recovery requires separate approved activation.</string>
     <string name="managed_restore_discard_preview">Dismiss preview</string>
     <string name="managed_backup_remote_pending">Incomplete server backup from another session: %1$d of %2$d objects verified. Cancel only if no longer needed.</string>
+    <string name="primary_checkout_sending_request">Sending checkout request</string>
+    <string name="primary_checkout_waiting_primary">Waiting for primary phone</string>
+    <string name="primary_checkout_processing">Primary phone is processing</string>
+    <string name="primary_checkout_recovering_receipt">Recovering confirmed receipt</string>
+    <string name="primary_checkout_already_sold">Cart already sold</string>
+    <string name="primary_checkout_cancelled">Request cancelled</string>
+    <string name="primary_checkout_rejected">Sale not completed</string>
+    <string name="primary_checkout_insufficient_stock">Not enough stock on the primary phone.</string>
+    <string name="primary_checkout_permission_denied">Checkout permission was not valid when the primary processed this request.</string>
+    <string name="primary_checkout_already_sold_detail">The cart was completed elsewhere. No additional sale was created on this phone.</string>
+    <string name="primary_checkout_cancelled_detail">No sale was completed by this request. Review the cart before trying again.</string>
+    <string name="primary_checkout_rejected_detail">Review the cart before submitting a new request.</string>
+    <string name="primary_checkout_pending_detail">This request is not a completed sale. Wait for the confirmed receipt or leave and return later.</string>
+    <string name="primary_checkout_cancel_request">Cancel request</string>
+    <string name="primary_checkout_secondary_offline">Only the selected primary phone can complete an offline sale. Connect and try again.</string>
+    <string name="primary_checkout_verification_pending">Access is being verified. Wait before submitting checkout.</string>
+    <string name="primary_checkout_device_not_enrolled">This phone is not registered for primary checkout. Ask your administrator to set it up.</string>
+    <string name="primary_checkout_not_ready">Checkout authority is not verified. Wait for sync or retry when connected.</string>
 </resources>
