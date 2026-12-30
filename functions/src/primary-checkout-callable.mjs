@@ -1,13 +1,16 @@
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 import { beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority,
-  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, processSecondaryStockRequest, readPrimaryProjectionPage, readPrimaryStockSnapshotPage, readPrimaryHistoryPage } from './primary-checkout-authority.mjs'
+  readPrimaryAuthorityStatus, primaryAuthorityStatus, requestPrimaryDrain, beginPrimarySeal, finishPrimarySeal, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, processSecondaryStockRequest, readPrimaryProjectionPage, readPrimaryStockSnapshotPage, readPrimaryHistoryPage } from './primary-checkout-authority.mjs'
 
 const actions={
   beginEnrollment:{keys:['scope','publicKeySpki'],run:beginPrimaryEnrollment},
   finishEnrollment:{keys:['scope','challengeId','signature'],run:finishPrimaryEnrollment},
   prepareAuthority:{keys:['scope','installationId'],run:async(options,data)=>
     primaryAuthorityStatus(await preparePrimaryAuthority(options,data))},
+  requestDrain:{keys:['scope','authorityEpoch','installationId'],run:requestPrimaryDrain},
+  beginSeal:{keys:['scope'],run:beginPrimarySeal},
+  finishSeal:{keys:['scope','challenge','signature'],run:finishPrimarySeal},
   beginActivation:{keys:['scope'],run:beginPrimaryActivation},
   finishActivation:{keys:['scope','challengeId','signature'],run:finishPrimaryActivation},
   publishSale:{keys:['envelope','payload','signature'],run:publishPrimarySale},
@@ -35,6 +38,15 @@ function parse(action,data){
   shape(data.scope,['projectId','shopId','datasetId','liveEpoch','checkoutFence'])
   if(Object.entries(data.scope).some(([key,value])=>key==='checkoutFence'?!Number.isSafeInteger(value):
     typeof value!=='string'||value.length<1||value.length>128))throw new Error('invalid-authority-request')
+  if(action==='requestDrain'){
+    if(!Number.isSafeInteger(data.authorityEpoch)||typeof data.installationId!=='string'||data.installationId.length!==64)throw new Error('invalid-authority-request')
+    return {...data,scope:{...data.scope}}
+  }
+  if(action==='finishSeal'){
+    if(typeof data.signature!=='string'||data.signature.length>144||!data.challenge||
+      Buffer.byteLength(JSON.stringify(data.challenge),'utf8')>2048)throw new Error('invalid-authority-request')
+    return {...data,scope:{...data.scope}}
+  }
   if(action==='projectionPage'){
     if(!['authorityEpoch','afterSequence','limit'].every(key=>Number.isSafeInteger(data[key])))throw new Error('invalid-authority-request')
     return {...data,scope:{...data.scope}}
@@ -66,6 +78,7 @@ const errorMap={
   'authority-denied':['permission-denied','authority-denied'],
   'authority-catalog-waiting':['failed-precondition','authority-catalog-waiting'],
   'authority-baseline-not-empty':['failed-precondition','authority-baseline-not-empty'],
+  'authority-drain-pending':['failed-precondition','authority-drain-pending'],
   'authority-session-changed':['failed-precondition','authority-session-changed'],
   'invalid-authority-request':['invalid-argument','invalid-authority-request'],
 }

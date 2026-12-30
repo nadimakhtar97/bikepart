@@ -91,4 +91,13 @@ class PrimaryCheckoutProofTest {
             assertTrue(runCatching { candidate.canonicalBytes() }.isFailure)
         }
     }
+
+    @Test fun sealCanonicalVectorMatchesBackendAndBindsExactSequence() {
+        val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "test-shop", "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002", 7)
+        val seal = PrimarySealChallenge(scope, "00000000-0000-0000-0000-000000000004", "owner", "a".repeat(64), 3, 91)
+        assertEquals("[\"bikepart-primary-seal-v1\",\"demo-bikepart-permissions\",\"test-shop\",\"00000000-0000-0000-0000-000000000001\",\"00000000-0000-0000-0000-000000000002\",7,\"00000000-0000-0000-0000-000000000004\",\"owner\",\"" + "a".repeat(64) + "\",3,91]", seal.canonicalBytes().decodeToString())
+        assertTrue(!seal.canonicalBytes().contentEquals(seal.copy(lastConfirmedSequence = 92).canonicalBytes()))
+    }
+
 }

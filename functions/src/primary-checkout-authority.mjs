@@ -123,7 +123,7 @@ async function readAuthorizedPrimaryPublication(tx,db,config,{authenticatedUid,e
   const authority=record.data()
   requireAuthorityScope(config,live.data(),scope)
   requireActiveMember(member.data())
-  if(authority?.state!=='active'||authority.schemaVersion!==1||
+  if(!['active','draining'].includes(authority?.state)||authority.schemaVersion!==1||
     authority.datasetId!==scope.datasetId||authority.liveEpoch!==scope.liveEpoch||
     authority.authorityEpoch!==envelope.authorityEpoch||
     authority.primaryInstallationId!==envelope.installationId||
@@ -293,6 +293,102 @@ export async function readPrimaryAuthorityStatus(options,request){
   })
 }
 
+
+/** Admin freezes admission for the current installation, but cannot replace it
+ * yet. Already committed old-phone operations and admitted requests must drain. */
+export async function requestPrimaryDrain(options,request){
+  if(!exactShape(request,['scope','authorityEpoch','installationId'])||!positive(request.authorityEpoch)||!hashHex(request.installationId))deny()
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope)
+  return options.db.runTransaction(async tx=>{
+    const ref=shop.collection('checkoutAuthority').doc('current'),transitionRef=shop.collection('checkoutAuthorityTransitions').doc(String(request.authorityEpoch))
+    const [live,admin,snap,transitionSnap]=await tx.getAll(shop.collection('sync').doc('live'),shop.collection('members').doc(uid),ref,transitionRef)
+    requireAuthorityScope(options.config,live.data(),scope)
+    if(admin.data()?.active!==true||admin.data().role!=='admin')deny()
+    const record=snap.data(),transition=transitionSnap.data()
+    requireDrainAuthority(record,scope,request.authorityEpoch,request.installationId)
+    if(record.state==='draining'){
+      requireDrainTransition(transition,record,scope,'draining')
+      return primaryAuthorityStatus(record)
+    }
+    if(record.state!=='active'||transitionSnap.exists)changed()
+    tx.create(transitionRef,{schemaVersion:1,mode:'normal',state:'draining',datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+      checkoutFence:scope.checkoutFence,authorityEpoch:record.authorityEpoch,installationId:record.primaryInstallationId,
+      drainId:randomUUID(),requestedBy:uid,requestedAt:time(options)})
+    tx.update(ref,{state:'draining'})
+    writeCheckoutWake(tx,shop,scope,record.authorityEpoch)
+    return primaryAuthorityStatus({...record,state:'draining'})
+  })
+}
+function requireDrainAuthority(record,scope,epoch,installation){
+  if(record?.schemaVersion!==1||!['active','draining','retired'].includes(record.state)||record.datasetId!==scope.datasetId||
+    record.liveEpoch!==scope.liveEpoch||record.authorityEpoch!==epoch||record.primaryInstallationId!==installation||
+    !nonnegative(record.lastConfirmedSequence)||readDeviceKey(record.publicKeySpki).installationId!==installation)changed()
+}
+function requireDrainTransition(transition,record,scope,state){
+  if(transition?.schemaVersion!==1||transition.mode!=='normal'||transition.state!==state||transition.datasetId!==scope.datasetId||
+    transition.liveEpoch!==scope.liveEpoch||transition.checkoutFence!==scope.checkoutFence||
+    transition.authorityEpoch!==record.authorityEpoch||transition.installationId!==record.primaryInstallationId||
+    !uuid(transition.drainId)||!userId(transition.requestedBy)||!nonnegative(transition.requestedAt))changed()
+  if(state==='retired'&&(!userId(transition.sealedBy)||!nonnegative(transition.sealedAt)||
+    transition.sealedSequence!==record.lastConfirmedSequence))changed()
+}
+async function requireDrainedQueues(tx,shop,epoch){
+  const [sales,stock]=await Promise.all([
+    tx.get(shop.collection('primaryCheckoutQueue').doc(String(epoch)).collection('requests').limit(1)),
+    tx.get(shop.collection('primaryStockQueue').doc(String(epoch)).collection('requests').limit(1)),
+  ])
+  if(!sales.empty||!stock.empty)throw new Error('authority-drain-pending')
+}
+export function sealProofBytes(challenge){
+  if(!exactShape(challenge,['scope','drainId','actorUid','installationId','authorityEpoch','lastConfirmedSequence'])||
+    !validScope(challenge.scope)||!uuid(challenge.drainId)||!userId(challenge.actorUid)||!hashHex(challenge.installationId)||
+    !positive(challenge.authorityEpoch)||!nonnegative(challenge.lastConfirmedSequence))deny()
+  const s=challenge.scope
+  return Buffer.from(JSON.stringify(['bikepart-primary-seal-v1',s.projectId,s.shopId,s.datasetId,s.liveEpoch,s.checkoutFence,
+    challenge.drainId,challenge.actorUid,challenge.installationId,challenge.authorityEpoch,challenge.lastConfirmedSequence]),'utf8')
+}
+/** The selected primary signs this only AFTER persisting its local irreversible
+ * seal and proving the exact server sequence matches all local committed work. */
+export async function beginPrimarySeal(options,request){
+  if(!exactShape(request,['scope']))deny()
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope)
+  return options.db.runTransaction(async tx=>{
+    const [live,member,snap]=await tx.getAll(shop.collection('sync').doc('live'),shop.collection('members').doc(uid),shop.collection('checkoutAuthority').doc('current'))
+    requireAuthorityScope(options.config,live.data(),scope);requireCheckoutMember(member.data())
+    const record=snap.data()
+    requireDrainAuthority(record,scope,record?.authorityEpoch,record?.primaryInstallationId)
+    if(!['draining','retired'].includes(record.state))changed()
+    const transition=(await tx.get(shop.collection('checkoutAuthorityTransitions').doc(String(record.authorityEpoch)))).data()
+    requireDrainTransition(transition,record,scope,record.state)
+    await requireDrainedQueues(tx,shop,record.authorityEpoch)
+    return {scope:{...scope},drainId:transition.drainId,actorUid:uid,installationId:record.primaryInstallationId,
+      authorityEpoch:record.authorityEpoch,lastConfirmedSequence:record.lastConfirmedSequence}
+  })
+}
+export async function finishPrimarySeal(options,request){
+  if(!exactShape(request,['scope','challenge','signature']))deny()
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope),challenge=request.challenge
+  const bytes=sealProofBytes(challenge)
+  if(uid!==challenge.actorUid||canonical(scope)!==canonical(challenge.scope))deny()
+  return options.db.runTransaction(async tx=>{
+    const ref=shop.collection('checkoutAuthority').doc('current'),transitionRef=shop.collection('checkoutAuthorityTransitions').doc(String(challenge.authorityEpoch))
+    const [live,member,snap,transitionSnap]=await tx.getAll(shop.collection('sync').doc('live'),shop.collection('members').doc(uid),ref,transitionRef)
+    requireAuthorityScope(options.config,live.data(),scope);requireCheckoutMember(member.data())
+    const record=snap.data(),transition=transitionSnap.data()
+    requireDrainAuthority(record,scope,challenge.authorityEpoch,challenge.installationId)
+    if(!['draining','retired'].includes(record.state))changed()
+    requireDrainTransition(transition,record,scope,record.state)
+    if(challenge.drainId!==transition.drainId||challenge.lastConfirmedSequence!==record.lastConfirmedSequence)changed()
+    const key=readDeviceKey(record.publicKeySpki)
+    if(!verify('sha256',bytes,{key:key.publicKey,dsaEncoding:'der'},decodeCanonical(request.signature,72)))deny()
+    await requireDrainedQueues(tx,shop,record.authorityEpoch)
+    if(record.state==='retired')return primaryAuthorityStatus(record)
+    tx.update(ref,{state:'retired'})
+    tx.update(transitionRef,{state:'retired',sealedBy:uid,sealedAt:time(options),sealedSequence:record.lastConfirmedSequence})
+    writeCheckoutWake(tx,shop,scope,record.authorityEpoch)
+    return primaryAuthorityStatus({...record,state:'retired'})
+  })
+}
 
 /** First assignment only: no migration, cleanup or implicit import. Bounded
  * existence probes include tombstones and partially committed legacy artifacts.
@@ -1113,7 +1209,7 @@ export async function processSecondaryCheckoutRequest(options,request){
     const authority=authoritySnap.data(),row=stored.data(),device=deviceSnap.data()
     requireAuthorityScope(options.config,live.data(),scope)
     requireCheckoutMember(member.data())
-    if(authority?.schemaVersion!==1||authority.state!=='active'||authority.datasetId!==scope.datasetId||
+    if(authority?.schemaVersion!==1||!['active','draining'].includes(authority.state)||authority.datasetId!==scope.datasetId||
       authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==envelope.authorityEpoch)changed()
     const isPrimary=envelope.installationId===authority.primaryInstallationId
     // Primary execution may use any current checkout-authorized user on the
@@ -1136,6 +1232,7 @@ export async function processSecondaryCheckoutRequest(options,request){
       })}
     }
     if(action==='submit'){
+      if(authority.state==='draining'&&!row)changed()
       // A primary local checkout uses the signed Room ledger, not this queue.
       if(isPrimary)deny()
       // Both request IDs and cart IDs are reserved against the stock command
@@ -1497,7 +1594,7 @@ export async function processSecondaryStockRequest(options,request){
     const authority=authoritySnap.data(),member=memberSnap.data(),row=stored.data(),device=deviceSnap.data()
     requireAuthorityScope(options.config,live.data(),scope)
     requireActiveMember(member)
-    if(authority?.schemaVersion!==1||authority.state!=='active'||authority.datasetId!==scope.datasetId||
+    if(authority?.schemaVersion!==1||!['active','draining'].includes(authority.state)||authority.datasetId!==scope.datasetId||
       authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==epoch)changed()
     const isPrimary=envelope.installationId===authority.primaryInstallationId
     const encodedKey=isPrimary?authority.publicKeySpki:device?.publicKeySpki
@@ -1522,6 +1619,7 @@ export async function processSecondaryStockRequest(options,request){
       })}
     }
     if(action==='submit'){
+      if(authority.state==='draining'&&!row)changed()
       if(isPrimary||!canStockIntent(member,submitted))deny()
       if((await tx.get(shop.collection('primaryCheckoutRequests').doc(id))).exists)changed()
       if(row){

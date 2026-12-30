@@ -1585,3 +1585,76 @@ test('authority epochs share one sequence; new signed writer can use untouched o
   p.db.rows.set(p.stock,{...p.db.rows.get(p.stock),authorityEpoch:nextEpoch+1})
   await assert.rejects(snapshot())
 })
+test('admin drain blocks new requests, completes existing claims and signed ledger, and retires only after exact sealed sequence',async()=>{
+  const p=mediatedSaleFixture(),scope=p.f.scope,epoch=p.record.authorityEpoch,installationId=p.f.device.installationId
+  p.db.rows.set(p.base+'/members/admin',{active:true,role:'admin',permissions:[]})
+  const options=uid=>({config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid,aud:p.config.projectId})},idToken:uid})
+  const drain=(uid='admin')=>authority.requestPrimaryDrain(options(uid),{scope,authorityEpoch:epoch,installationId})
+  const begin=()=>authority.beginPrimarySeal(options('owner'),{scope})
+  const finish=(challenge,key=p.f.keys.privateKey)=>authority.finishPrimarySeal(options('owner'),{scope,challenge,
+    signature:sign('sha256',authority.sealProofBytes(challenge),key).toString('base64url')})
+  const submitted=p.make('submit');await p.call(submitted)
+  await assert.rejects(drain('owner'))
+  assert.equal((await drain()).state,'draining')
+  assert.deepEqual(await drain(),await drain())
+  assert.equal((await p.call(submitted)).state,'pending') // existing immutable retry only
+  const freshCart={...p.cart,cartId:randomUUID(),originDeviceId:randomUUID(),cartNumber:'8'}
+  await assert.rejects(p.call(p.make('submit',p.staff,randomUUID(),JSON.stringify(freshCart))))
+  await assert.rejects(begin())
+  assert.equal((await p.call(p.make('claim','owner'))).state,'claimed')
+  const publication=p.signed();await p.publish(publication)
+  assert.equal((await p.call(p.make('status'))).state,'confirmed')
+  const stockQueue=p.base+'/primaryStockQueue/'+epoch+'/requests/'+randomUUID()
+  p.db.rows.set(stockQueue,{state:'pending'})
+  await assert.rejects(begin())
+  p.db.rows.delete(stockQueue)
+  const challenge=await begin()
+  assert.equal(challenge.lastConfirmedSequence,1)
+  await assert.rejects(finish(challenge,p.f.other.privateKey))
+  await assert.rejects(finish({...challenge,lastConfirmedSequence:0}))
+  assert.equal((await finish(challenge)).state,'retired')
+  assert.equal((await finish(challenge)).state,'retired') // lost response retry
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,1)
+  await assert.rejects(p.publish(publication))
+  assert.equal(p.db.rows.get(p.stock).onHand,'8')
+  const transition=p.db.rows.get(p.base+'/checkoutAuthorityTransitions/'+epoch)
+  assert.equal(transition.state,'retired');assert.equal(transition.sealedSequence,1)
+})
+test('old primary signed backlog can drain after admin request but changed sequence invalidates a stale seal',async()=>{
+  const p=movementFixture(),scope=p.f.scope,epoch=p.record.authorityEpoch,installationId=p.f.device.installationId,base=p.base
+  p.db.rows.set(base+'/members/admin',{active:true,role:'admin',permissions:[]})
+  const options=uid=>({config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid,aud:p.config.projectId})},idToken:uid})
+  await authority.requestPrimaryDrain(options('admin'),{scope,authorityEpoch:epoch,installationId})
+  const initial=await authority.beginPrimarySeal(options('owner'),{scope})
+  assert.equal(initial.lastConfirmedSequence,0)
+  const signSeal=challenge=>({scope,challenge,signature:sign('sha256',authority.sealProofBytes(challenge),p.f.keys.privateKey).toString('base64url')})
+  await p.publish(p.request()) // committed before the primary saw drain
+  await assert.rejects(authority.finishPrimarySeal(options('owner'),signSeal(initial)))
+  const exact=await authority.beginPrimarySeal(options('owner'),{scope})
+  assert.equal(exact.lastConfirmedSequence,1)
+  assert.equal((await authority.finishPrimarySeal(options('owner'),signSeal(exact))).state,'retired')
+})
+test('draining fences new stock requests while preserving exact retry and cancellation of admitted work',async()=>{
+  const p=secondaryStockFixture(),scope=p.f.scope,epoch=p.record.authorityEpoch,installationId=p.f.device.installationId
+  p.db.rows.set(p.base+'/members/admin',{active:true,role:'admin',permissions:[]})
+  const options=uid=>({config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid,aud:p.config.projectId})},idToken:uid})
+  const original=p.make('submit');await p.call(original)
+  await authority.requestPrimaryDrain(options('admin'),{scope,authorityEpoch:epoch,installationId})
+  assert.equal((await p.call(original)).state,'pending')
+  const id=randomUUID()
+  await assert.rejects(p.call(p.make('submit',p.staff,id,JSON.stringify({...p.arrival,operationId:id}))))
+  await assert.rejects(authority.beginPrimarySeal(options('owner'),{scope}))
+  assert.equal((await p.call(p.make('cancel'))).state,'cancelled')
+  assert.equal((await authority.beginPrimarySeal(options('owner'),{scope})).lastConfirmedSequence,0)
+})
+test('seal canonical vector matches Android and binds confirmed sequence',()=>{
+  const scope={projectId:'demo-bikepart-permissions',shopId:'test-shop',datasetId:'00000000-0000-0000-0000-000000000001',
+    liveEpoch:'00000000-0000-0000-0000-000000000002',checkoutFence:7}
+  const challenge={scope,drainId:'00000000-0000-0000-0000-000000000004',actorUid:'owner',installationId:'a'.repeat(64),authorityEpoch:3,lastConfirmedSequence:91}
+  assert.equal(authority.sealProofBytes(challenge).toString('utf8'),
+    '["bikepart-primary-seal-v1","demo-bikepart-permissions","test-shop","00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002",7,"00000000-0000-0000-0000-000000000004","owner","'+'a'.repeat(64)+'",3,91]')
+  assert.notDeepEqual(authority.sealProofBytes({...challenge,lastConfirmedSequence:92}),authority.sealProofBytes(challenge))
+})

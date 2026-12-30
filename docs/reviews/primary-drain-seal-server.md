@@ -1,0 +1,7 @@
+# Close the old primary safely before replacement
+
+The Admin can request a drain of the exact currently selected phone. The server immediately stops accepting new secondary checkout or stock requests. Previously admitted requests still have their immutable identity and can complete or cancel according to existing rules. Signed stock operations already committed on the old phone can still publish in order. Simply losing connectivity never transfers authority.
+
+A seal challenge binds the verified shop/fence, authority epoch, selected signing key, authenticated user, unique drain ID and confirmed sequence. The server retires the old authority only after both request queues are empty and the signed challenge exactly matches the final sequence. An exact retry after an uncertain response is safe; a new sequence or other key is rejected. The transition audit is server-owned and denied to direct clients. The Android wire is present, but the local irreversible Room seal and automatic processing integration are the next reviewable step; the runtime remains gated.
+
+Normal replacement must wait until the old phone has received the drain and durably stopped new local checkout. Admin drain does not magically stop an unreachable/offline phone. Explicit lost-phone physical reconciliation is a different recovery flow. Tests include new admission rejection, old signed backlog/claim completion, both queue guards, wrong key/stale sequence and idempotent retirement, plus actual local Auth/Firestore transactions and original security rules. No hosted deployment or merge.

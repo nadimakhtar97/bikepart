@@ -156,6 +156,44 @@ internal class PrimaryCheckoutClient(
         }
     }
 
+    suspend fun requestDrain(status: PrimaryAuthorityStatus): PrimaryAuthorityStatus {
+        require(status.state in setOf("active", "draining"))
+        val epoch = requireNotNull(status.authorityEpoch)
+        val installation = requireNotNull(status.primaryInstallationId)
+        val confirmed = requireNotNull(status.lastConfirmedSequence)
+        return transport.call("RequestDrain", JSONObject().put("scope", scope.json()).put("authorityEpoch", epoch)
+            .put("installationId", installation)).status().also {
+            require(it.state == "draining" && it.authorityEpoch == epoch && it.primaryInstallationId == installation &&
+                requireNotNull(it.lastConfirmedSequence) >= confirmed)
+        }
+    }
+
+    suspend fun beginSeal(device: PrimaryCheckoutDeviceSigner): PrimarySealChallenge {
+        val reply = transport.call("BeginSeal", JSONObject().put("scope", scope.json()))
+        reply.exact("scope", "drainId", "actorUid", "installationId", "authorityEpoch", "lastConfirmedSequence")
+        val challenge = PrimarySealChallenge(reply.getJSONObject("scope").scope(), reply.strictString("drainId"),
+            reply.strictString("actorUid"), reply.strictString("installationId"), reply.strictLong("authorityEpoch"),
+            reply.strictLong("lastConfirmedSequence"))
+        challenge.canonicalBytes()
+        require(challenge.scope == scope && challenge.actorUid == actorUid && challenge.installationId == device.publicIdentity.installationId)
+        return challenge
+    }
+
+    /** Local coordinator must first persist the matching seal, so a failed
+     * network result cannot reopen offline checkout. */
+    suspend fun finishSeal(device: PrimaryCheckoutDeviceSigner, challenge: PrimarySealChallenge): PrimaryAuthorityStatus {
+        challenge.canonicalBytes()
+        require(challenge.scope == scope && challenge.actorUid == actorUid && challenge.installationId == device.publicIdentity.installationId)
+        val body = JSONObject().put("scope", scope.json()).put("drainId", challenge.drainId).put("actorUid", challenge.actorUid)
+            .put("installationId", challenge.installationId).put("authorityEpoch", challenge.authorityEpoch)
+            .put("lastConfirmedSequence", challenge.lastConfirmedSequence)
+        return transport.call("FinishSeal", JSONObject().put("scope", scope.json()).put("challenge", body)
+            .put("signature", device.signSeal(challenge))).status().also {
+            require(it.state == "retired" && it.authorityEpoch == challenge.authorityEpoch &&
+                it.primaryInstallationId == challenge.installationId && it.lastConfirmedSequence == challenge.lastConfirmedSequence)
+        }
+    }
+
     /** Publish the exact signed journal bytes; a lost response must retry this
      * original operation. Never sign modified receipt bytes or acknowledge a
      * mismatched outcome. */
@@ -212,8 +250,8 @@ internal fun primaryStockPayloadLimit(kind: String): Int = when (kind) {
 private const val PRIMARY_CALLABLE_LIMIT_BYTES = 16_384
 private const val PRIMARY_SALE_REQUEST_LIMIT_BYTES = 1_048_576
 private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus",
-    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest", "SecondaryStockRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage")
-private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "invalid-authority-request", "authority-catalog-waiting", "retry")
+    "BeginActivation", "FinishActivation", "RequestDrain", "BeginSeal", "FinishSeal", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest", "SecondaryStockRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage")
+private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "authority-drain-pending", "invalid-authority-request", "authority-catalog-waiting", "retry")
 
 /** The endpoint is derived from trusted project configuration, not from a
  * request or response. Plain HTTP is only available to the exact debug demo project.
