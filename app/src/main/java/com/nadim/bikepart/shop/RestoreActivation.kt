@@ -97,6 +97,7 @@ internal class ShopStorage(private val context: Context, val name: String) {
         requireUnsetSeed: Boolean,
     ): LocalCapture? = exclusive {
         checkActive(generation)
+        check(!shop.hasLocalPrimaryAuthority()) { "Primary checkout authority requires explicit recovery before replacing its database" }
         if (requireUnsetSeed) {
             check(shop.isUnsetLocalSeed()) { "setup-target-changed" }
         }

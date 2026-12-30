@@ -224,6 +224,15 @@ internal interface ShopDao {
 
 
     @Query("SELECT * FROM products WHERE id = :id") suspend fun product(id: String): ProductRow?
+    @Query("SELECT * FROM products WHERE id IN (:ids)") suspend fun checkoutProducts(ids: List<String>): List<ProductRow>
+    @Query("SELECT * FROM balances WHERE productId IN (:ids)") suspend fun checkoutBalances(ids: List<String>): List<BalanceRow>
+    @Query("SELECT * FROM categories WHERE id IN (:ids)") suspend fun checkoutCategories(ids: List<String>): List<CategoryRow>
+    @Query("SELECT * FROM product_fitments WHERE productId IN (:ids)") suspend fun checkoutFitments(ids: List<String>): List<FitmentRow>
+    @Query("SELECT * FROM motorcycle_models WHERE id IN (:ids)") suspend fun checkoutModels(ids: List<String>): List<ModelRow>
+    @Query("SELECT * FROM motorcycle_makes WHERE id IN (:ids)") suspend fun checkoutMakes(ids: List<String>): List<MakeRow>
+    @Query("SELECT * FROM cart_lines WHERE cartId = :id ORDER BY productId") suspend fun checkoutCartLines(id: String): List<CartLineRow>
+    @Query("SELECT * FROM cart_lines WHERE productId IN (:ids)") suspend fun checkoutAffectedCartLines(ids: List<String>): List<CartLineRow>
+
     @Query("SELECT modelId FROM product_fitments WHERE productId = :id ORDER BY modelId")
     suspend fun productModelIds(id: String): List<String>
     @Query("SELECT locationId FROM product_locations WHERE productId = :id ORDER BY locationId")
@@ -232,6 +241,18 @@ internal interface ShopDao {
     suspend fun catalogValues(id: String): List<AttributeValueRow>
     @Query("SELECT SUM(quantity) FROM opening_stock WHERE productId = :id")
     suspend fun catalogOpeningStock(id: String): Long?
+    @Query("SELECT * FROM primary_local_authority WHERE id = 1")
+    suspend fun primaryAuthority(): PrimaryLocalAuthorityRow?
+    @Upsert suspend fun putPrimaryAuthority(row: PrimaryLocalAuthorityRow)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPrimaryLedger(row: PrimaryStockLedgerRow)
+    @Query("SELECT * FROM primary_stock_ledger WHERE operationId = :operationId")
+    suspend fun primaryLedgerOperation(operationId: String): PrimaryStockLedgerRow?
+    @Query("SELECT * FROM primary_stock_ledger WHERE acknowledged = 0 ORDER BY sequence LIMIT :limit")
+    suspend fun pendingPrimaryLedger(limit: Int): List<PrimaryStockLedgerRow>
+    @Query("UPDATE primary_stock_ledger SET acknowledged = 1 WHERE operationId = :operationId")
+    suspend fun markPrimaryLedgerAcknowledged(operationId: String)
+
     @Query("SELECT * FROM offline_allocations") suspend fun offlineAllocations(): List<OfflineAllocationRow>
     @Query("DELETE FROM offline_allocations") suspend fun clearOfflineAllocations()
     @Query("DELETE FROM offline_allocations WHERE productId = :productId") suspend fun deleteOfflineAllocation(productId: String)
@@ -550,7 +571,7 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
 
 internal const val SHOP_SCHEMA_VERSION = 1
 
-@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryStockLedgerRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])
