@@ -306,8 +306,27 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   }
   assert.deepEqual(sequences,Array.from({length:11},(_,i)=>i+1))
   assert.deepEqual((await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:11,limit:2})).payload.result.entries,[])
+  // Fresh follower stock snapshot pages by stable product ID, not the 11
+  // historical movements. Capture fixed sequence 11, then switch to feed.
+  let snapshotSequence=null,afterProductId=null,done=false
+  const snapshotIds=[]
+  while(!done){
+    const page=await call('StockSnapshotPage',staff,{scope,authorityEpoch:1,snapshotSequence,afterProductId,limit:1})
+    assert.equal(page.status,200)
+    const result=page.payload.result
+    assert.equal(result.snapshotSequence,11)
+    assert.equal(result.afterProductId,afterProductId)
+    assert.ok(result.stockHeads.length<=1)
+    for(const head of result.stockHeads){
+      snapshotIds.push(head.productId)
+      if(head.productId===productId)assert.equal(head.onHand,'4')
+    }
+    snapshotSequence=result.snapshotSequence;afterProductId=result.nextProductId;done=result.done
+  }
+  assert.deepEqual(snapshotIds,(await shop.collection('stockBalances').get()).docs.map(doc=>doc.id).sort())
   await shop.collection('members').doc(staff.uid).update({active:false})
   assert.equal((await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:2})).status,403)
+  assert.equal((await call('StockSnapshotPage',staff,{scope,authorityEpoch:1,snapshotSequence:null,afterProductId:null,limit:1})).status,403)
   await shop.collection('members').doc(owner.uid).update({active:false})
   assert.equal((await call('AuthorityStatus',owner,{scope})).status,403)
   assert.equal((await call('PublishSale',owner,request)).status,403)

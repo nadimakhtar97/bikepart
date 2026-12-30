@@ -821,6 +821,44 @@ export async function readPrimaryProjectionPage(options,request){
   })
 }
 
+/** Fresh follower bootstrap reads current heads by product ID, not 50k
+ * individual historical events. Capture a starting authority sequence T and
+ * retain it through every page. Products created after T that sort before the
+ * cursor are caught by incremental feed after T, while lifecycle never deletes
+ * a pre-T stock head. This is a read-only follower snapshot, not a grant. */
+export async function readPrimaryStockSnapshotPage(options,request){
+  if(!exactShape(request,['scope','authorityEpoch','snapshotSequence','afterProductId','limit'])||
+    !validScope(request.scope)||!positive(request.authorityEpoch)||!positive(request.limit)||request.limit>200||
+    (request.snapshotSequence===null?request.afterProductId!==null:
+      !nonnegative(request.snapshotSequence)||!uuid(request.afterProductId)))deny()
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope)
+  return options.db.runTransaction(async tx=>{
+    const [live,member,authoritySnap]=await tx.getAll(shop.collection('sync').doc('live'),
+      shop.collection('members').doc(uid),shop.collection('checkoutAuthority').doc('current'))
+    requireAuthorityScope(options.config,live.data(),scope);requireActiveMember(member.data())
+    const authority=authoritySnap.data(),epoch=request.authorityEpoch
+    if(authority?.schemaVersion!==1||!['active','draining'].includes(authority.state)||authority.datasetId!==scope.datasetId||
+      authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==epoch||!nonnegative(authority.lastConfirmedSequence))changed()
+    const start=request.snapshotSequence??authority.lastConfirmedSequence
+    if(start>authority.lastConfirmedSequence)changed()
+    let query=shop.collection('stockBalances').orderBy('__name__')
+    if(request.afterProductId!==null)query=query.startAfter(request.afterProductId)
+    const page=await tx.get(query.limit(request.limit+1)),docs=page.docs.slice(0,request.limit)
+    let previous=request.afterProductId
+    const stockHeads=docs.map(snap=>{
+      const productId=snap.id??snap.ref.path.split('/').at(-1),head=snap.data()
+      if(!uuid(productId)||(previous!==null&&productId<=previous)||
+        !exactShape(head,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||
+        head.schemaVersion!==1||head.datasetId!==scope.datasetId||head.liveEpoch!==scope.liveEpoch||
+        head.authorityEpoch!==epoch||!positive(head.revision)||head.revision>authority.lastConfirmedSequence||!uuid(head.operationId))changed()
+      decimal(head.onHand);previous=productId
+      return {productId,...head}
+    })
+    return {authorityEpoch:epoch,snapshotSequence:start,lastConfirmedSequence:authority.lastConfirmedSequence,
+      afterProductId:request.afterProductId,nextProductId:previous,done:page.docs.length<=request.limit,stockHeads}
+  })
+}
+
 /** A rejection reason alone is not proof that the shared cart sold. Read
  * the immutable server terminal and receipt commit in the same transaction;
  * return only non-PII evidence, not another cashier's receipt. */
