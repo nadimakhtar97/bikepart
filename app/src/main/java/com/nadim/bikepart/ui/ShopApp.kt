@@ -386,6 +386,7 @@ private fun AuthorizedShopApp(
     }
     val checkoutReceipt by model.checkoutReceipt.collectAsStateWithLifecycle()
     val checkoutRequest by model.checkoutRequest.collectAsStateWithLifecycle()
+    val stockRequest by model.stockRequest.collectAsStateWithLifecycle()
     val primaryCheckoutEnabled = model.primaryCheckoutEnabled
     val primaryCheckoutStatus by model.primaryCheckoutStatus.collectAsStateWithLifecycle()
     val checkoutAccess by model.access.collectAsStateWithLifecycle()
@@ -1279,6 +1280,10 @@ private fun AuthorizedShopApp(
                                             )
                                         }
                                         is Screen.Arrival -> {
+                                            LaunchedEffect(primaryCheckoutEnabled, arrivalOperation, membership) {
+                                                if (primaryCheckoutEnabled) model.watchPrimaryStockRequest(arrivalOperation)
+                                            }
+                                            val request = stockRequest?.takeIf { it.requestId == arrivalOperation }
                                             ArrivalRoute(
                                                 product = product,
                                                 operationId = arrivalOperation,
@@ -1286,22 +1291,14 @@ private fun AuthorizedShopApp(
                                                 error = error,
                                                 onChange = { model.error.value = null },
                                                 save = { pieces, cost, sellingPrice ->
-                                                    model.write(
-                                                        ShopPermission.ReceiveStock,
-                                                        {
-                                                            receiveStock(
-                                                                arrivalOperation,
-                                                                requireNotNull(product).id,
-                                                                pieces,
-                                                                cost,
-                                                                sellingPrice,
-                                                                model.access.value.membership?.uid,
-                                                                model.access.value.membership?.role == ShopRole.Admin,
-                                                            )
-                                                        },
-                                                        { navigateTo(Screen.Detail) },
-                                                    )
+                                                    product?.let { selected -> model.submitStockArrival(arrivalOperation, selected.id, pieces, cost, sellingPrice) {
+                                                        navigateTo(Screen.Detail)
+                                                    } }
                                                 },
+                                                primaryMode = primaryCheckoutEnabled,
+                                                request = request,
+                                                canCancelRequest = request?.let { it.state == "unsent" || checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified } == true,
+                                                onCancelRequest = { request?.let { model.cancelStockRequest(it.requestId) } },
                                             )
                                         }
                                         is Screen.Cart -> {
@@ -1511,6 +1508,10 @@ private fun AuthorizedShopApp(
                                             )
                                         }
                                         is Screen.Correction -> {
+                                            LaunchedEffect(primaryCheckoutEnabled, correctionOperation, membership) {
+                                                if (primaryCheckoutEnabled) model.watchPrimaryStockRequest(correctionOperation)
+                                            }
+                                            val request = stockRequest?.takeIf { it.requestId == correctionOperation }
                                             CorrectionRoute(
                                                 product = product,
                                                 operationId = correctionOperation,
@@ -1518,26 +1519,20 @@ private fun AuthorizedShopApp(
                                                 busy = busy,
                                                 error = error,
                                                 onChange = { model.error.value = null },
-                                                save = { quantity, reason ->
-                                                    product?.let { selected ->
-                                                        model.write(
-                                                            ShopPermission.CorrectStock,
-                                                            {
-                                                                correctStock(
-                                                                    correctionOperation,
-                                                                    selected.id,
-                                                                    CorrectionKind.valueOf(
-                                                                        correctionKind
-                                                                    ),
-                                                                    quantity,
-                                                                    reason,
-                                                                    model.access.value.membership?.uid,
-                                                                )
-                                                            },
-                                                            { navigateTo(Screen.Detail) },
-                                                        )
+                                                save = { quantity, reason -> product?.let { selected ->
+                                                    model.submitStockCorrection(correctionOperation, selected.id, CorrectionKind.valueOf(correctionKind), quantity, reason, selected.quantity) {
+                                                        navigateTo(Screen.Detail)
                                                     }
-                                                },
+                                                } },
+                                                primaryMode = primaryCheckoutEnabled,
+                                                request = request,
+                                                canCancelRequest = request?.let { it.state == "unsent" || checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified } == true,
+                                                onCancelRequest = { request?.let { model.cancelStockRequest(it.requestId) } },
+                                                saveReviewed = { quantity, reason, reviewed -> product?.let { selected ->
+                                                    model.submitStockCorrection(correctionOperation, selected.id, CorrectionKind.valueOf(correctionKind), quantity, reason, reviewed) {
+                                                        navigateTo(Screen.Detail)
+                                                    }
+                                                } },
                                             )
                                         }
                                         is Screen.ArchivedProducts -> {

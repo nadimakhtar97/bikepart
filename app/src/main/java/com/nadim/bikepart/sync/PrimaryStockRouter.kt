@@ -37,6 +37,12 @@ internal sealed interface PrimaryStockOutcome {
     data class Requested(val requestId: String, val state: String, val rejectionReason: String? = null) : PrimaryStockOutcome
 }
 
+/** UI-only, actor-bound request state; never expose signed raw payloads. */
+internal data class PrimaryStockNotice(val requestId: String, val productId: String, val kind: String, val state: String,
+    val rejectionReason: String? = null) {
+    val canCancel get() = state in setOf("unsent", "pending")
+}
+
 /** One stock writer under the same verified grant as checkout. A failed
  * online status call is never interpreted as permission for an offline write. */
 internal class PrimaryStockRouter(private val device: PrimaryCheckoutDeviceSigner?,
@@ -70,7 +76,7 @@ internal class PrimaryStockRouter(private val device: PrimaryCheckoutDeviceSigne
             return PrimaryStockOutcome.LocalCommitted(command.intent.operationId)
         }
         if (!networkValidated) {
-            val grant = initial ?: throw PrimaryCheckoutFailure("primary-offline-secondary")
+            val grant = initial ?: throw PrimaryCheckoutFailure("primary-stock-offline-secondary")
             if (grant.blocked || grant.installationId != signer.publicIdentity.installationId || grant.datasetId != shop.datasetId())
                 throw PrimaryCheckoutFailure("authority-not-ready")
             return local(grant.scope()).also { Timber.d("step=primary_stock_route outcome=offline_primary") }

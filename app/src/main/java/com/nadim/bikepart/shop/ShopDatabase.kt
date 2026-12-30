@@ -317,6 +317,10 @@ internal interface ShopDao {
 
     @Query("SELECT * FROM secondary_stock_requests WHERE requestId = :requestId")
     suspend fun secondaryStockRequest(requestId: String): SecondaryStockRequestRow?
+    @Query("""SELECT requestId, productId, kind, state, rejectionReason FROM secondary_stock_requests
+        WHERE requestId = :requestId AND direction = 'outgoing' AND actorUid = :actorUid
+        AND datasetId = (SELECT datasetId FROM shop_state WHERE id = 1)""")
+    fun observePrimaryStockNotice(requestId: String, actorUid: String): Flow<com.nadim.bikepart.sync.PrimaryStockNotice?>
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSecondaryStockRequest(row: SecondaryStockRequestRow)
     @Update suspend fun updateSecondaryStockRequest(row: SecondaryStockRequestRow)

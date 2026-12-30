@@ -24,7 +24,7 @@ import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopTextField
 
 @Composable
-internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?, onChange: () -> Unit, save: (String, String, String?) -> Unit) {
+internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?, onChange: () -> Unit, save: (String, String, String?) -> Unit, primaryMode: Boolean = false) {
     var pieces by rememberSaveable { mutableStateOf("") }
     var cost by rememberSaveable { mutableStateOf(product.buyingPriceRupees.toString()) }
     val initialSellingPrice = rememberSaveable { product.priceRupees.toString() }
@@ -32,7 +32,7 @@ internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?
     ShopSection(stringResource(R.string.arrival_details)) {
         Text(product.title, style = MaterialTheme.typography.titleLarge)
         Text(stringResource(R.string.current_stock_pieces, indianNumber(product.quantity)), style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(R.string.arrival_save_note), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(if (primaryMode) R.string.primary_stock_form_help else R.string.arrival_save_note), style = MaterialTheme.typography.bodyMedium)
         ShopTextField(
             pieces,
             { pieces = it; onChange() },
@@ -59,7 +59,7 @@ internal fun StockArrivalForm(product: Product, busy: Boolean, error: ShopError?
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
 
-        ShopPrimaryButton(stringResource(R.string.arrival_save), enabled = !busy) {
+        ShopPrimaryButton(stringResource(if (primaryMode) R.string.primary_stock_submit else R.string.arrival_save), enabled = !busy) {
             save(pieces, cost, sellingPrice.takeUnless { it == initialSellingPrice })
         }
     }

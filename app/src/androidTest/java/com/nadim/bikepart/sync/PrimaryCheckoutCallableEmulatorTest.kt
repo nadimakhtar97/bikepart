@@ -357,6 +357,8 @@ class PrimaryCheckoutCallableEmulatorTest {
         val intent = SecondaryStockIntent.Arrival(UUID.randomUUID().toString(), productId, 2L)
         val captured = follower.captureSecondaryStockRequest(scope, status, staffSigner, member, intent) { true }
         assertEquals("unsent", captured.state)
+        assertEquals(captured.requestId, follower.observePrimaryStockNotice(captured.requestId, staffUid).first()?.requestId)
+        assertNull(follower.observePrimaryStockNotice(captured.requestId, ownerUid).first())
         assertEquals(captured, follower.captureSecondaryStockRequest(scope, status, staffSigner, member, intent) { true })
         assertTrue(runCatching { follower.captureSecondaryStockRequest(scope, status, staffSigner, member, intent.copy(quantity = 3)) { true } }.isFailure)
         val lost = SecondaryStockRequestClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->

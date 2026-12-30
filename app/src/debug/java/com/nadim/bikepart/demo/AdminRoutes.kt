@@ -71,13 +71,13 @@ internal fun AdminRoutes(demo: DemoShop, holder: SaveableStateHolder) {
             val operation = rememberSaveable { UUID.randomUUID().toString() }
             val done = { demo.showProduct(item.id) }
             if (route == Screen.Arrival) {
-                ArrivalRoute(item, operation, busy, demo.error, clear) { pieces, cost, price ->
+                ArrivalRoute(item, operation, busy, demo.error, clear, save = { pieces, cost, price ->
                     demo.change(done) { receiveStock(operation, item.id, pieces, cost, price) }
-                }
+                })
             } else {
-                CorrectionRoute(item, operation, kind, busy, demo.error, clear) { pieces, reason ->
+                CorrectionRoute(item, operation, kind, busy, demo.error, clear, save = { pieces, reason ->
                     demo.change(done) { correctStock(operation, item.id, kind, pieces, reason) }
-                }
+                })
             }
         }
         Screen.Categories -> AdminPage(stringResource(R.string.title_categories), demo) {
