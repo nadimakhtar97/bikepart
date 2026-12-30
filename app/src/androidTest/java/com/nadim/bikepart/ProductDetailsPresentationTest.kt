@@ -91,9 +91,14 @@ class ProductDetailsPresentationTest {
         for (dp in listOf(320, 412)) for (theme in listOf(Appearance.Light, Appearance.Dark)) for (font in listOf(1f, 2f)) {
             compose.runOnIdle { width.value = dp; appearance.value = theme; scale.value = font; actions.clear() }
             compose.onNodeWithText(part.title).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Selling price: ₹650").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("₹650").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("20 pieces").assertExists()
-            compose.onNodeWithTag("productDetailsGallery").performScrollTo().assertIsDisplayed()
+            val gallery = compose.onNodeWithTag("productDetailsGallery").performScrollTo().assertIsDisplayed()
+            gallery.assertWidthIsAtLeast(250.dp).assertHeightIsAtLeast(160.dp)
+            val card = compose.onNodeWithTag("productDetailsCard")
+            val buttonGroup = compose.onNodeWithTag("productDetailsActions")
+            assertTrue(gallery.getUnclippedBoundsInRoot().bottom <= card.getUnclippedBoundsInRoot().top)
+            assertTrue(card.getUnclippedBoundsInRoot().bottom <= buttonGroup.getUnclippedBoundsInRoot().top)
             if ((dp == 320 && theme == Appearance.Light && font == 1f) ||
                 (dp == 412 && theme == Appearance.Dark && font == 2f)
             ) {
@@ -120,7 +125,22 @@ class ProductDetailsPresentationTest {
             click("Record damage")
             click("Correct stock")
             click("Record loss")
-            click("Preview product labels")
+            click("Preview labels")
+            val receiveBounds = compose.onNodeWithText("Receive stock").getUnclippedBoundsInRoot()
+            val correctionBounds = compose.onNodeWithText("Correct stock").getUnclippedBoundsInRoot()
+            if (font == 1f) {
+                assertEquals(receiveBounds.top, correctionBounds.top)
+                assertEquals(receiveBounds.bottom - receiveBounds.top, correctionBounds.bottom - correctionBounds.top)
+            } else assertTrue(receiveBounds.bottom <= correctionBounds.top)
+            if ((dp == 320 && theme == Appearance.Light && font == 1f) ||
+                (dp == 412 && theme == Appearance.Dark && font == 2f)) {
+                buttonGroup.performScrollTo()
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+                try { File(context.getExternalFilesDir(null), "product-actions-$dp-${theme.name}-$font.png").outputStream()
+                    .use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                finally { bitmap.recycle() }
+            }
             compose.onNodeWithText("Honda · Shine").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Location: Shelf A2").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(part.description).performScrollTo().assertIsDisplayed()
@@ -195,7 +215,7 @@ class ProductDetailsPresentationTest {
         }
         compose.onNodeWithText("Receive stock").performScrollTo().assertIsEnabled()
         compose.onNodeWithText("Correct stock").assertDoesNotExist()
-        compose.onNodeWithText("Preview product labels").assertDoesNotExist()
+        compose.onNodeWithText("Preview labels").assertDoesNotExist()
         compose.onNodeWithText("Edit details").assertDoesNotExist()
         compose.onNodeWithContentDescription("More product actions").assertDoesNotExist()
         compose.onNodeWithTag("productDetailsGallery").assertDoesNotExist()
@@ -207,7 +227,7 @@ class ProductDetailsPresentationTest {
         compose.onNodeWithText("Correct stock").assertDoesNotExist()
         compose.onNodeWithText("Edit details").assertDoesNotExist()
         compose.onNodeWithContentDescription("More product actions").assertIsEnabled().performClick()
-        compose.onNodeWithText("Preview product labels").assertDoesNotExist()
+        compose.onNodeWithText("Preview labels").assertDoesNotExist()
         compose.onNodeWithText("Edit details").assertIsEnabled()
         compose.onNodeWithText("Archive product").performScrollTo().assertIsEnabled()
         compose.onNodeWithText("Delete product").performScrollTo().assertIsEnabled()

@@ -25,7 +25,7 @@ import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.*
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
-import com.nadim.bikepart.ui.components.ShopSection
+import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,7 +36,9 @@ internal fun ThresholdForm(product: Product, busy: Boolean, error: ShopError?, o
     var pieces by rememberSaveable(product.id, product.lowStockThreshold) { mutableStateOf(threshold.toString()) }
     val focusError = remember { BringIntoViewRequester() }
     LaunchedEffect(error) { if (error?.field == ProductField.LowStockThreshold) focusError.bringIntoView() }
-    ShopSection(stringResource(R.string.threshold_section)) {
+    Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        ShopSectionHeader(stringResource(R.string.threshold_section))
         Text(thresholdLabel(threshold),
             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Text(stringResource(R.string.threshold_note), style = MaterialTheme.typography.bodyMedium)
