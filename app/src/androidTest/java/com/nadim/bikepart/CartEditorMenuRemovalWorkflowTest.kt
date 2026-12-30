@@ -62,13 +62,13 @@ class CartEditorMenuRemovalWorkflowTest : VerifiedActivityTest() {
     @Test fun untouchedNewDraftUsesBothBackPathsWithoutConsumingNumberOrLeavingDraft() {
         grantNotificationPermission()
         ActivityScenario.launch(MainActivity::class.java).use {
-            await("New sale"); click("New sale"); await("Customer label (optional)")
+            await("New sale"); click("New sale"); await("Customer label")
             assertNoEditorMenu()
             capture("empty")
             val preview = snapshot().carts.single()
             back(); awaitDrafts()
             compose.waitUntil(15_000) { snapshot().carts.isEmpty() }
-            click("New sale"); await("Customer label (optional)")
+            click("New sale"); await("Customer label")
             assertEquals(preview.displayNumber, snapshot().carts.single().displayNumber)
             assertNotEquals(preview.id, snapshot().carts.single().id)
             androidx.test.espresso.Espresso.pressBack(); awaitDrafts()
@@ -84,7 +84,7 @@ class CartEditorMenuRemovalWorkflowTest : VerifiedActivityTest() {
             shop.createProduct(title, shop.snapshot().categories.first().id, "", "5", "80")
         } }
         ActivityScenario.launch(MainActivity::class.java).use {
-            await("New sale"); click("New sale"); await("Customer label (optional)")
+            await("New sale"); click("New sale"); await("Customer label")
             compose.onNodeWithContentDescription("Customer label (optional)").performScrollTo().performTextReplacement(customer)
             compose.onNodeWithContentDescription("Customer phone (optional)").performScrollTo().performTextReplacement("+1 202 555 0100")
             compose.onNodeWithContentDescription("Customer address (optional)").performScrollTo().performTextReplacement("Synthetic workshop address")
@@ -94,13 +94,13 @@ class CartEditorMenuRemovalWorkflowTest : VerifiedActivityTest() {
             assertEquals("+1 202 555 0100", saved.customerPhone)
             assertEquals("Synthetic workshop address", saved.customerAddress)
             assertTrue(saved.lines.isEmpty())
-            click(customer, scroll = true); await("Customer label (optional)")
+            click(customer, scroll = true); await("Customer label")
             assertNoEditorMenu()
             capture("customer")
             click("Add items", scroll = true); await("Search products for draft")
             compose.onNodeWithContentDescription("Search products for draft").performTextReplacement(title)
             compose.onNode(hasText(title) and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
-            await("Customer label (optional)"); await("Saved on this phone")
+            await("Customer label"); await("Saved on this phone")
             compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo().performClick()
             androidx.test.espresso.Espresso.closeSoftKeyboard()
             waitForBackEnabled()
@@ -141,7 +141,7 @@ class CartEditorMenuRemovalWorkflowTest : VerifiedActivityTest() {
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
                 await("Sales"); compose.onNode(hasText("Sales") and SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab)).performClick()
-                click(original, scroll = true); await("Customer label (optional)")
+                click(original, scroll = true); await("Customer label")
                 trigger(true)
                 compose.onNodeWithContentDescription("Customer label (optional)").performScrollTo().performTextReplacement(edited)
                 await("Changes not saved")

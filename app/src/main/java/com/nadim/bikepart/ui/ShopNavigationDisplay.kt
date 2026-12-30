@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -23,8 +24,13 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.scene.SinglePaneSceneStrategy
+import androidx.navigation3.scene.rememberNavigationEventState
+import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.compose.NavigationBackHandler
 
 internal enum class ShopRouteMotion { Forward, Back, Peer, Snap }
 
@@ -66,10 +72,15 @@ internal fun ShopNavigationDisplay(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     motionAllowed: Boolean = true,
+    backBlocked: Boolean = false,
+    rootBack: (() -> Unit)? = null,
     content: @Composable (Screen) -> Unit,
 ) {
     val currentContent = rememberUpdatedState(content)
     val currentRoute = rememberUpdatedState(backStack.lastOrNull())
+    val currentBack = rememberUpdatedState(onBack)
+    val currentRootBack = rememberUpdatedState(rootBack)
+    val currentBlocked = rememberUpdatedState(backBlocked)
     // Place the gate OUTSIDE the built-in saveable-state decorator. Disposing
     // the whole provider saves the inactive route; removing only its children
     // would unregister their rememberSaveable values before they can be saved.
@@ -79,6 +90,8 @@ internal fun ShopNavigationDisplay(
         }
     }
     val saveable = rememberSaveableStateHolderNavEntryDecorator<Screen>()
+    val systemMotionEnabled = shopMotionEnabled()
+    val animate = motionAllowed && systemMotionEnabled
     val motion = MaterialTheme.motionScheme
     val spatial = motion.fastSpatialSpec<IntOffset>()
     val effects = motion.fastEffectsSpec<Float>()
@@ -86,7 +99,7 @@ internal fun ShopNavigationDisplay(
     val distance = with(LocalDensity.current) { 12.dp.roundToPx() }
     val logicalDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
 
-    fun transition(kind: ShopRouteMotion): ContentTransform = if (!motionAllowed) noMotion else when (kind) {
+    fun transition(kind: ShopRouteMotion): ContentTransform = if (!animate) noMotion else when (kind) {
         ShopRouteMotion.Snap -> noMotion
         // A small effect, not a full crossfade: the outgoing live route is gone.
         ShopRouteMotion.Peer -> fadeIn(effects, initialAlpha = 0.92f) togetherWith ExitTransition.None
@@ -97,14 +110,42 @@ internal fun ShopNavigationDisplay(
         }
     }
 
-    NavDisplay(
+    // Hoist the platform NavigationEvent handler so the same owner guards
+    // commit, previews and busy state. If the route/stack changes mid-swipe,
+    // replacing that handler cancels the old gesture instead of popping the
+    // new destination. Keep the actual NavDisplay and saveable state stable.
+    val stackIdentity = backStack.toList()
+    val entries = rememberDecoratedNavEntries(
         backStack = backStack,
-        onBack = onBack,
-        // A stable surface prevents the underlying window/theme from showing
-        // through the small translation or the gesture preview.
-        modifier = modifier.background(MaterialTheme.colorScheme.surface),
         entryDecorators = listOf(activeOnly, saveable),
         entryProvider = { key -> NavEntry(key, metadata = mapOf(MOTION_ROUTE to key)) { rendered -> currentContent.value(rendered) } },
+    )
+    val scene = rememberSceneState(entries, listOf(SinglePaneSceneStrategy()), onBack = onBack)
+    val eventState = key(stackIdentity, backBlocked) {
+        val state = rememberNavigationEventState(scene)
+        NavigationBackHandler(
+            state = state,
+            isBackEnabled = stackIdentity.size > 1 || rootBack != null,
+            onBackCompleted = {
+                if (!currentBlocked.value && stackIdentity == backStack) {
+                    if (stackIdentity.size > 1) currentBack.value() else currentRootBack.value?.invoke()
+                }
+            },
+        )
+        state
+    }
+    val rootPreview = rememberShopBackPreview(
+        eventState.transitionState,
+        enabled = rootBack != null && stackIdentity.size == 1 && animate && !backBlocked,
+    )
+    NavDisplay(
+        sceneState = scene,
+        navigationEventState = eventState,
+        // A stable surface prevents the underlying window/theme from showing
+        // through the small translation or the gesture preview.
+        modifier = modifier.background(MaterialTheme.colorScheme.surface).then(
+            if (rootBack != null && stackIdentity.size == 1) Modifier.shopBackPreview(rootPreview) else Modifier,
+        ),
         transitionSpec = {
             transition(shopRouteMotion(initialState.entries.lastOrNull()?.metadata?.get(MOTION_ROUTE) as? Screen,
                 targetState.entries.lastOrNull()?.metadata?.get(MOTION_ROUTE) as? Screen, popping = false))
@@ -114,12 +155,12 @@ internal fun ShopNavigationDisplay(
                 targetState.entries.lastOrNull()?.metadata?.get(MOTION_ROUTE) as? Screen, popping = true))
         },
         predictivePopTransitionSpec = { swipeEdge ->
-            val kind = shopRouteMotion(initialState.entries.lastOrNull()?.metadata?.get(MOTION_ROUTE) as? Screen,
-                targetState.entries.lastOrNull()?.metadata?.get(MOTION_ROUTE) as? Screen, popping = true)
-            if (!motionAllowed || kind == ShopRouteMotion.Snap) noMotion else {
+            // Forward/pop snap policy protects effect owners, not the gesture.
+            // Every nested route can preview its own still-active surface.
+            if (!animate || backBlocked) noMotion else {
                 val direction = if (swipeEdge == NavigationEvent.EDGE_RIGHT) -1 else 1
-                EnterTransition.None togetherWith (scaleOut(scale, targetScale = 0.97f) +
-                    slideOutHorizontally(spatial) { direction * distance } + fadeOut(effects, targetAlpha = 0.94f))
+                EnterTransition.None togetherWith (scaleOut(scale, targetScale = SHOP_BACK_TARGET_SCALE) +
+                    slideOutHorizontally(spatial) { direction * distance } + fadeOut(effects, targetAlpha = 0.96f))
             }
         },
     )

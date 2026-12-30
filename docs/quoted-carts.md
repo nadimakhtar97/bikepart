@@ -3,7 +3,7 @@
 ## Pause and reopen a sale
 
 1. Tap **New sale** on Home or on the **Sales → Drafts** page. Enter a customer
-   name, phone or address if needed. Tap **Add items**, search or scan a part,
+   label, phone or address in the optional **Customer details** section if needed. Tap **Add items**, search or scan a part,
    and tap an available result to add one piece and return to the draft.
 2. Use **+** and **−** on the item to adjust its quantity. The plus button
    stops at the available stock. The minus button at one piece removes that

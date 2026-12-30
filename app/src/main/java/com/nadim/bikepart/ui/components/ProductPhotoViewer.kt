@@ -22,7 +22,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.window.Dialog
+import com.nadim.bikepart.ui.ShopPredictiveDialog
 import androidx.compose.ui.window.DialogProperties
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.DraftPhoto
@@ -44,7 +44,7 @@ internal fun ProductPhotoViewer(
     delete: ((Int) -> Unit)? = null,
 ) {
     if (photos.isEmpty()) return
-    Dialog(onDismissRequest = close, properties = DialogProperties(
+    ShopPredictiveDialog(onDismissRequest = close, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
     )) {
         val pager = rememberPagerState(initialPage = start.coerceIn(photos.indices)) { photos.size }
