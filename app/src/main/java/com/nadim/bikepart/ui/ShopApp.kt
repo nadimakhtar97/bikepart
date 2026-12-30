@@ -390,10 +390,11 @@ private fun AuthorizedShopApp(
     val primaryCheckoutEnabled = model.primaryCheckoutEnabled
     val primaryCheckoutStatus by model.primaryCheckoutStatus.collectAsStateWithLifecycle()
     val checkoutAccess by model.access.collectAsStateWithLifecycle()
+    val remoteAccessVerified by model.verifiedWorkspaceAccess.collectAsStateWithLifecycle()
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
     val salesSession = readSession?.takeIf { it.member == membership }
     fun mayOpen(screen: Screen): Boolean = if (screen == Screen.DeveloperOption) diagnosticAvailable
-        else membership.allows(screen) ||
+        else membership.allows(screen, primaryCheckoutEnabled) ||
             (screen == Screen.Receipt && model.checkoutReceipt.value?.cartId == selectedId)
 
     fun selectTab(screen: Screen) {
@@ -974,6 +975,7 @@ private fun AuthorizedShopApp(
                                                     onOpenAppearance = { navigateTo(Screen.AppearanceSettings) },
                                                     onGoogleAccount = { navigateTo(Screen.GoogleAccount) },
                                                     onSyncStatus = { navigateTo(Screen.SyncStatus) },
+                                                    primaryCheckoutEnabled = primaryCheckoutEnabled,
                                                     onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
                                                     showDeveloper = diagnosticAvailable,
                                                     onVersionTap = if (BuildConfig.BUILD_TYPE == "release" && membership.role == ShopRole.Admin) {
@@ -1037,7 +1039,8 @@ private fun AuthorizedShopApp(
                                             val liveSync by model.liveSync.collectAsStateWithLifecycle()
                                             val primarySetup by model.primaryDeviceSetup.collectAsStateWithLifecycle()
                                             val primarySetupError by model.primaryDeviceSetupError.collectAsStateWithLifecycle()
-                                            LaunchedEffect(primaryCheckoutEnabled, checkoutAccess, primaryCheckoutStatus?.state, busy) {
+                                            val accessRechecking by model.setupBusy.collectAsStateWithLifecycle()
+                                            LaunchedEffect(primaryCheckoutEnabled, checkoutAccess, remoteAccessVerified, primaryCheckoutStatus?.state, busy) {
                                                 if (primaryCheckoutEnabled && !busy) model.refreshPrimaryDeviceSetup()
                                             }
                                             SyncStatusRoute(shop, stockSync, photoStatus, busy,
@@ -1046,7 +1049,8 @@ private fun AuthorizedShopApp(
                                                 model::reconcileOfflineSale, model::retireOfflineCheckout,
                                                 liveSync, primaryCheckoutEnabled = primaryCheckoutEnabled,
                                                 primarySetup = primarySetup,
-                                                primarySetupVerifiedAccess = checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified,
+                                                primarySetupVerifiedAccess = checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified,
+                                                accessRechecking = accessRechecking,
                                                 primarySetupError = primarySetupError,
                                                 onRefreshPrimarySetup = { model.refreshPrimaryDeviceSetup(clearError = true) },
                                                 onEnrollPrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Enroll) },
@@ -1297,7 +1301,7 @@ private fun AuthorizedShopApp(
                                                 },
                                                 primaryMode = primaryCheckoutEnabled,
                                                 request = request,
-                                                canCancelRequest = request?.let { it.state == "unsent" || checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified } == true,
+                                                canCancelRequest = request?.let { it.state == "unsent" || (checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified) } == true,
                                                 onCancelRequest = { request?.let { model.cancelStockRequest(it.requestId) } },
                                             )
                                         }
@@ -1352,7 +1356,7 @@ private fun AuthorizedShopApp(
                                                 allowReceiptShare = !primaryCheckoutEnabled || primaryCheckoutStatus?.state == "primary",
                                                 request = currentCheckoutRequest,
                                                 canCancelRequest = currentCheckoutRequest?.let {
-                                                    it.state == "unsent" || checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified
+                                                    it.state == "unsent" || (checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified)
                                                 } == true,
                                                 onCancelRequest = { currentCheckoutRequest?.let { model.cancelPrimaryCheckout(it.cartId, it.requestId) } },
                                             )
@@ -1526,7 +1530,7 @@ private fun AuthorizedShopApp(
                                                 } },
                                                 primaryMode = primaryCheckoutEnabled,
                                                 request = request,
-                                                canCancelRequest = request?.let { it.state == "unsent" || checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified } == true,
+                                                canCancelRequest = request?.let { it.state == "unsent" || (checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified) } == true,
                                                 onCancelRequest = { request?.let { model.cancelStockRequest(it.requestId) } },
                                                 saveReviewed = { quantity, reason, reviewed -> product?.let { selected ->
                                                     model.submitStockCorrection(correctionOperation, selected.id, CorrectionKind.valueOf(correctionKind), quantity, reason, reviewed) {

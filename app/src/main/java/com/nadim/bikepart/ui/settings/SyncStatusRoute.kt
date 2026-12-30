@@ -22,6 +22,9 @@ import com.nadim.bikepart.StockSyncOverview
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.sync.ProductPhotoSyncStatus
+import com.nadim.bikepart.sync.ShopPermission
+import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.components.ShopGroup
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
@@ -52,15 +55,22 @@ internal fun SyncStatusRoute(
     onEnrollPrimaryDevice: () -> Unit = {},
     onSelectPrimaryDevice: (String) -> Unit = {},
     onActivatePrimaryDevice: () -> Unit = {},
+    accessRechecking: Boolean = false,
 ) {
+    val member = LocalShopMembership.current
+    val adminCards = !primaryCheckoutEnabled || member?.role == ShopRole.Admin
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = { ShopRouteAppBar(stringResource(R.string.sync_status), showBack = true, enabled = !busy) },
     ) { padding ->
         ShopRouteColumn(contentPadding = padding) {
-            ProductEditsCard(liveSync)
+            if (accessRechecking) ShopGroup(title = stringResource(R.string.sync_access_heading)) {
+                ShopStatusChip(stringResource(R.string.sync_access_rechecking), ShopStatusTone.Neutral)
+                Text(stringResource(R.string.sync_access_rechecking_help), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (adminCards || member?.allows(ShopPermission.EditProducts) == true) ProductEditsCard(liveSync)
             ConnectionCard(liveSync)
-            PhotoSyncCard(photoStatus, shop.managedPhotoMode, shop.managedPhotoPendingCount)
+            if (adminCards) PhotoSyncCard(photoStatus, shop.managedPhotoMode, shop.managedPhotoPendingCount)
             if (primaryCheckoutEnabled) PrimaryDeviceControls(primarySetup, primarySetupVerifiedAccess, busy,
                 primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice)
             else OfflineCheckoutControls(
