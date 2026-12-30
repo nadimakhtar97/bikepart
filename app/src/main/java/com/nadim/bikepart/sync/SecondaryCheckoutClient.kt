@@ -1,0 +1,201 @@
+package com.nadim.bikepart.sync
+
+import java.security.MessageDigest
+import java.time.LocalDate
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val requestHash = Regex("[a-f0-9]{64}")
+private val requestActor = Regex("[A-Za-z0-9_-]{1,128}")
+private val requestStates = setOf("pending", "claimed", "confirmed", "cancelled", "rejected")
+private val rejectionReasons = setOf("insufficient-stock", "product-unavailable", "cart-already-sold", "cart-changed", "permission-denied")
+internal const val SECONDARY_REQUEST_PAYLOAD_LIMIT = 64_000
+
+internal fun secondaryPayloadHash(payload: String): String = MessageDigest.getInstance("SHA-256")
+    .digest(payload.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
+private fun requireRequestId(id: String) = require(UUID.fromString(id).toString() == id)
+private fun JSONObject.string(key: String): String = get(key) as? String ?: error("invalid-secondary-request")
+private fun JSONObject.decimal(key: String): Long = string(key).let { text ->
+    require(text.matches(Regex("0|[1-9][0-9]*")))
+    text.toLong()
+}
+private fun JSONObject.keysExactly(required: Set<String>, optional: Set<String> = emptySet()) {
+    val present = keys().asSequence().toSet()
+    require(present.containsAll(required) && present.all { it in required || it in optional })
+}
+private fun String.bounded(max: Int): Boolean = encodeToByteArray().size <= max && '\u0000' !in this
+
+internal data class SecondaryCheckoutLine(val productId: String, val quantity: Long, val quotedPriceRupees: Long)
+internal data class SecondaryDraftDisplay(val day: String, val ordinal: Long) {
+    init { require(LocalDate.parse(day).toString() == day && day.length == 10 && ordinal in 1 until Long.MAX_VALUE) }
+    fun json() = JSONObject().put("version", 1).put("day", day).put("ordinal", ordinal.toString())
+    companion object {
+        fun read(json: JSONObject): SecondaryDraftDisplay {
+            json.keysExactly(setOf("version", "day", "ordinal"))
+            require(json.get("version") == 1)
+            return SecondaryDraftDisplay(json.string("day"), json.decimal("ordinal"))
+        }
+    }
+}
+
+/** Immutable checkout intent. The transport does not reserve or deduct stock. */
+internal data class SecondaryCheckoutCart(
+    val cartId: String, val cartNumber: Long, val editVersion: Long, val originDeviceId: String,
+    val originLabel: String, val customer: String, val customerPhone: String, val customerAddress: String,
+    val cashRupees: Long, val lines: List<SecondaryCheckoutLine>, val draftDisplay: SecondaryDraftDisplay? = null,
+) {
+    init {
+        requireRequestId(cartId); requireRequestId(originDeviceId)
+        require(cartNumber > 0 && editVersion >= 0 && cashRupees >= 0 && lines.size in 1..200)
+        require(originLabel.bounded(512) && customer.bounded(512) && customerPhone.bounded(128) && customerAddress.bounded(512))
+        require(lines.map { it.productId } == lines.map { it.productId }.distinct().sorted())
+        var total = 0L
+        for (line in lines) {
+            requireRequestId(line.productId); require(line.quantity > 0 && line.quotedPriceRupees >= 0)
+            total = Math.addExact(total, Math.multiplyExact(line.quantity, line.quotedPriceRupees))
+        }
+        require(cashRupees >= total)
+    }
+
+    fun payload(): String = JSONObject().put("schemaVersion", 1).put("cartId", cartId)
+        .put("cartNumber", cartNumber.toString()).put("editVersion", editVersion.toString())
+        .put("originDeviceId", originDeviceId).put("originLabel", originLabel).put("customer", customer)
+        .put("customerPhone", customerPhone).put("customerAddress", customerAddress).put("cashRupees", cashRupees.toString())
+        .put("lines", JSONArray(lines.map { line -> JSONObject().put("productId", line.productId)
+            .put("quantity", line.quantity.toString()).put("quotedPriceRupees", line.quotedPriceRupees.toString()) }))
+        .apply { draftDisplay?.let { put("draftDisplay", it.json()) } }.toString().also {
+            require(it.encodeToByteArray().size in 1..SECONDARY_REQUEST_PAYLOAD_LIMIT)
+        }
+
+    companion object {
+        fun read(payload: String): SecondaryCheckoutCart {
+            require(payload.encodeToByteArray().size in 1..SECONDARY_REQUEST_PAYLOAD_LIMIT)
+            val body = JSONObject(payload)
+            body.keysExactly(setOf("schemaVersion", "cartId", "cartNumber", "editVersion", "originDeviceId", "originLabel",
+                "customer", "customerPhone", "customerAddress", "cashRupees", "lines"), setOf("draftDisplay"))
+            require(body.get("schemaVersion") == 1)
+            val lines = body.getJSONArray("lines")
+            require(lines.length() in 1..200)
+            return SecondaryCheckoutCart(body.string("cartId"), body.decimal("cartNumber"), body.decimal("editVersion"),
+                body.string("originDeviceId"), body.string("originLabel"), body.string("customer"), body.string("customerPhone"),
+                body.string("customerAddress"), body.decimal("cashRupees"), (0 until lines.length()).map { index ->
+                    val line = lines.getJSONObject(index)
+                    line.keysExactly(setOf("productId", "quantity", "quotedPriceRupees"))
+                    SecondaryCheckoutLine(line.string("productId"), line.decimal("quantity"), line.decimal("quotedPriceRupees"))
+                }, if (body.has("draftDisplay")) SecondaryDraftDisplay.read(body.getJSONObject("draftDisplay")) else null)
+        }
+    }
+}
+
+internal data class SecondaryCheckoutSummary(
+    val requestId: String, val cartId: String, val state: String, val authorityEpoch: Long, val payloadSha256: String,
+    val rejectionReason: String? = null, val receiptSha256: String? = null,
+)
+internal data class SecondaryCheckoutReply(
+    val summary: SecondaryCheckoutSummary, val payload: String? = null, val cashierUid: String? = null,
+    val originInstallationId: String? = null, val receiptPayload: String? = null,
+)
+
+/** No network result mutates Room here. The durable processor must compare the
+ * current session and stored immutable request before accepting any response. */
+internal class SecondaryCheckoutClient(
+    val scope: PrimaryCheckoutScope, val actorUid: String, private val transport: PrimaryCheckoutTransport,
+) {
+    private suspend fun command(device: PrimaryCheckoutDeviceSigner, epoch: Long, action: String,
+        requestId: String, payload: String = ""): JSONObject {
+        val proof = SecondaryCheckoutProof(action, scope, epoch, device.publicIdentity.installationId, actorUid,
+            requestId, secondaryPayloadHash(payload))
+        proof.canonicalBytes()
+        val envelope = JSONObject().put("action", action).put("scope", scope.json()).put("authorityEpoch", epoch)
+            .put("installationId", proof.installationId).put("actorUid", actorUid).put("requestId", requestId)
+            .put("payloadSha256", proof.payloadSha256)
+        return transport.call("SecondaryRequest", JSONObject().put("envelope", envelope).put("payload", payload)
+            .put("signature", device.signSecondaryRequest(proof)))
+    }
+
+    private fun parse(body: JSONObject, epoch: Long, expectedRequestId: String?, expectedCartId: String?,
+        expectedHash: String?, allowPayload: Boolean, status: Boolean = false): SecondaryCheckoutReply {
+        body.keysExactly(setOf("requestId", "cartId", "state", "authorityEpoch", "payloadSha256"),
+            setOf("rejectionReason", "receiptSha256", "payload", "cashierUid", "originInstallationId", "receipt"))
+        val requestId = body.string("requestId").also(::requireRequestId)
+        val cartId = body.string("cartId").also(::requireRequestId)
+        val state = body.string("state").also { require(it in requestStates) }
+        val acceptedEpoch = body.get("authorityEpoch")
+        require(acceptedEpoch is Int || acceptedEpoch is Long)
+        require((acceptedEpoch as Number).toLong() == epoch)
+        val hash = body.string("payloadSha256").also { require(requestHash.matches(it)) }
+        require((expectedRequestId == null || expectedRequestId == requestId) &&
+            (expectedCartId == null || expectedCartId == cartId) && (expectedHash == null || expectedHash == hash))
+        val reason = if (body.has("rejectionReason")) body.string("rejectionReason") else null
+        val receiptHash = if (body.has("receiptSha256")) body.string("receiptSha256") else null
+        require((state == "rejected") == (reason != null) && (reason == null || reason in rejectionReasons))
+        require((state == "confirmed") == (receiptHash != null) && (receiptHash == null || requestHash.matches(receiptHash)))
+        val rawPayload = if (body.has("payload")) body.string("payload") else null
+        val cashier = if (body.has("cashierUid")) body.string("cashierUid") else null
+        val origin = if (body.has("originInstallationId")) body.string("originInstallationId") else null
+        require((rawPayload == null) == (cashier == null) && (rawPayload == null) == (origin == null))
+        if (rawPayload != null) require(allowPayload && secondaryPayloadHash(rawPayload) == hash &&
+            SecondaryCheckoutCart.read(rawPayload).cartId == cartId && requestActor.matches(requireNotNull(cashier)) &&
+            requestHash.matches(requireNotNull(origin)))
+        val receipt = if (body.has("receipt")) body.getJSONObject("receipt").let {
+            require(status && state == "confirmed")
+            it.keysExactly(setOf("payload", "payloadSha256"))
+            val raw = it.string("payload")
+            require(raw.encodeToByteArray().size in 1..PRIMARY_SALE_PAYLOAD_LIMIT_BYTES &&
+                it.string("payloadSha256") == receiptHash && secondaryPayloadHash(raw) == receiptHash)
+            val sale = JSONObject(raw)
+            require(sale.get("schemaVersion") == 1 && sale.string("kind") == "sale" &&
+                sale.string("saleId") == cartId && sale.string("cartId") == cartId &&
+                sale.string("cashierUid") == (cashier ?: actorUid))
+            val reference = sale.getJSONObject("secondaryRequest")
+            reference.keysExactly(setOf("requestId", "payloadSha256"))
+            require(reference.string("requestId") == requestId && reference.string("payloadSha256") == hash)
+            raw
+        } else null
+        require(!status || (state == "confirmed") == (receipt != null))
+        return SecondaryCheckoutReply(SecondaryCheckoutSummary(requestId, cartId, state, epoch, hash, reason, receiptHash),
+            rawPayload, cashier, origin, receipt)
+    }
+
+    suspend fun submit(device: PrimaryCheckoutDeviceSigner, epoch: Long, requestId: String, payload: String): SecondaryCheckoutReply {
+        val cart = SecondaryCheckoutCart.read(payload)
+        return parse(command(device, epoch, "submit", requestId, payload), epoch, requestId, cart.cartId,
+            secondaryPayloadHash(payload), false)
+    }
+
+    suspend fun status(device: PrimaryCheckoutDeviceSigner, request: SecondaryCheckoutSummary, asPrimary: Boolean = false): SecondaryCheckoutReply =
+        parse(command(device, request.authorityEpoch, "status", request.requestId), request.authorityEpoch,
+            request.requestId, request.cartId, request.payloadSha256, asPrimary, status = true)
+
+    suspend fun list(device: PrimaryCheckoutDeviceSigner, epoch: Long): List<SecondaryCheckoutSummary> {
+        val response = command(device, epoch, "list", UUID.randomUUID().toString())
+        response.keysExactly(setOf("requests"))
+        val rows = response.getJSONArray("requests")
+        require(rows.length() <= 20)
+        return (0 until rows.length()).map { index ->
+            parse(rows.getJSONObject(index), epoch, null, null, null, false).summary.also {
+                require(it.state in setOf("pending", "claimed"))
+            }
+        }.also { require(it.map { row -> row.requestId }.distinct().size == it.size) }
+    }
+
+    suspend fun claim(device: PrimaryCheckoutDeviceSigner, request: SecondaryCheckoutSummary): SecondaryCheckoutReply =
+        parse(command(device, request.authorityEpoch, "claim", request.requestId), request.authorityEpoch,
+            request.requestId, request.cartId, request.payloadSha256, true).also {
+                require(it.summary.state == "claimed" && it.payload != null)
+            }
+
+    suspend fun cancel(device: PrimaryCheckoutDeviceSigner, request: SecondaryCheckoutSummary): SecondaryCheckoutReply =
+        parse(command(device, request.authorityEpoch, "cancel", request.requestId), request.authorityEpoch,
+            request.requestId, request.cartId, request.payloadSha256, false).also { require(it.summary.state == "cancelled") }
+
+    suspend fun reject(device: PrimaryCheckoutDeviceSigner, request: SecondaryCheckoutSummary, reason: String): SecondaryCheckoutReply {
+        require(reason in rejectionReasons)
+        return parse(command(device, request.authorityEpoch, "reject", request.requestId, reason), request.authorityEpoch,
+            request.requestId, request.cartId, request.payloadSha256, false).also {
+                require(it.summary.state == "rejected" && it.summary.rejectionReason == reason)
+            }
+    }
+}

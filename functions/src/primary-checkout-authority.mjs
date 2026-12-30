@@ -391,6 +391,7 @@ function validatePrimarySale(raw,envelope){
   if(Object.hasOwn(sale,'draftDisplay')){
     const d=sale.draftDisplay
     if(!exactShape(d,['version','day','ordinal'])||d.version!==1||typeof d.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.day)||
+      !Number.isFinite(Date.parse(d.day+'T00:00:00Z'))||new Date(d.day+'T00:00:00Z').toISOString().slice(0,10)!==d.day||
       decimal(d.ordinal)<1n||decimal(d.ordinal)>=9223372036854775807n)deny()
   }
   if(decimal(sale.cartNumber)<1n||decimal(sale.recordedAt)>BigInt(Number.MAX_SAFE_INTEGER))deny()
@@ -422,7 +423,8 @@ function matchesMediatedSale(sale,row){
   const cart=validateSecondaryCart(row.payload)
   if(cart.cartId!==sale.cartId||cart.cartNumber!==sale.cartNumber||cart.customer!==sale.customer||
     cart.customerPhone!==(sale.customerPhone??'')||cart.originDeviceId!==sale.originDeviceId||
-    cart.originLabel!==sale.originLabel||cart.cashRupees!==sale.cashRupees||cart.lines.length!==sale.lines.length)deny()
+    cart.originLabel!==sale.originLabel||cart.cashRupees!==sale.cashRupees||cart.lines.length!==sale.lines.length||
+    canonical(cart.draftDisplay??null)!==canonical(sale.draftDisplay??null))deny()
   const lines=new Map(sale.lines.map(l=>[l.productId,l]))
   for(const requested of cart.lines){
     const line=lines.get(requested.productId)
@@ -721,10 +723,16 @@ function validateSecondaryCart(raw){
   let cart
   try{cart=JSON.parse(raw)}catch{deny()}
   if(!exactShape(cart,['schemaVersion','cartId','cartNumber','editVersion','originDeviceId','originLabel','customer',
-    'customerPhone','customerAddress','cashRupees','lines'])||cart.schemaVersion!==1||!uuid(cart.cartId)||
+    'customerPhone','customerAddress','cashRupees','lines',...(cart&&Object.hasOwn(cart,'draftDisplay')?['draftDisplay']:[])])||cart.schemaVersion!==1||!uuid(cart.cartId)||
     !uuid(cart.originDeviceId)||!Array.isArray(cart.lines)||!cart.lines.length||cart.lines.length>200)deny()
   const text=(v,max)=>typeof v==='string'&&Buffer.byteLength(v,'utf8')<=max&&!v.includes('\0')
   if(!text(cart.customer,512)||!text(cart.customerPhone,128)||!text(cart.customerAddress,512)||!text(cart.originLabel,512))deny()
+  if(Object.hasOwn(cart,'draftDisplay')){
+    const d=cart.draftDisplay
+    if(!exactShape(d,['version','day','ordinal'])||d.version!==1||typeof d.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.day)||
+      !Number.isFinite(Date.parse(d.day+'T00:00:00Z'))||new Date(d.day+'T00:00:00Z').toISOString().slice(0,10)!==d.day||
+      decimal(d.ordinal)<1n||decimal(d.ordinal)>=9223372036854775807n)deny()
+  }
   if(decimal(cart.cartNumber)<1n)deny()
   decimal(cart.editVersion)
   let total=0n,previous=''

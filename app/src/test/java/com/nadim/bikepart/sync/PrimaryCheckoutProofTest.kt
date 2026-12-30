@@ -62,6 +62,17 @@ class PrimaryCheckoutProofTest {
     }
 
     @Test
+    fun secondaryCheckoutProofMatchesServerVectorAndSeparatesTheAction() {
+        val proof = SecondaryCheckoutProof("claim", scope, 3L, "a".repeat(64), "owner",
+            "00000000-0000-0000-0000-000000000003", "b".repeat(64))
+        val expected = """["bikepart-secondary-checkout-request-v1","claim","demo-bikepart-permissions","test-shop","00000000-0000-0000-0000-000000000001","00000000-0000-0000-0000-000000000002",7,3,"${"a".repeat(64)}","owner","00000000-0000-0000-0000-000000000003","${"b".repeat(64)}"]"""
+        assertEquals(expected, proof.canonicalBytes().decodeToString())
+        assertFalse(proof.canonicalBytes().contentEquals(proof.copy(action = "cancel").canonicalBytes()))
+        assertTrue(runCatching { proof.copy(action = "publish-stock").canonicalBytes() }.isFailure)
+        assertTrue(runCatching { proof.copy(actorUid = "unsafe\"").canonicalBytes() }.isFailure)
+    }
+
+    @Test
     fun rejectsNoncanonicalAndUnsafeFields() {
         for (candidate in listOf(
             envelope("a".repeat(64)).copy(actorUid = "bad\"uid"),

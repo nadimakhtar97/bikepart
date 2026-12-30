@@ -46,7 +46,7 @@ private fun JSONObject.strictLong(key: String): Long {
     require(v is Int || v is Long)
     return (v as Number).toLong().also { require(it in 0..9_007_199_254_740_991L) }
 }
-private fun PrimaryCheckoutScope.json(): JSONObject {
+internal fun PrimaryCheckoutScope.json(): JSONObject {
     validate()
     return JSONObject().put("projectId", projectId).put("shopId", shopId).put("datasetId", datasetId)
         .put("liveEpoch", liveEpoch).put("checkoutFence", checkoutFence)
@@ -180,7 +180,7 @@ internal fun primaryStockPayloadLimit(kind: String): Int = when (kind) {
 private const val PRIMARY_CALLABLE_LIMIT_BYTES = 16_384
 private const val PRIMARY_SALE_REQUEST_LIMIT_BYTES = 1_048_576
 private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus",
-    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement", "PublishCatalog")
+    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest")
 private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "invalid-authority-request", "authority-catalog-waiting", "retry")
 
 /** The endpoint is derived from trusted project configuration, not from a
@@ -215,6 +215,7 @@ internal class PrimaryCheckoutHttpTransport(
             "PublishSale" -> PRIMARY_SALE_REQUEST_LIMIT_BYTES
             "PublishMovement" -> 32_768
             "PublishCatalog" -> 262_144
+            "SecondaryRequest" -> 192_000
             else -> PRIMARY_CALLABLE_LIMIT_BYTES
         }
         require(payload.size <= limit)
@@ -232,9 +233,12 @@ internal class PrimaryCheckoutHttpTransport(
                     try {
                         val result = response.use {
                             val body = it.body ?: throw PrimaryCheckoutFailure("retry")
-                            if (body.contentLength() > PRIMARY_CALLABLE_LIMIT_BYTES) throw PrimaryCheckoutFailure("retry")
-                            val bytes = body.byteStream().readNBytes(PRIMARY_CALLABLE_LIMIT_BYTES + 1)
-                            if (bytes.size > PRIMARY_CALLABLE_LIMIT_BYTES) throw PrimaryCheckoutFailure("retry")
+                            // A confirmed secondary result carries the original signed receipt
+                            // (up to 480 KB, escaped inside JSON); all other replies stay small.
+                            val responseLimit = if (action == "SecondaryRequest") 1_048_576 else PRIMARY_CALLABLE_LIMIT_BYTES
+                            if (body.contentLength() > responseLimit) throw PrimaryCheckoutFailure("retry")
+                            val bytes = body.byteStream().readNBytes(responseLimit + 1)
+                            if (bytes.size > responseLimit) throw PrimaryCheckoutFailure("retry")
                             if (auth.currentUser !== actor) throw PrimaryCheckoutFailure("authority-session-changed")
                             val json = JSONObject(bytes.decodeToString())
                             if (!it.isSuccessful) {
