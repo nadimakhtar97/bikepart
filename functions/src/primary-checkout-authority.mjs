@@ -1146,3 +1146,145 @@ export async function processSecondaryCheckoutRequest(options,request){
     deny()
   })
 }
+
+/** Independent domain: a checkout signature cannot authorize an inventory
+ * command even when the signed envelope fields happen to match. */
+export function secondaryStockRequestProofBytes(envelope){
+  secondaryRequestProofBytes(envelope) // strict shared field/identifier checks
+  const s=envelope.scope
+  return Buffer.from(JSON.stringify(['bikepart-secondary-stock-request-v1',envelope.action,s.projectId,s.shopId,
+    s.datasetId,s.liveEpoch,s.checkoutFence,envelope.authorityEpoch,envelope.installationId,envelope.actorUid,
+    envelope.requestId,envelope.payloadSha256]),'utf8')
+}
+const stockRequestRejectionReasons=new Set(['stock-changed','insufficient-stock','product-unavailable','permission-denied'])
+function validateSecondaryStockIntent(raw,requestId){
+  let body
+  try{body=JSON.parse(raw)}catch{deny()}
+  if(!['arrival','correction'].includes(body?.kind))deny()
+  const common=['schemaVersion','kind','operationId','productId','quantity']
+  const fields=body.kind==='arrival'?(Object.hasOwn(body,'unitCostRupees')?[...common,'unitCostRupees']:common):
+    [...common,'expectedBalance','correctionKind','reason']
+  if(!exactShape(body,fields)||body.schemaVersion!==1||body.operationId!==requestId||!uuid(body.productId))deny()
+  const q=decimal(body.quantity)
+  if(body.kind==='arrival'){
+    if(q===0n||Object.hasOwn(body,'unitCostRupees')&&q*decimal(body.unitCostRupees)>9223372036854775807n)deny()
+  }else{
+    const expected=decimal(body.expectedBalance)
+    if(!['PhysicalCount','Damage','Loss'].includes(body.correctionKind)||typeof body.reason!=='string'||
+      body.reason.trim()!==body.reason||!body.reason.length||Buffer.byteLength(body.reason,'utf8')>4096||body.reason.includes('\0')||
+      (body.correctionKind!=='PhysicalCount'&&(q===0n||q>expected)))deny()
+  }
+  return body
+}
+function canStockIntent(member,body){
+  if(member?.active!==true||!['admin','owner','staff'].includes(member.role)||!Array.isArray(member.permissions))return false
+  if(Object.hasOwn(body,'unitCostRupees')&&member.role!=='admin')return false
+  return member.role==='admin'||member.permissions.includes(body.kind==='arrival'?'receiveStock':'correctStock')
+}
+function stockRequestResult(row,includePayload=false){
+  return {requestId:row.requestId,kind:row.kind,state:row.state,authorityEpoch:row.authorityEpoch,payloadSha256:row.payloadSha256,
+    ...(row.rejectionReason?{rejectionReason:row.rejectionReason}:{}),
+    ...(row.confirmationSha256?{confirmationSha256:row.confirmationSha256}:{}),
+    ...(includePayload?{payload:row.payload,requesterUid:row.requesterUid,originInstallationId:row.originInstallationId}:{})}
+}
+/** Server-owned request queue only; no stock writes or authority sequence
+ * advances here. A primary must retain durable local claim/commit evidence
+ * before the separate signed publication can confirm the request. */
+export async function processSecondaryStockRequest(options,request){
+  if(!exactShape(request,['envelope','payload','signature'])||typeof request.payload!=='string'||
+    Buffer.byteLength(request.payload,'utf8')>12000)deny()
+  const uid=await verifiedUid(options),envelope=request.envelope,proof=secondaryStockRequestProofBytes(envelope)
+  const scope=envelope.scope,action=envelope.action,epoch=envelope.authorityEpoch,id=envelope.requestId
+  if(uid!==envelope.actorUid||createHash('sha256').update(request.payload,'utf8').digest('hex')!==envelope.payloadSha256)deny()
+  const submitted=action==='submit'?validateSecondaryStockIntent(request.payload,id):null
+  if(action==='reject'?!stockRequestRejectionReasons.has(request.payload):action!=='submit'&&request.payload!=='')deny()
+  const shop=shopFor(options,scope),requestRef=shop.collection('primaryStockRequests').doc(id)
+  const queue=shop.collection('primaryStockQueue').doc(String(epoch)).collection('requests'),queueRef=queue.doc(id)
+  return options.db.runTransaction(async tx=>{
+    const [live,memberSnap,authoritySnap,deviceSnap,stored]=await tx.getAll(shop.collection('sync').doc('live'),
+      shop.collection('members').doc(uid),shop.collection('checkoutAuthority').doc('current'),
+      shop.collection('checkoutInstallations').doc(envelope.installationId),requestRef)
+    const authority=authoritySnap.data(),member=memberSnap.data(),row=stored.data(),device=deviceSnap.data()
+    requireAuthorityScope(options.config,live.data(),scope)
+    requireActiveMember(member)
+    if(authority?.schemaVersion!==1||authority.state!=='active'||authority.datasetId!==scope.datasetId||
+      authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==epoch)changed()
+    const isPrimary=envelope.installationId===authority.primaryInstallationId
+    const encodedKey=isPrimary?authority.publicKeySpki:device?.publicKeySpki
+    if(!isPrimary&&(device?.schemaVersion!==1||device.installationId!==envelope.installationId||device.enrolledUid!==uid||
+      device.datasetId!==scope.datasetId||device.liveEpoch!==scope.liveEpoch))deny()
+    const {installationId,publicKey}=readDeviceKey(encodedKey)
+    if(installationId!==envelope.installationId||!verify('sha256',proof,{key:publicKey,dsaEncoding:'der'},decodeCanonical(request.signature,72)))deny()
+    if(action==='list'){
+      if(!isPrimary)deny()
+      requireCheckoutMember(member)
+      const pending=await tx.get(queue.limit(20))
+      return {requests:pending.docs.map(doc=>{
+        const entry=doc.data()
+        if(!sameRequestScope(entry,scope,epoch)||!['pending','claimed'].includes(entry.state)||!['arrival','correction'].includes(entry.kind))changed()
+        return stockRequestResult(entry)
+      })}
+    }
+    if(action==='submit'){
+      if(isPrimary||!canStockIntent(member,submitted))deny()
+      if(row){
+        if(!sameRequestScope(row,scope,epoch)||row.requesterUid!==uid||row.originInstallationId!==installationId||
+          row.payload!==request.payload||row.payloadSha256!==envelope.payloadSha256)changed()
+        return stockRequestResult(row)
+      }
+      const collision=await tx.getAll(shop.collection('stockOperations').doc(id),shop.collection('sales').doc(id),shop.collection('primaryStockCommits').doc(id))
+      if(collision.some(s=>s.exists))changed()
+      const next={schemaVersion:1,requestId:id,kind:submitted.kind,requesterUid:uid,originInstallationId:installationId,
+        datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,authorityEpoch:epoch,
+        payload:request.payload,payloadSha256:envelope.payloadSha256,state:'pending'}
+      tx.create(requestRef,next)
+      const {payload,...summary}=next
+      tx.create(queueRef,summary)
+      writeCheckoutWake(tx,shop,scope,epoch)
+      return stockRequestResult(next)
+    }
+    if(!sameRequestScope(row,scope,epoch)||row.requestId!==id||typeof row.payload!=='string'||
+      createHash('sha256').update(row.payload,'utf8').digest('hex')!==row.payloadSha256)changed()
+    const intent=validateSecondaryStockIntent(row.payload,id)
+    if(row.kind!==intent.kind||!userId(row.requesterUid))changed()
+    const isOrigin=row.requesterUid===uid&&row.originInstallationId===installationId
+    if(!canStockIntent(member,intent))deny()
+    if(action==='status'){
+      if(!isOrigin&&!isPrimary)deny()
+      return stockRequestResult(row,isPrimary&&row.state==='claimed'&&row.claimedInstallationId===installationId)
+    }
+    if(action==='cancel'){
+      if(!isOrigin)deny()
+      if(row.state==='cancelled')return stockRequestResult(row)
+      if(row.state!=='pending')changed()
+      tx.update(requestRef,{state:'cancelled'});tx.delete(queueRef)
+      writeCheckoutWake(tx,shop,scope,epoch)
+      return stockRequestResult({...row,state:'cancelled'})
+    }
+    if(!isPrimary)deny()
+    requireCheckoutMember(member)
+    if(action==='claim'){
+      if(row.state==='rejected'&&row.rejectionReason==='permission-denied'&&!row.claimedInstallationId)return stockRequestResult(row)
+      const requester=(await tx.get(shop.collection('members').doc(row.requesterUid))).data()
+      if(!canStockIntent(requester,intent)){
+        if(row.state!=='pending'||row.claimedInstallationId)deny()
+        tx.update(requestRef,{state:'rejected',rejectionReason:'permission-denied'});tx.delete(queueRef)
+        writeCheckoutWake(tx,shop,scope,epoch)
+        return stockRequestResult({...row,state:'rejected',rejectionReason:'permission-denied'})
+      }
+      if(row.state==='claimed'&&row.claimedInstallationId===installationId)return stockRequestResult(row,true)
+      if(row.state!=='pending')changed()
+      tx.update(requestRef,{state:'claimed',claimedInstallationId:installationId});tx.update(queueRef,{state:'claimed'})
+      writeCheckoutWake(tx,shop,scope,epoch)
+      return stockRequestResult({...row,state:'claimed',claimedInstallationId:installationId},true)
+    }
+    if(action==='reject'){
+      if(row.state==='rejected'&&row.rejectionReason===request.payload)return stockRequestResult(row)
+      if(row.state!=='claimed'||row.claimedInstallationId!==installationId)changed()
+      tx.update(requestRef,{state:'rejected',rejectionReason:request.payload});tx.delete(queueRef)
+      writeCheckoutWake(tx,shop,scope,epoch)
+      return stockRequestResult({...row,state:'rejected',rejectionReason:request.payload})
+    }
+    deny()
+  })
+}

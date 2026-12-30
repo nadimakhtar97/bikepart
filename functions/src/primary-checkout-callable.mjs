@@ -1,7 +1,7 @@
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 import { beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority,
-  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, readPrimaryProjectionPage, readPrimaryStockSnapshotPage, readPrimaryHistoryPage } from './primary-checkout-authority.mjs'
+  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, processSecondaryStockRequest, readPrimaryProjectionPage, readPrimaryStockSnapshotPage, readPrimaryHistoryPage } from './primary-checkout-authority.mjs'
 
 const actions={
   beginEnrollment:{keys:['scope','publicKeySpki'],run:beginPrimaryEnrollment},
@@ -14,6 +14,7 @@ const actions={
   publishMovement:{keys:['envelope','payload','signature'],run:publishPrimaryMovement},
   publishCatalog:{keys:['envelope','payload','signature'],run:publishPrimaryCatalog},
   secondaryRequest:{keys:['envelope','payload','signature'],run:processSecondaryCheckoutRequest},
+  secondaryStockRequest:{keys:['envelope','payload','signature'],run:processSecondaryStockRequest},
   projectionPage:{keys:['scope','authorityEpoch','afterSequence','limit'],run:readPrimaryProjectionPage},
   stockSnapshotPage:{keys:['scope','authorityEpoch','snapshotSequence','afterProductId','limit'],run:readPrimaryStockSnapshotPage},
   historyPage:{keys:['scope','authorityEpoch','afterSequence','limit','audienceKey'],run:readPrimaryHistoryPage},
@@ -26,7 +27,7 @@ function shape(value,keys){
 }
 function parse(action,data){
   shape(data,actions[action].keys)
-  if(['publishSale','publishMovement','publishCatalog','secondaryRequest'].includes(action)){
+  if(['publishSale','publishMovement','publishCatalog','secondaryRequest','secondaryStockRequest'].includes(action)){
     if(typeof data.payload!=='string'||Buffer.byteLength(data.payload,'utf8')>(action==='publishSale'?480000:action==='publishCatalog'?120000:action==='secondaryRequest'?64000:12000)||
       typeof data.signature!=='string'||data.signature.length>144)throw new Error('invalid-authority-request')
     return data // Strict signed envelope and complete receipt validation occurs in the transaction service.

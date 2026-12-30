@@ -4,7 +4,7 @@ import { randomUUID, generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
-import { enrollmentProofBytes, activationProofBytes, authorityProofBytes, secondaryRequestProofBytes } from '../src/primary-checkout-authority.mjs'
+import { enrollmentProofBytes, activationProofBytes, authorityProofBytes, secondaryRequestProofBytes, secondaryStockRequestProofBytes } from '../src/primary-checkout-authority.mjs'
 
 const projectId='demo-bikepart-permissions',shopId='primary-checkout-callable-shop'
 assert.match(process.env.FIRESTORE_EMULATOR_HOST??'',/^(127\.0\.0\.1|localhost):\d+$/)
@@ -369,6 +369,28 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   const full=await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})
   assert.equal(full.status,200)
   assert.equal(full.payload.result.entries[10].payload,signedDirect.payload)
+  // Inventory intents use a different proof domain and never mutate stock.
+  await shop.collection('members').doc(staff.uid).update({permissions:['checkout','receiveStock','correctStock']})
+  const stockRequest=randomUUID()
+  const stockIntent=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:stockRequest,productId,quantity:'3'})
+  const stockCommand=(action,actor,key,installationId,id=stockRequest,payload=action==='submit'?stockIntent:'')=>{
+    const envelope={action,scope,authorityEpoch:1,installationId,actorUid:actor.uid,requestId:id,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',secondaryStockRequestProofBytes(envelope),key.privateKey).toString('base64url')}
+  }
+  const stockSubmit=stockCommand('submit',staff,staffKey,staffInstall)
+  const posted=await call('SecondaryStockRequest',staff,stockSubmit)
+  assert.equal(posted.status,200);assert.equal(posted.payload.result.state,'pending')
+  assert.deepEqual((await call('SecondaryStockRequest',staff,stockSubmit)).payload.result,posted.payload.result)
+  assert.equal((await call('SecondaryStockRequest',staff,stockCommand('claim',staff,staffKey,staffInstall))).status,403)
+  const listedStock=await call('SecondaryStockRequest',owner,stockCommand('list',owner,first,challenge.installationId,randomUUID()))
+  assert.equal(listedStock.status,200);assert.equal(listedStock.payload.result.requests[0].payload,undefined)
+  const claimStock=await call('SecondaryStockRequest',owner,stockCommand('claim',owner,first,challenge.installationId))
+  assert.equal(claimStock.status,200);assert.equal(claimStock.payload.result.payload,stockIntent)
+  assert.equal((await call('SecondaryStockRequest',staff,stockCommand('cancel',staff,staffKey,staffInstall))).status,400)
+  assert.equal((await call('SecondaryStockRequest',owner,stockCommand('reject',owner,first,challenge.installationId,stockRequest,'stock-changed'))).status,200)
+  assert.equal((await stock.get()).data().onHand,'4')
+  assert.equal((await call('AuthorityStatus',owner,{scope})).payload.result.lastConfirmedSequence,11)
   await shop.collection('members').doc(staff.uid).update({active:false})
   assert.equal((await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})).status,403)
   assert.equal((await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:2})).status,403)
