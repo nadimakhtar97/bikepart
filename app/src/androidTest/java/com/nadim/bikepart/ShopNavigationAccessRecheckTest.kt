@@ -137,7 +137,8 @@ class ShopNavigationAccessRecheckTest : VerifiedActivityTest() {
         }
         fun click(text: String) {
             val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
-            if (text != "New sale" && text != "Back") node.performScrollTo()
+            // Fixed FABs and app-bar actions are already visible, not scroll descendants.
+            if (!node.isDisplayed()) node.performScrollTo()
             node.performClick()
         }
         var frame: ((String) -> Unit)? = null

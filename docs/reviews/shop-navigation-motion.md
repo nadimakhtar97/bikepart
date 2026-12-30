@@ -1,5 +1,7 @@
 # Shop navigation motion and continuity review
 
+This is the original motion review. The later [app-wide predictive Back change](app-wide-predictive-back.md) extends gesture previews to nested workflows that retain immediate ordinary push/pop transitions.
+
 ## What was found
 
 - `ShopNavigationDisplay` previously selected `EnterTransition.None` and `ExitTransition.None` for all forward, pop, and predictive navigation. The theme was already Expressive, but destination motion was not using its motion scheme.
