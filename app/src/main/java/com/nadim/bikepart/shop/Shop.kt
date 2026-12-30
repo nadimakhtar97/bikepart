@@ -2391,6 +2391,17 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     }
 
     internal suspend fun hasLocalPrimaryAuthority(): Boolean = activeTransaction { dao.primaryAuthority() != null }
+    internal suspend fun primaryLocalAuthority(): PrimaryLocalAuthorityRow? = activeTransaction { dao.primaryAuthority() }
+
+    internal suspend fun pendingActorSecondaryCheckoutRequests(direction: String, scope: PrimaryCheckoutScope,
+        epoch: Long, installationId: String, actorUid: String, limit: Int = 20): List<SecondaryCheckoutRequestRow> =
+        activeTransaction {
+            require(direction in setOf("outgoing", "incoming") && limit in 1..20)
+            check(dao.datasetId() == scope.datasetId)
+            dao.pendingActorSecondaryCheckoutRequests(direction, actorUid, installationId, scope.datasetId,
+                scope.liveEpoch, epoch, scope.checkoutFence, limit).also { rows -> check(rows.all { it.scope() == scope }) }
+        }
+
 
     internal suspend fun pendingPrimaryLedger(limit: Int = 100): List<PrimaryStockLedgerRow> = activeTransaction {
         require(limit in 1..200)
