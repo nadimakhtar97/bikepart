@@ -52,3 +52,24 @@ If setup cannot prove the correct dataset or current access, reconnect and retry
 once. Ask Admin to review authorization or existing unsynced work. Never clear
 a phone containing unsynced records before review. See the
 [primary checkout guide](primary-checkout.md) and [restore preview](../restore-preview.md).
+
+## If you are testing a setup fix
+
+Use [Debug with local Firebase emulators](../../SETUP.md#clean-checkout-and-pull-request-checks) and synthetic data. Debug never uses the hosted shop. Offline Staging cannot download; Release omits these Timber diagnostics.
+
+Choose the test serial from `adb devices`, start the filter, then reproduce once:
+
+```sh
+adb -s emulator-5554 logcat -T 1 -v brief | grep -F 'step=public_heads outcome=failed'
+```
+```powershell
+adb -s emulator-5554 logcat -T 1 -v brief | Select-String -SimpleMatch 'step=public_heads outcome=failed'
+```
+
+| Reason | What to check |
+| --- | --- |
+| `read_denied` | Approved test member, exact project and rules. Never loosen access just to pass a test. |
+| `read_transient` | Emulator processes, network and documented port forwards. |
+| `read_invalid_wire` | A synthetic record failed the expected wire format; reproduce with a safe fixture. |
+
+Other stages have different fixed reason codes. This filter alone is not proof of successful setup. Share only `step=`, `outcome=`, `reason=`; never the full log or account/shop data.
