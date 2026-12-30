@@ -102,6 +102,22 @@ class ShopPermissionsTest {
         }
     }
 
+    @Test fun productHistoryDestinationsPreserveExistingReadPermissionAndProductIdentity() {
+        val admin = ShopMembership("admin", ShopRole.Admin, emptySet())
+        val staff = ShopMembership("staff", ShopRole.Staff, setOf(ShopPermission.ReceiveStock, ShopPermission.CorrectStock))
+        val salesReader = staff.copy(permissions = staff.permissions + ShopPermission.ReadSales)
+        val pending = ShopMembership("pending", ShopRole.PendingApproval, ShopPermission.entries.toSet())
+        for (kind in com.nadim.bikepart.ui.ProductHistoryKind.entries) {
+            val route = Screen.ProductHistory("part-a", kind)
+            assertEquals(route, Json.decodeFromString(Screen.serializer(), Json.encodeToString(Screen.serializer(), route)))
+            assertNotEquals(route, route.copy(productId = "part-b"))
+            assertTrue(admin.allows(route))
+            assertFalse(staff.allows(route))
+            assertEquals(kind == com.nadim.bikepart.ui.ProductHistoryKind.Sales, salesReader.allows(route))
+            assertFalse(pending.allows(route))
+        }
+    }
+
     @Test fun pendingApprovalMembershipGrantsNothing() {
         val pending = ShopMembership("pending", ShopRole.PendingApproval, emptySet())
         assertEquals("pendingApproval", ShopRole.PendingApproval.wireName)

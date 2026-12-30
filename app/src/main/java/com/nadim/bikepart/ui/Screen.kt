@@ -84,6 +84,8 @@ sealed class Screen : NavKey, java.io.Serializable {
     @Serializable
     data object Detail : Screen()
     @Serializable
+    data class ProductHistory(val productId: String, val kind: ProductHistoryKind) : Screen()
+    @Serializable
     data object Fields : Screen()
     @Serializable
     data object FindingLookups : Screen()
@@ -94,6 +96,9 @@ sealed class Screen : NavKey, java.io.Serializable {
     data class CategoryDetail(val categoryId: String) : Screen()
 }
 
+@Serializable
+enum class ProductHistoryKind { Corrections, Arrivals, Sales }
+
 @Suppress("DEPRECATION")
 internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Boolean = BuildConfig.PRIMARY_CHECKOUT_RUNTIME): Boolean {
     if (screen == Screen.GoogleAccount) return true
@@ -102,6 +107,10 @@ internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Bool
     return when (screen) {
         Screen.Home, Screen.Stock, Screen.More, Screen.AppearanceSettings, Screen.Scan,
         Screen.CatalogSearch, Screen.Detail, Screen.ArchivedProducts -> true
+        is Screen.ProductHistory -> when (screen.kind) {
+            ProductHistoryKind.Corrections, ProductHistoryKind.Arrivals -> role == ShopRole.Admin
+            ProductHistoryKind.Sales -> allows(ShopPermission.ReadSales)
+        }
         Screen.Carts, Screen.Cart, Screen.CartProducts, Screen.Checkout -> allows(ShopPermission.Checkout)
         Screen.Sales, is Screen.SalesForRange, Screen.Receipt, Screen.Reports -> allows(ShopPermission.ReadSales)
         Screen.ReceiveProducts, Screen.Arrival -> allows(ShopPermission.ReceiveStock)

@@ -1,5 +1,7 @@
 # Product Details: everyday stock work first
 
+> Historical review: the inline stock activity sections below were later replaced by [dedicated history screens](product-stock-history-screens.md).
+
 The detail screen was previously a long series of sections. The main photo
 appeared once in the summary and again in the gallery, and frequently used
 stock actions were scattered among catalog management and availability changes.

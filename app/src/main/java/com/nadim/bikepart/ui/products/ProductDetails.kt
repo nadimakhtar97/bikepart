@@ -71,7 +71,7 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 internal fun ProductDetails(
     shop: ShopSnapshot, product: Product, loadPhoto: PhotoLoader, busy: Boolean,
     onCorrection: (CorrectionKind) -> Unit, onReceive: () -> Unit,
-    onLabels: () -> Unit, threshold: @Composable () -> Unit = {}, history: @Composable () -> Unit = {},
+    onLabels: () -> Unit, threshold: @Composable () -> Unit = {},
 ) {
     val access = LocalShopMembership.current
     val canReceive = access.allows(Screen.Arrival)
@@ -165,8 +165,6 @@ internal fun ProductDetails(
         }
     }
     threshold()
-    history()
-
 }
 
 /** One inline gallery (including the primary photo), with the same read-only fullscreen viewer. */
