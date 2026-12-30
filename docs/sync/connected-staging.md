@@ -8,6 +8,8 @@ The [offline baseline](../../SETUP.md#offline-staging-apk) remains the default.
 Both modes use the same package and APK output path. Copy the APK before
 switching modes. The dedicated test key differs from the offline debug key.
 
+The existing **Install Connected Staging** Android Studio configuration and helper build the connected app, but do not enable the strict primary checkout runtime by default. For the separately approved strict checkout acceptance, explicitly include `-PprimaryCheckoutStaging=true` using the signed build command below. A shortcut-only build is not checkout acceptance.
+
 ## 1. Build on the authorized signing machine
 
 Confirm the active account and project with `firebase login:list` and
@@ -60,6 +62,17 @@ The connected APK remains debuggable and uses the existing Timber tree.
 Drive backup, restore, automatic Drive backup, the production updater and production
 notifications are disabled. Connected Staging alone can authorize private product-photo
 Drive access as described below. Offline Staging still has no internet permission.
+
+### Existing Windows shortcut
+
+With authorized Staging signing and config prepared, attach only the intended test device and use **Install Connected Staging** in Android Studio, or in PowerShell:
+
+```powershell
+adb devices
+.\tools\install-connected-staging.ps1
+```
+
+This helper runs `:app:installStaging -PconnectedStaging=true`, preserving the existing signing environment. `-DryRun` previews the task, not signing or sync. It does **not** enable primary checkout. For an explicitly approved strict checkout install, use the same signing setup above with `.\gradlew.bat --no-configuration-cache -PconnectedStaging=true -PprimaryCheckoutStaging=true :app:installStaging` instead. Never choose Install Production for this test.
 
 ## 2. Verify the backend before any cloud deployment
 
