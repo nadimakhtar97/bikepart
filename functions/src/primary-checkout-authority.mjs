@@ -1010,7 +1010,21 @@ export async function processSecondaryCheckoutRequest(options,request){
       const [pointerSnap,sale,stockOp,terminal,head]=await tx.getAll(pointerRef,shop.collection('sales').doc(cart.cartId),
         shop.collection('stockOperations').doc(cart.cartId),shop.collection('primaryCartTerminals').doc(cart.cartId),
         shop.collection('liveGenerations').doc(scope.liveEpoch).collection('cartHeads').doc('carts-'+cart.cartId))
-      if(sale.exists||stockOp.exists||terminal.exists)changed()
+      if(sale.exists||stockOp.exists||terminal.exists){
+        // The origin may have captured this exact intent before a direct or
+        // earlier mediated sale won. Recover from immutable terminal evidence,
+        // never manufacture another receipt or change the existing pointer.
+        if(stockOp.exists||!sale.exists||!terminal.exists)changed()
+        const candidate={schemaVersion:1,requestId:envelope.requestId,cartId:cart.cartId,cashierUid:uid,
+          originInstallationId:installationId,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+          checkoutFence:scope.checkoutFence,authorityEpoch:envelope.authorityEpoch,payload:request.payload,
+          payloadSha256:envelope.payloadSha256,state:'rejected',rejectionReason:'cart-already-sold'}
+        await verifiedAlreadySoldTerminal(tx,shop,candidate,scope,authority)
+        const body=JSON.parse(sale.data().payloadJson)
+        if(body.cartId!==cart.cartId||body.originDeviceId!==cart.originDeviceId||body.cartNumber!==cart.cartNumber)changed()
+        tx.create(requestRef,candidate)
+        return requestResult(candidate)
+      }
       if(head.exists){
         const accepted=head.data(),f=accepted.fields
         if(accepted.deleted!==false||f?.terminal!==false||f.cartId!==cart.cartId||f.number!==cart.cartNumber||
@@ -1082,7 +1096,19 @@ export async function processSecondaryCheckoutRequest(options,request){
     if(action==='claim'){
       // Recheck original cashier permission at claim time as well as submit.
       const cashier=(await tx.get(shop.collection('members').doc(row.cashierUid))).data()
-      requireCheckoutMember(cashier)
+      if(row.state==='rejected'&&row.rejectionReason==='permission-denied'&&!row.claimedInstallationId)
+        return requestResult(row)
+      const allowed=cashier?.active===true&&['admin','owner','staff'].includes(cashier.role)&&
+        Array.isArray(cashier.permissions)&&(cashier.role!=='staff'||cashier.permissions.includes('checkout'))
+      if(!allowed){
+        // An unclaimed request cannot have authorized local execution. It is
+        // safe to terminally refuse it. Claimed evidence is never released.
+        if(row.state!=='pending'||row.claimedInstallationId)deny()
+        const rejected={...row,state:'rejected',rejectionReason:'permission-denied'}
+        tx.update(requestRef,{state:'rejected',rejectionReason:'permission-denied'})
+        tx.delete(queueRef)
+        return requestResult(rejected)
+      }
       if(row.state==='claimed'&&row.claimedInstallationId===installationId)return requestResult(row,true)
       if(row.state!=='pending')changed()
       tx.update(requestRef,{state:'claimed',claimedInstallationId:installationId})

@@ -298,7 +298,11 @@ class PrimaryCheckoutCallableEmulatorTest {
             assertEquals(secondaryPayloadHash(salePayload), recovered.receiptSha256)
             assertTrue(primary.list(signer, 1L).isEmpty())
             assertEquals("2", serverString("$root/stockBalances/$transportProduct", "onHand"))
-            assertTrue(runCatching { secondary.submit(staffSigner, 1L, UUID.randomUUID().toString(), body) }.isFailure)
+            val late = secondary.submit(staffSigner, 1L, UUID.randomUUID().toString(), body)
+            assertEquals("cart-already-sold", late.summary.rejectionReason)
+            val lateTerminal = secondary.status(staffSigner, late.summary)
+            assertEquals(null, lateTerminal.receiptPayload)
+            assertEquals(sale.id, JSONObject(requireNotNull(lateTerminal.terminalProofJson)).getString("saleId"))
             val corruptReply = SecondaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { action, data ->
                 staffTransport.call(action, data).apply { getJSONObject("receipt").put("payload", "{}") }
             })
@@ -330,7 +334,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 PrimaryCheckoutClient(scope, staffUid, staffTransport), transportProduct)
             verifyAutomaticProcessing(localShop, secondaryShop, scope, signer, elevated, ownerClient, ownerTransport,
                 primary, staffSigner, staffMember.copy(permissions = staffMember.permissions + ShopPermission.ReadSales),
-                PrimaryCheckoutClient(scope, staffUid, staffTransport), secondary, transportProduct)
+                PrimaryCheckoutClient(scope, staffUid, staffTransport), secondary, transportProduct, root)
         } finally {
             secondaryShop.close()
             context.deleteDatabase(secondaryDbName)
@@ -341,10 +345,29 @@ class PrimaryCheckoutCallableEmulatorTest {
         primarySigner: PrimaryCheckoutDeviceSigner, primaryMember: ShopMembership, primaryClient: PrimaryCheckoutClient,
         primaryTransport: PrimaryCheckoutTransport, primaryRequests: SecondaryCheckoutClient,
         staffSigner: PrimaryCheckoutDeviceSigner, staffMember: ShopMembership, staffClient: PrimaryCheckoutClient,
-        staffRequests: SecondaryCheckoutClient, productId: String) {
+        staffRequests: SecondaryCheckoutClient, productId: String, root: String) {
         val originalReceipts = primaryShop.salesForTest().size
         assertEquals(1L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
         val status = staffClient.status()
+        val secondaryProcessor = PrimaryCheckoutProcessor(staffClient, staffRequests, staffSigner, staffMember)
+        val automatic = PrimaryCheckoutProcessor(primaryClient, primaryRequests, primarySigner, primaryMember)
+        val revokedCart = follower.createDailyDraft()
+        val revokedVersion = follower.saveCart(revokedCart, 0L, "Revoked before claim", mapOf(productId to "1"))
+        val revoked = follower.captureSecondaryCheckoutRequest(scope, status, staffSigner, staffMember,
+            UUID.randomUUID().toString(), revokedCart, revokedVersion, "100") { true }
+        secondaryProcessor.drainOnce(follower) { true }
+        assertEquals("pending", follower.secondaryCheckoutRequest(revoked.requestId)?.state)
+        seed("$root/members/${staffMember.uid}", mapOf("active" to true, "role" to "staff",
+            "permissions" to listOf("readSales")))
+        val refused = automatic.drainOnce(primaryShop) { true }
+        assertEquals(null, refused.blockedReason)
+        assertEquals(originalReceipts, primaryShop.salesForTest().size)
+        assertEquals(1L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        seed("$root/members/${staffMember.uid}", mapOf("active" to true, "role" to "staff",
+            "permissions" to listOf("readSales", "checkout")))
+        secondaryProcessor.drainOnce(follower) { true }
+        assertEquals("rejected", follower.secondaryCheckoutRequest(revoked.requestId)?.state)
+        assertEquals("permission-denied", follower.secondaryCheckoutRequest(revoked.requestId)?.rejectionReason)
         val first = follower.createDailyDraft()
         val second = follower.createDailyDraft()
         val v1 = follower.saveCart(first, 0L, "First automatic checkout", mapOf(productId to "1"))
@@ -353,7 +376,6 @@ class PrimaryCheckoutCallableEmulatorTest {
             UUID.randomUUID().toString(), first, v1, "100") { true }
         val two = follower.captureSecondaryCheckoutRequest(scope, status, staffSigner, staffMember,
             UUID.randomUUID().toString(), second, v2, "100") { true }
-        val secondaryProcessor = PrimaryCheckoutProcessor(staffClient, staffRequests, staffSigner, staffMember)
         secondaryProcessor.drainOnce(follower) { true }
         assertEquals("pending", follower.secondaryCheckoutRequest(one.requestId)?.state)
         assertEquals("pending", follower.secondaryCheckoutRequest(two.requestId)?.state)
@@ -369,7 +391,6 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertEquals(0L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
         val pending = primaryShop.pendingPrimaryLedger().single()
         assertEquals("sale", pending.kind)
-        val automatic = PrimaryCheckoutProcessor(primaryClient, primaryRequests, primarySigner, primaryMember)
         automatic.drainOnce(primaryShop) { true }
         assertTrue(primaryShop.pendingPrimaryLedger().isEmpty())
         secondaryProcessor.drainOnce(follower) { true }
