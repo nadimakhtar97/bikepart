@@ -504,6 +504,36 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
     const operation=(await shop.collection('stockOperations').doc(id).get()).data()
     assert.equal(operation.actorUid,staff.uid);assert.equal(operation.executorUid,owner.uid)
   }
+  const delegatedId=randomUUID(),delegatedKey='products-'+delegatedId,openedAt=String(Date.now()),
+    defId=randomUUID(),optionId=randomUUID()
+  const delegatedCatalog={schemaVersion:2,datasetId:scope.datasetId,epoch:scope.liveEpoch,operationId:delegatedId,
+    actorUid:staff.uid,deviceId:staffInstall,kind:'create-product',editedAtMillis:openedAt,counter:'0',
+    changes:[{audience:'public',recordKey:delegatedKey,fields:{title:'Synthetic delegated opening',
+      sku:'BP-'+delegatedId.toUpperCase(),description:'',priceRupees:'30',threshold:null,archived:false,
+      categoryAttributes:{categoryId,attributes:{[defId]:{choices:[optionId]}}},openingStock:{quantity:'4',recordedAtMillis:openedAt}},
+      dependencies:[category,'attributes-'+defId,'options-'+optionId]},
+      {audience:'public',recordKey:'attributes-'+defId,
+        fields:{owner:{categoryId,productId:delegatedId},name:'Variant',type:'SingleChoice',required:true,unit:'',retired:false},
+        dependencies:[category,delegatedKey]},
+      {audience:'public',recordKey:'options-'+optionId,fields:{definitionId:defId,name:'A',retired:false},dependencies:['attributes-'+defId]}]}
+  const delegatedIntent=JSON.stringify({schemaVersion:1,kind:'opening',operationId:delegatedId,productId:delegatedId,
+    catalog:delegatedCatalog,unitCostRupees:'17'})
+  const delegatedSubmit=await call('SecondaryStockRequest',staff,stockCommand('submit',staff,staffKey,staffInstall,delegatedId,delegatedIntent))
+  assert.equal(delegatedSubmit.status,200)
+  const delegatedClaim=await call('SecondaryStockRequest',owner,stockCommand('claim',owner,first,challenge.installationId,delegatedId))
+  assert.equal(delegatedClaim.status,200)
+  assert.equal(JSON.parse(delegatedClaim.payload.result.payload).unitCostRupees,undefined)
+  const delegatedBody={schemaVersion:1,kind:'catalog-stock',actorUid:staff.uid,operationId:delegatedId,catalog:delegatedCatalog,
+    secondaryRequest:{requestId:delegatedId,payloadSha256:delegatedSubmit.payload.result.payloadSha256,
+      executionPayloadSha256:delegatedClaim.payload.result.executionPayloadSha256}}
+  const delegatedSigned=makeMovement(delegatedBody,lifecycleSequence++)
+  assert.equal((await call('PublishCatalog',owner,delegatedSigned)).status,200)
+  assert.equal((await shop.collection('stockBalances').doc(delegatedId).get()).data().onHand,'4')
+  assert.deepEqual((await generation.collection('publicHeads').doc(delegatedKey).get()).data().fields.categoryAttributes.attributes[defId],{choices:[optionId]})
+  assert.equal((await generation.collection('privateHeads').doc('productCosts-'+delegatedId).get()).data().fields.buyingPrice,'17')
+  assert.equal((await generation.collection('privateHeads').doc('openingCosts-'+delegatedId).get()).data().fields.buyingPrice,'17')
+  assert.equal((await call('PublishCatalog',owner,delegatedSigned)).status,200)
+  assert.equal((await call('SecondaryStockRequest',staff,stockCommand('status',staff,staffKey,staffInstall,delegatedId))).payload.result.state,'confirmed')
   await shop.collection('members').doc(staff.uid).update({active:false})
   assert.equal((await call('HistoryPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})).status,403)
   assert.equal((await call('ProjectionPage',staff,{scope,authorityEpoch:1,afterSequence:0,limit:2})).status,403)

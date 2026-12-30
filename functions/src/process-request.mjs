@@ -11,9 +11,14 @@ export async function processRequest(db, shopId, request, options = {}) {
  * authenticated the exact catalog request and locked the authority sequence
  * in THIS transaction. It alone writes the primary stock/receipt/sequence.
  * Do not pass client data as this option to the ordinary request processor. */
-export async function processAuthorizedPrimaryCatalog(tx,db,shopId,request){
+export async function processAuthorizedPrimaryCatalog(tx,db,shopId,request,privateOpeningCost){
   validateRequest(request)
-  return processCatalogTransaction(tx,db,shopId,request,{},true)
+  if(privateOpeningCost!==undefined){
+    if(request.kind!=='create-product')fail('invalid-primary-opening-cost')
+    const product=request.changes.find(c=>recordType(c.recordKey)==='products')
+    validateHead('productCosts-'+product.recordKey.slice('products-'.length),'private',{buyingPrice:privateOpeningCost})
+  }
+  return processCatalogTransaction(tx,db,shopId,request,{privateOpeningCost},true)
 }
 
 /** Internal-only composition for the exact signed Admin arrival cost. The
@@ -43,6 +48,7 @@ async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
     const active=marker.data()
     if (!active || active.state!=='active' || active.schemaVersion!==2 || active.minimumClientProtocol!==2 || active.epoch!==request.epoch || active.datasetId!==request.datasetId) return reject('inactive-protocol')
     if (!options.source && request.changes.some(c=>!canWrite(member.data(),c.audience))) return reject('permission-denied')
+    if(options.privateOpeningCost!==undefined&&(!primary||member.data()?.role!=='admin'))return reject('permission-denied')
     if (request.kind==='restore' && !options.source && member.data()?.role!=='admin') return reject('restore-requires-admin')
     // One photo authority per generation. The new server-owned marker is absent
     // on existing datasets; only an explicitly active marker fences new legacy
@@ -84,7 +90,18 @@ async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
       if(c!==openingChange)return c
       const {openingStock,...fields}=c.fields
       return {...c,fields}
-    }).sort((a,b)=>a.recordKey < b.recordKey ? -1:1)
+    })
+    // Internal signed opening composition only. Admin private evidence is
+    // derived by the authority publisher from the original immutable request.
+    if(options.privateOpeningCost!==undefined){
+      if(!primary||!opening)return reject('invalid-primary-opening-cost')
+      const dependency=[`products-${opening.productId}`]
+      changes.push({audience:'private',recordKey:`productCosts-${opening.productId}`,
+        fields:{buyingPrice:options.privateOpeningCost},dependencies:dependency})
+      if(BigInt(opening.quantity)>0n)changes.push({audience:'private',recordKey:`openingCosts-${opening.productId}`,
+        fields:{openingOperationId:request.operationId,buyingPrice:options.privateOpeningCost},dependencies:dependency})
+    }
+    changes.sort((a,b)=>a.recordKey < b.recordKey ? -1:1)
     const headRefs=changes.map(c=>base.collection(`${c.audience}Heads`).doc(c.recordKey))
     const recordRefs=changes.map(c=>base.collection(`${c.audience}Records`).doc(c.recordKey))
     const headSnaps=await tx.getAll(...headRefs), recordSnaps=await tx.getAll(...recordRefs)
@@ -108,14 +125,21 @@ async function processCatalogTransaction(tx,db,shopId,request,options,primary) {
             for(const field of Object.keys(c.fields))superseded.push(`${c.recordKey}:${field}`)
             continue
           }
-          const evidence=(await tx.get(db.doc(`shops/${shopId}/stockOperations/${c.fields.openingOperationId}`))).data()
           const productId=c.recordKey.slice('openingCosts-'.length)
-          let original
-          try { original=JSON.parse(evidence?.payloadJson??'null') } catch { fail('invalid-opening-cost-evidence') }
-          if(!evidence || evidence.operationId!==c.fields.openingOperationId || evidence.actorUid!==request.actorUid ||
-             evidence.datasetId!==request.datasetId || evidence.productId!==productId || evidence.kind!=='opening' ||
-             evidence.outcome!=='confirmed' || original?.kind!=='opening' || typeof original.quantity!=='string' ||
-             !/^[1-9][0-9]*$/.test(original.quantity))fail('invalid-opening-cost-evidence')
+          if(primary&&opening&&options.privateOpeningCost!==undefined){
+            // The same transaction will create the signed opening evidence;
+            // never allow this path for ordinary client/console requests.
+            if(productId!==opening.productId||c.fields.openingOperationId!==request.operationId||
+              c.fields.buyingPrice!==options.privateOpeningCost||BigInt(opening.quantity)<=0n)fail('invalid-opening-cost-evidence')
+          }else{
+            const evidence=(await tx.get(db.doc(`shops/${shopId}/stockOperations/${c.fields.openingOperationId}`))).data()
+            let original
+            try { original=JSON.parse(evidence?.payloadJson??'null') } catch { fail('invalid-opening-cost-evidence') }
+            if(!evidence || evidence.operationId!==c.fields.openingOperationId || evidence.actorUid!==request.actorUid ||
+               evidence.datasetId!==request.datasetId || evidence.productId!==productId || evidence.kind!=='opening' ||
+               evidence.outcome!=='confirmed' || original?.kind!=='opening' || typeof original.quantity!=='string' ||
+               !/^[1-9][0-9]*$/.test(original.quantity))fail('invalid-opening-cost-evidence')
+          }
         }
         if(recordKind==='carts') {
           const groups=cartGroups(c)
