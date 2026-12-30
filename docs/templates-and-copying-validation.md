@@ -2,24 +2,33 @@
 
 ## Add a similar part without copying its stock
 
-- **Copy a part once:** Open an existing product from **Stock** and tap
-  **Copy catalog details**. This opens a new product form without changing the
-  original.
-- **Reuse the same details often:** Open **More → Product templates**, choose
-  an active template, and tap **Use template**. A template is a starting point,
-  not a stocked product.
+1. Open an active product from **Stock**. If you have catalog-edit permission,
+   open the three-dot **More product actions** menu and choose
+   **Copy catalog details**. Alternatively, scan its product label and choose
+   Copy catalog details on the scan result.
+2. Review the prefilled name, category, description, fitment, category fields
+   and any inherited photo in the [New product form](reviews/new-product-form-mock-parity.md).
+   Enter its actual opening stock and selling price; Admin can also enter buying
+   price and manage photos. Choose its own shelf or bin when needed.
+3. Tap the persistent **Save product** action. The original product's stock,
+   price and location are not copied. A confirmed save creates a separate product
+   and SKU; leaving the form without saving creates nothing. In a shared shop,
+   a secondary request waiting for primary confirmation is not a saved product.
 
-Review the suggested name, fitment, fields and any photo. Enter the new part's
-selling price and the actual number of pieces on hand, then choose its own shelf
-or bin if needed. The original product's price, stock count and storage locations
-aren't copied. **Save product** creates a separate product with its own SKU;
-leaving the form without saving doesn't create one.
+**Product templates are disabled** in normal builds: More does not show the
+Product templates entry and old template labels cannot start a product. The
+existing records remain intact. Use Copy catalog details for similar parts
+instead. The [template-disable review](reviews/disable-product-templates/README.md)
+explains the historical test-only opt-in.
 
 For example, if the old brake pad has 12 pieces but the similar pad has only
 3, enter **3** as opening stock. If you're receiving more of the *same* part,
 use **Receive stock** instead of making a copy.
 
 ## Implementation and historical validation
+
+The rest of this page describes the original template-enabled implementation
+and 2026-11-11 validation, not the current normal-build UI or Room baseline.
 
 Ticket 06 adds a searchable local template browser under More and the new-product
 form. Staff create templates manually or from a product, edit catalog details and

@@ -2,17 +2,26 @@
 
 ## Scan a part at the counter
 
-- **For a sale:** In a cart, tap **Add products → Scan for sale**. Tap
+- **For a sale:** In a draft, tap **Add items → Scan for sale**. Tap
   **Start camera** if prompted. Check the product name and **On hand** count,
-  enter **Pieces to add**, then tap **Add to cart**. Scanning alone does not add
+  enter **Pieces to add**, then tap **Add to draft**. Scanning alone does not add
   a line or deduct stock. Three identical parts from one bin use one scan and
-  a quantity of three, not three scans.
+  a quantity of three, not three scans. Stock changes only on confirmed checkout.
 - **For a delivery:** Open **Receive stock → Scan for receiving**. Check the
-  product and tap **Enter quantity and cost**. Review and save the arrival to
-  change stock; recognizing the label alone does not record the delivery.
-- **For a new product:** **Add product → Scan catalog details** can open an
-  existing part or copy its details. A template label only prefills the
-  catalog form. It cannot be used to sell or receive stock.
+  product and tap **Enter quantity and cost**. Enter the arrival quantity and
+  save it. A secondary phone submits a request to the primary phone; waiting
+  or processing is not confirmation. Check the request and history rather than
+  recording the same delivery twice. See [primary checkout and stock authority](sync/primary-checkout.md).
+- **To find or copy a part:** Open **Stock** and tap **Scan stock**. Check the
+  recognized part, then tap **Open existing** to review it or, with catalog-edit
+  permission, **Copy catalog details** to start a separate new product. Manual
+  search opens **Find catalog details**, where you can look up a stocked product.
+  A blank **Add product** opens the New product form directly; it is not the
+  scanning entry point. See [how to copy a part](templates-and-copying-validation.md).
+
+Product templates are disabled in normal Debug, Staging and Release builds.
+Recognized old template labels display a disabled-template message; use manual search or
+an actual stocked-product label instead. Existing template records are retained.
 
 ### If the scanner pauses or picks the wrong label
 
@@ -32,7 +41,11 @@ The scanner does not need to download a model on first use. Test with sample
 parts in airplane mode with Wi-Fi off. Google's [barcode image guidance](https://developers.google.com/ml-kit/vision/barcode-scanning/android#input_image_guidelines)
 explains why code size and focus matter.
 
-## Implementation
+## Historical implementation
+
+The engineering notes and validation below describe the original scanner and
+schema before the current primary-authority flow, draft labels and disabled
+template UI. Use the counter steps above for the current app.
 
 Ticket: `.scratch/shop-implementation/issues/13-contextual-offline-scanning.md`.
 
