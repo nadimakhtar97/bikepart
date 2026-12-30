@@ -76,13 +76,13 @@ class ArchivalWorkflowTest : VerifiedActivityTest() {
                 capture("archive-list-${mode.name}-$scale")
                 click(title); await("Inactive product")
                 capture("archive-detail-${mode.name}-$scale")
-                compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
                 capture("archive-price-${mode.name}-$scale")
                 compose.onNodeWithText("Retained archived description").performScrollTo().assertIsDisplayed()
                 compose.onAllNodesWithText("SKU:", substring = true, useUnmergedTree = true)
                     .assertCountEquals(0)
                 compose.onNodeWithText("Edit details").assertDoesNotExist()
-                click("Preview product labels"); await("Label copies")
+                click("Preview labels"); await("Label copies")
                 click("Back"); await("Inactive product")
             }
         } finally {

@@ -33,17 +33,14 @@ import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
+import com.nadim.bikepart.ui.ProductHistoryKind
 import com.nadim.bikepart.ui.allows
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.ShopMenuAction
 import com.nadim.bikepart.ui.components.ShopOverflowMenu
-import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
-import com.nadim.bikepart.ui.corrections.CorrectionHistory
-import com.nadim.bikepart.ui.receiving.ArrivalHistory
-import com.nadim.bikepart.ui.sales.SaleStockHistory
 
 @Composable
 internal fun ProductDetailRoute(
@@ -69,10 +66,18 @@ internal fun ProductDetailRoute(
     lifecycleRequest: com.nadim.bikepart.sync.PrimaryStockNotice? = null,
     canCancelLifecycleRequest: Boolean = false,
     onCancelLifecycleRequest: () -> Unit = {},
+    onHistory: (Screen.ProductHistory) -> Unit = {},
 ) {
     val lifecyclePending = lifecycleRequest?.state in setOf("unsent", "submit-pending", "pending", "claimed")
     val membership = LocalShopMembership.current
     val generation by stockHistory.shopGeneration.collectAsStateWithLifecycle()
+    val historyKinds = ProductHistoryKind.entries.filter { kind ->
+        product != null && membership.allows(Screen.ProductHistory(product.id, kind)) &&
+            when (kind) {
+                ProductHistoryKind.Corrections, ProductHistoryKind.Arrivals -> generation != null
+                ProductHistoryKind.Sales -> salesSession != null && salesSession.member == membership
+            }
+    }
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
         topBar = {
@@ -82,7 +87,8 @@ internal fun ProductDetailRoute(
                 enabled = !busy,
                 actions = {
                     ProductDetailActions(product, busy || lifecyclePending, onEdit, onManageFields, onCopy, onMakeTemplate,
-                        onArchive, onDelete, onRestore)
+                        onArchive, onDelete, onRestore, historyKinds = historyKinds,
+                        onHistory = { kind -> product?.let { onHistory(Screen.ProductHistory(it.id, kind)) } })
                 },
             )
         },
@@ -105,35 +111,6 @@ internal fun ProductDetailRoute(
                             ThresholdForm(product, busy, error, onChange = onChange, save = onThresholdSave)
                         }
                     },
-                    history = {
-                        val canReviewStock = membership?.role == ShopRole.Admin && generation != null
-                        val canReviewSales = salesSession != null && membership.allows(Screen.Sales) &&
-                            salesSession.member == membership
-                        if (canReviewStock || canReviewSales) {
-                            ShopSectionHeader(stringResource(R.string.product_history_section))
-                            Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                                if (canReviewStock) key(membership, generation, shop.datasetId, product.id) {
-                                    PagedStockHistory(
-                                        observe = { stockHistory.corrections(product.id, it) },
-                                        title = R.string.correction_history,
-                                        newerLabel = R.string.correction_history_newer,
-                                        olderLabel = R.string.correction_history_older,
-                                        rows = { CorrectionHistory(it) },
-                                    )
-                                    PagedStockHistory(
-                                        observe = { stockHistory.arrivals(product.id, it) },
-                                        title = R.string.arrival_history,
-                                        newerLabel = R.string.arrival_history_newer,
-                                        olderLabel = R.string.arrival_history_older,
-                                        rows = { ArrivalHistory(it) },
-                                    )
-                                }
-                                if (canReviewSales) key(salesSession, product.id) {
-                                    SaleStockHistory(requireNotNull(salesSession), product.id)
-                                }
-                            }
-                        }
-                    },
                 )
             }
         }
@@ -151,13 +128,14 @@ internal fun ProductDetailActions(
     product: Product?, busy: Boolean, onEdit: () -> Unit,
     onManageFields: () -> Unit = {}, onCopy: () -> Unit = {}, onMakeTemplate: () -> Unit = {},
     onArchive: () -> Unit = {}, onDelete: () -> Unit = {}, onRestore: () -> Unit = {},
+    historyKinds: List<ProductHistoryKind> = emptyList(), onHistory: (ProductHistoryKind) -> Unit = {},
 ) {
     if (product == null) return
     val membership = LocalShopMembership.current
     val canEdit = product.availableForSelection && membership.allows(Screen.Edit)
     val canRestore = product.deleted && membership?.role == ShopRole.Admin
-    if (!canEdit && !canRestore) return
-    key(product.id, membership, product.archived, product.deleted) {
+    if (!canEdit && !canRestore && historyKinds.isEmpty()) return
+    key(product.id, membership, product.archived, product.deleted, historyKinds) {
         var pending by rememberSaveable { mutableStateOf<ProductLifecycleAction?>(null) }
         ShopOverflowMenu(
             label = stringResource(R.string.product_more_actions),
@@ -167,10 +145,16 @@ internal fun ProductDetailActions(
                     add(ShopMenuAction(stringResource(R.string.scanner_copy_catalog), R.drawable.ic_add, onClick = onCopy))
                     if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) add(ShopMenuAction(stringResource(R.string.product_create_template), R.drawable.ic_template, onClick = onMakeTemplate))
                     add(ShopMenuAction(stringResource(R.string.product_manage_fields), R.drawable.ic_settings, onClick = onManageFields))
+                }
+                historyKinds.forEachIndexed { index, kind ->
+                    add(ShopMenuAction(stringResource(kind.menuLabel), if (kind == ProductHistoryKind.Sales) R.drawable.ic_receipt else R.drawable.ic_inventory,
+                        dividerBefore = index == 0 && canEdit, onClick = { onHistory(kind) }))
+                }
+                if (canEdit) {
                     add(ShopMenuAction(stringResource(R.string.product_archive_btn), R.drawable.ic_archive, dividerBefore = true) { pending = ProductLifecycleAction.Archive })
                     add(ShopMenuAction(stringResource(R.string.product_lifecycle_delete), R.drawable.ic_delete, destructive = true) { pending = ProductLifecycleAction.Delete })
                 }
-                if (canRestore) add(ShopMenuAction(stringResource(R.string.product_lifecycle_restore), R.drawable.ic_check) { pending = ProductLifecycleAction.Restore })
+                if (canRestore) add(ShopMenuAction(stringResource(R.string.product_lifecycle_restore), R.drawable.ic_check, dividerBefore = historyKinds.isNotEmpty()) { pending = ProductLifecycleAction.Restore })
             },
             enabled = !busy, wrapText = true,
         )
