@@ -8,7 +8,7 @@ The [offline baseline](../../SETUP.md#offline-staging-apk) remains the default.
 Both modes use the same package and APK output path. Copy the APK before
 switching modes. The dedicated test key differs from the offline debug key.
 
-The existing **Install Connected Staging** Android Studio configuration and helper build the connected app, but do not enable the strict primary checkout runtime by default. For the separately approved strict checkout acceptance, explicitly include `-PprimaryCheckoutStaging=true` using the signed build command below. A shortcut-only build is not checkout acceptance.
+Android Studio has two explicit connected Staging shortcuts. **Install Connected Staging** keeps the primary checkout runtime disabled; **Install Primary Connected Staging** explicitly enables it for the separately approved strict checkout acceptance. Both use the same Staging package, project and signing key. Installing the APK alone is not checkout acceptance.
 
 ## 1. Build on the authorized signing machine
 
@@ -65,7 +65,7 @@ private product-photo Drive access as described below. The separate managed-phot
 opt-in; see [its rollout guide](managed-photos/staging-runtime.md). Offline Staging
 still has no internet permission.
 
-### Existing Windows shortcut
+### Windows shortcuts
 
 With authorized Staging signing and config prepared, attach only the intended test device and use **Install Connected Staging** in Android Studio, or in PowerShell:
 
@@ -74,7 +74,22 @@ adb devices
 .\tools\install-connected-staging.ps1
 ```
 
-This helper runs `:app:installStaging -PconnectedStaging=true`, preserving the existing signing environment. `-DryRun` previews the task, not signing or sync. It does **not** enable primary checkout. For an explicitly approved strict checkout install, use the same signing setup above with `.\gradlew.bat --no-configuration-cache -PconnectedStaging=true -PprimaryCheckoutStaging=true :app:installStaging` instead. Never choose Install Production for this test.
+This helper runs `:app:installStaging -PconnectedStaging=true`, preserving the existing signing environment. It does **not** enable primary checkout.
+
+For an explicitly approved strict checkout install, select **Install Primary Connected Staging** in Android Studio, or run:
+
+```powershell
+adb devices
+.\tools\install-primary-connected-staging.ps1
+```
+
+The second helper adds `-PprimaryCheckoutStaging=true` and uses the same signing setup. Both helpers accept `-DryRun` to preview the Gradle task, not signing or sync. Neither helper deploys a backend, resets data or designates a primary phone. Never choose Install Production for this test.
+
+The installer arguments can be checked without a phone, Firebase, signing key or real Gradle build:
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -File tools/ci/test-staging-installers.ps1
+```
 
 ## 2. Verify the backend before any cloud deployment
 
