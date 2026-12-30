@@ -129,7 +129,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
                 click(title)
                 awaitDescription("Photo unavailable")
                 compose.onNodeWithText("12 pieces").assertExists()
-                compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").assertExists()
+                compose.onNodeWithText("₹92,23,37,20,36,85,47,75,807").assertExists()
                 screenshot("photo-fallback-${mode.name}-$scale")
                 runBlocking { Shop.open(context).use { assertEquals(before, it.snapshot()) } }
                 compose.clickProductDetailAction("Edit details")
@@ -199,7 +199,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             await("Stock")
             click("Stock")
             click(title)
-            await("Product photos")
+            await("2 / 2")
             awaitDescription("Product photo")
             compose.clickProductDetailAction("Edit details")
             awaitDescription("Product photo")

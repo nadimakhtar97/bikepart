@@ -33,7 +33,7 @@ class LabelWorkflowTest : HiltShopTest() {
     private fun open(title: String) {
         await("Stock"); click("Stock")
         compose.onNodeWithContentDescription("Search products").performTextReplacement(title)
-        click(title); click("Preview product labels"); await("Label copies")
+        click(title); click("Preview labels"); await("Label copies")
     }
 
     @Test fun permissionCallbacksNeverSendAndUiTransportFailureRequiresExplicitRemainingCopies() {
@@ -159,7 +159,7 @@ class LabelWorkflowTest : HiltShopTest() {
             compose.clickProductDetailAction("Edit details")
             compose.onNodeWithText("Title (required)").performScrollTo().performTextReplacement(renamed)
             click("Save product"); await(renamed)
-            click("Preview product labels"); click("Preview label")
+            click("Preview labels"); click("Preview label")
             compose.onNodeWithContentDescription("Product label QR: $payload").performScrollTo().assertIsDisplayed()
             assertEquals(12L, snapshot().products.single { it.id == id }.quantity)
         }

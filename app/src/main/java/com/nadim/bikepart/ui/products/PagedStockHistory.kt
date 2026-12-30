@@ -14,38 +14,34 @@ import com.nadim.bikepart.shop.StockHistoryCursor
 import com.nadim.bikepart.shop.StockHistoryPage
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import com.nadim.bikepart.R
-import com.nadim.bikepart.ui.components.ShopHistoryDisclosure
 import kotlinx.coroutines.flow.Flow
 
 @Composable
 internal fun <T> PagedStockHistory(
     observe: (StockHistoryCursor?) -> Flow<StockHistoryPage<T>?>,
-    @StringRes title: Int,
     @StringRes newerLabel: Int,
     @StringRes olderLabel: Int,
     rows: @Composable (List<T>) -> Unit,
 ) {
     var cursors by remember { mutableStateOf(listOf<StockHistoryCursor?>(null)) }
-    ShopHistoryDisclosure(stringResource(title)) {
-        val before = cursors.last()
-        key(before) {
-            val page by remember { observe(before) }.collectAsStateWithLifecycle(initialValue = null)
-            if (cursors.size > 1) {
-                ShopSecondaryButton(onClick = { cursors = cursors.dropLast(1) }) {
-                    Text(stringResource(newerLabel))
-                }
+    val before = cursors.last()
+    key(before) {
+        val page by remember { observe(before) }.collectAsStateWithLifecycle(initialValue = null)
+        if (cursors.size > 1) {
+            ShopSecondaryButton(onClick = { cursors = cursors.dropLast(1) }) {
+                Text(stringResource(newerLabel))
             }
-            page?.next?.let { next ->
-                ShopSecondaryButton(onClick = { cursors = cursors + next }) {
-                    Text(stringResource(olderLabel))
-                }
+        }
+        page?.next?.let { next ->
+            ShopSecondaryButton(onClick = { cursors = cursors + next }) {
+                Text(stringResource(olderLabel))
             }
-            val currentPage = page
-            when {
-                currentPage == null -> Text(stringResource(R.string.product_history_loading))
-                currentPage.rows.isEmpty() -> Text(stringResource(R.string.product_history_empty))
-                else -> rows(currentPage.rows)
-            }
+        }
+        val currentPage = page
+        when {
+            currentPage == null -> Text(stringResource(R.string.product_history_loading))
+            currentPage.rows.isEmpty() -> Text(stringResource(R.string.product_history_empty))
+            else -> rows(currentPage.rows)
         }
     }
 }

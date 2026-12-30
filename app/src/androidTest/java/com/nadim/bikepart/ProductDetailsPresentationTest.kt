@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
@@ -21,6 +22,11 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.LocalShopMembership
+import com.nadim.bikepart.ui.Screen
+import com.nadim.bikepart.ui.ProductHistoryKind
+import com.nadim.bikepart.ui.ShopNavigationDisplay
+import com.nadim.bikepart.ui.components.LocalShopRouteBack
+import com.nadim.bikepart.ui.products.ProductHistoryRoute
 import com.nadim.bikepart.ui.products.ProductDetailRoute
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import java.io.ByteArrayOutputStream
@@ -85,9 +91,14 @@ class ProductDetailsPresentationTest {
         for (dp in listOf(320, 412)) for (theme in listOf(Appearance.Light, Appearance.Dark)) for (font in listOf(1f, 2f)) {
             compose.runOnIdle { width.value = dp; appearance.value = theme; scale.value = font; actions.clear() }
             compose.onNodeWithText(part.title).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Selling price: ₹650").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("₹650").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("20 pieces").assertExists()
-            compose.onNodeWithTag("productDetailsGallery").performScrollTo().assertIsDisplayed()
+            val gallery = compose.onNodeWithTag("productDetailsGallery").performScrollTo().assertIsDisplayed()
+            gallery.assertWidthIsAtLeast(250.dp).assertHeightIsAtLeast(160.dp)
+            val card = compose.onNodeWithTag("productDetailsCard")
+            val buttonGroup = compose.onNodeWithTag("productDetailsActions")
+            assertTrue(gallery.getUnclippedBoundsInRoot().bottom <= card.getUnclippedBoundsInRoot().top)
+            assertTrue(card.getUnclippedBoundsInRoot().bottom <= buttonGroup.getUnclippedBoundsInRoot().top)
             if ((dp == 320 && theme == Appearance.Light && font == 1f) ||
                 (dp == 412 && theme == Appearance.Dark && font == 2f)
             ) {
@@ -114,7 +125,22 @@ class ProductDetailsPresentationTest {
             click("Record damage")
             click("Correct stock")
             click("Record loss")
-            click("Preview product labels")
+            click("Preview labels")
+            val receiveBounds = compose.onNodeWithText("Receive stock").getUnclippedBoundsInRoot()
+            val correctionBounds = compose.onNodeWithText("Correct stock").getUnclippedBoundsInRoot()
+            if (font == 1f) {
+                assertEquals(receiveBounds.top, correctionBounds.top)
+                assertEquals(receiveBounds.bottom - receiveBounds.top, correctionBounds.bottom - correctionBounds.top)
+            } else assertTrue(receiveBounds.bottom <= correctionBounds.top)
+            if ((dp == 320 && theme == Appearance.Light && font == 1f) ||
+                (dp == 412 && theme == Appearance.Dark && font == 2f)) {
+                buttonGroup.performScrollTo()
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+                try { File(context.getExternalFilesDir(null), "product-actions-$dp-${theme.name}-$font.png").outputStream()
+                    .use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                finally { bitmap.recycle() }
+            }
             compose.onNodeWithText("Honda · Shine").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Location: Shelf A2").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(part.description).performScrollTo().assertIsDisplayed()
@@ -189,7 +215,7 @@ class ProductDetailsPresentationTest {
         }
         compose.onNodeWithText("Receive stock").performScrollTo().assertIsEnabled()
         compose.onNodeWithText("Correct stock").assertDoesNotExist()
-        compose.onNodeWithText("Preview product labels").assertDoesNotExist()
+        compose.onNodeWithText("Preview labels").assertDoesNotExist()
         compose.onNodeWithText("Edit details").assertDoesNotExist()
         compose.onNodeWithContentDescription("More product actions").assertDoesNotExist()
         compose.onNodeWithTag("productDetailsGallery").assertDoesNotExist()
@@ -201,7 +227,7 @@ class ProductDetailsPresentationTest {
         compose.onNodeWithText("Correct stock").assertDoesNotExist()
         compose.onNodeWithText("Edit details").assertDoesNotExist()
         compose.onNodeWithContentDescription("More product actions").assertIsEnabled().performClick()
-        compose.onNodeWithText("Preview product labels").assertDoesNotExist()
+        compose.onNodeWithText("Preview labels").assertDoesNotExist()
         compose.onNodeWithText("Edit details").assertIsEnabled()
         compose.onNodeWithText("Archive product").performScrollTo().assertIsEnabled()
         compose.onNodeWithText("Delete product").performScrollTo().assertIsEnabled()
@@ -212,13 +238,14 @@ class ProductDetailsPresentationTest {
         compose.runOnIdle { assertEquals(0, privateLoads.get()) }
     }
 
-    @Test fun collapsedHistoryKeepsPaginationAndPermissionBoundaries() {
+    @Test fun overflowHistoryRoutesKeepPaginationAndPermissionBoundaries() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val shop = runBlocking { Shop.open(context, "details-history-${System.nanoTime()}.db") }
         try {
             val snapshot = runBlocking {
                 val category = shop.snapshot().categories.first().id
                 val id = shop.createProduct("History part", category, "", "20", "650")
+                shop.createProduct("Empty history part", category, "", "0", "25")
                 repeat(21) { shop.correctStock("correction-$it", id, CorrectionKind.PhysicalCount, "20", "Correction reason $it") }
                 repeat(21) { shop.receiveStock("arrival-$it", id, "1", (10 + it).toString()) }
                 val cart = shop.createCart()
@@ -232,64 +259,88 @@ class ProductDetailsPresentationTest {
             val access = MutableStateFlow(ShopAccess(admin.uid, admin, ShopAccess.Status.Verified))
             val history = StockHistoryReader(MutableStateFlow(shop), access)
             val session = mutableStateOf(SalesReadSession(shop, admin))
+            val selected = mutableStateOf(part.id)
+            val stack = mutableStateListOf<Screen>(Screen.Detail)
+            val back = { if (stack.size > 1) stack.removeAt(stack.lastIndex); Unit }
             compose.setContent {
                 BikepartTheme(Appearance.Light) {
-                    CompositionLocalProvider(LocalShopMembership provides member.value) {
-                        ProductDetailRoute(snapshot, part, session.value, false, null, { null }, history,
-                            onEdit = {}, onManageFields = {}, onCopy = {}, onMakeTemplate = {}, onCorrection = {},
-                            onArchive = {}, onReceive = {}, onLabels = {}, onChange = {}, onThresholdSave = {})
+                    CompositionLocalProvider(LocalShopMembership provides member.value, LocalShopRouteBack provides back) {
+                        ShopNavigationDisplay(stack, onBack = back, motionAllowed = false) { route ->
+                            when (route) {
+                                Screen.Detail -> ProductDetailRoute(snapshot, snapshot.products.single { it.id == selected.value },
+                                    session.value, false, null, { null }, history,
+                                    onEdit = {}, onManageFields = {}, onCopy = {}, onMakeTemplate = {}, onCorrection = {},
+                                    onArchive = {}, onReceive = {}, onLabels = {}, onChange = {}, onThresholdSave = {},
+                                    onHistory = { stack.add(it) })
+                                is Screen.ProductHistory -> ProductHistoryRoute(snapshot, route, session.value, history)
+                                else -> error("Unexpected route")
+                            }
+                        }
                     }
                 }
             }
             fun tap(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
             fun await(text: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
-            val correction = compose.onNodeWithText("Stock correction history")
-            correction.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-                .assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Collapsed"))
-            compose.onNodeWithText("Correction reason 20").assertDoesNotExist()
-            tap("Stock correction history")
-            correction.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Expanded"))
+            fun open(label: String, kind: ProductHistoryKind) {
+                compose.onNodeWithText(label).assertDoesNotExist()
+                compose.onNodeWithContentDescription("More product actions").assertIsDisplayed().performClick()
+                if (kind == ProductHistoryKind.Corrections) capture("history-menu")
+                compose.onNodeWithText(label).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+                compose.runOnIdle { assertEquals(Screen.ProductHistory(selected.value, kind), stack.last()) }
+                compose.onNodeWithContentDescription("More product actions").assertDoesNotExist()
+                compose.onNodeWithText("Receive stock").assertDoesNotExist()
+            }
+            fun returnToDetails() {
+                compose.onNodeWithContentDescription("Back").performClick()
+                compose.runOnIdle { assertEquals(Screen.Detail, stack.last()) }
+                compose.onNodeWithText(snapshot.products.single { it.id == selected.value }.title).assertExists()
+            }
+            open("Stock correction history", ProductHistoryKind.Corrections)
             await("Correction reason 20")
+            compose.onNodeWithText("Corrections").assertIsDisplayed()
+            capture("history-corrections")
             tap("Older corrections")
-            await("Correction reason 0")
-            tap("Stock correction history")
-            compose.onNodeWithText("Correction reason 0").assertDoesNotExist()
-            tap("Stock correction history")
             await("Correction reason 0")
             tap("Newer corrections")
             await("Correction reason 20")
-            tap("Stock correction history")
-            tap("Stock arrival history")
+            returnToDetails()
+            open("Stock arrival history", ProductHistoryKind.Arrivals)
             await("Received 1 pieces · ₹30 per piece")
+            capture("history-arrivals")
             tap("Older arrivals")
             await("Received 1 pieces · ₹10 per piece")
-            tap("Stock arrival history")
-            tap("Stock arrival history")
-            await("Received 1 pieces · ₹10 per piece")
-            tap("Stock arrival history")
-            tap("Sale stock history")
+            tap("Newer arrivals")
+            await("Received 1 pieces · ₹30 per piece")
+            returnToDetails()
+            open("Sale stock history", ProductHistoryKind.Sales)
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Cash sale · Sale", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            capture("history-sales")
             val staff = ShopMembership("staff", ShopRole.Staff, emptySet())
             compose.runOnIdle { member.value = staff; access.value = ShopAccess(staff.uid, staff, ShopAccess.Status.Verified) }
-            compose.onNodeWithText("Stock correction history").assertDoesNotExist()
-            compose.onNodeWithText("Stock arrival history").assertDoesNotExist()
-            compose.onNodeWithText("Sale stock history").assertDoesNotExist()
             compose.onAllNodesWithText("Cash sale · Sale", substring = true).assertCountEquals(0)
+            compose.onNodeWithText("History unavailable for this account.").assertIsDisplayed()
+            returnToDetails()
+            compose.onNodeWithContentDescription("More product actions").assertDoesNotExist()
             val reader = staff.copy(permissions = setOf(ShopPermission.ReadSales))
             compose.runOnIdle {
                 member.value = reader
                 access.value = ShopAccess(reader.uid, reader, ShopAccess.Status.Verified)
                 session.value = SalesReadSession(shop, reader)
             }
+            compose.onNodeWithContentDescription("More product actions").performClick()
             compose.onNodeWithText("Stock correction history").assertDoesNotExist()
             compose.onNodeWithText("Stock arrival history").assertDoesNotExist()
+            compose.onNodeWithText("Edit details").assertDoesNotExist()
             tap("Sale stock history")
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Cash sale · Sale", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            returnToDetails()
             compose.runOnIdle {
-                member.value = staff
-                access.value = ShopAccess(staff.uid, staff, ShopAccess.Status.Verified)
+                selected.value = snapshot.products.single { it.title == "Empty history part" }.id
             }
-            compose.waitForIdle()
+            open("Sale stock history", ProductHistoryKind.Sales)
+            await("No records yet.")
+            compose.onAllNodesWithText("Cash sale · Sale", substring = true).assertCountEquals(0)
+            returnToDetails()
         } finally { shop.close() }
     }
 }

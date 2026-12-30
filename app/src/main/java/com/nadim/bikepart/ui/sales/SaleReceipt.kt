@@ -30,7 +30,6 @@ import com.nadim.bikepart.shop.indianNumber
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopHistoryDisclosure
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import java.text.DateFormat
@@ -87,35 +86,33 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
 @Composable
 internal fun SaleStockHistory(session: SalesReadSession, productId: String) {
     var pages by remember { mutableIntStateOf(1) }
-    ShopHistoryDisclosure(stringResource(R.string.sale_stock_history)) {
-        val results = remember(session, productId, pages) {
-            session.productSales(productId, pages)
-        }
-        val history by results.collectAsStateWithLifecycle(initialValue = null)
-        val current = history
-        when {
-            current == null -> Text(stringResource(R.string.product_history_loading))
-            current.entries.isEmpty() -> Text(stringResource(R.string.product_history_empty))
-            else -> {
-                val sales = current.entries
-                ShopListGroup {
-                    sales.forEachIndexed { index, sale ->
-                        ShopListRow(
-                            stringResource(R.string.cash_sale_cart_2, sale.cartNumber, saleDate(sale.recordedAt)),
-                            supporting = stringResource(
-                                R.string.removed_pieces_pieces,
-                                indianNumber(sale.quantity), indianNumber(sale.previousBalance), indianNumber(sale.resultingBalance),
-                            ),
-                            position = ShopListPosition(index, sales.size),
-                            minHeight = 64.dp,
-                            wrapText = true,
-                        )
-                    }
+    val results = remember(session, productId, pages) {
+        session.productSales(productId, pages)
+    }
+    val history by results.collectAsStateWithLifecycle(initialValue = null)
+    val current = history
+    when {
+        current == null -> Text(stringResource(R.string.product_history_loading))
+        current.entries.isEmpty() -> Text(stringResource(R.string.product_history_empty))
+        else -> {
+            val sales = current.entries
+            ShopListGroup {
+                sales.forEachIndexed { index, sale ->
+                    ShopListRow(
+                        stringResource(R.string.cash_sale_cart_2, sale.cartNumber, saleDate(sale.recordedAt)),
+                        supporting = stringResource(
+                            R.string.removed_pieces_pieces,
+                            indianNumber(sale.quantity), indianNumber(sale.previousBalance), indianNumber(sale.resultingBalance),
+                        ),
+                        position = ShopListPosition(index, sales.size),
+                        minHeight = 64.dp,
+                        wrapText = true,
+                    )
                 }
-                if (current.hasOlder) TextButton(onClick = { pages++ },
-                    modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
-                    Text(stringResource(R.string.load_older_sales))
-                }
+            }
+            if (current.hasOlder) TextButton(onClick = { pages++ },
+                modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
+                Text(stringResource(R.string.load_older_sales))
             }
         }
     }

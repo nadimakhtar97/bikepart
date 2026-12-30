@@ -32,6 +32,7 @@ import com.nadim.bikepart.ui.components.*
 import com.nadim.bikepart.ui.home.HomeRoute
 import com.nadim.bikepart.ui.products.ArchivedProductsRoute
 import com.nadim.bikepart.ui.products.ProductDetailRoute
+import com.nadim.bikepart.ui.products.ProductHistoryRoute
 import com.nadim.bikepart.ui.sales.ReceiptRoute
 import com.nadim.bikepart.ui.sales.SalesHistoryContent
 import com.nadim.bikepart.ui.sales.SalesRoute
@@ -180,7 +181,9 @@ private fun DemoRoutes(demo: DemoShop) {
             demo.sales, busy, demo.error, loadPhoto = { null },
             stockHistory = remember { StockHistoryReader(MutableStateFlow(null), MutableStateFlow(ShopAccess())) },
             onEdit = {}, onManageFields = {}, onCopy = {}, onMakeTemplate = {}, onCorrection = {},
-            onArchive = {}, onReceive = {}, onLabels = {}, onChange = clear, onThresholdSave = {})
+            onArchive = {}, onReceive = {}, onLabels = {}, onChange = clear, onThresholdSave = {}, onHistory = demo::go)
+        is Screen.ProductHistory -> ProductHistoryRoute(data, demo.screen as Screen.ProductHistory, demo.sales,
+            remember { StockHistoryReader(MutableStateFlow(null), MutableStateFlow(ShopAccess())) })
         Screen.Carts -> holder.SaveableStateProvider("carts") {
             CartsRoute(data, busy, demo::newCart, demo::openCart, demo::delete) {
                 SalesHistoryContent(demo.sales, onOpenReceipt = demo::showReceipt)
