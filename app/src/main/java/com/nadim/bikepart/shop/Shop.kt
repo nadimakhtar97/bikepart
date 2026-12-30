@@ -2474,6 +2474,27 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return changed
     }
 
+    internal suspend fun requireEmptyPrimarySetup(scope: PrimaryCheckoutScope) = activeTransaction {
+        scope.validate()
+        check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null && !dao.hasNonemptyPrimaryBaseline()) {
+            "setup-primary-baseline-not-empty"
+        }
+    }
+
+    /** Unlike portable restore validation, a server-authorized follower
+     * proves stock with complete current heads, not hidden sales history. */
+    internal suspend fun requirePrimarySetupStock(scope: PrimaryCheckoutScope, epoch: Long, sequence: Long) = activeTransaction {
+        scope.validate()
+        check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null && epoch > 0L && sequence >= 0L)
+        val progress = requireNotNull(dao.primaryStockSnapshotProgress())
+        val cursor = requireNotNull(dao.primaryStockProjectionCursor())
+        check(progress.finished && progress.scope() == scope && progress.authorityEpoch == epoch &&
+            progress.snapshotSequence <= sequence && cursor.scope() == scope && cursor.authorityEpoch == epoch &&
+            cursor.sequence == sequence)
+        check(!dao.incompletePrimarySetupStock(scope.projectId, scope.shopId, scope.datasetId, scope.liveEpoch,
+            scope.checkoutFence, epoch, sequence)) { "setup-primary-stock-incomplete" }
+    }
+
     internal suspend fun primaryStockSnapshotProgress(scope: PrimaryCheckoutScope, epoch: Long): PrimaryStockSnapshotProgressRow? =
         activeTransaction {
             scope.validate(); require(epoch > 0)

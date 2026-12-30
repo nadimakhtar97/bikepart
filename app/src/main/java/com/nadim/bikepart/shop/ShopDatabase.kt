@@ -279,6 +279,19 @@ internal interface ShopDao {
     @Query("UPDATE primary_stock_ledger SET acknowledged = 1 WHERE operationId = :operationId")
     suspend fun markPrimaryLedgerAcknowledged(operationId: String)
 
+    // One indexed join proves full coverage without materializing a 50k-row
+    // catalog or issuing one read per product. Extra heads also fail closed.
+    @Query("""SELECT EXISTS(SELECT 1 FROM products p
+        LEFT JOIN balances b ON b.productId = p.id
+        LEFT JOIN primary_stock_projection h ON h.productId = p.id
+        WHERE b.productId IS NULL OR h.productId IS NULL OR b.quantity != h.onHand
+          OR h.projectId != :project OR h.shopId != :shop OR h.datasetId != :dataset
+          OR h.liveEpoch != :epoch OR h.checkoutFence != :fence OR h.authorityEpoch != :authorityEpoch
+          OR h.revision < 1 OR h.revision > :sequence OR h.onHand < 0 OR (p.archived = 1 AND h.onHand != 0))
+        OR EXISTS(SELECT 1 FROM primary_stock_projection h LEFT JOIN products p ON p.id = h.productId WHERE p.id IS NULL)""")
+    suspend fun incompletePrimarySetupStock(project: String, shop: String, dataset: String, epoch: String,
+        fence: Long, authorityEpoch: Long, sequence: Long): Boolean
+
     @Query("SELECT * FROM primary_stock_projection WHERE productId IN (:ids)")
     suspend fun primaryStockProjections(ids: List<String>): List<PrimaryStockProjectionRow>
     @Upsert suspend fun putPrimaryStockProjection(row: PrimaryStockProjectionRow)
