@@ -50,7 +50,7 @@ class AppearanceWorkflowTest : VerifiedActivityTest() {
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithText("Stock").performClick(); await("Add product")
             compose.onNodeWithText("Add product").performClick(); await("Save product")
-            val action = compose.onNodeWithText("Save product").performScrollTo()
+            val action = compose.onNodeWithText("Save product").scrollProductSaveIntoView()
             action.assertHasClickAction().assertIsEnabled().assertHeightIsAtLeast(48.dp)
             val pixels = action.captureToImage().toPixelMap()
             assertTrue("Primary action uses the BikePart light primary role", (0 until pixels.height).any { y ->
@@ -127,7 +127,7 @@ class AppearanceWorkflowTest : VerifiedActivityTest() {
                     capture("pilot-more-${mode.name.lowercase()}-$font")
                     compose.onNodeWithText("Stock").performClick(); await("Add product")
                     compose.onNodeWithText("Add product").performClick(); await("Save product")
-                    val action = compose.onNodeWithText("Save product").performScrollTo()
+                    val action = compose.onNodeWithText("Save product").scrollProductSaveIntoView()
                     action.assertHeightIsAtLeast(48.dp).assertHasClickAction()
                     // Android enters keyboard mode after a physical navigation key.
                     shell("input keyevent 61")

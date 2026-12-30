@@ -89,7 +89,7 @@ class ShopWorkflowTest : HiltShopTest() {
             // Keyboard insets can still be animating after text input. Scroll against
             // the settled viewport before asserting that the actual target is visible.
             compose.waitUntil(5_000) {
-                node.performScrollTo()
+                if (text == "Save product") node.scrollProductSaveIntoView() else node.performScrollTo()
                 node.isDisplayed()
             }
             return node
@@ -193,7 +193,7 @@ class ShopWorkflowTest : HiltShopTest() {
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("Add product").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("Add product").performClick()
                 compose.onNodeWithText("Assigned fitment").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
-                compose.onNodeWithText("Save product").performScrollTo().performClick()
+                compose.onNodeWithText("Save product").scrollProductSaveIntoView().performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Choose at least one motorcycle model").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription("Search motorcycle makes").performScrollTo().performTextInput(suffix)
                 compose.onNodeWithText(make).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
@@ -237,7 +237,8 @@ class ShopWorkflowTest : HiltShopTest() {
         fun await(text: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         fun click(text: String) {
             val node = compose.onNodeWithText(text, useUnmergedTree = true)
-            if (text !in listOf("Back", "Stock")) node.performScrollTo()
+            if (text == "Save product") node.scrollProductSaveIntoView()
+            else if (text !in listOf("Back", "Stock")) node.performScrollTo()
             node.performClick()
         }
         fun add(label: String, button: String, name: String) {
@@ -264,7 +265,7 @@ class ShopWorkflowTest : HiltShopTest() {
         click(make)
         for (name in listOf("Model A $suffix", "Model B $suffix", "Shelf A $suffix", "Shelf B $suffix")) click(name)
         compose.onNodeWithText("Opening stock (pieces)").performScrollTo().performTextReplacement("12")
-        compose.onNodeWithText("Selling price (whole rupees)").performScrollTo().performTextInput("80")
+        compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextInput("80")
         click("Save product")
         await("12 pieces")
         compose.onNodeWithText("$make · Model A $suffix").performScrollTo().assertExists()
@@ -338,7 +339,7 @@ class ShopWorkflowTest : HiltShopTest() {
         fun activate(label: String) {
             androidx.test.espresso.Espresso.closeSoftKeyboard()
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(label) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(label).performScrollTo().assertIsEnabled()
+            (if (label == "Save product") compose.onNodeWithText(label).scrollProductSaveIntoView() else compose.onNodeWithText(label).performScrollTo()).assertIsEnabled()
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
         }
         fun awaitLabel(label: String) {
@@ -438,13 +439,13 @@ class ShopWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Add product").assertHeightIsAtLeast(48.dp).performClick()
                 compose.onNodeWithText("Title (required)").assertExists()
                 screenshot("form-${mode.lowercase()}-200")
-                compose.onNodeWithText("Save product").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+                compose.onNodeWithText("Save product").scrollProductSaveIntoView().assertHeightIsAtLeast(48.dp).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Enter a product title").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("Title (required)").performScrollTo().performTextInput("Validation $mode")
                 compose.onNodeWithContentDescription("Search categories").performScrollTo().performTextInput("Bolts")
                 compose.onNode(hasText("Bolts") and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
-                compose.onNodeWithText("Selling price (whole rupees)").performScrollTo().performTextInput("1.5")
-                compose.onNodeWithText("Save product").performScrollTo().performClick()
+                compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextInput("1.5")
+                compose.onNodeWithText("Save product").scrollProductSaveIntoView().performClick()
                 try { compose.waitUntil(10_000) { compose.onAllNodesWithText("Selling price must be a nonnegative whole number").fetchSemanticsNodes().isNotEmpty() } } catch (failure: Exception) { compose.onRoot().printToLog("ValidationFailure"); throw failure }
                 compose.onNodeWithContentDescription("Back").performClick()
                 compose.onNodeWithText("Sales").performClick()
@@ -490,7 +491,7 @@ class ShopWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("Front and rear replacement assemblies with extended workshop description").assertDoesNotExist()
                 compose.onNodeWithContentDescription("Search Compatible positions options").performScrollTo().performTextInput("workshop")
                 compose.onNodeWithText("Front and rear replacement assemblies with extended workshop description").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
-                compose.onNodeWithText("Save product").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+                compose.onNodeWithText("Save product").scrollProductSaveIntoView().assertHeightIsAtLeast(48.dp).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Enter a product title").fetchSemanticsNodes().isNotEmpty() }
             }
         } finally { shell("settings put system font_scale " + original) }
@@ -524,9 +525,9 @@ class ShopWorkflowTest : HiltShopTest() {
             compose.onNodeWithContentDescription("Search $field options").performScrollTo().performTextReplacement(choice)
             compose.onNode(hasText(choice) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
         }
-        compose.onNodeWithText("Selling price (whole rupees)").performScrollTo().performTextInput("80")
+        compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextInput("80")
         scenario.recreate()
-        compose.onNodeWithText("Save product").performScrollTo().performClick()
+        compose.onNodeWithText("Save product").scrollProductSaveIntoView().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Grade: SAE 10W-40").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Size: 10.2500").performScrollTo().assertExists()
         compose.onNodeWithText("Shade: Black").performScrollTo().assertExists()
@@ -534,7 +535,7 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.clickProductDetailAction("Edit details")
         compose.onNodeWithText("Size (optional)").performScrollTo().performTextReplacement("2.500")
         androidx.test.espresso.Espresso.closeSoftKeyboard()
-        compose.onNodeWithText("Save product").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Save product").scrollProductSaveIntoView().assertIsEnabled().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Size: 2.500").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Grade: SAE 10W-40").assertExists()
     }
@@ -572,11 +573,11 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.onNodeWithText("Title (required)").performTextInput("Precision bolt")
         compose.onNodeWithContentDescription("Search categories").performTextInput(category.dropLast(1))
         compose.onNode(hasText(category) and !hasSetTextAction(), useUnmergedTree = true).performScrollTo().performClick()
-        compose.onNodeWithText("Selling price (whole rupees)").performScrollTo().performTextInput("25")
-        compose.onNodeWithText("Save product").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextInput("25")
+        compose.onNodeWithText("Save product").scrollProductSaveIntoView().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Diameter: Required").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Diameter (mm) (required)").performScrollTo().performTextInput("0.123456789012")
-        compose.onNodeWithText("Save product").performScrollTo().performClick()
+        compose.onNodeWithText("Save product").scrollProductSaveIntoView().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Diameter: 0.123456789012 mm").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("0 pieces").assertExists()
     }
@@ -591,7 +592,7 @@ class ShopWorkflowTest : HiltShopTest() {
             .performScrollTo().performClick()
         compose.onNodeWithContentDescription("Opening stock (pieces)").performScrollTo().performTextReplacement("12")
         compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextInput("9223372036854775807")
-        compose.onNodeWithText("Save product").performScrollTo().performClick()
+        compose.onNodeWithText("Save product").scrollProductSaveIntoView().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("12 pieces").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -603,7 +604,7 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.clickProductDetailAction("Edit details")
         compose.onNodeWithText("Description").performScrollTo().performTextInput("Zinc finish")
         compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextReplacement("180")
-        compose.onNodeWithText("Save product").performScrollTo().performClick()
+        compose.onNodeWithText("Save product").scrollProductSaveIntoView().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Zinc finish").fetchSemanticsNodes().isNotEmpty() }
         scenario.close()
         scenario = ActivityScenario.launch(MainActivity::class.java)

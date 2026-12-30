@@ -15,6 +15,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -208,8 +210,7 @@ class ProductPhotoWorkflowTest : VerifiedActivityTest() {
             compose.onNode(hasText("Bolts") and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
             compose.onNode(hasContentDescription("Selling price (whole rupees)") and hasSetTextAction()).performScrollTo().performTextInput("80")
             androidx.test.espresso.Espresso.closeSoftKeyboard()
-            click("Add photos")
-            compose.onNodeWithText("Choose from gallery").performClick()
+            click("Choose from gallery")
             awaitDescription("Product photo")
             scenario.recreate()
             click("Save product")
@@ -230,7 +231,7 @@ class ProductPhotoWorkflowTest : VerifiedActivityTest() {
             awaitDescription("Product photo")
             Intents.intending(hasAction(MediaStore.ACTION_PICK_IMAGES)).respondWith(ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(replacement))))
             clickDescription("Replace photo 2")
-            compose.onNodeWithText("Choose from gallery").performClick()
+            compose.onNode(hasText("Choose from gallery") and hasAnyAncestor(isDialog())).performClick()
             clickDescription("View photo 2")
             await("2 / 2")
             clickViewerDelete()
@@ -238,7 +239,7 @@ class ProductPhotoWorkflowTest : VerifiedActivityTest() {
             compose.onNodeWithContentDescription("Close").performClick()
             androidx.test.espresso.Espresso.closeSoftKeyboard()
             click("Add photos")
-            compose.onNodeWithText("Choose from gallery").performClick()
+            compose.onNode(hasText("Choose from gallery") and hasAnyAncestor(isDialog())).performClick()
             clickDescription("View photo 2")
             await("2 / 2")
             compose.onNodeWithContentDescription("Close").performClick()
@@ -246,7 +247,7 @@ class ProductPhotoWorkflowTest : VerifiedActivityTest() {
             await("Product details")
             openPhotoEditor()
             clickDescription("Replace photo 1")
-            compose.onNodeWithText("Choose from gallery").performClick()
+            compose.onNode(hasText("Choose from gallery") and hasAnyAncestor(isDialog())).performClick()
             awaitDescription("Product photo")
             click("Save product")
             await("Product details")
@@ -293,8 +294,7 @@ class ProductPhotoWorkflowTest : VerifiedActivityTest() {
             compose.onNode(hasText("Bolts") and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
             compose.onNode(hasContentDescription("Selling price (whole rupees)") and hasSetTextAction()).performScrollTo().performTextInput("120")
             androidx.test.espresso.Espresso.closeSoftKeyboard()
-            click("Add photos")
-            compose.onNodeWithText("Take photo").performClick()
+            click("Take photo")
             awaitDescription("Product photo")
             scenario.recreate()
             click("Save product")
@@ -311,7 +311,8 @@ class ProductPhotoWorkflowTest : VerifiedActivityTest() {
 
     private fun click(text: String) {
         val node = compose.onNodeWithText(text)
-        if (text !in listOf("Stock", "Home", "More", "Back")) node.performScrollTo()
+        if (text == "Save product") node.scrollProductSaveIntoView()
+        else if (text !in listOf("Stock", "Home", "More", "Back")) node.performScrollTo()
         node.performClick()
     }
     private fun openPhotoEditor() {

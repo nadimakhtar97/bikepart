@@ -234,6 +234,14 @@
     <!-- Product form -->
     <string name="form_catalog_only_note">Catalog details only. Enter stock, prices and locations separately for each new product.</string>
     <string name="form_basic_details">Required details</string>
+    <string name="lookup_open_choices">Show choices</string>
+    <string name="finding_make_form_label">Motorcycle make</string>
+    <string name="finding_model_form_label">Model</string>
+    <string name="finding_location_form_label">Location</string>
+    <string name="photos_create_description">First photo appears in stock search · 20 MB max per photo.</string>
+    <string name="form_create_basic_details">Basic details</string>
+    <string name="form_buying_price_short">Buying price (₹)</string>
+    <string name="form_selling_price_short">Selling price (₹)</string>
     <string name="form_title_required">Title (required)</string>
     <string name="form_category_required">Category (required)</string>
     <string name="form_search_add_category">Search or add category</string>

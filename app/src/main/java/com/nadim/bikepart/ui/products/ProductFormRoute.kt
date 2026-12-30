@@ -3,6 +3,8 @@ package com.nadim.bikepart.ui.products
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -47,7 +49,7 @@ internal fun ProductFormRoute(
     initialCatalog: CatalogDraft? = null,
 ) {
     Column(
-        Modifier.fillMaxWidth(),
+        if (mode == ProductFormMode.Create) Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxSize() else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(ShopSpacing.content),
     ) {
         context.stateHolder.SaveableStateProvider(context.stateKey) {
@@ -66,6 +68,7 @@ internal fun ProductFormRoute(
                     templateMode = mode == ProductFormMode.Template,
                     recoveredCameraDraft = context.recoveredCameraDraft,
                     persistCameraDraft = context.persistCameraDraft,
+                    createLayout = mode == ProductFormMode.Create,
                     save = { context.onSave(mode, it) },
                 )
             }
