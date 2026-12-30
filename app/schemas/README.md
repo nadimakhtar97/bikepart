@@ -1,25 +1,33 @@
 # Shop schema — clean pre-release baseline
 
-Room schema **1** contains the full former v28 layout (39 entities, including
-daily draft numbers and their unique origin/day/ordinal index). The previous
-pre-release schemas and migration chain are retired. Room's identity hash and
-all business, checkout, receipt, stock and sync entities and indexes are retained.
+Room schema **1** is the current pre-release baseline, not the old v28
+layout. It includes the current primary checkout ledger and device authority,
+managed photos, customer contacts, stock, receipts and daily draft numbers.
+The previous schema versions, migration chain and manual offline stock
+allocation tables are retired. The checked-in
+[1.json](com.nadim.bikepart.shop.ShopDatabase/1.json) is the source of truth
+for the exact layout and identity hash (a fingerprint of the schema).
 
 This is a **fresh-install baseline**, not an upgrade or downgrade migration.
-Existing app installations with any former database must be retired/reset
-explicitly before installing this build. Room intentionally has no destructive
-fallback. Never install this version over an unreleased v28 database and never
-silently erase a user database.
+An older test installation can have Room version 1 but a different identity
+hash. Before installing a build with a changed schema, explicitly retire/reset
+or reinstall **disposable test clients**. Do not install over an incompatible
+old database, and never silently erase a user database. Room intentionally has
+no destructive fallback.
 
-Portable backups use **export format 2**, independently of Room. Format 1
-archives (including the former schema 1 archives) are not restorable. New
-captures verify the current trusted Room schema identity and retain all portable
-relations, labels and receipt history; device authority is never portable.
+Portable backups use **export format 3**, independently of Room. Format 1 and 2
+archives are unsupported. Even an older format 3 archive is not necessarily
+compatible: restore checks both Room version 1 and the current bundled schema
+identity, plus the archive's data and dependencies. Create a fresh capture on
+the build being tested. See [local backup](../../docs/local-backup.md) and
+[safe restore](../../docs/safe-restore.md). Device authority is never portable;
+restoring a backup does not make that phone the primary checkout device. Follow
+[primary replacement and loss recovery](../../docs/sync/primary-checkout.md#phone-replacement-and-loss)
+separately.
 
-Backend live sync remains protocol 2. This change neither enables unfinished
-cart delivery nor changes any Firestore paths, authorization or stock/receipt
-operations. Resetting Firebase and Drive test data is a separate, explicitly
-authorized operator action, never an application migration.
+Firestore wire protocol has its own version; changing the Room layout does not
+automatically change that version. Resetting Firebase and Drive test data is a
+separate, explicitly authorized operator action, never an application migration.
 
 ## Lifecycle policy
 
@@ -32,7 +40,8 @@ Firestore wire protocol are independently versioned.
 The committed [policy file](room-policy.json) and CI validator enforce this
 lifecycle. After first public Production release, follow the dedicated reviewed
 [freeze procedure](../../docs/releases.md#freeze-room-v1-after-the-first-production-release).
-Once released, preserve every exported historical schema exactly. Increment
+Once released, preserve every exported historical schema exactly, consistent
+with the [Android Room migration guide](https://developer.android.com/training/data-storage/room/migrating-db-versions). Increment
 Room's version and export its new JSON when the schema changes; introduce
 explicit tested, named migrations in the form
 `val MIGRATION_1_2 = object : Migration(1, 2) { ... }` and register each in the
