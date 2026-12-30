@@ -642,3 +642,162 @@ export async function publishPrimaryCatalog(options,request){
     return confirmation
   })
 }
+
+/** Separate domain from stock proof. A secondary may submit its own intent,
+ * but only the selected primary can claim or reject it. No command here writes
+ * stock or consumes a ledger sequence. */
+export function secondaryRequestProofBytes(envelope){
+  if(!exactShape(envelope,['action','scope','authorityEpoch','installationId','actorUid','requestId','payloadSha256'])||
+    !['submit','status','claim','cancel','reject','list'].includes(envelope.action)||!validScope(envelope.scope)||
+    !positive(envelope.authorityEpoch)||!hashHex(envelope.installationId)||!userId(envelope.actorUid)||
+    !uuid(envelope.requestId)||!hashHex(envelope.payloadSha256))deny()
+  const s=envelope.scope
+  return Buffer.from(JSON.stringify(['bikepart-secondary-checkout-request-v1',envelope.action,s.projectId,s.shopId,
+    s.datasetId,s.liveEpoch,s.checkoutFence,envelope.authorityEpoch,envelope.installationId,envelope.actorUid,
+    envelope.requestId,envelope.payloadSha256]),'utf8')
+}
+const secondaryRequestRejectionReasons=new Set(['insufficient-stock','product-unavailable','cart-already-sold','cart-changed','permission-denied'])
+const MAX_SECONDARY_REQUEST_BYTES=64000
+
+function validateSecondaryCart(raw){
+  let cart
+  try{cart=JSON.parse(raw)}catch{deny()}
+  if(!exactShape(cart,['schemaVersion','cartId','cartNumber','editVersion','originDeviceId','originLabel','customer',
+    'customerPhone','customerAddress','cashRupees','lines'])||cart.schemaVersion!==1||!uuid(cart.cartId)||
+    !uuid(cart.originDeviceId)||!Array.isArray(cart.lines)||!cart.lines.length||cart.lines.length>200)deny()
+  const text=(v,max)=>typeof v==='string'&&Buffer.byteLength(v,'utf8')<=max&&!v.includes('\0')
+  if(!text(cart.customer,512)||!text(cart.customerPhone,128)||!text(cart.customerAddress,512)||!text(cart.originLabel,512))deny()
+  if(decimal(cart.cartNumber)<1n)deny()
+  decimal(cart.editVersion)
+  let total=0n,previous=''
+  for(const line of cart.lines){
+    if(!exactShape(line,['productId','quantity','quotedPriceRupees'])||!uuid(line.productId)||line.productId<=previous||
+      decimal(line.quantity)<1n)deny()
+    previous=line.productId
+    total+=decimal(line.quantity)*decimal(line.quotedPriceRupees)
+    if(total>9223372036854775807n)deny()
+  }
+  if(decimal(cart.cashRupees)<total)deny()
+  return cart
+}
+function requestResult(row,includePayload=false){
+  return {requestId:row.requestId,cartId:row.cartId,state:row.state,authorityEpoch:row.authorityEpoch,
+    payloadSha256:row.payloadSha256,...(row.rejectionReason?{rejectionReason:row.rejectionReason}:{}),
+    ...(row.receiptSha256?{receiptSha256:row.receiptSha256}:{}),
+    ...(includePayload?{payload:row.payload,cashierUid:row.cashierUid,originInstallationId:row.originInstallationId}:{})}
+}
+function sameRequestScope(row,scope,epoch){
+  return row?.schemaVersion===1&&row.datasetId===scope.datasetId&&row.liveEpoch===scope.liveEpoch&&
+    row.checkoutFence===scope.checkoutFence&&row.authorityEpoch===epoch
+}
+
+/** All transitions are transactional. A pending request has no stock effect;
+ * a claim is never released by a timer or by the secondary, because Room may
+ * already hold the only committed receipt. Terminal results remain immutable. */
+export async function processSecondaryCheckoutRequest(options,request){
+  if(!exactShape(request,['envelope','payload','signature'])||typeof request.payload!=='string'||
+    Buffer.byteLength(request.payload,'utf8')>MAX_SECONDARY_REQUEST_BYTES)deny()
+  const uid=await verifiedUid(options),envelope=request.envelope
+  const proof=secondaryRequestProofBytes(envelope),scope=envelope.scope,action=envelope.action
+  if(uid!==envelope.actorUid||createHash('sha256').update(request.payload,'utf8').digest('hex')!==envelope.payloadSha256)deny()
+  const cart=action==='submit'?validateSecondaryCart(request.payload):null
+  if(action==='reject'?!secondaryRequestRejectionReasons.has(request.payload):action!=='submit'&&request.payload!=='')deny()
+  const shop=shopFor(options,scope),requestRef=shop.collection('primaryCheckoutRequests').doc(envelope.requestId)
+  return options.db.runTransaction(async tx=>{
+    const [live,member,authoritySnap,deviceSnap,stored]=await tx.getAll(shop.collection('sync').doc('live'),
+      shop.collection('members').doc(uid),shop.collection('checkoutAuthority').doc('current'),
+      shop.collection('checkoutInstallations').doc(envelope.installationId),requestRef)
+    const authority=authoritySnap.data(),row=stored.data(),device=deviceSnap.data()
+    requireAuthorityScope(options.config,live.data(),scope)
+    requireCheckoutMember(member.data())
+    if(authority?.schemaVersion!==1||authority.state!=='active'||authority.datasetId!==scope.datasetId||
+      authority.liveEpoch!==scope.liveEpoch||authority.authorityEpoch!==envelope.authorityEpoch)changed()
+    const isPrimary=envelope.installationId===authority.primaryInstallationId
+    // Primary execution may use any current checkout-authorized user on the
+    // selected phone. Other installations are bound to their enrolled actor.
+    const encodedKey=isPrimary?authority.publicKeySpki:device?.publicKeySpki
+    if(!isPrimary&&(device?.schemaVersion!==1||device.installationId!==envelope.installationId||
+      device.enrolledUid!==uid||device.datasetId!==scope.datasetId||device.liveEpoch!==scope.liveEpoch))deny()
+    const {installationId,publicKey}=readDeviceKey(encodedKey)
+    if(installationId!==envelope.installationId||
+      !verify('sha256',proof,{key:publicKey,dsaEncoding:'der'},decodeCanonical(request.signature,72)))deny()
+    const queue=shop.collection('primaryCheckoutQueue').doc(String(envelope.authorityEpoch)).collection('requests')
+    const queueRef=queue.doc(envelope.requestId)
+    if(action==='list'){
+      if(!isPrimary)deny()
+      const pending=await tx.get(queue.limit(20))
+      return {requests:pending.docs.map(doc=>{
+        const entry=doc.data()
+        if(!sameRequestScope(entry,scope,envelope.authorityEpoch)||!['pending','claimed'].includes(entry.state))changed()
+        return requestResult(entry)
+      })}
+    }
+    if(action==='submit'){
+      // A primary local checkout uses the signed Room ledger, not this queue.
+      if(isPrimary)deny()
+      if(row){
+        if(!sameRequestScope(row,scope,envelope.authorityEpoch)||row.cashierUid!==uid||
+          row.originInstallationId!==installationId||row.payload!==request.payload||
+          row.payloadSha256!==envelope.payloadSha256)changed()
+        return requestResult(row)
+      }
+      const pointerRef=shop.collection('primaryCheckoutCartRequests').doc(cart.cartId)
+      const [pointerSnap,sale,stockOp]=await tx.getAll(pointerRef,shop.collection('sales').doc(cart.cartId),
+        shop.collection('stockOperations').doc(cart.cartId))
+      if(sale.exists||stockOp.exists)changed()
+      const pointer=pointerSnap.data()
+      if(pointer){
+        if(!sameRequestScope(pointer,scope,envelope.authorityEpoch)||pointer.cartId!==cart.cartId||!uuid(pointer.requestId))changed()
+        const previous=(await tx.get(shop.collection('primaryCheckoutRequests').doc(pointer.requestId))).data()
+        if(!sameRequestScope(previous,scope,envelope.authorityEpoch)||previous.cartId!==cart.cartId||
+          !['cancelled','rejected'].includes(previous.state))changed()
+      }
+      const next={schemaVersion:1,requestId:envelope.requestId,cartId:cart.cartId,cashierUid:uid,
+        originInstallationId:installationId,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
+        authorityEpoch:envelope.authorityEpoch,payload:request.payload,payloadSha256:envelope.payloadSha256,state:'pending'}
+      tx.create(requestRef,next)
+      const {payload,...queueEntry}=next
+      tx.create(queueRef,queueEntry)
+      tx.set(pointerRef,{schemaVersion:1,cartId:cart.cartId,requestId:envelope.requestId,datasetId:scope.datasetId,
+        liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,authorityEpoch:envelope.authorityEpoch})
+      return requestResult(next)
+    }
+    if(!sameRequestScope(row,scope,envelope.authorityEpoch)||row.requestId!==envelope.requestId)changed()
+    const isOrigin=row.cashierUid===uid&&row.originInstallationId===installationId
+    if(action==='status'){
+      if(!isOrigin&&!isPrimary)deny()
+      return requestResult(row,isPrimary)
+    }
+    if(action==='cancel'){
+      if(!isOrigin)deny()
+      if(row.state==='cancelled')return requestResult(row)
+      if(row.state!=='pending')changed()
+      tx.update(requestRef,{state:'cancelled'})
+      tx.delete(queueRef)
+      return requestResult({...row,state:'cancelled'})
+    }
+    if(!isPrimary)deny()
+    const pointer=(await tx.get(shop.collection('primaryCheckoutCartRequests').doc(row.cartId))).data()
+    if(!sameRequestScope(pointer,scope,envelope.authorityEpoch)||pointer.requestId!==row.requestId)changed()
+    if(action==='claim'){
+      // Recheck original cashier permission at claim time as well as submit.
+      const cashier=(await tx.get(shop.collection('members').doc(row.cashierUid))).data()
+      requireCheckoutMember(cashier)
+      if(row.state==='claimed'&&row.claimedInstallationId===installationId)return requestResult(row,true)
+      if(row.state!=='pending')changed()
+      tx.update(requestRef,{state:'claimed',claimedInstallationId:installationId})
+      tx.update(queueRef,{state:'claimed'})
+      return requestResult({...row,state:'claimed',claimedInstallationId:installationId},true)
+    }
+    if(action==='reject'){
+      if(row.state==='rejected'&&row.rejectionReason===request.payload)return requestResult(row)
+      if(row.state!=='claimed'||row.claimedInstallationId!==installationId)changed()
+      // The primary processor must persist a definitive local rejection before
+      // calling this command. Never use it after a local commit/unknown outcome.
+      tx.update(requestRef,{state:'rejected',rejectionReason:request.payload})
+      tx.delete(queueRef)
+      return requestResult({...row,state:'rejected',rejectionReason:request.payload})
+    }
+    deny()
+  })
+}
