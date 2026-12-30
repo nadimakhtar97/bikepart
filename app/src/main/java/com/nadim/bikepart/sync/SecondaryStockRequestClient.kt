@@ -199,7 +199,7 @@ internal class SecondaryStockRequestClient(val scope: PrimaryCheckoutScope, val 
         require(body.stockWireLong("authorityEpoch") == epoch && (expectedId == null || expectedId == id) &&
             (expectedKind == null || expectedKind == kind) && (expectedHash == null || expectedHash == hash))
         val reason = if (body.has("rejectionReason")) body.stockString("rejectionReason") else null
-        require((state == "rejected") == (reason != null) && (reason == null || reason in stockRejectionReasons))
+        require((state == "rejected") == (reason != null) && (reason == null || reason in stockRejectionReasons || reason in setOf("never-admitted", "primary-lost-review")))
         val raw = if (body.has("payload")) body.stockString("payload") else null
         val requester = if (body.has("requesterUid")) body.stockString("requesterUid") else null
         val origin = if (body.has("originInstallationId")) body.stockString("originInstallationId") else null
@@ -244,6 +244,13 @@ internal class SecondaryStockRequestClient(val scope: PrimaryCheckoutScope, val 
         transition(device, summary, "status", allowPayload = asPrimary).also {
             if (asPrimary && it.summary.state == "claimed") require(it.rawPayload != null)
         }
+
+    suspend fun historicalStatus(device: PrimaryCheckoutDeviceSigner, summary: SecondaryStockSummary,
+        exactPayload: String? = null): SecondaryStockReply {
+        if (exactPayload != null) require(secondaryPayloadHash(exactPayload) == summary.payloadSha256 &&
+            SecondaryStockIntent.read(exactPayload).operationId == summary.requestId)
+        return transition(device, summary, "status", exactPayload.orEmpty())
+    }
 
     suspend fun claim(device: PrimaryCheckoutDeviceSigner, summary: SecondaryStockSummary): SecondaryStockReply =
         transition(device, summary, "claim", allowPayload = true).also {

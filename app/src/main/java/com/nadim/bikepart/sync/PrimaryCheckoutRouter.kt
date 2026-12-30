@@ -19,7 +19,7 @@ internal data class PrimaryCheckoutNotice(
     val requestId: String, val cartId: String, val state: String, val rejectionReason: String? = null,
 ) {
     val frozen: Boolean get() = state in setOf("unsent", "submit-pending", "pending", "claimed", "confirmed", "applied") ||
-        (state == "rejected" && rejectionReason == "cart-already-sold")
+        (state == "rejected" && rejectionReason in setOf("cart-already-sold", "primary-lost-review"))
     val canCancel: Boolean get() = state in setOf("unsent", "pending")
 }
 

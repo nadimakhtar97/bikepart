@@ -190,7 +190,8 @@ class PrimaryCheckoutCallableEmulatorTest {
                 val id = verifyRichCatalogOpening(localShop, scope, signer, elevated, category.id, ownerClient, ownerTransport, ownerUid, root, generation)
                 verifyRetainedDeletedProduct(localShop, scope, signer, elevated, category.id, ownerClient, root)
                 verifyFreshFollower(localShop, scope, root, staffUid, staff, staffApp, firestorePort, functionPort)
-                verifyCrossEpochFeed(localShop, scope, root, ownerUid, ownerClient, adminClient, ownerTransport, ownerApp, owner, signer, alias, id)
+                verifyHistoricalFollowerHandoff(localShop, scope, root, ownerUid, ownerClient, adminClient, ownerTransport,
+                    ownerApp, owner, signer, alias, id, elevated, staffUid, staffApp, staff, functionPort)
                 owner.signOut()
                 assertTrue(runCatching { ownerClient.status() }.isFailure)
             }
@@ -383,6 +384,85 @@ class PrimaryCheckoutCallableEmulatorTest {
             cursor = history.nextSequence; audience = history.audienceKey
         }
         assertTrue(sawOriginal && sawReplacement)
+    }
+
+    /** Keep a real secondary open across the old primary's normal retirement.
+     * One sale was confirmed but its receipt was never downloaded. Another
+     * immutable request was marked attempted locally but never reached Firebase.
+     * The new epoch recovers both without performing an old stock write. */
+    private suspend fun verifyHistoricalFollowerHandoff(localShop: Shop, scope: PrimaryCheckoutScope, root: String,
+        ownerUid: String, ownerClient: PrimaryCheckoutClient, admin: PrimaryCheckoutClient, ownerTransport: PrimaryCheckoutHttpTransport,
+        ownerApp: FirebaseApp, owner: FirebaseAuth, signer: PrimaryCheckoutDeviceSigner, alias: String, productId: String,
+        elevated: ShopMembership, staffUid: String, staffApp: FirebaseApp, staff: FirebaseAuth, functionPort: Int) {
+        val staffMember = ShopMembership(staffUid, ShopRole.Staff, setOf(ShopPermission.Checkout))
+        seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff", "permissions" to listOf("checkout")))
+        val staffTransport = PrimaryCheckoutHttpTransport(staff, staffUid, project, functionPort)
+        val staffClient = PrimaryCheckoutClient(scope, staffUid, staffTransport)
+        val staffSigner = requireNotNull(PrimaryCheckoutDeviceKeyStore(alias + "-staff").existing())
+        val requests = SecondaryCheckoutClient(scope, staffUid, staffTransport)
+        val downloader = PhoneSetupDownloader(context, FirebaseFirestore.getInstance(staffApp).collection("shops").document(shop), staff,
+            primaryProjectionFactory = { verified, actor, current ->
+                check(verified == VerifiedShop(scope.datasetId, scope.liveEpoch) && actor == staffMember && current())
+                PrimaryFreshSetupProjection(staffClient, actor)
+            })
+        val name = "historical-follower-" + UUID.randomUUID() + ".db"
+        val old = staffClient.status()
+        val epoch = requireNotNull(old.authorityEpoch)
+        val requestId = UUID.randomUUID().toString()
+        val uncertainId = UUID.randomUUID().toString()
+        var oldCart = ""
+        var uncertainCart = ""
+        try {
+            Shop.open(context, name, primarySharedRuntime = true).use { target ->
+                assertEquals(SetupResult.Ready, downloader.setup(target, staffMember, { true },
+                    { error("Strict fresh follower staging only") }, VerifiedShop(scope.datasetId, scope.liveEpoch),
+                    validateAndActivate = { _, _ -> error("No portable restore") }))
+            }
+            Shop.open(context, name, primarySharedRuntime = true).use { follower ->
+                oldCart = follower.createDailyDraft()
+                val oldVersion = follower.saveCart(oldCart, 0L, "Synthetic historical", mapOf(productId to "1"))
+                follower.captureSecondaryCheckoutRequest(scope, old, staffSigner, staffMember, requestId,
+                    oldCart, oldVersion, "100") { true }
+                val submitted = follower.submitSecondaryCheckoutRequest(requestId, requests, staffSigner, staffMember) { true }
+                assertEquals("pending", submitted.state)
+                val primary = SecondaryCheckoutClient(scope, ownerUid, ownerTransport)
+                localShop.claimSecondaryCheckoutRequest(submitted.summary(), primary, signer, elevated) { true }
+                localShop.executeClaimedSecondaryCheckout(requestId, scope, signer, elevated) { true }
+                assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
+                assertEquals("pending", follower.secondaryCheckoutRequest(requestId)?.state)
+                assertNull(follower.receipt(oldCart))
+                uncertainCart = follower.createDailyDraft()
+                val uncertainVersion = follower.saveCart(uncertainCart, 0L, "Synthetic unsent", mapOf(productId to "1"))
+                follower.captureSecondaryCheckoutRequest(scope, old, staffSigner, staffMember, uncertainId,
+                    uncertainCart, uncertainVersion, "100") { true }
+                val noNetwork = SecondaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { _, _ -> throw PrimaryCheckoutFailure("retry") })
+                assertTrue(runCatching { follower.submitSecondaryCheckoutRequest(uncertainId, noNetwork, staffSigner, staffMember) { true } }.isFailure)
+                assertEquals("submit-pending", follower.secondaryCheckoutRequest(uncertainId)?.state)
+            }
+            verifyCrossEpochFeed(localShop, scope, root, ownerUid, ownerClient, admin, ownerTransport, ownerApp, owner, signer, alias, productId)
+            val newStatus = staffClient.status()
+            assertEquals(epoch + 1, newStatus.authorityEpoch)
+            Shop.open(context, name, primarySharedRuntime = true).use { follower ->
+                val processor = PrimaryCheckoutProcessor(staffClient, requests, staffSigner, staffMember,
+                    SecondaryStockRequestClient(scope, staffUid, staffTransport))
+                repeat(10) { processor.drainOnce(follower) { true } }
+                assertEquals("applied", follower.secondaryCheckoutRequest(requestId)?.state)
+                val row = requireNotNull(follower.secondaryCheckoutRequest(uncertainId))
+                assertEquals("rejected", row.state);assertEquals("never-admitted", row.rejectionReason)
+                assertEquals(staffUid, follower.receipt(oldCart)?.cashierUid)
+                assertEquals(1, follower.salesForTest().count { it.id == oldCart })
+                assertNull(follower.receipt(uncertainCart))
+                val current = staffClient.stockSnapshotPage(epoch + 1, null, null)
+                assertEquals(current.heads.single { it.productId == productId }.onHand,
+                    follower.snapshot().products.single { it.id == productId }.quantity)
+                assertEquals(newStatus.lastConfirmedSequence, follower.primaryProjectionSequence(scope, epoch + 1))
+                assertNull(follower.primaryLocalAuthority())
+                // The non-admitted draft can now be modified, not automatically sold.
+                val snapshot = SecondaryCheckoutCart.read(row.payload)
+                follower.saveCart(uncertainCart, snapshot.editVersion, "Reviewed after verified non-admission", mapOf(productId to "1"))
+                assertNull(follower.receipt(uncertainCart))
+            }
+        } finally { context.deleteDatabase(name) }
     }
 
     private suspend fun verifyFreshFollower(localShop: Shop, scope: PrimaryCheckoutScope, root: String,

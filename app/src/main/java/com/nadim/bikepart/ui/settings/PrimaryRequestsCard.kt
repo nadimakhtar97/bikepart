@@ -114,7 +114,11 @@ private fun RequestRow(item: PrimaryRequestDashboardItem, remoteVerified: Boolea
             "applied" -> R.string.primary_requests_confirmed
             "cancelled" -> R.string.primary_checkout_cancelled
             "terminal-closed" -> R.string.primary_checkout_already_sold
-            else -> if (item.rejectionReason == "cart-already-sold") R.string.primary_checkout_already_sold else R.string.primary_requests_rejected
+            else -> when (item.rejectionReason) {
+                "cart-already-sold" -> R.string.primary_checkout_already_sold
+                "primary-lost-review" -> R.string.primary_request_lost_review
+                else -> R.string.primary_requests_rejected
+            }
         }
         ShopStatusChip(stringResource(status), group.tone())
         if (item.canCancel) ShopSecondaryButton(onClick = onCancel, enabled = !busy && (item.state == "unsent" || remoteVerified)) {

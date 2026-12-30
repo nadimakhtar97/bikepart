@@ -76,13 +76,18 @@ private fun CheckoutRequestNotice(request: PrimaryCheckoutNotice, busy: Boolean,
         "confirmed", "applied" -> R.string.primary_checkout_recovering_receipt
         "terminal-closed" -> R.string.primary_checkout_already_sold
         "cancelled" -> R.string.primary_checkout_cancelled
-        else -> if (request.rejectionReason == "cart-already-sold") R.string.primary_checkout_already_sold
-            else R.string.primary_checkout_rejected
+        else -> when (request.rejectionReason) {
+            "cart-already-sold" -> R.string.primary_checkout_already_sold
+            "primary-lost-review" -> R.string.primary_request_lost_review
+            else -> R.string.primary_checkout_rejected
+        }
     }
     val detail = when (request.rejectionReason) {
         "insufficient-stock" -> R.string.primary_checkout_insufficient_stock
         "permission-denied" -> R.string.primary_checkout_permission_denied
         "cart-already-sold" -> R.string.primary_checkout_already_sold_detail
+        "primary-lost-review" -> R.string.primary_checkout_lost_review_detail
+        "never-admitted" -> R.string.primary_request_never_admitted
         else -> when (request.state) {
             "cancelled" -> R.string.primary_checkout_cancelled_detail
             "rejected" -> R.string.primary_checkout_rejected_detail

@@ -2356,6 +2356,44 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return settleSecondaryCheckoutReply(requestId, verified, client, device, member, sessionCurrent)
     }
 
+    internal suspend fun pendingHistoricalCheckoutRequests(scope: PrimaryCheckoutScope, epoch: Long,
+        installation: String, member: ShopMembership) = activeTransaction {
+        check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+        dao.pendingHistoricalCheckoutRequests(member.uid, installation, scope.projectId, scope.shopId,
+            scope.datasetId, scope.liveEpoch, scope.checkoutFence, epoch)
+    }
+
+    internal suspend fun pendingHistoricalStockRequests(scope: PrimaryCheckoutScope, epoch: Long,
+        installation: String, member: ShopMembership) = activeTransaction {
+        check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+        dao.pendingHistoricalStockRequests(member.uid, installation, scope.projectId, scope.shopId,
+            scope.datasetId, scope.liveEpoch, scope.checkoutFence, epoch)
+    }
+
+    /** Old-epoch intent cannot be resubmitted or executed under the new writer.
+     * Only exact origin status or signed non-admission proof may settle it. */
+    internal suspend fun recoverHistoricalCheckoutRequest(requestId: String, epoch: Long, client: SecondaryCheckoutClient,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, current: () -> Boolean, drainingCurrent: Boolean = false): SecondaryCheckoutRequestRow {
+        require(client.actorUid == member.uid)
+        val row = activeTransaction { requireOutgoingRequest(requestId, client.scope, device, member, current) }
+        check(row.authorityEpoch < epoch || drainingCurrent && row.authorityEpoch == epoch)
+        if (row.state == "unsent") return cancelUnsentSecondaryCheckoutRequest(requestId, client.scope, device, member, current)
+        if (row.state in setOf("cancelled", "rejected", "confirmed", "applied", "terminal-closed")) return row
+        val reply = client.historicalStatus(device, row.summary(), row.payload.takeIf { row.state == "submit-pending" })
+        return settleSecondaryCheckoutReply(requestId, reply, client, device, member, current)
+    }
+
+    internal suspend fun recoverHistoricalStockRequest(requestId: String, epoch: Long, client: SecondaryStockRequestClient,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, current: () -> Boolean, drainingCurrent: Boolean = false): SecondaryStockRequestRow {
+        require(client.actorUid == member.uid)
+        val row = activeTransaction { requireOutgoingStockRequest(requestId, client.scope, device, member, current) }
+        check(row.authorityEpoch < epoch || drainingCurrent && row.authorityEpoch == epoch)
+        if (row.state == "unsent") return cancelUnsentSecondaryStockRequest(requestId, client.scope, device, member, current)
+        if (row.state in setOf("cancelled", "rejected", "confirmed")) return row
+        val reply = client.historicalStatus(device, row.summary(), row.payload.takeIf { row.state == "submit-pending" })
+        return settleSecondaryStockReply(requestId, reply, client, device, member, current)
+    }
+
     internal suspend fun refreshSecondaryCheckoutRequest(requestId: String, client: SecondaryCheckoutClient,
         device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryCheckoutRequestRow {
         require(client.actorUid == member.uid)
@@ -2473,7 +2511,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     /** Store the verified receipt and current stock head in one secondary
      * transaction. Never debit the receipt's quantity from a cached balance. */
     internal suspend fun applyConfirmedSecondaryReceipt(requestId: String, scope: PrimaryCheckoutScope,
-        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): Sale =
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, verifiedFollowerEpoch: Long? = null,
+        sessionCurrent: () -> Boolean): Sale =
         activeTransaction {
             val row = requireOutgoingRequest(requestId, scope, device, member, sessionCurrent)
             check(row.state in setOf("confirmed", "applied"))
@@ -2530,7 +2569,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 snapshot.customerPhone, row.cashierUid, row.authorityEpoch, projection.sequence)
             dao.insertSale(sale)
             dao.insertSaleLines(lines)
-            val projected = applyPrimaryStockHeads(scope, row.authorityEpoch, projection.heads)
+            val projected = if (verifiedFollowerEpoch == null) applyPrimaryStockHeads(scope, row.authorityEpoch, projection.heads)
+            else {
+                check(verifiedFollowerEpoch > row.authorityEpoch)
+                dao.primaryStockProjectionCursor()?.let { check(it.scope() == scope && it.authorityEpoch == verifiedFollowerEpoch) }
+                dao.primaryStockSnapshotProgress()?.let { check(it.scope() == scope && it.authorityEpoch == verifiedFollowerEpoch) }
+                // A receipt from a retired epoch preserves its original sale,
+                // but the rebound absolute projection alone owns today's stock.
+                emptyMap()
+            }
             recordCompletedContact(sale, snapshot.customerAddress, row.cashierUid)
             dao.deleteCart(row.cartId)
             dao.markLiveCartTerminal(row.cartId, sale.revision)
@@ -2595,6 +2642,62 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             cursor.sequence == sequence)
         check(!dao.incompletePrimarySetupStock(scope.projectId, scope.shopId, scope.datasetId, scope.liveEpoch,
             scope.checkoutFence, epoch, sequence)) { "setup-primary-stock-incomplete" }
+    }
+
+    /** A verified new selected epoch retains the same global stock sequence.
+     * Re-fence only our read-only projection, not receipts or shared quantities.
+     * Incomplete old snapshots restart without deleting business data. */
+    internal suspend fun rebindPrimaryFollower(scope: PrimaryCheckoutScope, status: PrimaryAuthorityStatus,
+        member: ShopMembership, current: () -> Boolean) = activeTransaction {
+        scope.validate()
+        check(current() && dao.primaryAuthority() == null && dao.datasetId() == scope.datasetId)
+        val epoch = requireNotNull(status.authorityEpoch)
+        val confirmed = requireNotNull(status.lastConfirmedSequence)
+        check(epoch > 0 && confirmed >= 0 && (status.state in setOf("active", "draining") || status.state == "preparing" && epoch > 1))
+        val snapshot = dao.primaryStockSnapshotProgress()
+        val cursor = dao.primaryStockProjectionCursor()
+        val history = dao.primaryHistoryCursor()
+        snapshot?.let { check(it.scope() == scope && it.authorityEpoch <= epoch && it.snapshotSequence <= confirmed) }
+        cursor?.let { check(it.scope() == scope && it.authorityEpoch <= epoch && it.sequence <= confirmed) }
+        history?.let { check(it.scope() == scope && it.authorityEpoch <= epoch && it.sequence <= confirmed) }
+        val previous = snapshot?.authorityEpoch ?: cursor?.authorityEpoch
+        if (previous != null) {
+            check(cursor == null || cursor.authorityEpoch == previous)
+            if (previous < epoch) {
+                check(!dao.invalidPrimaryProjectionFence(scope.projectId, scope.shopId, scope.datasetId, scope.liveEpoch,
+                    scope.checkoutFence, previous, confirmed))
+                val complete = snapshot?.finished == true && cursor != null &&
+                    snapshot.snapshotSequence <= cursor.sequence &&
+                    !dao.incompletePrimarySetupStock(scope.projectId, scope.shopId, scope.datasetId, scope.liveEpoch,
+                        scope.checkoutFence, previous, confirmed)
+                if (complete) {
+                    dao.rebindPrimaryProjectionEpoch(previous, epoch)
+                    dao.putPrimaryStockSnapshotProgress(requireNotNull(snapshot).copy(authorityEpoch = epoch))
+                    dao.putPrimaryStockProjectionCursor(requireNotNull(cursor).copy(authorityEpoch = epoch))
+                } else {
+                    dao.clearPrimaryProjectionHeads()
+                    dao.clearPrimaryProjectionCursor()
+                    dao.clearPrimarySnapshotProgress()
+                }
+            }
+        } else {
+            // A receipt may have installed a verified head before the first
+            // complete snapshot. On replacement, restart only the read-only
+            // projection, preserving local business balances and receipts.
+            check(!dao.invalidPrimaryProjectionScope(scope.projectId, scope.shopId, scope.datasetId, scope.liveEpoch,
+                scope.checkoutFence, epoch, confirmed))
+            if (dao.hasOlderPrimaryProjectionHeads(epoch)) {
+                dao.clearPrimaryProjectionHeads()
+                advanceRevision()
+            }
+        }
+        if (history != null && history.authorityEpoch < epoch) {
+            if (history.audienceKey == primaryHistoryAudience(member))
+                dao.putPrimaryHistoryCursor(history.copy(authorityEpoch = epoch))
+            else dao.clearPrimaryHistoryCursor()
+        }
+        if (!current()) throw CancellationException("Primary follower rebind session changed")
+        if (previous != null && previous < epoch || history != null && history.authorityEpoch < epoch) advanceRevision()
     }
 
     internal suspend fun primaryStockSnapshotProgress(scope: PrimaryCheckoutScope, epoch: Long): PrimaryStockSnapshotProgressRow? =

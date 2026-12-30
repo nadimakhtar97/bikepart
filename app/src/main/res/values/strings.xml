@@ -1745,6 +1745,10 @@
     <string name="primary_requests_show_less">Show fewer requests</string>
     <string name="primary_requests_cancel_title">Cancel this request?</string>
     <string name="primary_requests_cancel_help">Only a request that has not been claimed by the primary can be cancelled. Review the cart or product before submitting another request.</string>
+    <string name="primary_request_lost_review">Review lost-phone outcome</string>
+    <string name="primary_checkout_lost_review_detail">The old phone may have completed this sale without syncing. This cart stays locked to prevent selling it twice. Review the payment and physical goods with the Admin.</string>
+    <string name="primary_stock_lost_review_detail">The old phone may have completed this stock change without syncing. Review the verified physical count before entering any new stock change.</string>
+    <string name="primary_request_never_admitted">The closed checkout epoch confirms this request never reached the primary queue. Review current stock before trying again.</string>
     <string name="primary_setup_heading">Primary checkout phone</string>
     <string name="primary_setup_checking">Checking primary phone</string>
     <string name="primary_setup_ready">Primary phone ready</string>
