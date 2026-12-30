@@ -205,6 +205,7 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("Catalog filters").fetchSemanticsNodes().isEmpty() }
                 compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
                 click(title)
+                click("Low-stock alert")
                 await("Low-stock threshold")
                 await("Threshold: 1 piece")
                 val threshold = compose.onNodeWithContentDescription("Low-stock threshold")
@@ -225,7 +226,14 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithContentDescription("Back").performClick()
                 await("Sort: Fewest pieces first")
                 compose.onNodeWithContentDescription("Search products").assertTextContains("$token 8.000")
-                compose.onNodeWithText("Category: $categoryName").performScrollTo().assertIsDisplayed()
+                // The summary combines all active filters in one text node.
+                compose.onNode(
+                    hasText("Category: $categoryName", substring = true) and
+                        hasText("Make: $makeName", substring = true) and
+                        hasText("Model: Touring", substring = true) and
+                        hasText("Location: $locationName", substring = true) and
+                        hasText("Diameter: 8.000", substring = true),
+                ).performScrollTo().assertIsDisplayed()
                 await("1 matching product")
                 compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
                 scenario.close()
@@ -244,6 +252,7 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithContentDescription("Search products").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextInput(token)
                 await("1 matching product"); click(title)
+                click("Low-stock alert")
                 compose.onNodeWithContentDescription("Low-stock threshold").performScrollTo().performTextClearance()
                 click("Save threshold"); await("Threshold: 1 piece")
                 threshold.assert(showsOne)

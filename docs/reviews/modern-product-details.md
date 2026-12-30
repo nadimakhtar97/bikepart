@@ -1,5 +1,7 @@
 # Modern Product Details
 
+> Historical first pass. For the current approved mockup alignment and real screenshots, see [Product Details mockup parity](product-details-mock-parity.md).
+
 ## What changed
 The old 112dp gallery beside the summary is replaced by a large, swipeable Material 3 carousel. On a multi-photo product the next photo peeks into view, a count and dots identify the current image, and tapping opens the existing read-only fullscreen viewer. Single photos take the full hero width; missing or inaccessible photos use the existing neutral placeholder. The bounded image decoder and access checks are unchanged.
 

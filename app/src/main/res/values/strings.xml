@@ -171,7 +171,13 @@
     <string name="product_damage_supporting">Remove damaged pieces from stock</string>
     <string name="product_loss_supporting">Remove lost pieces from stock</string>
     <string name="product_details_section">Product details</string>
-    <string name="product_stock_quantity_label">Stock quantity</string>
+    <string name="product_stock_quantity_label">On-hand stock</string>
+    <string name="product_opening_cost_label">Opening buying price</string>
+    <string name="product_unit_cost">₹%1$s per piece</string>
+    <string name="product_pieces_short">%1$s pcs</string>
+    <string name="product_single_piece">1 piece</string>
+    <string name="product_threshold_expanded">Expanded</string>
+    <string name="product_threshold_collapsed">Collapsed</string>
     <string name="product_details_description_label">Description</string>
     <string name="product_no_description">No description</string>
     <string name="product_sku_label">SKU: %s</string>

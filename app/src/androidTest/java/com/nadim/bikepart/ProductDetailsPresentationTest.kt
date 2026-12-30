@@ -97,6 +97,20 @@ class ProductDetailsPresentationTest {
             gallery.assertWidthIsAtLeast(250.dp).assertHeightIsAtLeast(160.dp)
             val card = compose.onNodeWithTag("productDetailsCard")
             val buttonGroup = compose.onNodeWithTag("productDetailsActions")
+            val counter = compose.onNodeWithText("1 / 2").getUnclippedBoundsInRoot()
+            assertTrue("Photo counter must be inside the gallery", counter.top >= gallery.getUnclippedBoundsInRoot().top &&
+                counter.bottom <= gallery.getUnclippedBoundsInRoot().bottom)
+            if (font == 1f) {
+                val title = compose.onNodeWithText(part.title).getUnclippedBoundsInRoot()
+                val badge = compose.onNodeWithText("In stock").getUnclippedBoundsInRoot()
+                assertTrue("Stock badge belongs beside the product title", badge.left >= title.right &&
+                    badge.top < title.bottom)
+                assertTrue("Metadata must use compact label/value rows",
+                    compose.onNodeWithText("Buying price").getUnclippedBoundsInRoot().top ==
+                    compose.onNodeWithText("₹400").getUnclippedBoundsInRoot().top)
+            }
+            compose.onNodeWithText("PRIVATE-SKU").assertDoesNotExist()
+            compose.onNodeWithText("Save threshold").assertDoesNotExist()
             assertTrue(gallery.getUnclippedBoundsInRoot().bottom <= card.getUnclippedBoundsInRoot().top)
             assertTrue(card.getUnclippedBoundsInRoot().bottom <= buttonGroup.getUnclippedBoundsInRoot().top)
             if ((dp == 320 && theme == Appearance.Light && font == 1f) ||
@@ -142,9 +156,10 @@ class ProductDetailsPresentationTest {
                 finally { bitmap.recycle() }
             }
             compose.onNodeWithText("Honda · Shine").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Location: Shelf A2").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Shelf A2").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(part.description).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Low-stock alert").performScrollTo().assertIsDisplayed()
+            click("Low-stock alert")
             click("Save threshold")
             compose.onNodeWithText("Edit details").assertDoesNotExist()
             val captureEvidence = (dp == 320 && theme == Appearance.Light && font == 1f) ||
@@ -219,7 +234,7 @@ class ProductDetailsPresentationTest {
         compose.onNodeWithText("Edit details").assertDoesNotExist()
         compose.onNodeWithContentDescription("More product actions").assertDoesNotExist()
         compose.onNodeWithTag("productDetailsGallery").assertDoesNotExist()
-        compose.onNodeWithText("Buying price: ₹400").assertDoesNotExist()
+        compose.onNodeWithTag("detailBuyingPrice").assertDoesNotExist()
         compose.runOnIdle { member.value = member.value.copy(permissions = setOf(ShopPermission.CorrectStock)) }
         compose.onNodeWithText("Receive stock").assertDoesNotExist()
         compose.onNodeWithText("Correct stock").performScrollTo().assertIsEnabled()

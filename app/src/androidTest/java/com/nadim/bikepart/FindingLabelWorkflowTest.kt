@@ -57,7 +57,7 @@ class FindingLabelWorkflowTest : HiltShopTest() {
             }
         }
         openProduct()
-        compose.onNodeWithText("Location: $location").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("$location").performScrollTo().assertIsDisplayed()
         capture("finding-label-active")
         compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         click("More", scroll = false)
@@ -73,7 +73,7 @@ class FindingLabelWorkflowTest : HiltShopTest() {
         scenario.close()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         openProduct()
-        compose.onNodeWithText("Location: $location (inactive)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("$location (inactive)").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("$make · $model (inactive)").performScrollTo().assertIsDisplayed()
         capture("finding-label-retired")
         compose.onNodeWithText("12 pieces").performScrollTo().assertIsDisplayed()

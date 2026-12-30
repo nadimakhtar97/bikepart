@@ -849,6 +849,12 @@ For list changes, check the segmented gap, endpoint shapes, row alignment and
 separation, readable labels and metadata at 200% font scale, and TalkBack and
 keyboard access to row and trailing actions.
 
+When a visual mockup is explicitly approved, compare an actual rendered screen
+with its layout, proportions, hierarchy, iconography and action grouping before
+requesting merge. Call out deliberate differences for authorization, real data,
+responsive layouts and accessibility; do not treat a composition test alone as
+proof of visual parity. Use representative data and clearly label test imagery.
+
 For layout changes, check portrait/landscape, representative window sizes,
 aspect ratios and densities, safe areas, keyboard focus visibility, reachability,
 grouping, alignment and action density.

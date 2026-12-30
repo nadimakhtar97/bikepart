@@ -21,6 +21,11 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Icon
 import androidx.compose.material3.carousel.CarouselDefaults
 import androidx.compose.material3.carousel.HorizontalUncontainedCarousel
@@ -100,11 +105,7 @@ internal fun ProductDetails(
         InlineProductGallery(photos, loadPhoto) { viewing = it }
     }
     val colors = MaterialTheme.colorScheme
-    ShopGroup(modifier = Modifier.testTag("productDetailsCard"), spacing = ShopSpacing.medium) {
-        Text(product.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() })
-        Text(shop.categories.single { it.id == product.categoryId }.name, style = MaterialTheme.typography.bodyMedium,
-            color = colors.onSurfaceVariant)
+    ShopGroup(modifier = Modifier.testTag("productDetailsCard"), spacing = ShopSpacing.small) {
         val tone = when {
             product.deleted -> ShopStatusTone.Danger
             product.archived -> ShopStatusTone.Neutral
@@ -117,14 +118,27 @@ internal fun ProductDetails(
             product.archived -> R.string.product_archived_label
             else -> product.stockHealth.label
         }
-        ShopStatusChip(stringResource(status), tone, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        val category = shop.categories.single { it.id == product.categoryId }.name
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 232.dp && LocalDensity.current.fontScale < 1.3f) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
+                    verticalAlignment = Alignment.Top) {
+                    ProductIdentity(product.title, category, Modifier.weight(1f))
+                    ProductStockBadge(stringResource(status), tone)
+                }
+            } else Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
+                ProductIdentity(product.title, category)
+                ProductStockBadge(stringResource(status), tone)
+            }
+        }
         val price = stringResource(R.string.rupee_amount, indianNumber(product.priceRupees))
         val quantity = stringResource(R.string.pieces, indianNumber(product.quantity))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // Keep full whole-rupee values visible, including very large amounts and system fonts.
             if (maxWidth >= 250.dp && LocalDensity.current.fontScale < 1.5f && price.length <= 12 && quantity.length <= 15) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
                     DetailMetric(price, stringResource(R.string.selling_price_2), Modifier.weight(1f))
+                    VerticalDivider(Modifier.fillMaxHeight().padding(vertical = ShopSpacing.tiny), color = colors.outlineVariant)
                     DetailMetric(quantity, stringResource(R.string.product_stock_quantity_label), Modifier.weight(1f))
                 }
             } else Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
@@ -136,27 +150,32 @@ internal fun ProductDetails(
             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         if (shop.missingRequired(product.id).isNotEmpty()) Text(stringResource(R.string.product_catalog_incomplete), style = MaterialTheme.typography.bodyMedium)
         HorizontalDivider(color = colors.outlineVariant)
-        if (canReadBuyingPrices) Text(stringResource(R.string.product_buying_price, indianNumber(product.buyingPriceRupees)),
-            style = MaterialTheme.typography.bodyMedium)
-        FindingSummary(shop, product)
-        val attributes = shop.attributes.filter { it.appliesTo(product.categoryId, product.id) && (!it.retired || it.id in product.attributes) }
-        if (attributes.isNotEmpty()) {
-            HorizontalDivider(color = colors.outlineVariant)
-            attributes.forEach { definition ->
-                val value = product.attributes[definition.id]
-                val display = if (value == null && definition.required && !definition.retired) stringResource(R.string.required_missing) else attributeDisplay(shop, value)
-                val fieldName = if (definition.retired) stringResource(R.string.retired_suffix_2, definition.name) else definition.name
-                val supportingText = if (value != null && definition.unit.isNotBlank())
-                    stringResource(R.string.formatted_values_2, display, definition.unit)
-                else display
-                DetailField(fieldName, supportingText)
+        Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
+            if (canReadBuyingPrices) DetailField(stringResource(R.string.buying_price),
+                stringResource(R.string.rupee_amount, indianNumber(product.buyingPriceRupees)),
+                R.drawable.ic_payments, Modifier.testTag("detailBuyingPrice"))
+            FindingSummary(shop, product)
+            val attributes = shop.attributes.filter { it.appliesTo(product.categoryId, product.id) && (!it.retired || it.id in product.attributes) }
+            if (attributes.isNotEmpty()) {
+                attributes.forEach { definition ->
+                    val value = product.attributes[definition.id]
+                    val display = if (value == null && definition.required && !definition.retired) stringResource(R.string.required_missing) else attributeDisplay(shop, value)
+                    val fieldName = if (definition.retired) stringResource(R.string.retired_suffix_2, definition.name) else definition.name
+                    val supportingText = if (value != null && definition.unit.isNotBlank())
+                        stringResource(R.string.formatted_values_2, display, definition.unit)
+                    else display
+                    DetailField(fieldName, supportingText, R.drawable.ic_category)
+                }
             }
-        }
-        val opening = shop.openings[product.id]
-        HorizontalDivider(color = colors.outlineVariant)
-        Text(stringResource(R.string.opening_stock_pieces, indianNumber(opening?.quantity ?: 0L)), style = MaterialTheme.typography.bodyMedium)
-        if (opening != null && canReadBuyingPrices) {
-            Text(stringResource(R.string.opening_buying_price, indianNumber(opening.buyingPriceRupees)), style = MaterialTheme.typography.bodyMedium)
+            val opening = shop.openings[product.id]
+            DetailField(stringResource(R.string.opening_stock),
+                stringResource(R.string.product_pieces_short, indianNumber(opening?.quantity ?: 0L)),
+                R.drawable.ic_inventory, Modifier.testTag("detailOpeningStock"))
+            if (opening != null && canReadBuyingPrices) {
+                DetailField(stringResource(R.string.product_opening_cost_label),
+                    stringResource(R.string.product_unit_cost, indianNumber(opening.buyingPriceRupees)), R.drawable.ic_payments)
+            }
+            threshold()
         }
         if (product.historicalAttributes.isNotEmpty()) {
             ShopSectionHeader(stringResource(R.string.product_historical_attributes))
@@ -169,8 +188,7 @@ internal fun ProductDetails(
         }
         HorizontalDivider(color = colors.outlineVariant)
         Text(stringResource(R.string.product_details_description_label), style = MaterialTheme.typography.titleMedium)
-        Text(product.description.ifBlank { stringResource(R.string.product_no_description) }, style = MaterialTheme.typography.bodyLarge)
-        threshold()
+        Text(product.description.ifBlank { stringResource(R.string.product_no_description) }, style = MaterialTheme.typography.bodyMedium)
     }
     ProductQuickActions(product, busy, canReceive, canCorrect, canLabel, onReceive, onCorrection, onLabels)
 }
@@ -185,17 +203,57 @@ private fun DetailMetric(value: String, label: String, modifier: Modifier = Modi
 }
 
 @Composable
-private fun DetailField(label: String, value: String) {
+private fun ProductIdentity(title: String, category: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() })
+        Text(category, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Healthy inventory has a positive green cue, not the theme's pink tertiary accent. */
+@Composable
+private fun ProductStockBadge(label: String, tone: ShopStatusTone) {
+    val modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    if (tone != ShopStatusTone.Success) {
+        ShopStatusChip(label, tone, modifier)
+        return
+    }
+    val light = MaterialTheme.colorScheme.surface.luminance() > .5f
+    val container = if (light) Color(0xFFD9EED6) else Color(0xFF174B28)
+    val content = if (light) Color(0xFF145522) else Color(0xFFBDEBB9)
+    Surface(modifier, shape = CircleShape, color = container, contentColor = content) {
+        Row(Modifier.padding(horizontal = ShopSpacing.small, vertical = ShopSpacing.tiny),
+            horizontalArrangement = Arrangement.spacedBy(ShopSpacing.tiny), verticalAlignment = Alignment.CenterVertically) {
+            Icon(shopIconPainter(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** Read-only data is compact at normal scale; long values and larger fonts wrap without clipping. */
+@Composable
+internal fun DetailField(label: String, value: String, icon: Int = R.drawable.ic_category,
+    modifier: Modifier = Modifier) = DetailField(label, listOf(value), icon, modifier)
+
+@Composable
+internal fun DetailField(label: String, values: List<String>, icon: Int, modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth >= 250.dp && LocalDensity.current.fontScale < 1.5f) {
-            Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-                Text(label, Modifier.weight(1f), color = color, style = MaterialTheme.typography.bodyMedium)
-                Text(value, Modifier.weight(1.15f), style = MaterialTheme.typography.bodyLarge)
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
+        verticalAlignment = Alignment.Top) {
+        Icon(shopIconPainter(icon), contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+        BoxWithConstraints(Modifier.weight(1f)) {
+            if (maxWidth >= 200.dp && LocalDensity.current.fontScale < 1.5f) {
+                Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    Text(label, Modifier.weight(1f), color = color, style = MaterialTheme.typography.bodyMedium)
+                    Column(Modifier.weight(1.25f), verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
+                        values.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium) }
+                    }
+                }
+            } else Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
+                Text(label, color = color, style = MaterialTheme.typography.bodyMedium)
+                values.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium) }
             }
-        } else Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.tiny)) {
-            Text(label, color = color, style = MaterialTheme.typography.bodyMedium)
-            Text(value, style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
@@ -211,25 +269,35 @@ private fun InlineProductGallery(photos: List<DraftPhoto>, load: PhotoLoader, on
     val state = rememberCarouselState { photos.size }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val height = (maxWidth * 0.62f).coerceIn(160.dp, 260.dp)
+        val current = state.currentItem.coerceIn(photos.indices)
+        BoxWithConstraints(Modifier.fillMaxWidth().testTag("productDetailsGallery")) {
+            val height = (maxWidth * 0.49f).coerceIn(160.dp, 240.dp)
             if (photos.size == 1) {
                 ProductPhoto(photos[0].reference, load,
                     Modifier.fillMaxWidth().height(height).clip(MaterialTheme.shapes.large)
-                        .testTag("productDetailsGallery").viewPhoto(0, onView))
+                        .viewPhoto(0, onView))
             } else {
                 HorizontalUncontainedCarousel(
                     state = state, itemWidth = (maxWidth - 36.dp).coerceAtLeast(1.dp),
                     itemSpacing = ShopSpacing.small,
                     flingBehavior = CarouselDefaults.singleAdvanceFlingBehavior(state),
-                    modifier = Modifier.fillMaxWidth().height(height).testTag("productDetailsGallery"),
+                    modifier = Modifier.fillMaxWidth().height(height),
                 ) { index ->
                     ProductPhoto(photos[index].reference, load, Modifier.fillMaxSize()
                         .maskClip(MaterialTheme.shapes.large).viewPhoto(index, onView))
                 }
             }
+            val trailing = if (photos.size > 1) 36.dp else 0.dp
+            Surface(
+                Modifier.align(Alignment.BottomEnd).padding(end = trailing + ShopSpacing.small, bottom = ShopSpacing.small),
+                shape = CircleShape, color = Color.Black.copy(alpha = .72f), contentColor = Color.White,
+            ) {
+                Text(stringResource(R.string.photos_position, current + 1, photos.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = ShopSpacing.small, vertical = ShopSpacing.tiny)
+                        .semantics { liveRegion = LiveRegionMode.Polite })
+            }
         }
-        val current = state.currentItem.coerceIn(photos.indices)
         if (photos.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small), verticalAlignment = Alignment.CenterVertically) {
             photos.indices.forEach { index ->
                 Box(Modifier.size(if (current == index) 10.dp else 6.dp).background(
@@ -237,9 +305,6 @@ private fun InlineProductGallery(photos: List<DraftPhoto>, load: PhotoLoader, on
                     CircleShape))
             }
         }
-        Text(stringResource(R.string.photos_position, current + 1, photos.size),
-            style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
@@ -259,11 +324,11 @@ private fun ProductQuickActions(
         ))
         if (active && canCorrect) add(ProductQuickAction(
             stringResource(R.string.product_correct_stock),
-            R.drawable.ic_edit, { choosingCorrection = true },
+            R.drawable.ic_inventory, { choosingCorrection = true },
         ))
         if (canLabel) add(ProductQuickAction(
             stringResource(R.string.product_preview_labels_short),
-            R.drawable.ic_template, onLabels,
+            R.drawable.ic_receipt, onLabels,
         ))
     }
     if (actions.isNotEmpty()) {
@@ -311,6 +376,9 @@ private fun QuickActionButton(action: ProductQuickAction, busy: Boolean, modifie
         onClick = action.onClick, enabled = !busy,
         modifier = modifier.heightIn(min = if (vertical) ShopSpacing.tileMinHeight else ShopSpacing.touchTarget),
         shape = MaterialTheme.shapes.large,
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
         contentPadding = PaddingValues(horizontal = ShopSpacing.small, vertical = ShopSpacing.medium),
     ) {
         if (vertical) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {

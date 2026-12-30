@@ -10,6 +10,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -340,13 +342,13 @@ class ScanWorkflowTest : HiltShopTest() {
             buying.performScrollTo().assertIsDisplayed().assertTextContains("0").performTextReplacement("45")
             selling.performScrollTo().assertIsDisplayed().performTextReplacement("80")
             click("Save product")
-            await("Buying price: ₹45")
+            await("Buying price"); compose.onNode(hasText("₹45") and hasAnyAncestor(hasTestTag("detailBuyingPrice")), useUnmergedTree = true).assertExists()
             compose.clickProductDetailAction("Edit details")
             buying.performScrollTo().assertIsDisplayed().assertTextContains("45").performTextReplacement("0")
             selling.performScrollTo().assertTextContains("80")
             val before = snapshot()
             click("Save product")
-            await("Buying price: ₹0")
+            await("Buying price"); compose.onNode(hasText("₹0") and hasAnyAncestor(hasTestTag("detailBuyingPrice")), useUnmergedTree = true).assertExists()
             val after = snapshot()
             val product = after.products.single { it.title == title }
             assertEquals(0L, product.buyingPriceRupees)
