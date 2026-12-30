@@ -3,6 +3,7 @@ package com.nadim.bikepart
 import android.content.Context
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.shop.DriveTransportFactory
@@ -25,6 +26,14 @@ import com.nadim.bikepart.sync.VerifiedShop
 import com.nadim.bikepart.sync.VerifiedShopReader
 import com.nadim.bikepart.sync.StockOutboxRemote
 import com.nadim.bikepart.sync.StockSync
+import com.nadim.bikepart.sync.PrimaryCheckoutClient
+import com.nadim.bikepart.sync.PrimaryCheckoutScope
+import com.nadim.bikepart.sync.PrimaryCheckoutHttpTransport
+import com.nadim.bikepart.sync.PrimaryCheckoutDeviceKeyStore
+import com.nadim.bikepart.sync.PrimaryCheckoutProcessor
+import com.nadim.bikepart.sync.PrimaryCheckoutDrainRunner
+import com.nadim.bikepart.sync.PrimaryCheckoutWakeObserver
+import com.nadim.bikepart.sync.SecondaryCheckoutClient
 import com.nadim.bikepart.sync.awaitResult
 import com.nadim.bikepart.sync.privatePhotoAuthorization
 import dagger.Binds
@@ -57,6 +66,10 @@ internal interface ShopSession {
     val databaseName: String get() = "shop.db"
     fun onlineCheckout(): OnlineCheckout? = stockSync()?.let { OnlineCheckout(it::checkoutOnlineCompletion) }
     fun stockSync(): StockSync?
+    val primaryCheckoutEnabled: Boolean get() = false
+    fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> = emptyFlow()
+    fun primaryCheckoutRunner(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): PrimaryCheckoutDrainRunner? = null
     fun stockOutboxRemote(): StockOutboxRemote? = stockSync()
     suspend fun stockCatalogReady(shop: Shop, member: ShopMembership, current: () -> Boolean): Boolean =
         stockSync()?.catalogReadyForStock(shop, member, current) == true
@@ -93,6 +106,24 @@ internal class DefaultShopSession @Inject constructor(
     private val stockSync by lazy { StockSync(sharedShop.shop(), auth, offlineDevice = offlineDevice.get()) }
 
     override fun stockSync(): StockSync = stockSync
+
+    // Inactive until the complete shared checkout/recovery cutover is ready.
+    override val primaryCheckoutEnabled get() = BuildConfig.PRIMARY_CHECKOUT_RUNTIME
+
+    override fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> =
+        if (!primaryCheckoutEnabled) emptyFlow()
+        else PrimaryCheckoutWakeObserver(sharedShop.shop(), auth, member.uid).observe(current)
+
+    override fun primaryCheckoutRunner(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): PrimaryCheckoutDrainRunner? {
+        if (!primaryCheckoutEnabled || !current() || auth.currentUser?.uid != member.uid) return null
+        val project = requireNotNull(FirebaseApp.getInstance().options.projectId)
+        val scope = PrimaryCheckoutScope(project, sharedShop.shop().id, datasetId, marker.epoch, marker.checkoutRevision)
+        val transport = PrimaryCheckoutHttpTransport(auth, member.uid, project,
+            if (BuildConfig.BUILD_TYPE == "debug") 5001 else null)
+        return PrimaryCheckoutProcessor(PrimaryCheckoutClient(scope, member.uid, transport),
+            SecondaryCheckoutClient(scope, member.uid, transport), PrimaryCheckoutDeviceKeyStore().existing(), member)
+    }
 
     override fun liveProductOutboxRemote(): LiveProductOutboxDrain = LiveProductOutboxDrain(sharedShop.shop(), auth,
         privatePhotoBlobs = { shop, session, records, current ->

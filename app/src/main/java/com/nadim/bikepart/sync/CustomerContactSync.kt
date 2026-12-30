@@ -65,7 +65,10 @@ internal class CustomerContactSync(private val remoteShop: DocumentReference, au
         for (row in shop.customerContactOutbox()) {
             if (row.rejected || row.actorUid != session.member.uid || row.datasetId != session.datasetId) continue
             if (row.epoch != null && row.epoch != session.epoch) continue
-            if (shop.stockSyncOutbox().any { it.operationId == row.saleId }) { pending = true; continue }
+            if (shop.hasUnconfirmedPrimarySale(row.saleId) || shop.stockSyncOutbox().any { it.operationId == row.saleId }) {
+                pending = true
+                continue
+            }
             if (!authorized(session, current) || !shop.bindCustomerContact(row, session, current)) return pending
             val expected = mapOf("datasetId" to row.datasetId, "epoch" to session.epoch, "actorUid" to row.actorUid,
                 "saleId" to row.saleId, "phone" to row.phone, "address" to row.address)

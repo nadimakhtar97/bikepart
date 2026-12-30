@@ -17,6 +17,10 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import com.nadim.bikepart.sync.PrimaryCheckoutDrain
+import com.nadim.bikepart.sync.PrimaryCheckoutFailure
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -30,6 +34,10 @@ internal class OutboxSyncCoordinator @Inject constructor(
 ) {
     private val mutex = Mutex()
     private val managedPhotoMutex = Mutex()
+    private val _primaryCheckoutStatus = MutableStateFlow<PrimaryCheckoutDrain?>(null)
+    val primaryCheckoutStatus = _primaryCheckoutStatus.asStateFlow()
+
+    fun resetPrimaryCheckoutStatus() { _primaryCheckoutStatus.value = null }
 
     suspend fun <T> withDrainLock(block: suspend () -> T): T = mutex.withLock { block() }
     suspend fun <T> withManagedPhotoLock(block: suspend () -> T): T = managedPhotoMutex.withLock { block() }
@@ -43,7 +51,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
             repository.withRemoteSubmissions(shop, ::current) {
                 val datasetId = shop.datasetId()
                 if (datasetId.isBlank() || !current()) return@withRemoteSubmissions false
-                val stock = session.stockOutboxRemote()?.takeIf {
+                val stock = if (session.primaryCheckoutEnabled) null else session.stockOutboxRemote()?.takeIf {
                     shop.stockSyncOutbox().any { it.isStockDrainCandidate(actor.uid, datasetId) }
                 }
                 // Explicit enrollment holds legacy editable work; never send an operation by both protocols.
@@ -54,6 +62,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 } catch (_: Exception) {
                     null
                 }
+                val needsPrimary = session.primaryCheckoutEnabled
                 val enrolled = session.hasLiveProductEnrollment(shop, actor.uid)
                 val enrollment = shop.liveProductEnrollment(actor.uid)
                 val liveRemote = session.liveProductOutboxRemote()
@@ -67,7 +76,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
                     it.pendingId != null && it.actorUid == actor.uid && it.conflictVersion == null
                 }
                 val managedPending = session.managedPhotosEnabled && shop.hasManagedPhotoPending(actor.uid, datasetId)
-                if ((stock == null && live == null && !photoPending && !managedPending && !needsEnrollment && contacts == null) || !current()) {
+                if ((stock == null && live == null && !photoPending && !managedPending && !needsEnrollment && contacts == null && !needsPrimary) || !current()) {
                     return@withRemoteSubmissions false
                 }
                 suspend fun verify(): ShopMembership? = session.verifyOutboxMembership(actor.uid).also {
@@ -88,6 +97,24 @@ internal class OutboxSyncCoordinator @Inject constructor(
                 val stockRetry = stock != null && current() && retryable(::current) {
                     val ready = membership != null && session.stockCatalogReady(shop, membership, ::current)
                     StockOutboxDrain(stock, ::verify).run(shop, actor.uid, datasetId, membership, ready, ::current)
+                }
+                val primaryRetry = if (needsPrimary && membership != null && current()) {
+                    val runner = marker?.let { session.primaryCheckoutRunner(datasetId, it, membership, ::current) }
+                    val outcome = try {
+                        runner?.drainOnce(shop, ::current) ?: PrimaryCheckoutDrain("waiting", retry = true)
+                    } catch (failure: PrimaryCheckoutFailure) {
+                        PrimaryCheckoutDrain("waiting", retry = true, blockedReason = failure.reason)
+                    } catch (_: IllegalStateException) {
+                        // Catalog metadata may not have arrived yet. Do not
+                        // advance any cursor on a partially applied page.
+                        PrimaryCheckoutDrain("waiting", retry = true, blockedReason = "local-projection-waiting")
+                    }
+                    if (current()) _primaryCheckoutStatus.value = outcome
+                    outcome.retry
+                } else {
+                    if (needsPrimary && current()) _primaryCheckoutStatus.value =
+                        PrimaryCheckoutDrain("blocked", blockedReason = "permission-denied")
+                    false
                 }
                 val photoAdmin = membership?.takeIf { it.role == ShopRole.Admin }
                 val photoRetry = if ((photoPending || managedPending) && photoAdmin != null) retryable(::current) {
@@ -111,7 +138,7 @@ internal class OutboxSyncCoordinator @Inject constructor(
                     (marker == null || retryable(::current) {
                         contacts.drain(shop, LiveSyncSession(datasetId, marker.epoch, membership), ::current)
                     })
-                enrollmentRetry || liveRetry || stockRetry || photoRetry || contactRetry
+                enrollmentRetry || liveRetry || stockRetry || primaryRetry || photoRetry || contactRetry
             }
         } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()

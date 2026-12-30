@@ -68,6 +68,7 @@ internal class ShopSyncCoordinator @Inject constructor(
 
     private val _stockSync = MutableStateFlow(StockSyncOverview())
     val stockSync = _stockSync.asStateFlow()
+    val primaryCheckoutStatus = outbox.primaryCheckoutStatus
     private val _photoSyncStatus = MutableStateFlow(ProductPhotoSyncStatus.Connect)
     val photoSyncStatus = _photoSyncStatus.asStateFlow()
     private val _managedPhotoMode = MutableStateFlow<ManagedPhotoMode?>(null)
@@ -80,6 +81,7 @@ internal class ShopSyncCoordinator @Inject constructor(
     fun reset() {
         photoConnectJob?.cancel()
         _stockSync.value = StockSyncOverview()
+        outbox.resetPrimaryCheckoutStatus()
         _photoSyncStatus.value = ProductPhotoSyncStatus.Connect
         _managedPhotoMode.value = null
         _liveSync.value = LiveSyncOverview()
@@ -103,8 +105,11 @@ internal class ShopSyncCoordinator @Inject constructor(
                     else if (member.role == ShopRole.Admin && shop.managedPhotoState() == null)
                         launch { observePhotos(shop, member, ::active) }
                 }
-                launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
-                if (member != null && verified) launch {
+                if (!session.primaryCheckoutEnabled) launch { observeStockOverview(shop, verified && member?.role == ShopRole.Admin, ::active) }
+                if (member != null && verified && session.primaryCheckoutEnabled) launch {
+                    observePrimaryCheckout(shop, member, ::active)
+                }
+                if (member != null && verified && !session.primaryCheckoutEnabled) launch {
                     val receiver = stockReceiver ?: return@launch
                     observeSync("stock") {
                         repository.withRemoteSubmissions(shop, ::active) {
@@ -139,6 +144,30 @@ internal class ShopSyncCoordinator @Inject constructor(
                 }
                 if (account.uid != null) launch { observeLiveOverview(shop, account.uid, ::active) }
             }
+        }
+    }
+
+    /** Server wake hints and local work share OutboxSyncCoordinator's mutex.
+     * Drain multiple bounded pages while making progress, but never poll a
+     * waiting secondary request in a hot loop. WorkManager covers restart. */
+    private suspend fun observePrimaryCheckout(shop: Shop, member: ShopMembership, active: () -> Boolean) {
+        while (active()) {
+            try {
+                session.primaryCheckoutWake(member, active).collect {
+                    if (!active()) return@collect
+                    do {
+                        val retry = outbox.drain(shop, active)
+                        if (retry) scheduleOutboxRecovery()
+                        val catchUp = retry && outbox.primaryCheckoutStatus.value?.catchUp == true
+                        if (catchUp && active()) delay(100)
+                    } while (active() && catchUp)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Timber.w("step=primary_wake outcome=retry reason=remote")
+            }
+            if (active()) delay(2_000)
         }
     }
 

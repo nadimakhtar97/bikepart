@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.CorrectionKind
 import java.net.HttpURLConnection
@@ -14,6 +15,11 @@ import java.net.URL
 import java.security.KeyStore
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -66,7 +72,20 @@ class PrimaryCheckoutCallableEmulatorTest {
                 val installation = ownerClient.enroll(signer)
                 assertEquals(signer.publicIdentity.installationId, installation)
                 assertEquals("authority-denied", (runCatching { ownerClient.prepare(installation) }.exceptionOrNull() as PrimaryCheckoutFailure).reason)
-                val prepared = adminClient.prepare(installation)
+                val prepared = coroutineScope {
+                    val remote = FirebaseFirestore.getInstance(ownerApp).apply { useEmulator("127.0.0.1", firestorePort) }
+                        .collection("shops").document(shop)
+                    val wakes = Channel<Unit>(Channel.UNLIMITED)
+                    val listener = launch {
+                        PrimaryCheckoutWakeObserver(remote, owner, ownerUid).observe { true }.collect { wakes.send(Unit) }
+                    }
+                    try {
+                        withTimeout(10_000) { wakes.receive() } // verified absent initial document
+                        val result = adminClient.prepare(installation)
+                        withTimeout(10_000) { wakes.receive() } // actual commit from another login
+                        result
+                    } finally { listener.cancelAndJoin(); wakes.close() }
+                }
                 assertEquals("preparing", prepared.state)
                 assertEquals(installation, prepared.primaryInstallationId)
                 assertEquals(1L, prepared.authorityEpoch)
@@ -114,6 +133,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals(7L, localShop.snapshot().products.single().quantity)
                 assertEquals(10L, localShop.openingHistory(productId).single().quantity)
                 val journal = localShop.pendingPrimaryLedger().single()
+                assertTrue(localShop.hasUnconfirmedPrimarySale(sale.id))
                 val lostSale = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
                     val result = ownerTransport.call(action, data)
                     if (action == "PublishSale") throw PrimaryCheckoutFailure("retry")
@@ -138,6 +158,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals(journal, localShop.pendingPrimaryLedger().single())
                 assertTrue(localShop.publishNextPrimaryStock(scope, changedSession) { true })
                 assertTrue(localShop.pendingPrimaryLedger().isEmpty())
+                assertTrue(!localShop.hasUnconfirmedPrimarySale(sale.id))
                 assertTrue(!localShop.publishNextPrimaryStock(scope, ownerClient) { true })
                 assertEquals(2L, ownerClient.status().lastConfirmedSequence)
                 assertEquals("7", serverString("$root/stockBalances/$productId", "onHand"))

@@ -40,6 +40,30 @@ class OutboxSyncWorkerTest : HiltShopTest() {
     @Inject internal lateinit var coordinator: OutboxSyncCoordinator
     @Inject internal lateinit var scheduler: OutboxSyncScheduler
 
+    @Test fun primaryModeDrainsNewProcessorWithoutLegacyStockPublication() = runBlocking {
+        val shop = fixture()
+        val product = product(shop, "Synthetic primary")
+        ready(shop)
+        shop.receiveStock("legacy-held", product, "1", "4", actorUid = TestShopSession.admin.uid)
+        shopSession.outboxAccount.value = TestShopSession.admin
+        shopSession.primaryCheckoutEnabled = true
+        shopSession.liveMarkerOverride = com.nadim.bikepart.sync.LiveMarker(java.util.UUID.randomUUID().toString(), 0L)
+        var passes = 0
+        var legacyUploads = 0
+        shopSession.stockOutboxRemote = movementRemote { legacyUploads++; MovementUploadResult.Confirmed(3, 1) }
+        shopSession.primaryCheckoutRunner = com.nadim.bikepart.sync.PrimaryCheckoutDrainRunner { actual, current ->
+            assertEquals(shop, actual)
+            assertTrue(current())
+            passes++
+            com.nadim.bikepart.sync.PrimaryCheckoutDrain("primary", retry = false)
+        }
+        assertFalse(coordinator.drain(shop))
+        assertEquals(1, passes)
+        assertEquals(0, legacyUploads)
+        assertEquals(listOf("legacy-held"), shop.stockSyncOutbox().map { it.operationId })
+        assertEquals("primary", coordinator.primaryCheckoutStatus.value?.state)
+    }
+
     @Test fun unavailableMembershipLeavesTheCommittedMovementReadyForRetry() = runBlocking {
         val shop = fixture()
         val product = product(shop, "Brake pads")

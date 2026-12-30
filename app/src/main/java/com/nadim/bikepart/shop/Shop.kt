@@ -2395,6 +2395,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun hasLocalPrimaryAuthority(): Boolean = activeTransaction { dao.primaryAuthority() != null }
     internal suspend fun primaryLocalAuthority(): PrimaryLocalAuthorityRow? = activeTransaction { dao.primaryAuthority() }
 
+    internal fun observePrimaryDrainWork() = kotlinx.coroutines.flow.combine(
+        dao.observePendingPrimaryLedgerIds(), dao.observePendingPrimaryRequestStates()) { ledger, requests -> ledger to requests }
+
+    /** A customer contact derived from a primary local sale cannot publish
+     * before the matching signed server receipt is durably acknowledged. */
+    internal suspend fun hasUnconfirmedPrimarySale(saleId: String): Boolean = activeTransaction {
+        dao.primaryLedgerOperation(saleId)?.let { it.kind == "sale" && !it.acknowledged } == true
+    }
+
     internal suspend fun pendingActorSecondaryCheckoutRequests(direction: String, scope: PrimaryCheckoutScope,
         epoch: Long, installationId: String, actorUid: String, limit: Int = 20): List<SecondaryCheckoutRequestRow> =
         activeTransaction {

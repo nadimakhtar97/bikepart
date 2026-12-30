@@ -230,9 +230,12 @@ internal class PrimaryCheckoutHttpTransport(
     init {
         require(projectId.matches(Regex("[a-z0-9-]{1,128}")) && identifier.matches(actorUid))
         base = if (emulatorPort != null) {
-            require(BuildConfig.DEBUG && projectId == "demo-bikepart-permissions" && emulatorPort in 1..65535)
+            require(BuildConfig.BUILD_TYPE == "debug" && ((projectId == "demo-bikepart-permissions" && emulatorPort in 1..65535) ||
+                (projectId == "demo-bikepart-ci" && emulatorPort == 5001)))
             "http://127.0.0.1:$emulatorPort/$projectId/asia-south2/primaryCheckout"
         } else {
+            require((BuildConfig.CONNECTED_STAGING && projectId == "bikepart-staging-97") ||
+                (BuildConfig.BUILD_TYPE == "release" && projectId == "bikepart-e0528"))
             "https://asia-south2-$projectId.cloudfunctions.net/primaryCheckout"
         }
     }
