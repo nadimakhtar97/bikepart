@@ -20,9 +20,11 @@ before building.
 The clean pre-release Room version 1 baseline must be installed on a fresh test
 installation; do not update any old Room databases in place. While the committed
 policy is pre-release, explicitly clear app data or reinstall the test app each
-time its Room v1 schema changes. Retire old test clients before resetting their data. Portable backups from earlier test builds
-(format 1) cannot be imported. Firebase and Drive cleanup is a separate reviewed
-operator action, not part of the build or install command.
+time its Room v1 schema changes. Retire old test clients before resetting their data. Even two builds using Room 1
+can have different schema identities. The current portable backup format is 3;
+formats 1 and 2 and archives with a mismatched Room schema identity are unsupported.
+See the [schema baseline](app/schemas/README.md). Firebase and Drive cleanup is a
+separate reviewed operator action, not part of the build or install command.
 
 **BikePart Debug** installs as `com.nadim.bikepart.debug` alongside Release
 (`com.nadim.bikepart`). The Kotlin namespace stays `com.nadim.bikepart`.

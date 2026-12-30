@@ -20,8 +20,10 @@ folder, dataset and installation generation. Interrupted jobs resume their pinne
 capture. Finishing an older capture leaves newer business revisions pending and
 causes another attempt. Failed uploads retain the prior complete capture timestamp.
 Operational progress, failure records and network policy do not advance business
-revisions or enter portable shop exports. Room stays at version 14; the existing
-JSON journal accepts additive optional fields with Wi-Fi-only/no-error defaults.
+revisions or enter portable shop exports. The current pre-release Room baseline
+is version 1 and the portable archive format is 3 (see the
+[schema policy](../app/schemas/README.md)). The operational JSON journal is
+separate from that portable archive.
 
 [Phone replacement](active-phone-replacement.md) adds explicit writer activation
 and retirement. Automatic work waits for owner action on a known phone mismatch,
@@ -37,7 +39,8 @@ and catalog writes do not await network operations. Changes held only on a lost
 phone remain unrecoverable. Real-account consent, mobile billing and OEM background
 restrictions still require physical-device acceptance.
 
-Validation for this slice used a file-backed Room shop and an isolated API 37
+Historical validation of the original automatic-backup slice used a file-backed
+Room shop and an isolated API 37
 emulator: all 14 focused backup/scheduler/transport/UI checks pass, as do Kotlin
 compilation, unit tests, Android lint and 94 theme contrast checks. Backup controls
 were inspected in light/dark at normal and 200% text. JobScheduler showed pending
