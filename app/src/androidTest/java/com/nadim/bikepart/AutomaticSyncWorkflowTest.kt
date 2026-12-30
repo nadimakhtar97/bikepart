@@ -115,7 +115,7 @@ class AutomaticSyncWorkflowTest : HiltShopTest() {
             compose.onNodeWithContentDescription("Search categories").performScrollTo().performClick()
             await("Brake pads")
             compose.onNodeWithText("Brake pads").performClick()
-            compose.onNodeWithText("Save product").performScrollTo().performClick()
+            compose.onNodeWithText("Save product").scrollProductSaveIntoView().performClick()
 
             await("Product details")
             await(productTitle)

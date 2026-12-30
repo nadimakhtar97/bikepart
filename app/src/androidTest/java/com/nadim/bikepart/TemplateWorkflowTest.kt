@@ -21,10 +21,11 @@ class TemplateWorkflowTest : HiltShopTest() {
     private fun await(text: String) = compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun click(text: String) {
         val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
-        if (text !in listOf("More", "Back")) node.performScrollTo()
+        if (text == "Save product") node.scrollProductSaveIntoView()
+        else if (text !in listOf("More", "Back")) node.performScrollTo()
         node.performClick()
     }
-    private fun input(label: String, text: String) { compose.onNodeWithText(label).performScrollTo().performTextReplacement(text) }
+    private fun input(label: String, text: String) { compose.onNode((hasText(label) or hasContentDescription(label)) and hasSetTextAction()).performScrollTo().performTextReplacement(text) }
     private fun snapshot(): ShopSnapshot = runBlocking { Shop.open(ApplicationProvider.getApplicationContext<Context>()).use { it.snapshot() } }
 
     @Test fun templateScreensRemainUsableInLightDarkAndLargeText() {
@@ -65,7 +66,7 @@ class TemplateWorkflowTest : HiltShopTest() {
                     capture("templates-detail-${mode.name}-$scale")
                     click("Use template")
                     input("Selling price (whole rupees)", "9223372036854775807")
-                    compose.onNodeWithText("Selling price (whole rupees)").performClick()
+                    compose.onNodeWithContentDescription("Selling price (whole rupees)").performClick()
                     capture("templates-keyboard-${mode.name}-$scale")
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
                     click("Save product")
@@ -116,7 +117,7 @@ class TemplateWorkflowTest : HiltShopTest() {
             click("Use template"); await("Save product")
             scenario.recreate()
             compose.onNodeWithText("Title (required)").assertTextContains(changed)
-            compose.onNodeWithText("Selling price (whole rupees)").performScrollTo().assert(SemanticsMatcher.expectValue(
+            compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().assert(SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
             compose.onNodeWithText("Opening stock (pieces)").performScrollTo().assert(SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
@@ -125,7 +126,7 @@ class TemplateWorkflowTest : HiltShopTest() {
             click("More"); click("Product templates"); compose.onNodeWithContentDescription("Search templates").performScrollTo().performTextReplacement(suffix)
             click("Use template: $changed"); input("Title (required)", productTitle)
             input("Opening stock (pieces)", "0"); input("Selling price (whole rupees)", "120")
-            compose.onNodeWithText("Save product").performScrollTo()
+            compose.onNodeWithText("Save product").scrollProductSaveIntoView()
             androidx.test.espresso.Espresso.closeSoftKeyboard()
             click("Save product"); await("Product details")
             val product = snapshot().products.single { it.title == productTitle }

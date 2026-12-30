@@ -36,7 +36,8 @@ abstract class ProductTemplatesDisabledBase : VerifiedActivityTest() {
         val target = (hasText(label) or hasContentDescription(label)) and hasClickAction()
         compose.waitUntil(20_000) { compose.onAllNodes(target).fetchSemanticsNodes().size == 1 }
         val node = compose.onNode(target)
-        if (label !in listOf("More", "Home", "Back", "Manual search", "Scan stock", "More product actions")) node.performScrollTo()
+        if (label == "Save product") node.scrollProductSaveIntoView()
+        else if (label !in listOf("More", "Home", "Back", "Manual search", "Scan stock", "More product actions")) node.performScrollTo()
         node.performClick()
     }
     @Test fun disabledTemplatesDoNotBlockNormalProductActions() {

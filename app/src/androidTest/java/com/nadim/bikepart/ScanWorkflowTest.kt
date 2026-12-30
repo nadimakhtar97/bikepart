@@ -61,7 +61,8 @@ class ScanWorkflowTest : HiltShopTest() {
     }
     private fun click(text: String) {
         val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
-        if (text !in listOf("Back", "Stock", "Home", "More", "Sales", "Scan stock") &&
+        if (text == "Save product") node.scrollProductSaveIntoView()
+        else if (text !in listOf("Back", "Stock", "Home", "More", "Sales", "Scan stock") &&
             (text != "Add items" || !node.isDisplayed())) node.performScrollTo()
         node.performClick()
     }
@@ -375,7 +376,7 @@ class ScanWorkflowTest : HiltShopTest() {
             click("Enter quantity and cost"); await("Received pieces")
             assertEquals(before, snapshot())
             compose.onNodeWithText("Received pieces").performScrollTo().performTextReplacement("3")
-            compose.onNodeWithText("Buying price (whole rupees)").performScrollTo()
+            compose.onNodeWithContentDescription("Buying price (whole rupees)").performScrollTo()
                 .assertIsDisplayed().assertTextContains("20").performTextReplacement("25")
             compose.onNode(hasContentDescription("Selling price (whole rupees)") and hasSetTextAction())
                 .performScrollTo().assertIsDisplayed().assertTextContains("80").performTextReplacement("95")
@@ -517,7 +518,7 @@ class ScanWorkflowTest : HiltShopTest() {
                     click("Back"); await("Receive stock"); click("Receive stock"); click("Scan for receiving")
                     await("Substituted camera transport"); emit(payload); click("Enter quantity and cost")
                     compose.onNodeWithText("Received pieces").performScrollTo().performClick().performTextInput("0")
-                    compose.onNodeWithText("Buying price (whole rupees)").performScrollTo().performTextReplacement("2")
+                    compose.onNodeWithContentDescription("Buying price (whole rupees)").performScrollTo().performTextReplacement("2")
                     click("Save arrival"); await("Enter a positive whole-piece quantity")
                     compose.onNodeWithText("Save arrival").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                     capture("scan-arrival-${appearance.name}-$scale")

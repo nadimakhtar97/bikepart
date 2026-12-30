@@ -27,7 +27,8 @@ class LabelWorkflowTest : HiltShopTest() {
     private fun await(text: String) { compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
     private fun click(text: String) {
         val node = compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
-        if (text != "Stock") node.performScrollTo()
+        if (text == "Save product") node.scrollProductSaveIntoView()
+        else if (text != "Stock") node.performScrollTo()
         node.performClick()
     }
     private fun open(title: String) {

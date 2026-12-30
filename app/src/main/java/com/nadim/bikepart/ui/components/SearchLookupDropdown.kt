@@ -13,6 +13,8 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -45,6 +50,7 @@ internal fun SearchLookupDropdown(
     onRemove: (String) -> Unit,
     singleChoice: Boolean = false,
     selectedOptions: List<Pair<String, String>> = options.filter { it.first in selected },
+    formLabel: String? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -63,15 +69,42 @@ internal fun SearchLookupDropdown(
         onExpandedChange = { if (!it && !busy) dismiss() },
         modifier = Modifier.fillMaxWidth(),
     ) {
-        ShopSearchField(
-            value = if (expanded) query else "",
-            onValueChange = { query = it; expanded = true },
-            label = label,
-            enabled = !busy && !hasSingleSelection,
-            onSearchFocusChanged = { focused -> if (!busy) expanded = focused },
-            // The search field already opens the menu on focus.
-            inputModifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, enabled = false),
-        )
+        if (formLabel == null) {
+            ShopSearchField(
+                value = if (expanded) query else "",
+                onValueChange = { query = it; expanded = true },
+                label = label,
+                enabled = !busy && !hasSingleSelection,
+                onSearchFocusChanged = { focused -> if (!busy) expanded = focused },
+                // The search field already opens the menu on focus.
+                inputModifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, enabled = false),
+            )
+        } else {
+            // A form is not a stock search screen: keep a single outlined control with
+            // the selected value in place. Multi-select retains the existing removable chips.
+            val focus = remember { FocusRequester() }
+            val chosen = selectedOptions.firstOrNull()?.takeIf { hasSingleSelection }
+            OutlinedTextField(
+                value = chosen?.second ?: if (expanded) query else "",
+                onValueChange = { if (chosen == null) { query = it; expanded = true } },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                    .onFocusChanged { if (it.isFocused && !busy && chosen == null) expanded = true }
+                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, enabled = false)
+                    .semantics { contentDescription = label; if (chosen != null) this.selected = true },
+                enabled = !busy,
+                readOnly = chosen != null,
+                singleLine = false,
+                label = { Text(formLabel) },
+                placeholder = { Text(label) },
+                trailingIcon = {
+                    if (chosen != null) IconButton(enabled = !busy, onClick = { onRemove(chosen.first); dismiss() }) {
+                        Icon(painterResource(R.drawable.ic_close), stringResource(R.string.lookup_remove_named, chosen.second))
+                    } else IconButton(enabled = !busy, onClick = { focus.requestFocus(); expanded = true }) {
+                        Icon(painterResource(R.drawable.ic_expand_more), contentDescription = stringResource(R.string.lookup_open_choices))
+                    }
+                },
+            )
+        }
         ExposedDropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { if (!busy) dismiss() },
@@ -100,7 +133,7 @@ internal fun SearchLookupDropdown(
             }
         }
     }
-    SelectedLookupChips(selectedOptions, busy, onRemove)
+    if (formLabel == null || !hasSingleSelection) SelectedLookupChips(selectedOptions, busy, onRemove)
 }
 
 @Composable

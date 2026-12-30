@@ -240,7 +240,7 @@ class LiveCategoryUiTest(
         ).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Title (required)").performScrollTo()
             .performTextReplacement("Updated brake pad")
-        compose.onNodeWithText("Save product").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Save product").scrollProductSaveIntoView().assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(category.id, saved?.catalog?.categoryId)
             assertEquals("Updated brake pad", saved?.catalog?.title)

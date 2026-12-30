@@ -105,6 +105,7 @@ class RolloutReviewTest {
             compose.runOnIdle { prefilled = true }
             compose.onNodeWithText("Sample · Touring").performScrollTo().assertIsDisplayed()
             capture("model")
+            compose.onNodeWithText("Add photos").performScrollTo().assertIsDisplayed()
             compose.onNodeWithContentDescription("Remove photo 1").performScrollTo().assertHasClickAction()
             compose.waitUntil(15_000) {
                 compose.onAllNodesWithContentDescription("Product photo").fetchSemanticsNodes().size == 1

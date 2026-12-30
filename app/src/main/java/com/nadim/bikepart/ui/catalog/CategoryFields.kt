@@ -80,6 +80,7 @@ internal fun LookupSelector(
     dropdownSingleChoice: Boolean = false,
     onDropdownRemove: (String) -> Unit = onSelect,
     dropdownSelectedOptions: List<Pair<String, String>> = options.filter { it.first in selected },
+    formLabel: String? = null,
 ) {
     if (useDropdown) {
         SearchLookupDropdown(
@@ -87,6 +88,7 @@ internal fun LookupSelector(
             onRemove = onDropdownRemove,
             singleChoice = dropdownSingleChoice,
             selectedOptions = dropdownSelectedOptions,
+            formLabel = formLabel,
         )
         return
     }
@@ -131,7 +133,7 @@ internal fun LookupSelector(
 
 @Composable
 internal fun CategoryFields(shop: ShopSnapshot, categoryId: String, values: Map<String, AttributeValue>, busy: Boolean,
-    error: ShopError?, lookups: ProductLookups, productId: String? = null, useDropdown: Boolean, onValue: (String, AttributeValue?) -> Unit) {
+    error: ShopError?, lookups: ProductLookups, productId: String? = null, useDropdown: Boolean, footer: (@Composable () -> Unit)? = null, onValue: (String, AttributeValue?) -> Unit) {
     ShopSection(stringResource(R.string.category_fields)) {
         shop.attributes
             .filter { it.appliesTo(categoryId, productId) && (!it.retired || it.id in values) }
@@ -159,7 +161,7 @@ internal fun CategoryFields(shop: ShopSnapshot, categoryId: String, values: Map<
                         if (definition.type == AttributeType.Decimal) Text(stringResource(R.string.up_to_18_whole_and_12_decimal), style = MaterialTheme.typography.bodySmall)
                     }
                     AttributeType.SingleChoice, AttributeType.MultipleChoice -> {
-                        Text(label, style = MaterialTheme.typography.labelLarge)
+                        if (footer == null) Text(label, style = MaterialTheme.typography.labelLarge)
                         val selected = (value as? AttributeValue.Choices)?.optionIds.orEmpty()
                         fun select(id: String) {
                             val next = if (definition.type == AttributeType.SingleChoice) (if (id in selected) emptySet() else setOf(id))
@@ -184,11 +186,13 @@ internal fun CategoryFields(shop: ShopSnapshot, categoryId: String, values: Map<
                             emptyMessage = stringResource(R.string.lookup_no_matching_field_options, definition.name),
                             useDropdown = useDropdown,
                             dropdownSingleChoice = definition.type == AttributeType.SingleChoice,
+                            formLabel = label.takeIf { footer != null },
                         )
                     }
                 }
             }
         }
+        footer?.invoke()
     }
 }
 

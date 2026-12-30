@@ -4,6 +4,13 @@ import com.nadim.bikepart.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.Text
 import com.nadim.bikepart.sync.PrimaryStockNotice
 import com.nadim.bikepart.ui.stock.PrimaryStockRequestNotice
@@ -26,17 +33,17 @@ internal fun CreateProductRoute(context: ProductFormRouteContext, catalog: Catal
             )
         },
     ) { padding ->
-        ShopRouteColumn(contentPadding = padding) {
-            if (request == null) ProductFormRoute(context, ProductFormMode.Create, catalog)
-            else {
-                PrimaryStockRequestNotice(request, context.busy, canCancel, onCancel)
-                if (request.state == "confirmed") {
-                    val accepted = context.shop.products.any { it.id == request.productId }
-                    if (!accepted) Text(stringResource(R.string.primary_opening_wait_catalog))
-                    ShopPrimaryButton(stringResource(R.string.primary_opening_open_product), enabled = accepted && !context.busy, onClick = onOpen)
-                } else if (request.state in setOf("cancelled", "rejected")) {
-                    ShopPrimaryButton(stringResource(R.string.primary_opening_review_product), enabled = !context.busy, onClick = onReview)
-                }
+        if (request == null) {
+            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
+                contentAlignment = Alignment.TopCenter) { ProductFormRoute(context, ProductFormMode.Create, catalog) }
+        } else ShopRouteColumn(contentPadding = padding) {
+            PrimaryStockRequestNotice(request, context.busy, canCancel, onCancel)
+            if (request.state == "confirmed") {
+                val accepted = context.shop.products.any { it.id == request.productId }
+                if (!accepted) Text(stringResource(R.string.primary_opening_wait_catalog))
+                ShopPrimaryButton(stringResource(R.string.primary_opening_open_product), enabled = accepted && !context.busy, onClick = onOpen)
+            } else if (request.state in setOf("cancelled", "rejected")) {
+                ShopPrimaryButton(stringResource(R.string.primary_opening_review_product), enabled = !context.busy, onClick = onReview)
             }
         }
     }

@@ -31,12 +31,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -199,6 +202,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
     recoveredReplacement: Int? = null,
     persistCameraDraft: ((String?, Int?, Map<String, String>) -> Boolean)? = null,
     onPreparingCamera: (Boolean) -> Unit = {},
+    compactCreate: Boolean = false,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -414,55 +418,84 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
 
     val multiple = multipleUris != null
     val addLabel = stringResource(R.string.photos_add)
+    fun chooseGallery() {
+        showSourceDialog = false
+        val request = PickVisualMediaRequest(PickVisualMedia.ImageOnly)
+        if (multiple && replacing == null) multiplePicker.launch(request) else picker.launch(request)
+    }
+    fun requestCamera() {
+        showSourceDialog = false
+        val hasPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (hasPermission) launchCamera() else permissionLauncher.launch(Manifest.permission.CAMERA)
+    }
     ShopSection(stringResource(if (multiple) R.string.photos_section else R.string.photo_section)) {
         if (preparingCamera) Text(stringResource(R.string.camera_recovery_preparing),
             style = MaterialTheme.typography.bodySmall)
         val hasPhoto = uri != null || (!removed && reference != null)
         val description = stringResource(R.string.photo_description)
         if (multipleUris != null) {
-            if (editDraft != null) {
-                val items = editDraft.items
-                if (items.isEmpty()) ProductPhoto(null, load, Modifier.size(ShopSpacing.touchTarget))
-                else LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                    itemsIndexed(items) { index, item ->
-                        DraftPhotoPreview(
-                            item.reference, item.uri, index + 1, load, photoBusy,
-                            view = { viewing = index },
-                            replace = { replacing = index; showSourceDialog = true },
-                            remove = { updateDraft(editDraft.remove(index)) },
-                        )
-                    }
-                }
-                viewing?.let { start ->
-                    ProductPhotoViewer(items, start, load, close = { viewing = null }, delete = { index ->
-                        if (!photoBusy) {
-                            val next = editDraft.remove(index)
-                            viewing = if (next.items.isEmpty()) null else minOf(index, next.items.lastIndex)
-                            updateDraft(next)
+            val inheritedPhoto = reference.takeUnless { removed }
+            val hasMultiple = if (editDraft != null) editDraft.items.isNotEmpty() else inheritedPhoto != null || multipleUris.isNotEmpty()
+            val canAdd = !photoBusy && (editDraft == null || editDraft.items.size < MAX_PRODUCT_PHOTOS)
+            val previews: @Composable (Modifier) -> Unit = { modifier ->
+                LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    if (editDraft != null) {
+                        itemsIndexed(editDraft.items) { index, item ->
+                            DraftPhotoPreview(item.reference, item.uri, index + 1, load, photoBusy,
+                                view = { viewing = index }, replace = { replacing = index; showSourceDialog = true },
+                                remove = { updateDraft(editDraft.remove(index)) }, compact = compactCreate)
                         }
-                    })
-                }
-            } else {
-                val inheritedPhoto = reference.takeUnless { removed }
-                if (inheritedPhoto != null || multipleUris.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                        if (inheritedPhoto != null) {
-                            item { DraftPhotoPreview(inheritedPhoto, null, 1, load, photoBusy, remove = remove) }
-                        }
+                    } else {
+                        if (inheritedPhoto != null) item { DraftPhotoPreview(inheritedPhoto, null, 1, load, photoBusy, compact = compactCreate, remove = remove) }
                         itemsIndexed(multipleUris, key = { _, selected -> selected }) { index, selected ->
                             val number = index + if (inheritedPhoto == null) 1 else 2
-                            DraftPhotoPreview(null, selected, number, load, photoBusy) { removeSelected(selected) }
+                            DraftPhotoPreview(null, selected, number, load, photoBusy, compact = compactCreate) { removeSelected(selected) }
                         }
                     }
                 }
             }
-            Text(stringResource(R.string.photos_description), style = MaterialTheme.typography.bodyMedium)
-            ShopSecondaryButton(
-                enabled = !photoBusy && (editDraft == null || editDraft.items.size < MAX_PRODUCT_PHOTOS),
-                onClick = { replacing = null; showSourceDialog = true },
-                modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
-            ) {
-                Text(addLabel)
+            if (compactCreate) {
+                // Keep the Add control outside the horizontal preview scroller so it is always reachable.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (hasMultiple) previews(Modifier.weight(1f))
+                    ShopSecondaryButton(enabled = canAdd, onClick = { replacing = null; showSourceDialog = true },
+                        modifier = (if (hasMultiple) Modifier.width(DraftPhotoThumbnailSize) else Modifier.fillMaxWidth())
+                            .heightIn(min = DraftPhotoThumbnailSize), shape = MaterialTheme.shapes.medium) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(painterResource(R.drawable.ic_add), contentDescription = null)
+                            Text(addLabel, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                    }
+                }
+                // Direct source shortcuts use exactly the same picker and camera journal path as the Add dialog.
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    TextButton(enabled = canAdd, onClick = { replacing = null; requestCamera() },
+                        modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
+                        Icon(painterResource(R.drawable.ic_photo_camera), null, Modifier.size(20.dp))
+                        Text(stringResource(R.string.photo_take), Modifier.padding(start = ShopSpacing.small))
+                    }
+                    TextButton(enabled = canAdd, onClick = { replacing = null; chooseGallery() },
+                        modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
+                        Icon(painterResource(R.drawable.ic_photo_gallery), null, Modifier.size(20.dp))
+                        Text(stringResource(R.string.photo_choose_gallery), Modifier.padding(start = ShopSpacing.small))
+                    }
+                }
+                Text(stringResource(R.string.photos_create_description), style = MaterialTheme.typography.bodySmall)
+            } else {
+                if (hasMultiple) previews(Modifier) else if (editDraft != null) ProductPhoto(null, load, Modifier.size(ShopSpacing.touchTarget))
+                Text(stringResource(R.string.photos_description), style = MaterialTheme.typography.bodyMedium)
+                ShopSecondaryButton(enabled = canAdd, onClick = { replacing = null; showSourceDialog = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget)) { Text(addLabel) }
+            }
+            if (editDraft != null) viewing?.let { start ->
+                ProductPhotoViewer(editDraft.items, start, load, close = { viewing = null }, delete = { index ->
+                    if (!photoBusy) {
+                        val next = editDraft.remove(index)
+                        viewing = if (next.items.isEmpty()) null else minOf(index, next.items.lastIndex)
+                        updateDraft(next)
+                    }
+                })
             }
         } else if (hasPhoto) {
             val replaceLabel = stringResource(R.string.photo_replace)
@@ -552,11 +585,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
             confirmButton = {
                 TextButton(
                     enabled = !photoBusy,
-                    onClick = {
-                        showSourceDialog = false
-                        val request = PickVisualMediaRequest(PickVisualMedia.ImageOnly)
-                        if (multiple && replacing == null) multiplePicker.launch(request) else picker.launch(request)
-                    },
+                    onClick = ::chooseGallery,
                 ) {
                     Text(stringResource(R.string.photo_choose_gallery))
                 }
@@ -565,15 +594,7 @@ internal fun PhotoField(reference: PhotoReference?, uri: String?, removed: Boole
                 Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                     TextButton(
                         enabled = !photoBusy,
-                        onClick = {
-                            showSourceDialog = false
-                            val hasPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                            if (hasPermission) {
-                                launchCamera()
-                            } else {
-                                permissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        },
+                        onClick = ::requestCamera,
                     ) {
                         Text(stringResource(R.string.photo_take))
                     }
@@ -595,6 +616,7 @@ private fun DraftPhotoPreview(
     busy: Boolean,
     view: (() -> Unit)? = null,
     replace: (() -> Unit)? = null,
+    compact: Boolean = false,
     remove: () -> Unit,
 ) {
     Box(Modifier.size(DraftPhotoThumbnailSize)) {
@@ -606,7 +628,15 @@ private fun DraftPhotoPreview(
         ) {
             Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.photos_replace, number))
         }
-        FilledIconButton(
+        if (compact) IconButton(onClick = remove, enabled = !busy,
+            modifier = Modifier.align(Alignment.TopEnd).size(ShopSpacing.touchTarget)) {
+            Surface(Modifier.size(28.dp), shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(painterResource(R.drawable.ic_close), stringResource(R.string.photos_remove, number),
+                        tint = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.size(18.dp))
+                }
+            }
+        } else FilledIconButton(
             onClick = remove,
             enabled = !busy,
             colors = IconButtonDefaults.filledIconButtonColors(

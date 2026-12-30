@@ -58,7 +58,7 @@ class PrimaryCatalogFormUiTest : VerifiedActivityTest() {
                 compose.onNodeWithText("Opening stock (pieces)").performScrollTo().performTextReplacement("3")
                 compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextReplacement("80")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
-                compose.onNodeWithText("Save product").performScrollTo().performClick()
+                compose.onNodeWithText("Save product").scrollProductSaveIntoView().performClick()
                 await("Product details")
                 compose.waitUntil(20_000) { snapshot().products.any { it.title == title } }
                 val product = snapshot().products.single { it.title == title }

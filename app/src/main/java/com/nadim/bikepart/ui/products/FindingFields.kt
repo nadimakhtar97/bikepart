@@ -45,6 +45,7 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
                            error: ShopError?,
                            assigned: Boolean,
                            useDropdown: Boolean,
+                           compactForm: Boolean = false,
                            onAssigned: (Boolean) -> Unit,
                            onModels: (Set<String>) -> Unit,
                            onLocations: (Set<String>) -> Unit,
@@ -87,6 +88,7 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
                 useDropdown = useDropdown,
                 onDropdownRemove = { make = "" },
                 dropdownSingleChoice = true,
+                formLabel = if (compactForm) stringResource(R.string.finding_make_form_label) else null,
             )
             val selectedModels = shop.models.filter { it.id in models }.map { model ->
                 val parent = shop.makes.single { it.id == model.makeId }
@@ -106,6 +108,7 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
                     emptyMessage = stringResource(R.string.finding_no_matching_model),
                     useDropdown = useDropdown,
                     dropdownSelectedOptions = selectedModels,
+                    formLabel = if (compactForm) stringResource(R.string.finding_model_form_label) else null,
                 )
             }
             if (useDropdown) {
@@ -152,6 +155,7 @@ internal fun FindingFields(shop: ShopSnapshot, product: Product?, models: Set<St
                 onCreate = null,
                 emptyMessage = stringResource(R.string.finding_no_matching_location),
                 useDropdown = useDropdown,
+                formLabel = if (compactForm) stringResource(R.string.finding_location_form_label) else null,
             )
         }
     }
