@@ -33,3 +33,10 @@ verified applied page. These are distinct.
 
 Read [wire contract](live-protocol.md), [table coverage](table-coverage.md) and
 [rollout](live-rollout.md). Hosted Staging/Production is not activated by this guide.
+
+## If this phone cannot confirm live sync
+
+An active shop in Firestore is not proof that this phone has the same records.
+1. Open **More → Google account**, confirm the approved account, tap **Refresh shop access**, and retry setup if necessary. Verify the intended Firebase project and shop.
+2. Admin may privately compare the `datasetId` in the phone's existing [local backup ZIP](../local-backup.md) `manifest.json` with the read-only marker `shops/{shopId}/sync/live`. A matching dataset is necessary, not sufficient: the current live epoch, verified access and separate primary authority also matter. Never upload the backup for this check.
+3. If the IDs differ, stop. Don't edit either ID, clear pending work, or restore blindly. Follow [fresh-phone setup](fresh-phone-setup.md) and the separate [primary recovery guide](primary-checkout.md#phone-replacement-and-loss). A photo warning is a separate issue.
