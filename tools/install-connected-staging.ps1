@@ -1,4 +1,4 @@
-param([switch]$DryRun)
+param([switch]$DryRun, [switch]$PrimaryCheckout)
 
 $ErrorActionPreference = 'Stop'
 $dir = "$HOME/.android/bikepart-staging"
@@ -14,6 +14,7 @@ try {
         throw 'Set both Staging signing variables or leave both unset. See docs/sync/connected-staging.md.'
     }
     $options = @()
+    if ($PrimaryCheckout) { $options += '-PprimaryCheckoutStaging=true' }
     if ($DryRun) { $options += '--dry-run' }
     .\gradlew.bat --no-configuration-cache -PconnectedStaging=true :app:installStaging @options
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
