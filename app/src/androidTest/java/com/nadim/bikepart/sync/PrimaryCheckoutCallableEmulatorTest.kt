@@ -445,6 +445,50 @@ class PrimaryCheckoutCallableEmulatorTest {
         secondaryProcessor.drainOnce(follower) { true }
         assertEquals(originalReceipts + 1, primaryShop.salesForTest().size)
         assertEquals(0L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+
+        // While the checkout obtains verified online status, another pass can
+        // durably publish a new stock operation and advance the local cursor.
+        primaryShop.receiveStockAsPrimary(scope, primarySigner, primaryMember,
+            UUID.randomUUID().toString(), productId, "2", "20") { true }
+        automatic.drainOnce(primaryShop) { true }
+        val cart = primaryShop.createDailyDraft()
+        val version = primaryShop.saveCart(cart, 0L, "Concurrent acknowledgement", mapOf(productId to "1"))
+        val concurrentRouter = PrimaryCheckoutRouter(primarySigner) {
+            primaryShop.correctStockAsPrimary(scope, primarySigner, primaryMember,
+                UUID.randomUUID().toString(), productId, CorrectionKind.PhysicalCount, "2", "Concurrent recount") { true }
+            automatic.drainOnce(primaryShop) { true }
+            PrimaryCheckoutConnection(primaryClient, primaryRequests, primarySigner)
+        }
+        val committed = concurrentRouter.checkout(primaryShop, cart, version, "100", primaryMember,
+            ShopAccess.Status.Verified, true) { true }
+        assertTrue(committed is PrimaryCheckoutOutcome.Confirmed)
+        assertTrue(!requireNotNull(primaryShop.primaryLocalAuthority()).blocked)
+        assertEquals(1L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        automatic.drainOnce(primaryShop) { true }
+
+        val older = PrimaryCheckoutClient(scope, primaryMember.uid, PrimaryCheckoutTransport { action, payload ->
+            primaryTransport.call(action, payload).also { response ->
+                if (action == "AuthorityStatus") response.put("lastConfirmedSequence", response.getLong("lastConfirmedSequence") - 1)
+            }
+        })
+        val lastCart = primaryShop.createDailyDraft()
+        val lastVersion = primaryShop.saveCart(lastCart, 0L, "Delayed acknowledgement", mapOf(productId to "1"))
+        val delayedRouter = PrimaryCheckoutRouter(primarySigner) { PrimaryCheckoutConnection(older, primaryRequests, primarySigner) }
+        assertEquals("retry", (runCatching { delayedRouter.checkout(primaryShop, lastCart, lastVersion, "100", primaryMember,
+            ShopAccess.Status.Verified, true) { true } }.exceptionOrNull() as? PrimaryCheckoutFailure)?.reason)
+        assertTrue(!requireNotNull(primaryShop.primaryLocalAuthority()).blocked)
+        val delayedDrain = PrimaryCheckoutProcessor(older, primaryRequests, primarySigner, primaryMember).drainOnce(primaryShop) { true }
+        assertTrue(delayedDrain.retry)
+        assertNull(delayedDrain.blockedReason)
+        assertTrue(!requireNotNull(primaryShop.primaryLocalAuthority()).blocked)
+        assertEquals(1L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        assertNull(primaryShop.receipt(lastCart))
+        val finalRouter = PrimaryCheckoutRouter(primarySigner) { PrimaryCheckoutConnection(primaryClient, primaryRequests, primarySigner) }
+        assertTrue(finalRouter.checkout(primaryShop, lastCart, lastVersion, "100", primaryMember,
+            ShopAccess.Status.Verified, true) { true } is PrimaryCheckoutOutcome.Confirmed)
+        automatic.drainOnce(primaryShop) { true }
+        assertEquals(0L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        assertEquals(originalReceipts + 3, primaryShop.salesForTest().size)
     }
 
     private suspend fun verifyFollowerProjection(primaryShop: Shop, follower: Shop, dbName: String,

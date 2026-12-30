@@ -25,6 +25,12 @@ internal data class PrimaryLocalAuthorityRow(
     fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
 }
 
+/** Compare grants across a network round trip without confusing progress
+ * on the same journal with a replacement installation or authority epoch. */
+internal fun PrimaryLocalAuthorityRow?.sameGrantIdentity(other: PrimaryLocalAuthorityRow?): Boolean =
+    if (this == null || other == null) this == null && other == null
+    else scope() == other.scope() && authorityEpoch == other.authorityEpoch && installationId == other.installationId
+
 /** Immutable signed publication, with the acknowledgement marked separately.
  * Retain operation identity and original cashier even when the pending queue drains.
  * The journal is device-local and is not a portable checkout grant.
