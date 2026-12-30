@@ -17,7 +17,7 @@ failure behaviour has been exercised.
 - **local-only** - never crosses the wire in either direction (queues, cursors, clocks,
   checkpoints, local sequence/enrollment state, locally derived evidence, append-only
   local history with no v2 record type).
-- **legacy-immutable** - replicated only by the pre-v2 legacy stock/receipt protocol,
+- **primary-history** - replicated or projected through the signed primary checkout and stock history protocol,
   whose remote copies are immutable receipts/markers; the local Room row is the
   authoritative history and no v2 LWW record type edits it.
 
@@ -29,13 +29,13 @@ failure behaviour has been exercised.
 | `customer_contact_outbox` | local-only | — | — | — | — | Completed-sale publication journal, never portable. |
 | `attribute_options` | v2-replicated | `options-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Option definitions owned by an attribute; retired travels. |
 | `attribute_values` | v2-replicated | `products-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Rows rebuilt by liveGroupRows from a product's attribute group and history. |
-| `balances` | legacy-immutable | — | — | — | — | onHand projection of immutable stockOperations and stockCheckoutAttempts; inbound via Shop.applyConfirmedStock to applyConfirmedStockProjection; no v2 record type. |
+| `balances` | primary-history | — | — | — | — | Current on-hand projection from the signed primary ledger and bounded stock feed; no independent catalog stock write. |
 | `barcode_aliases` | v2-replicated | `aliases-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Current target per namespace and code. |
 | `barcode_assignments` | local-only | — | — | — | — | Append-only local alias history (revision plus previous target); never published. |
 | `cart_lines` | v2-replicated | `carts-*` | cart | `applyLiveCartRecords` | `queueLiveCartEdit` | Line group inside the cart aggregate. |
 | `cart_sequence` | local-only | — | — | — | — | Per-origin local cart-number sequence. |
 | `carts` | v2-replicated | `carts-*` | cart | `applyLiveCartRecords` | `queueLiveCartEdit` | Header plus lines aggregate; terminal delete intent queued by Shop.closeSoldCart. |
-| `draft_numbers` | legacy-immutable | — | — | — | — | Local daily sequence and optional immutable receipt display label; no v2 cart record or independent wire table. |
+| `draft_numbers` | primary-history | — | — | — | — | Local daily sequence and optional immutable receipt display label; no v2 cart record or independent wire table. |
 | `categories` | v2-replicated | `categories-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Name and position plus soft-delete tombstone. |
 | `category_attributes` | v2-replicated | `attributes-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Definition plus owner (category or product). |
 | `live_record_versions` | local-only | — | — | — | — | Applied v2 evidence and tombstones used for LWW merging; derived, never published. |
@@ -58,9 +58,6 @@ failure behaviour has been exercised.
 | `primary_stock_snapshot_progress` | local-only | — | — | — | — | Resumable fresh-follower stock snapshot progress and sequence handoff. |
 | `primary_history_cursor` | local-only | — | — | — | — | Permission-scoped verified history progress, independent of current stock. |
 | `workspace_access_proof` | local-only | — | — | — | — | Exact server-verified grant and identity for this Room generation; never portable. |
-| `offline_allocations` | local-only | — | — | — | — | Local projection of the server allocation. |
-| `offline_sale_queue` | local-only | — | — | — | — | Offline sale queue drained by the legacy stock outbox. |
-| `online_checkout_receipts` | local-only | — | — | — | — | Local online-receipt ledger. |
 | `opening_stock` | v2-replicated | `openingCosts-*` | private | `applyLiveOpeningCost` | `queueLiveProductEdit` | Quantity and time arrive once through public stockInitializations; immutable Admin-only historical buying cost is bound to that accepted opening. |
 | `product_fitments` | v2-replicated | `products-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Model ids inside the product record. |
 | `product_locations` | v2-replicated | `products-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Location ids inside the product record. |
@@ -71,13 +68,11 @@ failure behaviour has been exercised.
 | `product_photos` | v2-replicated | `productPhotos-*` | private | `applyLivePrivatePhotos` | `publishProductPhotosHead` | Private manifest of fileId/sha276/sizeBytes; blob verified before the row is replaced. |
 | `product_templates` | v2-replicated | `templates-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Catalog JSON plus retired. |
 | `products` | v2-replicated | `products-*` + `productCosts-*` | public + private | `projectLiveRecords` + `applyLivePrivateCost` | `queueLiveProductEdit` | Scalars and category graph are public; buyingPrice is a private record. |
-| `sale_lines` | legacy-immutable | — | — | — | — | Part of the Room-authoritative receipt; sales/<cartId> is an immutable remote marker. |
-| `sales` | legacy-immutable | — | — | — | — | Room receipt engine is authoritative; v2 adds one immutable sales/<cartId> commit marker. |
+| `sale_lines` | primary-history | — | — | — | — | Part of the Room-authoritative receipt; Receipt identity is the signed primary sale operation. |
+| `sales` | primary-history | — | — | — | — | Primary ledger is authoritative; immutable signed receipt history is projected to permitted followers. |
 | `shop_state` | local-only | — | — | — | — | Local dataset/revision state. |
-| `stock_arrivals` | legacy-immutable | — | — | — | — | Append-only arrival receipts plus immutable stockOperations. |
-| `stock_corrections` | legacy-immutable | — | — | — | — | Append-only correction receipts plus immutable stockOperations. |
-| `stock_sync_heads` | local-only | — | — | — | — | Last applied legacy stock head per product. |
-| `stock_sync_outbox` | local-only | — | — | — | — | Legacy stock upload queue. |
+| `stock_arrivals` | primary-history | — | — | — | — | Append-only signed arrival history. |
+| `stock_corrections` | primary-history | — | — | — | — | Append-only signed correction history. |
 | `storage_locations` | v2-replicated | `locations-*` | public | `projectLiveRecords` | `queueLiveProductEdit` | Name plus retired. |
 
 ## Adapter anchors
@@ -99,23 +94,23 @@ failure behaviour has been exercised.
 | Bucket | Tables |
 |---|---|
 | v2-replicated | 16 |
-| legacy-immutable | 6 |
-| local-only | 31 |
+| primary-history | 6 |
+| local-only | 26 |
 | contact-replicated | 1 |
-| Total | 54 |
+| Total | 49 |
 
 ## What the automated gate checks
 
 The JVM test `LiveTableCoverageTest` fails when:
 
-1. The schema's tables are not exactly the 54 classified tables (an unclassified table or
+1. The schema's tables are not exactly the 49 classified tables (an unclassified table or
    a stale matrix row is reported).
 2. A v2-replicated row names a record type that the v2 wire vocabulary does not accept,
    or names an apply/publish adapter method that cannot be found in the compiled class or
    its source declaration.
 3. The documentation matrix drifts from the code-backed matrix in table set, bucket,
    record types, audience or adapter method names, or the Counts table stops showing
-   16 / 6 / 31 / 1 / 54.
+   16 / 6 / 26 / 1 / 49.
 
 ## Is `table-coverage` attestable?
 
@@ -127,7 +122,7 @@ deletion and other per-family semantics are covered by their own tests. It also 
 attest deployment, multi-device convergence, backend activation or Drive restore.
 
 The checklist key is described in [rollout-manifest-template.md](rollout-manifest-template.md) as "every table classified, unclassified fails, both directions"; that is a one-line acceptance criterion, not a table list of its own. This page is the matrix and `LiveTableCoverageTest` is the gate. Read literally, this matrix
-satisfies all three at adapter-presence level: the 54 tables are enumerated from the
+satisfies all three at adapter-presence level: the 49 tables are enumerated from the
 exported schema and each is classified, an unclassified or stale table fails
 `everySchemaTableIsClassified`, and every replicated family names a real apply *and* publish
 adapter which `everyV2FamilyHasVerifiedApplyAndPublishAdapters` resolves in compiled code or
@@ -138,7 +133,7 @@ tests named in the anchors and their own cards.
 ## Reconciliation with docs/sync/implementation-status.md
 
 - Added an "Implemented and exercised" bullet naming this matrix and the JVM gate, with
-  the current 54-table classification and the classification-only scope.
+  the current 49-table classification and the classification-only scope.
 - Replaced the "shared cart aggregates" item in "Still required before claiming the plan
   complete" with the implemented and emulator-exercised marker-ACTIVE path and its
   remaining multi-device/deployed-rules/UI limits.

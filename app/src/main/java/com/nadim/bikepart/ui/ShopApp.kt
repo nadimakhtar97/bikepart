@@ -1095,7 +1095,7 @@ private fun AuthorizedShopApp(
                                                                 try {
                                                                     val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                                                         val diagnostic = com.nadim.bikepart.diagnostics.captureDiagnosticState(
-                                                                            context, model.access.value.status, model.stockSync.value,
+                                                                            context, model.access.value.status, model.primaryDiagnosticState(),
                                                                             model.liveSync.value, model.photoSyncStatus.value,
                                                                         )
                                                                         com.nadim.bikepart.diagnostics.diagnosticShareUri(context, diagnostic)
@@ -1129,12 +1129,12 @@ private fun AuthorizedShopApp(
                                                                         authorized = ::authorized,
                                                                         capture = {
                                                                             val accessStatus = model.access.value.status
-                                                                            val stock = model.stockSync.value
+                                                                            val primary = model.primaryDiagnosticState()
                                                                             val live = model.liveSync.value
                                                                             val photos = model.photoSyncStatus.value
                                                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                                                                 val diagnostic = com.nadim.bikepart.diagnostics.captureDiagnosticState(
-                                                                                    context, accessStatus, stock, live, photos,
+                                                                                    context, accessStatus, primary, live, photos,
                                                                                 )
                                                                                 com.nadim.bikepart.diagnostics.diagnosticShareUri(context, diagnostic)
                                                                             }

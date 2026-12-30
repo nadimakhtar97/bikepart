@@ -3,7 +3,6 @@ package com.nadim.bikepart
 import com.nadim.bikepart.shop.ForeignCartCheckout
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
-import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
@@ -24,7 +23,6 @@ import org.junit.Test
 
 @HiltAndroidTest
 class CheckoutRepositoryTest : HiltShopTest() {
-    @Inject internal lateinit var offlineDevice: OfflineCheckoutDevice
 
     @Test fun inactiveSharedRuntimeDoesNotFallBackToOldCheckoutOrStockWrites() = runBlocking {
         val local = openFixture()
@@ -34,11 +32,6 @@ class CheckoutRepositoryTest : HiltShopTest() {
         val shared = repository.currentShop()
         assertTrue(shared.primarySharedRuntime)
         assertNotSame(local, shared)
-        var oldSubmissions = 0
-        shopSession.checkout = OnlineCheckout { _, _, _, _, _, _ ->
-            oldSubmissions++
-            error("Legacy checkout must never be called")
-        }
         for (online in listOf(false, true)) {
             shopSession.validated.value = online
             val rejected = runCatching { repository.routeCheckout(shared, cart.id, cart.editVersion,
@@ -49,98 +42,9 @@ class CheckoutRepositoryTest : HiltShopTest() {
         assertTrue(runCatching { shared.correctStock("count", product.id,
             com.nadim.bikepart.shop.CorrectionKind.PhysicalCount, "1", "Test count") }.isFailure)
         assertTrue(runCatching { shared.createProduct("Other", shared.snapshot().categories.first().id, "", "1", "10") }.isFailure)
-        assertEquals(0, oldSubmissions)
         assertEquals(product.quantity, shared.snapshot().products.single().quantity)
         assertNull(shared.receipt(cart.id))
         assertEquals(cart.id, shared.snapshot().carts.single().id)
-    }
-
-    @Test fun validatedCheckoutKeepsOnlineRecoveryAfterConnectivityLoss() = runBlocking {
-        val shop = openFixture()
-        val cart = cartFor(shop)
-        shopSession.validated.value = true
-        var submissions = 0
-        shopSession.checkout = OnlineCheckout { active, id, version, cash, actor, _ ->
-            submissions++
-            if (submissions == 1) {
-                active.prepareOnlineCheckout(id, version, cash, actor)
-                shopSession.validated.value = false
-                throw IOException("Connection lost during checkout")
-            }
-            active.acknowledgeStockSync(id)
-            CheckoutCompletion(active.checkoutNew(id, version, cash), freshlyCommitted = true)
-        }
-
-        val failed = runCatching { repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true } }
-        assertTrue(failed.exceptionOrNull() is IOException)
-        assertEquals(1, submissions)
-        assertNull(shop.receipt(cart.id))
-        assertEquals(cart.id, shop.stockSyncOutbox().single().operationId)
-
-        val offlineAttempt = runCatching { repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true } }
-        assertTrue(offlineAttempt.isFailure)
-        assertEquals(1, submissions)
-        assertNull(shop.receipt(cart.id))
-
-        shopSession.validated.value = true
-        val completion = repository.checkoutCompletion(shop, cart.id, cart.editVersion, "10", actor) { true }
-        assertEquals(2, submissions)
-        assertEquals(completion.sale, shop.receipt(cart.id))
-        assertFalse("An existing submitted attempt is not eligible for automatic WhatsApp", completion.freshlyCommitted)
-        assertTrue(shop.stockSyncOutbox().isEmpty())
-    }
-
-    @Test fun backgroundConfirmationRecoversOnlyTheLocallyAttemptedReceiptForItsCashier() = runBlocking {
-        val shop = openFixture()
-        val historical = cartFor(shop, productTitle = "Oil filter")
-        shop.checkoutNew(historical.id, historical.editVersion, "10")
-        val cart = cartFor(shop)
-        val attempt = shop.prepareOnlineCheckout(cart.id, cart.editVersion, "10", actor)
-        val productId = cart.lines.single().productId
-        val settledLines = mapOf(productId to mapOf("beforeBalance" to 2L, "resultBalance" to 1L, "resultRevision" to 1L))
-        val cashier = ShopMembership(actor, ShopRole.Owner, setOf(ShopPermission.Checkout))
-        assertNull(shop.observeCheckoutReceipt(cart.id, actor, offlineDevice.designationId).first())
-        assertFalse(shop.applyConfirmedSale(attempt.datasetId, attempt.payload, settledLines,
-            settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = "another-account"))
-        assertEquals(cart.id, shop.snapshot().carts.single().id)
-        assertTrue(shop.applyConfirmedSale(attempt.datasetId, attempt.payload, settledLines,
-            settleStock = true, acknowledgeQueuedSale = true, confirmedActorUid = actor))
-        assertEquals(0, shop.snapshot().carts.size)
-        assertTrue(shop.stockSyncOutbox().isEmpty())
-        val receipt = shop.observeCheckoutReceipt(cart.id, actor, offlineDevice.designationId).first()
-        assertEquals(cart.id, receipt?.cartId)
-        assertNull(shop.observeCheckoutReceipt(cart.id, "another-account", offlineDevice.designationId).first())
-        assertNull(shop.observeCheckoutReceipt(historical.id, actor, offlineDevice.designationId).first())
-        assertNull(shop.observeHistoricalReceipt(cashier, cart.id).first())
-        val capture = shop.captureLocalBackup()
-        shop.validateLocalRestore(capture.file).use { staged -> shop.activateRestore(staged, confirmed = true) }
-        val restored = withTimeout(10_000) { repository.activeShop.first { it != null && it !== shop } }!!
-        assertEquals(receipt, restored.receipt(cart.id))
-        assertNull(restored.observeCheckoutReceipt(cart.id, actor, offlineDevice.designationId).first())
-    }
-
-    @Test fun unvalidatedCheckoutUsesThePhonesOfflineStockAllocation() = runBlocking {
-        val shop = openFixture()
-        val cart = cartFor(shop)
-        val productId = cart.lines.single().productId
-        val designation = offlineDevice.designationId
-        shop.applyConfirmedStock(shop.snapshot().datasetId, productId, 2, 1, "allocation",
-            allocationDesignationId = designation, allocatedQuantity = 1)
-
-        shopSession.checkout = OnlineCheckout { _, _, _, _, _, _ -> error("Unvalidated checkout contacted the server") }
-        shopSession.validated.value = false
-
-        val completed = repository.checkoutCompletion(shop, cart.id, cart.editVersion, "10", actor) { true }
-        val receipt = completed.sale
-        assertTrue("Fresh offline checkout can offer a consented receipt", completed.freshlyCommitted)
-        assertEquals(cart.id, receipt.cartId)
-        assertEquals(1L, shop.snapshot().products.single { it.id == productId }.quantity)
-        assertEquals(0L, shop.snapshot().offlineStockAllocations.getValue(productId).remaining)
-        assertEquals(actor, shop.stockSyncOutbox().single().actorUid)
-        val cashier = ShopMembership(actor, ShopRole.Owner, emptySet())
-        assertNull(shop.observeHistoricalReceipt(cashier, cart.id).first())
-        assertEquals(receipt, shop.observeCheckoutReceipt(cart.id, actor, designation).first())
-        assertNull(shop.observeCheckoutReceipt(cart.id, "another-account", designation).first())
     }
 
     @Test fun restoreReopensTheActiveGenerationEvenForTheSameDataset() = runBlocking {

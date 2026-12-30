@@ -61,8 +61,6 @@ class PrimaryCheckoutLedgerTest {
             val sale = shop.checkoutAsPrimary(scope, device, owner, cart, version, "800") { true }
             assertEquals(cart, sale.id)
             assertEquals(0L, shop.snapshot().products.single { it.id == product }.quantity)
-            assertTrue(shop.snapshot().offlineStockAllocations.isEmpty())
-            assertTrue(shop.stockSyncOutbox().isEmpty()) // legacy route must not also upload.
             val row = shop.pendingPrimaryLedger().single()
             assertEquals(1L, row.sequence)
             assertEquals(cart, row.operationId)
@@ -95,7 +93,6 @@ class PrimaryCheckoutLedgerTest {
             val av = shop.saveCart(a, 0, "", mapOf(product to "1"))
             val bv = shop.saveCart(b, 0, "", mapOf(product to "1"))
             assertTrue(runCatching { shop.checkoutNew(a, av, "80", owner.uid) }.isFailure)
-            assertTrue(runCatching { shop.prepareOnlineCheckout(a, av, "80", owner.uid) }.isFailure)
             assertTrue(runCatching { shop.checkoutAsPrimary(scope, device, staff, a, av, "80") { true } }.isFailure)
             assertTrue(runCatching { shop.checkoutAsPrimary(scope, device, owner, a, av, "80") { false } }.isFailure)
             val outcomes = coroutineScope {
@@ -134,7 +131,7 @@ class PrimaryCheckoutLedgerTest {
     }
 
 
-    @Test fun remoteLegacyStockHistoryCannotCreatePrimaryStockAndBackupNeverCopiesAuthority() = runBlocking {
+    @Test fun localStockWritersCannotBypassPrimaryAndBackupNeverCopiesAuthority() = runBlocking {
         withShop { shop, context, name ->
             val product = shop.createProduct("Synthetic stock", shop.snapshot().categories.first().id, "", "10", "80")
             val device = signer()
@@ -142,10 +139,6 @@ class PrimaryCheckoutLedgerTest {
             val cart = shop.createCart()
             val version = shop.saveCart(cart, 0, "", mapOf(product to "2"))
             shop.checkoutAsPrimary(scope, device, owner, cart, version, "160") { true }
-            assertTrue(!shop.applyConfirmedStock(scope.datasetId, product, 10L, 0L, "old-confirmation"))
-            val accepted = shop.applyConfirmedStockOperation(scope.datasetId, UUID.randomUUID().toString(), owner.uid,
-                "arrival", product, """{"quantity":1,"recordedAt":0,"unitCostRupees":0}""", 8L, 9L)
-            assertTrue("Old arrival must not mutate primary ledger", !accepted)
             assertEquals(8L, shop.snapshot().products.single { it.id == product }.quantity)
             assertTrue(runCatching { shop.receiveStock(UUID.randomUUID().toString(), product, "1", "5", actorUid = owner.uid) }.isFailure)
             assertTrue(runCatching { shop.createProduct("Unjournaled stock", shop.snapshot().categories.first().id, "", "1", "80") }.isFailure)
@@ -232,7 +225,6 @@ class PrimaryCheckoutLedgerTest {
             assertEquals(listOf("arrival", "correction", "sale"), journal.map { it.kind })
             assertEquals(listOf(1L, 2L, 3L), journal.map { it.sequence })
             assertEquals(10L, shop.snapshot().products.single().quantity)
-            assertTrue(shop.stockSyncOutbox().isEmpty())
             assertTrue(runCatching { shop.receiveStockAsPrimary(scope, device, authorized, arrival, product, "4", "20") { true } }.isFailure)
         }
     }
@@ -292,7 +284,6 @@ class PrimaryCheckoutLedgerTest {
             val version = shop.saveCart(cart, 0L, "", mapOf(product to "1"))
             assertTrue(runCatching { shop.checkoutAsPrimary(scope, device, receivingStaff, cart, version, "90") { true } }.isFailure)
             assertEquals(13L, shop.snapshot().products.single().quantity)
-            assertTrue(shop.stockSyncOutbox().isEmpty())
         }
     }
 
@@ -325,7 +316,6 @@ class PrimaryCheckoutLedgerTest {
             assertEquals(7L, shop.snapshot().products.single().quantity)
             assertEquals(listOf("catalog-stock", "sale"), shop.pendingPrimaryLedger().map { it.kind })
             assertEquals(listOf(1L, 2L), shop.pendingPrimaryLedger().map { it.sequence })
-            assertTrue(shop.stockSyncOutbox().isEmpty())
         }
     }
 
@@ -572,7 +562,6 @@ class PrimaryCheckoutLedgerTest {
             val sale = JSONObject(journal.payload)
             assertEquals(sold.cashierUid, sale.getString("cashierUid"))
             assertEquals(sold.requestId, sale.getJSONObject("secondaryRequest").getString("requestId"))
-            assertTrue(shop.stockSyncOutbox().isEmpty())
             val backup = java.io.File(context.cacheDir, "mediated-backup-${UUID.randomUUID()}")
             try {
                 val contents = LocalBackup.read(context, shop.captureLocalBackup(backup).file)

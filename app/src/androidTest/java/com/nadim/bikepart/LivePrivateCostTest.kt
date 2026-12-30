@@ -147,28 +147,6 @@ class LivePrivateCostTest {
         }
     }
 
-    @Test fun oldHistoryWithoutAcceptedPrivateCostRetainsExistingFallback() = runBlocking {
-        val name = "legacy-arrival-cost-fallback-${UUID.randomUUID()}.db"
-        try {
-            Shop.open(context, name).use { shop ->
-                val category = shop.snapshot().categories.first().id
-                val id = shop.createProduct("Synthetic legacy cost", category, "", "3", "150", buyingPriceRupees = "100")
-                val dataset = shop.snapshot().datasetId
-                val arrival = UUID.randomUUID().toString()
-                val payload = JSONObject().put("quantity", 2).put("before", 3).put("after", 5)
-                    .put("unitCostRupees", 120).put("recordedAt", 1_000).toString()
-                repeat(2) {
-                    assertTrue(shop.applyConfirmedStockOperation(dataset, arrival, "synthetic-admin",
-                        "arrival", id, payload, 3, 5))
-                }
-                assertEquals(120L, shop.snapshot().products.single { it.id == id }.buyingPriceRupees)
-                assertEquals(3L, shop.snapshot().products.single { it.id == id }.quantity)
-                assertEquals(100L, shop.openingHistory(id).single().buyingPriceRupees)
-                assertEquals(120L, shop.observeArrivalHistory(id).first().rows.single().unitCostRupees)
-            }
-        } finally { context.deleteDatabase(name) }
-    }
-
     @Test fun ownerCannotApplyPrivateAudienceCommitToRoom() = runBlocking {
         val name = "live-private-denied-${UUID.randomUUID()}.db"
         try {

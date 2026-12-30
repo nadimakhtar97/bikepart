@@ -11,12 +11,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalBackupTest {
-    @Test fun reopeningPreservesSalesAndPendingCheckoutWithoutGrantingReceiptOwnership() = runBlocking {
+    @Test fun reopeningPreservesSalesAndUnfinishedDraftWithoutGrantingReceiptOwnership() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "checkout-reopen-${UUID.randomUUID()}.db"
         try {
             lateinit var sale: Sale
-            lateinit var pending: StockSyncOutboxRow
+            lateinit var pending: String
             Shop.open(context, name).use { shop ->
                 val product = shop.createProduct("Brake pads", shop.snapshot().categories.first().id, "", "2", "10")
                 val sold = shop.createCart()
@@ -24,13 +24,13 @@ class LocalBackupTest {
                 sale = shop.checkoutNew(sold, soldVersion, "10")
                 val cart = shop.createCart()
                 val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
-                pending = shop.prepareOnlineCheckout(cart, version, "10", "cashier")
+                pending = cart
             }
             val path = context.getDatabasePath(name)
             Shop.open(context, name).use { shop ->
                 assertEquals(sale, shop.receipt(sale.cartId))
-                assertEquals(pending, shop.stockSyncOutbox().single())
-                assertNull(shop.observeCheckoutReceipt(sale.cartId, "cashier", "").first())
+                assertEquals(pending, shop.snapshot().carts.single().id)
+                assertNull(shop.observePrimaryCheckoutReceipt(sale.cartId, "cashier").first())
             }
             android.database.sqlite.SQLiteDatabase.openDatabase(path.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
                 db.rawQuery("PRAGMA integrity_check", null).use {
@@ -249,7 +249,7 @@ class LocalBackupTest {
         } finally { context.deleteDatabase(name); destination.deleteRecursively() }
     }
 
-    @Test fun restoreReconcilesRemoteResetWithoutConfirmationRows() = runBlocking {
+    @Test fun restorePreservesExactLocalStockAfterSaleAndCorrection() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "reset-sale-${UUID.randomUUID()}.db"
         val destination = File(context.cacheDir, name)
@@ -259,18 +259,13 @@ class LocalBackupTest {
                 val datasetId = shop.snapshot().datasetId
                 val cart = shop.createCart()
                 shop.saveCart(cart, 0, "", mapOf(product to "1"))
-                val attempt = shop.prepareOnlineCheckout(cart, 1, "80", "owner")
-                shop.correctStock("counted-loss", product, CorrectionKind.Loss, "2", "Missing", "admin")
-                shop.markStockSyncConflict("counted-loss", "insufficient-stock", 0)
-                val lines = mapOf(product to mapOf(
-                    "beforeBalance" to 5L, "resultBalance" to 4L, "resultRevision" to 1L,
-                ))
-                assertEquals(true, shop.applyConfirmedSale(datasetId, attempt.payload, lines,
-                    settleStock = true, confirmedActorUid = "owner"))
-                assertEquals(4L, shop.snapshot().products.single().quantity)
+                shop.correctStock("counted-loss", product, CorrectionKind.Loss, "2", "Missing")
+                val current = shop.snapshot().carts.single { it.id == cart }
+                shop.checkout(cart, current.editVersion, "80")
+                assertEquals(2L, shop.snapshot().products.single().quantity)
                 val capture = shop.captureLocalBackup(destination)
                 RestoreValidation.prepare(context, capture.file, context.cacheDir).use { restored ->
-                    assertEquals(4L, restored.snapshot.products.single().quantity)
+                    assertEquals(2L, restored.snapshot.products.single().quantity)
                 }
             }
         } finally {

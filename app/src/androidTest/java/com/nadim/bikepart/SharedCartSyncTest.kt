@@ -34,7 +34,6 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.canonicalLiveJson
 import com.nadim.bikepart.sync.LiveSyncSession
-import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.SharedShop
@@ -381,8 +380,7 @@ class SharedCartSyncTest {
                 val product = shop.snapshot().products.single { it.id == productId }
                 assertTrue(shop.stageLiveCommit(productCommit(session, 1, productId, product.sku,
                     product.title, product.description, product.categoryId, 90, 1), session) { true })
-                assertTrue(shop.applyConfirmedStock(session.datasetId, productId, 2, 1,
-                    UUID.randomUUID().toString()))
+                assertEquals(1L, applySyntheticPrimaryStock(shop, session.epoch, productId, 2))
 
                 val clamped = shop.snapshot().carts.single { it.id == cartId }
                 assertEquals(2L, clamped.lines.single().quantity)
@@ -467,7 +465,6 @@ class SharedCartDraftTest : HiltShopTest() {
     @Inject internal lateinit var automaticBackup: AutomaticBackup
     @Inject internal lateinit var driveTransports: DriveTransportFactory
     @Inject internal lateinit var syncCoordinator: ShopSyncCoordinator
-    @Inject internal lateinit var offlineDevice: Provider<OfflineCheckoutDevice>
     @Inject internal lateinit var firebaseAuth: FirebaseAuth
     @Inject internal lateinit var sharedShop: SharedShop
     @Inject internal lateinit var printerFactory: UsbLabelPrinter.Factory

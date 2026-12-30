@@ -1,6 +1,9 @@
 package com.nadim.bikepart.diagnostics
 
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.sync.PrimaryCheckoutDrain
+import com.nadim.bikepart.sync.PrimaryRequestDashboard
+import com.nadim.bikepart.sync.PrimaryRequestGroup
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -9,7 +12,7 @@ import kotlinx.serialization.json.Json
 internal enum class DiagnosticEvent {
     ACCESS_CHECKING, ACCESS_VERIFIED, ACCESS_OFFLINE, ACCESS_MISSING, ACCESS_FAILED,
     CAMERA_LAUNCHED, CAMERA_RECEIVED, CAMERA_CANCELLED, CAMERA_EMPTY_RESULT, CAMERA_LAUNCH_FAILED,
-    CAMERA_PERMISSION_DENIED, LIVE_SYNC_ACTIVE, LIVE_SYNC_INACTIVE, LIVE_SYNC_REJECTED, STOCK_SYNC_REJECTED,
+    CAMERA_PERMISSION_DENIED, LIVE_SYNC_ACTIVE, LIVE_SYNC_INACTIVE, LIVE_SYNC_REJECTED,
 }
 
 internal class DiagnosticEventBuffer(private val capacity: Int = 64) {
@@ -44,14 +47,29 @@ internal class DiagnosticUnlock {
     }
 }
 
-/** Never copy an arbitrary conflict code into an export; unknowns use one generic label. */
-internal fun diagnosticConflictCounts(codes: List<String?>): Map<String, Int> = codes
-    .map { code -> when (code) {
-        "stock-count-changed", "stock-changed", "insufficient-stock", "stock-below-offline-allocation",
-        "missing-stock-head", "different-dataset", "invalid-stock-head", "operation-id-reused",
-        "quantity-overflow", "denied", "unsupported-normalization-runtime" -> code
-        else -> "other"
-    } }.groupingBy { it }.eachCount()
+/** Only fixed protocol labels and aggregate counts leave the phone. An unavailable
+ * dashboard is different from zero outstanding work. No raw payloads or IDs. */
+@Serializable
+internal data class PrimaryDiagnosticOverview(
+    val state: String,
+    val retry: Boolean,
+    val blockedReason: String?,
+    val waiting: Long?,
+    val processing: Long?,
+    val attention: Long?,
+)
+
+internal fun primaryDiagnosticOverview(drain: PrimaryCheckoutDrain?, dashboard: PrimaryRequestDashboard?): PrimaryDiagnosticOverview {
+    val state = drain?.state?.takeIf { it in setOf("primary", "follower", "not-ready", "blocked", "waiting", "retry", "draining", "retired") } ?: "unavailable"
+    val reason = drain?.blockedReason?.let { value ->
+        value.takeIf { it in setOf("authority-changed", "authority-not-ready", "checkout-permission-required",
+            "local-drain-pending", "authority-drain-pending", "original-actor-required", "permission-denied",
+            "local-projection-waiting", "stock-changed", "insufficient-stock") } ?: "other"
+    }
+    fun total(group: PrimaryRequestGroup): Long? = dashboard?.let { it.total("incoming", group) + it.total("outgoing", group) }
+    return PrimaryDiagnosticOverview(state, drain?.retry == true, reason, total(PrimaryRequestGroup.Waiting),
+        total(PrimaryRequestGroup.Processing), total(PrimaryRequestGroup.Attention))
+}
 
 @Serializable
 internal data class DiagnosticState(
@@ -65,15 +83,12 @@ internal data class DiagnosticState(
     val photoSyncStatus: String,
     val liveSyncActive: Boolean,
     val liveSyncEnrolled: Boolean,
-    val stockPending: Int,
-    val offlineSalesPending: Int,
-    val stockRejected: Int,
+    val primaryCheckout: PrimaryDiagnosticOverview,
     val liveHeld: Int,
     val liveQueued: Int,
     val liveAwaitingResult: Int,
     val liveRejected: Int,
     val unsupportedNormalizationRuntime: Boolean,
-    val stockConflictReasons: Map<String, Int>,
     val memory: DiagnosticMemory?,
     val lastExit: DiagnosticExit?,
     val recentEvents: List<DiagnosticEvent>,

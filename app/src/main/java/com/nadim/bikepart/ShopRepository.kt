@@ -10,7 +10,6 @@ import com.nadim.bikepart.shop.SalesFilter
 import com.nadim.bikepart.shop.SalesHistoryWindow
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
-import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.allowsStockRequest
@@ -62,7 +61,6 @@ internal class ShopRepository @Inject constructor(
     private val session: ShopSession,
     private val opener: ShopOpener,
     private val connectivity: ValidatedConnectivity,
-    private val offlineDevice: Provider<OfflineCheckoutDevice>,
 ) {
     private val storageMutex = Mutex()
     private val _activeShop = MutableStateFlow<Shop?>(null)
@@ -145,13 +143,12 @@ internal class ShopRepository @Inject constructor(
     fun observeCheckoutReceipt(shop: Shop, cartId: String, member: ShopMembership): Flow<Sale?> =
         if (member.allows(ShopPermission.Checkout) && isCurrent(shop)) {
             if (session.primaryCheckoutEnabled) shop.observePrimaryCheckoutReceipt(cartId, member.uid).untilShopReplaced(null)
-            else shop.observeCheckoutReceipt(cartId, member.uid, offlineDevice.get().designationId).untilShopReplaced(null)
+            else flowOf(null)
         } else flowOf(null)
 
     /**
      * Check the current shop and cashier and reject drafts owned by another phone.
-     * In a shared shop, only an attempt that starts without a validated connection can use
-     * offline stock. Losing the connection after submission leaves the online outcome uncertain.
+     * This local-only helper cannot be used by a shared shop. Shared checkout uses routeCheckout.
      */
     suspend fun checkout(
         shop: Shop,
@@ -367,31 +364,9 @@ internal class ShopRepository @Inject constructor(
         }
         check(isCurrent(shop) && actorCurrent()) { "Checkout session changed" }
         shop.assertCartCheckoutOrigin(cartId)
-        // An existing receipt or previously submitted durable online attempt is recovery,
-        // not a new event eligible for opening another app.
-        val recovered = shop.receipt(cartId) != null || shop.stockSyncOutbox().any {
-            it.operationId == cartId && it.kind == com.nadim.bikepart.shop.ONLINE_CHECKOUT_ATTEMPT
-        }
-        val online = connectivity.isValidated()
-        val checkout = session.onlineCheckout()
-        val route = when {
-            checkout == null -> "local"
-            online -> "online"
-            else -> "offline"
-        }
-        Timber.d("step=route outcome=$route")
-        return when {
-            checkout == null -> CheckoutCompletion(shop.checkoutNew(cartId, expectedVersion, cash), true)
-            online -> withRemoteSubmissions(shop, actorCurrent) {
-                checkout.submit(shop, cartId, expectedVersion, cash, actorUid) {
-                    isCurrent(shop) && actorCurrent()
-                }
-            }
-            else -> CheckoutCompletion(shop.checkoutOffline(cartId, expectedVersion, cash, offlineDevice.get(), actorUid), true)
-        }.let { completion ->
-            Timber.d("step=receipt outcome=committed")
-            completion.copy(freshlyCommitted = completion.freshlyCommitted && !recovered)
-        }
+        val recovered = shop.receipt(cartId) != null
+        val sale = shop.checkoutNew(cartId, expectedVersion, cash)
+        return CheckoutCompletion(sale, freshlyCommitted = !recovered)
     }
 
     suspend fun close() {

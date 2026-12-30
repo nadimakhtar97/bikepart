@@ -63,7 +63,10 @@ class LiveSyncDeleteTest {
         val portable = com.nadim.bikepart.shop.LocalBackup.read(context, capture.file)
         assertEquals("1", portable.tables.getValue("products").records.single()["deleted"])
         assertFalse(portable.tables.containsKey("live_sync_outbox"))
-        shop.validateLocalRestore(capture.file).use { staged -> assertEquals(expected, staged.snapshot) }
+        shop.validateLocalRestore(capture.file).use { staged ->
+            assertEquals("", staged.snapshot.localOriginDeviceId)
+            assertEquals(expected.copy(localOriginDeviceId = ""), staged.snapshot)
+        }
     } }
 
     @Test fun existingReceiptRemainsIdempotentlyReadableAfterProductDeletion() = runBlocking { withShop { shop, _ ->
@@ -128,7 +131,7 @@ class LiveSyncDeleteTest {
         shop.saveCart(cart, 0, "Synthetic deleted lines", mapOf(first to "1", second to "1"))
         shop.deleteProduct(first, admin)
         shop.deleteProduct(second, admin)
-        assertTrue(shop.applyConfirmedStock(shop.snapshot().datasetId, first, 0, 1, UUID.randomUUID().toString()))
+        assertEquals(1L, applySyntheticPrimaryStock(shop, UUID.randomUUID().toString(), first, 0))
         assertEquals("Deleted lines must remain until explicitly removed even when stock reaches zero", 2, shop.snapshot().carts.single().lines.size)
         val current = shop.snapshot().carts.single()
         shop.saveCart(cart, current.editVersion, current.customer, mapOf(first to "1", second to "0"))

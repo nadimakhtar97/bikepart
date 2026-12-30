@@ -20,7 +20,6 @@ import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.shop.isForeignOrigin
-import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.ui.carts.CartRoute
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import java.util.UUID
@@ -76,12 +75,6 @@ class SharedCartCheckoutTest {
                 assertTrue(shop.snapshot().carts.any { it.id == cartId })
                 assertNull(shop.receipt(cartId))
                 assertTrue("No sale may be written for a rejected foreign cart", shop.salesForTest().isEmpty())
-
-                val onlineError = runCatching {
-                    shop.prepareOnlineCheckout(cartId, version, "25", "synthetic-member")
-                }.exceptionOrNull()
-                assertForeignCartCheckout(requireNotNull(onlineError) { "Foreign online checkout was allowed" })
-                assertTrue(shop.stockSyncOutbox().isEmpty())
 
                 val editedVersion = shop.saveCart(cartId, version, "Edited elsewhere", mapOf(productId to "1"))
                 assertEquals(version + 1, editedVersion)
@@ -157,71 +150,6 @@ class SharedCartCheckoutTest {
         compose.waitForIdle()
         compose.onNodeWithTag("cart-origin-checkout-blocked").assertDoesNotExist()
         compose.onNode(checkoutButton).assertIsEnabled()
-    }
-
-    @Test
-    fun offlineSaleStillRequiresOriginAndAllocationProof() = runBlocking {
-        val name = "shared-cart-offline-proof-${UUID.randomUUID()}.db"
-        try {
-            Shop.open(context, name).use { shop ->
-                val category = shop.snapshot().categories.first().id
-                val product = shop.createProduct("Synthetic allocation pad", category, "", "3", "40")
-                val designated = OfflineCheckoutDevice("a".repeat(64))
-                val foreign = OfflineCheckoutDevice("b".repeat(64))
-                shop.installOfflineAllocation(designated.designationId, mapOf(product to 2L))
-                val cart = shop.createCart()
-                val version = shop.saveCart(cart, 0, "", mapOf(product to "1"))
-
-                // A caller that only knows the public designation hash must not spend the secret owner's allocation.
-                assertRejected("hash-only caller must not sell") {
-                    shop.checkoutOffline(cart, version, "40", OfflineCheckoutDevice(designated.designationId), "actor")
-                }
-                assertTrue("A hash-only rejection must not write a sale", shop.salesForTest().isEmpty())
-                assertTrue("A hash-only rejection must not queue stock sync", shop.stockSyncOutbox().isEmpty())
-                assertTrue("A hash-only rejection must not queue an offline sale", shop.queuedOfflineSales().isEmpty())
-                assertEquals(3L, shop.snapshot().products.single { it.id == product }.quantity)
-                assertEquals(2L, shop.snapshot().offlineStockAllocations.getValue(product).remaining)
-                assertTrue("The cart must stay open after a hash-only rejection", shop.snapshot().carts.any { it.id == cart })
-
-                // A cart owned by another installation still cannot be sold offline, even with the allocation secret.
-                val localOrigin = shop.snapshot().localOriginDeviceId
-                val foreignOrigin = foreign.designationId
-                SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
-                    db.execSQL("UPDATE carts SET originDeviceId = ? WHERE id = ?", arrayOf(foreignOrigin, cart))
-                }
-                assertEquals(foreignOrigin, shop.snapshot().carts.single { it.id == cart }.originDeviceId)
-                val foreignError = runCatching {
-                    shop.checkoutOffline(cart, version, "40", designated, "actor")
-                }.exceptionOrNull()
-                assertForeignCartCheckout(requireNotNull(foreignError) { "Foreign cart offline checkout was allowed" })
-                assertTrue("A foreign-origin rejection must not write a sale", shop.salesForTest().isEmpty())
-                assertTrue("A foreign-origin rejection must not queue work", shop.stockSyncOutbox().isEmpty())
-                assertTrue("A foreign-origin rejection must not queue an offline sale", shop.queuedOfflineSales().isEmpty())
-                assertEquals(3L, shop.snapshot().products.single { it.id == product }.quantity)
-                assertEquals(2L, shop.snapshot().offlineStockAllocations.getValue(product).remaining)
-                assertTrue("The cart must stay open after a foreign-origin rejection", shop.snapshot().carts.any { it.id == cart })
-                SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, 0).use { db ->
-                    db.execSQL("UPDATE carts SET originDeviceId = ? WHERE id = ?", arrayOf(localOrigin, cart))
-                }
-
-                // The designated origin succeeds exactly once and a retry returns the same receipt.
-                val sale = shop.checkoutOffline(cart, version, "40", designated, "actor")
-                assertEquals(sale, shop.checkoutOffline(cart, version, "40", designated, "actor"))
-                assertRejected("a different actor must not recover another cashier's offline sale") {
-                    shop.checkoutOffline(cart, version, "40", designated, "other-actor")
-                }
-                assertEquals(1, shop.salesForTest().size)
-                val queuedOffline = shop.queuedOfflineSales()
-                assertEquals(1, queuedOffline.size)
-                assertEquals(sale.id, queuedOffline.single().saleId)
-                assertEquals(1, shop.stockSyncOutbox().count { it.operationId == sale.id })
-                assertEquals(2L, shop.snapshot().products.single { it.id == product }.quantity)
-                assertEquals(1L, shop.snapshot().offlineStockAllocations.getValue(product).remaining)
-                assertTrue("The sold cart must close", shop.snapshot().carts.none { it.id == cart })
-            }
-        } finally {
-            context.deleteDatabase(name)
-        }
     }
 
     private suspend fun assertRejected(message: String, action: suspend () -> Unit) {
