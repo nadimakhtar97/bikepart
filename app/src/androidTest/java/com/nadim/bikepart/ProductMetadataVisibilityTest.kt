@@ -161,7 +161,18 @@ class ProductMetadataVisibilityTest(
         compose.onNodeWithText("missing-product-id").assertDoesNotExist()
         compose.onNodeWithText("missing-template-id").assertDoesNotExist()
         compose.onNodeWithText("Product unavailable").assertExists()
-        compose.onNodeWithText("Template unavailable").assertExists()
+        val expectedTemplateLabel = if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) {
+            "Template unavailable"
+        } else {
+            "Product template (disabled)"
+        }
+        compose.onNodeWithText(expectedTemplateLabel).assertExists()
+        for (value in listOf("missing-product-id", "missing-template-id")) {
+            compose.onAllNodesWithText(value, substring = true, useUnmergedTree = true)
+                .assertCountEquals(0)
+            compose.onAllNodesWithContentDescription(value, substring = true, useUnmergedTree = true)
+                .assertCountEquals(0)
+        }
     }
 
     @Test
@@ -172,7 +183,7 @@ class ProductMetadataVisibilityTest(
     }
 
     @Test
-    fun receiptHidesProductIdentifiersButKeepsReceiptReferenceAndSnapshot() {
+    fun receiptHidesInternalIdentifiersButKeepsDisplayNumberAndSnapshot() {
         val sale = Sale(
             "receipt-reference", cart.id, cart.number, "Test customer", 1_700_000_000_000L,
             1, 250, 300, 50,
@@ -183,11 +194,17 @@ class ProductMetadataVisibilityTest(
                 )
             )
         )
-        show { SaleReceipt(sale.copy(customerPhone = "+1 202 555 0100"), history = {}) }
+        show { SaleReceipt(sale.copy(customerPhone = "+1 202 555 0100", displayNumber = 42), history = {}) }
         compose.onNodeWithText("Customer phone: +1 202 555 0100").assertExists()
         compose.onNodeWithText("Original sale title").assertExists()
         compose.onNodeWithText("Original description", substring = true).assertExists()
-        compose.onNodeWithText(sale.id, substring = true).assertExists()
+        compose.onNodeWithText("Cash sale · Sale 42").assertExists()
+        for (value in listOf(sale.id, sale.cartId)) {
+            compose.onAllNodesWithText(value, substring = true, useUnmergedTree = true)
+                .assertCountEquals(0)
+            compose.onAllNodesWithContentDescription(value, substring = true, useUnmergedTree = true)
+                .assertCountEquals(0)
+        }
         assertNoProductIdentifiers()
     }
 
