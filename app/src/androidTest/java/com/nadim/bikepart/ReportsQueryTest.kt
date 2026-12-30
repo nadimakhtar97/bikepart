@@ -6,6 +6,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.ArrivalRow
@@ -252,6 +258,33 @@ class ReportsQueryTest {
         compose.onAllNodesWithText("₹200").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
         compose.onNode(hasScrollToKeyAction()).performScrollToKey("daily:$today")
         database.close()
+    }
+
+    @Test fun restockRowShowsCompleteStockAndMovementDetailsAtLargeText() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
+        val session = runBlocking {
+            val shop = Shop.staged(context, database, context.cacheDir)
+            product(database.dao(), "readable", "Front brake lever", 450, threshold = 5, qty = 2)
+            SalesReadSession(shop, reader)
+        }
+        try {
+            compose.setContent {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                    BikepartTheme { ReportsRoute(session, { _, _ -> }, {}, {}) }
+                }
+            }
+            compose.waitUntil(timeoutMillis = 10_000) {
+                compose.onAllNodesWithText(context.getString(R.string.report_sales_amount)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(hasScrollToKeyAction()).performScrollToKey("low:readable")
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(context.getString(R.string.report_movements, "0", "0", "0"),
+                substring = true, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertTrue("Restock details must be readable without ellipsis or clipping", layouts.isNotEmpty() && layouts.all { !it.hasVisualOverflow })
+        } finally { database.close() }
     }
 
     private fun staged(block: suspend (Shop, ShopDao) -> Unit) = runBlocking {
