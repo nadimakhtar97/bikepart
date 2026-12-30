@@ -225,3 +225,14 @@ See [UI guidelines](docs/ui-guidelines.md) for rendered-screen verification.
 Instrumented tests live in `app/src/androidTest`. Running them requires a
 connected Android device or an emulator with a compatible system image; they are
 not needed to assemble the APK.
+
+## Functions unit checks on Windows
+
+Open [Git Bash](https://gitforwindows.org/) at the BikePart checkout root (not a PowerShell command). Check `node --version` matches the pinned [Node version](functions/.node-version), then run the same local unit check as PR CI:
+
+```bash
+node --version
+bash tools/ci/test-functions.sh
+```
+
+The script checks Unicode runtime parity, downloads and verifies the pinned reference artifact, installs dependencies and runs unit tests. If using WSL instead, use a separate Linux checkout and Linux Node; don't mix Windows and WSL `node_modules`. No Firebase credentials, Android Studio or emulator are needed. A green summary does not deploy or verify hosted sync. See the [local emulator guide](tools/firestore/README.md) and [connected Staging runbook](docs/sync/connected-staging.md).
