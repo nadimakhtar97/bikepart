@@ -1,5 +1,6 @@
 package com.nadim.bikepart.shop
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -21,6 +22,8 @@ internal data class PrimaryLocalAuthorityRow(
     val lastLocalSequence: Long = 0,
     val lastConfirmedSequence: Long = 0,
     val blocked: Boolean = false,
+    @ColumnInfo(defaultValue = "'active'") val drainState: String = "active",
+    val sealedDrainId: String? = null,
 ) {
     fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
 }

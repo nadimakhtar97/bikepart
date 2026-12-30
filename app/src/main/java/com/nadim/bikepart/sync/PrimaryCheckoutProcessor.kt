@@ -53,6 +53,12 @@ internal class PrimaryCheckoutProcessor(
         ensureCurrent(current)
         if (local != null) {
             val confirmed = status.lastConfirmedSequence
+            if (status.state == "retired" && local.drainState == "sealed" && local.scope() == scope &&
+                status.primaryInstallationId == local.installationId && status.authorityEpoch == local.authorityEpoch &&
+                confirmed == local.lastConfirmedSequence) {
+                shop.blockLocalPrimaryAuthority(local.scope(), local.authorityEpoch)
+                return PrimaryCheckoutDrain("retired")
+            }
             // A verified scope/epoch/installation replacement or impossible
             // cursor permanently invalidates this local authority. A transport
             // exception above never changes the local grant.
@@ -63,21 +69,53 @@ internal class PrimaryCheckoutProcessor(
                 Timber.w("step=primary_drain outcome=blocked reason=authority_changed")
                 return PrimaryCheckoutDrain("blocked", blockedReason = "authority-changed")
             }
-            if (local.blocked || installationId != local.installationId || status.state != "active")
+            if (local.blocked || installationId != local.installationId || status.state !in setOf("active", "draining"))
                 return PrimaryCheckoutDrain("blocked", blockedReason = "authority-not-ready")
+            if (status.state == "draining") {
+                if (!shop.markLocalPrimaryDraining(scope, local.authorityEpoch, local.installationId))
+                    return PrimaryCheckoutDrain("blocked", blockedReason = "authority-not-ready")
+            } else if (local.drainState != "active") return PrimaryCheckoutDrain("retry", retry = true)
             // The server response may precede an acknowledgement from a
             // concurrent publication. Retry rather than retiring a valid grant.
             if (confirmed < local.lastConfirmedSequence) {
                 Timber.d("step=primary_drain outcome=retry reason=stale_status")
                 return PrimaryCheckoutDrain("retry", retry = true)
             }
-            return drainPrimary(shop, local, requireNotNull(device), current)
+            val grant = requireNotNull(shop.primaryLocalAuthority())
+            if (!local.sameGrantIdentity(grant)) return PrimaryCheckoutDrain("retry", retry = true)
+            val signer = requireNotNull(device)
+            if (status.state == "draining") {
+                if (grant.drainState != "sealed") {
+                    val drained = drainPrimary(shop, grant, signer, current)
+                    if (drained.retry || drained.blockedReason != null) return drained.copy(state = "draining")
+                }
+                return finishDraining(shop, signer, current)
+            }
+            return drainPrimary(shop, grant, signer, current)
         }
         // Do not treat a selected installation that lacks its verified Room
         // baseline as a secondary. Explicit activation/recovery is required.
         if (status.state != "active" || status.primaryInstallationId == installationId)
             return PrimaryCheckoutDrain("not-ready", blockedReason = "authority-not-ready")
         return drainFollower(shop, requireNotNull(status.authorityEpoch), current)
+    }
+
+    private suspend fun finishDraining(shop: Shop, signer: PrimaryCheckoutDeviceSigner, current: () -> Boolean): PrimaryCheckoutDrain {
+        if (!member.allows(ShopPermission.Checkout)) return PrimaryCheckoutDrain("draining", blockedReason = "checkout-permission-required")
+        return try {
+            val challenge = client.beginSeal(signer)
+            ensureCurrent(current)
+            if (!shop.sealLocalPrimaryAuthority(challenge, current))
+                return PrimaryCheckoutDrain("draining", retry = true, blockedReason = "local-drain-pending", catchUp = true)
+            // A lost server response must not clear the durable local seal.
+            client.finishSeal(signer, challenge)
+            ensureCurrent(current)
+            shop.blockLocalPrimaryAuthority(challenge.scope, challenge.authorityEpoch)
+            PrimaryCheckoutDrain("retired")
+        } catch (failure: PrimaryCheckoutFailure) {
+            if (failure.reason == "authority-drain-pending") PrimaryCheckoutDrain("draining", retry = true,
+                blockedReason = failure.reason, catchUp = true) else throw failure
+        }
     }
 
     private fun canProcessStock(kind: String): Boolean = member.allowsStockRequest(kind)

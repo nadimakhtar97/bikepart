@@ -33,7 +33,7 @@ internal class PrimaryCatalogRouter(
         val initial = shop.primaryLocalAuthority()
         if (!networkValidated) {
             val grant = initial ?: throw PrimaryCheckoutFailure(if (secondary != null) "primary-stock-offline-secondary" else "primary-catalog-secondary")
-            if (grant.blocked || grant.installationId != signer.publicIdentity.installationId || grant.datasetId != shop.datasetId())
+            if (grant.blocked || grant.drainState != "active" || grant.installationId != signer.publicIdentity.installationId || grant.datasetId != shop.datasetId())
                 throw PrimaryCheckoutFailure("authority-not-ready")
             ensureCurrent()
             return action(grant.scope(), signer, current)
@@ -60,7 +60,8 @@ internal class PrimaryCatalogRouter(
             shop.blockLocalPrimaryAuthority(grant.scope(), grant.authorityEpoch)
             throw PrimaryCheckoutFailure("authority-session-changed")
         }
-        if (grant.blocked || status.state != "active" || grant.installationId != signer.publicIdentity.installationId)
+        if (status.state == "draining") shop.markLocalPrimaryDraining(grant.scope(), grant.authorityEpoch, grant.installationId)
+        if (grant.blocked || grant.drainState != "active" || status.state != "active" || grant.installationId != signer.publicIdentity.installationId)
             throw PrimaryCheckoutFailure("authority-not-ready")
         if (confirmed < grant.lastConfirmedSequence) throw PrimaryCheckoutFailure("retry")
         ensureCurrent()

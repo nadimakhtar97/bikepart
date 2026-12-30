@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "e3c44ccbbbc46d3b559b5abb0c3e6d45",
+    "identityHash": "63fd706e161c2911a7ad943656edba24",
     "entities": [
       {
         "tableName": "draft_numbers",
@@ -1845,7 +1845,7 @@
       },
       {
         "tableName": "primary_local_authority",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `projectId` TEXT NOT NULL, `shopId` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `liveEpoch` TEXT NOT NULL, `checkoutFence` INTEGER NOT NULL, `authorityEpoch` INTEGER NOT NULL, `installationId` TEXT NOT NULL, `lastLocalSequence` INTEGER NOT NULL, `lastConfirmedSequence` INTEGER NOT NULL, `blocked` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `projectId` TEXT NOT NULL, `shopId` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `liveEpoch` TEXT NOT NULL, `checkoutFence` INTEGER NOT NULL, `authorityEpoch` INTEGER NOT NULL, `installationId` TEXT NOT NULL, `lastLocalSequence` INTEGER NOT NULL, `lastConfirmedSequence` INTEGER NOT NULL, `blocked` INTEGER NOT NULL, `drainState` TEXT NOT NULL DEFAULT 'active', `sealedDrainId` TEXT, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -1912,6 +1912,18 @@
             "columnName": "blocked",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "drainState",
+            "columnName": "drainState",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'active'"
+          },
+          {
+            "fieldPath": "sealedDrainId",
+            "columnName": "sealedDrainId",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -3625,7 +3637,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e3c44ccbbbc46d3b559b5abb0c3e6d45')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '63fd706e161c2911a7ad943656edba24')"
     ]
   }
 }
