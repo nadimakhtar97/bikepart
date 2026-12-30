@@ -236,6 +236,7 @@ export async function preparePrimaryAuthority(options,request){
       if(!exactShape(prior,Object.keys(next))||Object.keys(next).some(key=>prior[key]!==next[key]))changed()
       return prior
     }
+    await requireEmptyStockBaseline(tx,shop,request.scope)
     tx.create(authorityRef,next)
     return next
   })
@@ -261,5 +262,95 @@ export async function readPrimaryAuthorityStatus(options,request){
     const record=snapshot.data()
     if(record && (record.datasetId!==request.scope.datasetId||record.liveEpoch!==request.scope.liveEpoch))changed()
     return primaryAuthorityStatus(record)
+  })
+}
+
+
+/** First assignment only: no migration, cleanup or implicit import. Bounded
+ * existence probes include tombstones and partially committed legacy artifacts.
+ * A normal shop can retain its non-stock category/setup metadata.
+ * Preparation fences every legacy writer before activation; recheck in the
+ * activation transaction as well. Local Room emptiness is a separate gate.
+ */
+async function requireEmptyStockBaseline(tx,shop,scope){
+  const names=['stockBalances','stockOperations','sales','stockCheckoutAttempts','stockCheckoutProofs','offlineSaleReviews','primaryStockCommits']
+  const generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+  const [designation,...existing]=await Promise.all([
+    tx.get(shop.collection('offlineCheckout').doc('current')),
+    ...names.map(name=>tx.get(shop.collection(name).limit(1))),
+    tx.get(generation.collection('publicHeads').orderBy('__name__').startAt('products-').endBefore('products.').limit(1)),
+  ])
+  if(designation.exists||existing.some(snapshot=>!snapshot.empty))throw new Error('authority-baseline-not-empty')
+}
+
+/** Separate signed activation domain: an enrollment proof cannot activate the
+ * first authority. The signed request commits to the unique prepared epoch.
+ */
+export function activationProofBytes(challenge){
+  if(!exactShape(challenge,['challengeId','scope','actorUid','installationId','authorityEpoch','nonce','expiresAt'])||
+    !uuid(challenge.challengeId)||!validScope(challenge.scope)||!userId(challenge.actorUid)||
+    !hashHex(challenge.installationId)||challenge.authorityEpoch!==1||
+    !hashHex(challenge.nonce)||!nonnegative(challenge.expiresAt))deny()
+  const s=challenge.scope
+  return Buffer.from(JSON.stringify(['bikepart-primary-activation-v1',challenge.challengeId,
+    s.projectId,s.shopId,s.datasetId,s.liveEpoch,s.checkoutFence,challenge.actorUid,
+    challenge.installationId,challenge.authorityEpoch,challenge.nonce,challenge.expiresAt]),'utf8')
+}
+function requireFirstAuthority(record,scope){
+  if(record?.schemaVersion!==1||!['preparing','active'].includes(record.state)||
+    record.datasetId!==scope.datasetId||record.liveEpoch!==scope.liveEpoch||
+    record.authorityEpoch!==1||record.lastConfirmedSequence!==0||
+    readDeviceKey(record.publicKeySpki).installationId!==record.primaryInstallationId)changed()
+}
+export async function beginPrimaryActivation(options,request){
+  if(!exactShape(request,['scope']))deny()
+  const uid=await verifiedUid(options),shop=shopFor(options,request.scope)
+  return options.db.runTransaction(async tx=>{
+    const [live,member,snapshot]=await tx.getAll(shop.collection('sync').doc('live'),
+      shop.collection('members').doc(uid),shop.collection('checkoutAuthority').doc('current'))
+    requireAuthorityScope(options.config,live.data(),request.scope)
+    requireCheckoutMember(member.data())
+    const record=snapshot.data()
+    requireFirstAuthority(record,request.scope)
+    if(record.state!=='preparing')changed()
+    await requireEmptyStockBaseline(tx,shop,request.scope)
+    const challenge={challengeId:randomUUID(),scope:{...request.scope},actorUid:uid,
+      installationId:record.primaryInstallationId,authorityEpoch:record.authorityEpoch,
+      nonce:randomBytes(32).toString('hex'),expiresAt:time(options)+ENROLLMENT_TTL_MILLIS}
+    tx.create(shop.collection('checkoutActivationChallenges').doc(challenge.challengeId),
+      {schemaVersion:1,challenge,state:'pending'})
+    return challenge
+  })
+}
+export async function finishPrimaryActivation(options,request){
+  if(!exactShape(request,['scope','challengeId','signature'])||!uuid(request.challengeId))deny()
+  const uid=await verifiedUid(options),shop=shopFor(options,request.scope)
+  return options.db.runTransaction(async tx=>{
+    const challengeRef=shop.collection('checkoutActivationChallenges').doc(request.challengeId)
+    const authorityRef=shop.collection('checkoutAuthority').doc('current')
+    const [live,member,snapshot,authoritySnapshot]=await tx.getAll(shop.collection('sync').doc('live'),
+      shop.collection('members').doc(uid),challengeRef,authorityRef)
+    requireAuthorityScope(options.config,live.data(),request.scope)
+    requireCheckoutMember(member.data())
+    const record=authoritySnapshot.data(),saved=snapshot.data(),challenge=saved?.challenge
+    requireFirstAuthority(record,request.scope)
+    if(saved?.schemaVersion!==1||!['pending','consumed'].includes(saved.state)||
+      challenge?.actorUid!==uid||challenge.challengeId!==request.challengeId||
+      challenge.installationId!==record.primaryInstallationId||challenge.authorityEpoch!==record.authorityEpoch||
+      challenge.expiresAt<=time(options))deny()
+    const bytes=activationProofBytes(challenge)
+    if(!bytes.equals(activationProofBytes({...challenge,scope:request.scope})))changed()
+    const {publicKey}=readDeviceKey(record.publicKeySpki)
+    if(!verify('sha256',bytes,{key:publicKey,dsaEncoding:'der'},decodeCanonical(request.signature,72)))deny()
+    if(saved.state==='consumed'){
+      if(record.state!=='active')changed()
+      return primaryAuthorityStatus(record)
+    }
+    if(record.state!=='preparing')changed()
+    await requireEmptyStockBaseline(tx,shop,request.scope)
+    const active={...record,state:'active'}
+    tx.update(authorityRef,{state:'active'})
+    tx.update(challengeRef,{state:'consumed'})
+    return primaryAuthorityStatus(active)
   })
 }

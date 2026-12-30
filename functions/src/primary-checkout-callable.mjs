@@ -1,13 +1,15 @@
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 import { beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority,
-  readPrimaryAuthorityStatus, primaryAuthorityStatus } from './primary-checkout-authority.mjs'
+  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation } from './primary-checkout-authority.mjs'
 
 const actions={
   beginEnrollment:{keys:['scope','publicKeySpki'],run:beginPrimaryEnrollment},
   finishEnrollment:{keys:['scope','challengeId','signature'],run:finishPrimaryEnrollment},
   prepareAuthority:{keys:['scope','installationId'],run:async(options,data)=>
     primaryAuthorityStatus(await preparePrimaryAuthority(options,data))},
+  beginActivation:{keys:['scope'],run:beginPrimaryActivation},
+  finishActivation:{keys:['scope','challengeId','signature'],run:finishPrimaryActivation},
   // Name this endpoint primaryCheckoutAuthorityStatus to avoid exposing raw records.
   authorityStatus:{keys:['scope'],run:readPrimaryAuthorityStatus},
 }
@@ -34,12 +36,13 @@ function authToken(request){
 }
 const errorMap={
   'authority-denied':['permission-denied','authority-denied'],
+  'authority-baseline-not-empty':['failed-precondition','authority-baseline-not-empty'],
   'authority-session-changed':['failed-precondition','authority-session-changed'],
   'invalid-authority-request':['invalid-argument','invalid-authority-request'],
 }
 
 /** Actual callable transport, deliberately NOT exported from deployed index.mjs.
- * This API can prepare an installation only; there is no activation or stock
+ * This API can prepare and activate an empty first installation; there is no stock
  * write callable in this phase. Only trusted config provides project/shop.
  */
 export function primaryCheckoutCallableHandler(options,action){
