@@ -133,7 +133,8 @@ async function verifiedUid(options){
     typeof idToken!=='string'||idToken.length<1||idToken.length>8192)deny()
   let decoded
   try{decoded=await auth.verifyIdToken(idToken,true)}catch{deny()}
-  if(decoded?.aud!==config.projectId||!userId(decoded.uid))deny()
+  if(decoded?.aud!==config.projectId||!userId(decoded.uid)||
+    (options.expectedAuthenticatedUid!==undefined && decoded.uid!==options.expectedAuthenticatedUid))deny()
   return decoded.uid
 }
 function shopFor(options,scope){
@@ -237,5 +238,28 @@ export async function preparePrimaryAuthority(options,request){
     }
     tx.create(authorityRef,next)
     return next
+  })
+}
+
+/** Minimal status projection; never disclose key material, challenge, enrolled
+ * actor, full authority record or private stock operations to other phones. */
+export function primaryAuthorityStatus(record){
+  if(record===undefined)return {state:'unconfigured',primaryInstallationId:null,authorityEpoch:null,lastConfirmedSequence:null}
+  if(record?.schemaVersion!==1||!['preparing','active','draining','retired','recovery-required'].includes(record.state)||
+    !hashHex(record.primaryInstallationId)||!positive(record.authorityEpoch)||!nonnegative(record.lastConfirmedSequence))changed()
+  return {state:record.state,primaryInstallationId:record.primaryInstallationId,
+    authorityEpoch:record.authorityEpoch,lastConfirmedSequence:record.lastConfirmedSequence}
+}
+export async function readPrimaryAuthorityStatus(options,request){
+  if(!exactShape(request,['scope']))deny()
+  const uid=await verifiedUid(options),shop=shopFor(options,request.scope)
+  return options.db.runTransaction(async tx=>{
+    const [live,member,snapshot]=await tx.getAll(shop.collection('sync').doc('live'),
+      shop.collection('members').doc(uid),shop.collection('checkoutAuthority').doc('current'))
+    requireAuthorityScope(options.config,live.data(),request.scope)
+    if(member.data()?.active!==true||!['admin','owner','staff'].includes(member.data()?.role))deny()
+    const record=snapshot.data()
+    if(record && (record.datasetId!==request.scope.datasetId||record.liveEpoch!==request.scope.liveEpoch))changed()
+    return primaryAuthorityStatus(record)
   })
 }
