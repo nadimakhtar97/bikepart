@@ -44,6 +44,14 @@ internal fun SyncStatusRoute(
     onReconcileOfflineSale: (String, () -> Unit, () -> Unit) -> Unit,
     onRetireOfflineCheckout: (Boolean, () -> Unit, () -> Unit) -> Unit,
     liveSync: LiveSyncOverview = LiveSyncOverview(),
+    primaryCheckoutEnabled: Boolean = false,
+    primarySetup: com.nadim.bikepart.sync.PrimaryDeviceSetupState? = null,
+    primarySetupVerifiedAccess: Boolean = false,
+    primarySetupError: String? = null,
+    onRefreshPrimarySetup: () -> Unit = {},
+    onEnrollPrimaryDevice: () -> Unit = {},
+    onSelectPrimaryDevice: (String) -> Unit = {},
+    onActivatePrimaryDevice: () -> Unit = {},
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -53,7 +61,9 @@ internal fun SyncStatusRoute(
             ProductEditsCard(liveSync)
             ConnectionCard(liveSync)
             PhotoSyncCard(photoStatus, shop.managedPhotoMode, shop.managedPhotoPendingCount)
-            OfflineCheckoutControls(
+            if (primaryCheckoutEnabled) PrimaryDeviceControls(primarySetup, primarySetupVerifiedAccess, busy,
+                primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice)
+            else OfflineCheckoutControls(
                 shop = shop,
                 stockSync = stockSync,
                 busy = busy,

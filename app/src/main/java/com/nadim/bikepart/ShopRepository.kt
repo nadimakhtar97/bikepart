@@ -161,6 +161,30 @@ internal class ShopRepository @Inject constructor(
             shop.observePrimaryCheckoutNotice(cartId, member.uid).untilShopReplaced(null)
         else flowOf(null)
 
+    /** Setup uses the same verified scope and current Room generation as checkout. */
+    internal suspend fun primaryDeviceSetup(shop: Shop, member: ShopMembership,
+        access: com.nadim.bikepart.sync.ShopAccess.Status, action: com.nadim.bikepart.sync.PrimaryDeviceSetupAction,
+        installationId: String?, actorCurrent: () -> Boolean): com.nadim.bikepart.sync.PrimaryDeviceSetupState = withContext(Dispatchers.IO) {
+        check(session.primaryCheckoutEnabled)
+        fun current() = isCurrent(shop) && actorCurrent()
+        check(current())
+        val online = connectivity.isValidated() && access == com.nadim.bikepart.sync.ShopAccess.Status.Verified
+        val setup = com.nadim.bikepart.sync.PrimaryDeviceSetup(member, session::primaryCheckoutDevice, session::createPrimaryCheckoutDevice) {
+            if (!online || !current()) null else {
+                val dataset = shop.datasetId()
+                val marker = session.liveMarker(dataset)
+                if (marker == null || !current()) null
+                else session.primaryCheckoutConnection(dataset, marker, member, ::current)?.client
+            }
+        }
+        when (action) {
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Inspect -> setup.inspect(shop, online, ::current)
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Enroll -> setup.enroll(shop, ::current)
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select -> setup.select(shop, requireNotNull(installationId), ::current)
+            com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Activate -> setup.activate(shop, ::current)
+        }
+    }
+
     /** Cancel a captured but unclaimed intent only. An uncertain or already
      * claimed request remains durable for the worker to recover. */
     internal suspend fun cancelPrimaryCheckout(shop: Shop, cartId: String, requestId: String, member: ShopMembership,

@@ -1034,11 +1034,23 @@ private fun AuthorizedShopApp(
                                             val stockSync by model.stockSync.collectAsStateWithLifecycle()
                                             val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
                                             val liveSync by model.liveSync.collectAsStateWithLifecycle()
+                                            val primarySetup by model.primaryDeviceSetup.collectAsStateWithLifecycle()
+                                            val primarySetupError by model.primaryDeviceSetupError.collectAsStateWithLifecycle()
+                                            LaunchedEffect(primaryCheckoutEnabled, checkoutAccess, primaryCheckoutStatus?.state, busy) {
+                                                if (primaryCheckoutEnabled && !busy) model.refreshPrimaryDeviceSetup()
+                                            }
                                             SyncStatusRoute(shop, stockSync, photoStatus, busy,
                                                 model.offlineDeviceDesignationId,
                                                 model::assignOfflineCheckout, model::retryStockChange,
                                                 model::reconcileOfflineSale, model::retireOfflineCheckout,
-                                                liveSync)
+                                                liveSync, primaryCheckoutEnabled = primaryCheckoutEnabled,
+                                                primarySetup = primarySetup,
+                                                primarySetupVerifiedAccess = checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified,
+                                                primarySetupError = primarySetupError,
+                                                onRefreshPrimarySetup = { model.refreshPrimaryDeviceSetup(clearError = true) },
+                                                onEnrollPrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Enroll) },
+                                                onSelectPrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Select, it) },
+                                                onActivatePrimaryDevice = { model.changePrimaryDeviceSetup(com.nadim.bikepart.sync.PrimaryDeviceSetupAction.Activate) })
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()
