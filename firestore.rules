@@ -62,6 +62,24 @@ service cloud.firestore {
     match /shops/{shopId} {
       allow get: if activeMember(shopId);
 
+      // Server-owned future checkout authority. Presence, including preparing,
+      // malformed or retired state, permanently fences legacy client stock
+      // writes for this shop. No client (even Admin) can create or delete it.
+      // checkoutAuthority/current: schemaVersion, state, datasetId, liveEpoch,
+      // authorityEpoch, primaryInstallationId, publicKeySpki, lastConfirmedSequence.
+      function legacyStockWriterAllowed() {
+        return !exists(/databases/$(database)/documents/shops/$(shopId)/checkoutAuthority/current);
+      }
+      match /checkoutAuthority/{record} {
+        allow read, write: if false;
+      }
+      match /checkoutInstallations/{installationId} {
+        allow read, write: if false;
+      }
+      match /checkoutEnrollmentChallenges/{challengeId} {
+        allow read, write: if false;
+      }
+
       match /members/{uid} {
         allow get: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
         allow list: if admin(shopId);
@@ -194,7 +212,7 @@ service cloud.firestore {
         }
 
         allow read: if activeMember(shopId);
-        allow create, update: if validDesignation();
+        allow create, update: if legacyStockWriterAllowed() && validDesignation();
       }
 
       // Only Firestore rules read installation proofs. The attempt exposes the
@@ -220,7 +238,7 @@ service cloud.firestore {
             });
         }
 
-        allow create, update: if startingAttemptWithProof() || startingReviewWithProof();
+        allow create, update: if legacyStockWriterAllowed() && (startingAttemptWithProof() || startingReviewWithProof());
       }
 
       match /offlineSaleReviews/{saleId} {
@@ -260,8 +278,8 @@ service cloud.firestore {
         allow get: if admin(shopId) || (request.auth != null
           && (!exists(offlineSaleReviewPath(saleId)) || resource.data.actorUid == request.auth.uid));
         allow list: if admin(shopId);
-        allow create: if validOfflineSaleReview();
-        allow update: if confirmedByAdmin();
+        allow create: if legacyStockWriterAllowed() && validOfflineSaleReview();
+        allow update: if legacyStockWriterAllowed() && confirmedByAdmin();
       }
 
       function checkoutExpired(attempt) {
@@ -446,8 +464,8 @@ service cloud.firestore {
         }
 
         allow read: if activeMember(shopId);
-        allow create: if validAttemptStart();
-        allow update: if (resource.data.state in ['canceled', 'expired']
+        allow create: if legacyStockWriterAllowed() && validAttemptStart();
+        allow update: if legacyStockWriterAllowed() && ((resource.data.state in ['canceled', 'expired']
             && request.resource.data.actorUid == resource.data.actorUid
             && request.resource.data.datasetId == resource.data.datasetId
             && request.resource.data.attemptId != resource.data.attemptId && validAttemptStart())
@@ -458,7 +476,7 @@ service cloud.firestore {
                 ? endAttempt(request.resource.data, resource.data)
                 : request.resource.data.lastProductId is string
                   && request.resource.data.lastProductId.matches('^[A-Za-z0-9_-]{1,128}$')
-                  && stageAttemptProduct(request.resource.data, resource.data, request.resource.data.lastProductId)));
+                  && stageAttemptProduct(request.resource.data, resource.data, request.resource.data.lastProductId))));
       }
 
       // Stock heads are seeded by the verified pre-release cutover. A
@@ -568,8 +586,8 @@ service cloud.firestore {
         }
 
         allow read: if activeMember(shopId);
-        allow create: if activeMember(shopId) && validInitialStock();
-        allow update: if activeMember(shopId)
+        allow create: if legacyStockWriterAllowed() && activeMember(shopId) && validInitialStock();
+        allow update: if legacyStockWriterAllowed() && activeMember(shopId)
           && request.resource.data.keys().hasOnly(['datasetId', 'onHand', 'revision', 'operationId',
             'allocationDesignationId', 'allocatedQuantity', 'checkoutHold'])
           && request.resource.data.onHand is int && request.resource.data.onHand >= 0
@@ -628,7 +646,7 @@ service cloud.firestore {
           || (resource == null && (permissionFor('arrival') || permissionFor('correction') || permissionFor('sale')))
           || (resource != null && resource.data.actorUid == request.auth.uid && permissionFor(resource.data.kind));
         allow list: if admin(shopId);
-        allow create: if request.auth != null
+        allow create: if legacyStockWriterAllowed() && request.auth != null
           && request.resource.data.kind in ['arrival', 'correction'] && validReceipt();
       }
 
@@ -646,7 +664,7 @@ service cloud.firestore {
         allow read: if hasPermission(shopId, 'readSales')
           || (hasPermission(shopId, 'checkout')
             && (resource == null || resource.data.actorUid == request.auth.uid));
-        allow create: if request.auth != null && validSaleDocument();
+        allow create: if legacyStockWriterAllowed() && request.auth != null && validSaleDocument();
       }
 
       match /photoSync/{datasetId} {
@@ -814,7 +832,8 @@ service cloud.firestore {
         allow get: if admin(shopId)
           || (resource.data.actorUid == request.auth.uid && canSubmit(resource.data.kind));
         allow list: if admin(shopId);
-        allow create: if request.auth != null && validOperation();
+        allow create: if request.auth != null && validOperation()
+          && (request.resource.data.kind == 'editProduct' || legacyStockWriterAllowed());
 
         function canSubmit(kind) {
           return (kind == 'editProduct' && hasPermission(shopId, 'editProducts'))
