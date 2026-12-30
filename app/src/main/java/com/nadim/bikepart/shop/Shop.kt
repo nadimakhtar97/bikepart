@@ -19,6 +19,7 @@ import com.nadim.bikepart.sync.SecondaryCheckoutClient
 import com.nadim.bikepart.sync.SecondaryCheckoutSummary
 import com.nadim.bikepart.sync.SecondaryCheckoutReply
 import com.nadim.bikepart.sync.SecondaryReceiptProjection
+import com.nadim.bikepart.sync.SecondarySoldTerminal
 import com.nadim.bikepart.sync.secondaryPayloadHash
 import com.nadim.bikepart.sync.DrivePhoto
 import com.nadim.bikepart.sync.LiveClockState
@@ -1843,7 +1844,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             member.uid, member.uid, device.publicIdentity.installationId, payload, secondaryPayloadHash(payload), "unsent")
         val previous = dao.secondaryCheckoutRequest(requestId)
         if (previous != null) {
-            check(previous.copy(state = "unsent", rejectionReason = null, receiptSha256 = null, receiptPayload = null, receiptProjectionJson = null) == next)
+            check(previous.copy(state = "unsent", rejectionReason = null, receiptSha256 = null, receiptPayload = null, receiptProjectionJson = null, terminalProofJson = null) == next)
             return@activeTransaction previous
         }
         check(!dao.hasFrozenSecondaryCart(cartId)) { "secondary-checkout-pending" }
@@ -1885,7 +1886,8 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         if (sending.state != "submit-pending") return sending
         val reply = client.submit(device, sending.authorityEpoch, requestId, sending.payload)
-        val verified = if (reply.summary.state == "confirmed") client.status(device, reply.summary) else reply
+        val verified = if (reply.summary.state == "confirmed" || reply.summary.rejectionReason == "cart-already-sold")
+            client.status(device, reply.summary) else reply
         return settleSecondaryCheckoutReply(requestId, verified, client, device, member, sessionCurrent)
     }
 
@@ -1894,7 +1896,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         require(client.actorUid == member.uid)
         val row = activeTransaction { requireOutgoingRequest(requestId, client.scope, device, member, sessionCurrent) }
         if (row.state in setOf("unsent", "submit-pending")) return submitSecondaryCheckoutRequest(requestId, client, device, member, sessionCurrent)
-        if (row.state in setOf("cancelled", "rejected", "confirmed", "applied")) return row
+        if (row.state in setOf("cancelled", "rejected", "confirmed", "applied", "terminal-closed")) return row
         return settleSecondaryCheckoutReply(requestId, client.status(device, row.summary()), client, device, member, sessionCurrent)
     }
 
@@ -1924,10 +1926,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val result = reply.summary
         check(result.requestId == row.requestId && result.cartId == row.cartId && result.authorityEpoch == row.authorityEpoch &&
             result.payloadSha256 == row.payloadSha256)
-        if (row.state in setOf("cancelled", "rejected", "confirmed", "applied")) {
+        if (row.state in setOf("cancelled", "rejected", "confirmed", "applied", "terminal-closed")) {
             check(result.state == row.state || result.state in setOf("pending", "claimed") ||
-                row.state == "applied" && result.state == "confirmed")
+                row.state == "applied" && result.state == "confirmed" ||
+                row.state == "terminal-closed" && result.state == "rejected" && result.rejectionReason == "cart-already-sold")
             if (result.state == "confirmed") check(row.receiptSha256 == result.receiptSha256)
+            if (row.terminalProofJson != null && result.state == "rejected") check(result.rejectionReason == "cart-already-sold" &&
+                SecondarySoldTerminal.read(JSONObject(row.terminalProofJson), row.cartId) ==
+                SecondarySoldTerminal.read(JSONObject(requireNotNull(reply.terminalProofJson)), row.cartId))
             return@activeTransaction row
         }
         if (row.state == "claimed" && result.state == "pending") return@activeTransaction row
@@ -1939,8 +1945,13 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             checkSecondaryReceiptSnapshot(row, receipt)
             SecondaryReceiptProjection.read(JSONObject(requireNotNull(reply.receiptProjectionJson)), row.scope(), row.authorityEpoch, receipt)
         } else check(receipt == null && reply.receiptProjectionJson == null)
+        val terminal = reply.terminalProofJson
+        if (result.rejectionReason == "cart-already-sold")
+            SecondarySoldTerminal.read(JSONObject(requireNotNull(terminal)), row.cartId)
+        else check(terminal == null)
         val next = row.copy(state = result.state, rejectionReason = result.rejectionReason,
-            receiptSha256 = result.receiptSha256, receiptPayload = receipt, receiptProjectionJson = reply.receiptProjectionJson)
+            receiptSha256 = result.receiptSha256, receiptPayload = receipt, receiptProjectionJson = reply.receiptProjectionJson,
+            terminalProofJson = terminal)
         if (!sessionCurrent()) throw CancellationException("Secondary request session changed")
         if (next != row) { dao.updateSecondaryCheckoutRequest(next); advanceRevision() }
         next
@@ -1970,6 +1981,29 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 actual.getString("quotedPriceRupees") == line.quotedPriceRupees.toString()
         })
     }
+
+    /** Close an already-sold origin draft only after verified server
+     * terminal evidence, without adopting another seller's receipt or stock. */
+    internal suspend fun closeSecondaryAlreadySoldCart(requestId: String, scope: PrimaryCheckoutScope,
+        device: PrimaryCheckoutDeviceSigner, member: ShopMembership, sessionCurrent: () -> Boolean): SecondaryCheckoutRequestRow =
+        activeTransaction {
+            val row = requireOutgoingRequest(requestId, scope, device, member, sessionCurrent)
+            check(row.state in setOf("rejected", "terminal-closed") && row.rejectionReason == "cart-already-sold" &&
+                row.receiptPayload == null && row.receiptSha256 == null && row.receiptProjectionJson == null)
+            SecondarySoldTerminal.read(JSONObject(requireNotNull(row.terminalProofJson)), row.cartId)
+            if (row.state == "terminal-closed") return@activeTransaction row
+            val snapshot = SecondaryCheckoutCart.read(row.payload)
+            val cart = dao.cart(row.cartId)
+            check(cart == null || (cart.originDeviceId == snapshot.originDeviceId && cart.number == snapshot.cartNumber &&
+                cart.editVersion == snapshot.editVersion))
+            dao.deleteCart(row.cartId)
+            dao.markLiveCartTerminal(row.cartId, Math.addExact(requireNotNull(dao.state()).revision, 1))
+            val closed = row.copy(state = "terminal-closed")
+            dao.updateSecondaryCheckoutRequest(closed)
+            advanceRevision()
+            if (!sessionCurrent()) throw CancellationException("Secondary terminal session changed")
+            closed
+        }
 
     /** Store the verified receipt and current stock head in one secondary
      * transaction. Never debit the receipt's quantity from a cached balance. */
@@ -2080,7 +2114,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 origin, payload, request.payloadSha256, "claimed")
             val existing = dao.secondaryCheckoutRequest(request.requestId)
             if (existing != null) {
-                check(existing.copy(state = "claimed", rejectionReason = null, receiptSha256 = null, receiptPayload = null, receiptProjectionJson = null) == next)
+                check(existing.copy(state = "claimed", rejectionReason = null, receiptSha256 = null, receiptPayload = null, receiptProjectionJson = null, terminalProofJson = null) == next)
                 return@activeTransaction existing
             }
             if (!sessionCurrent()) throw CancellationException("Primary claim session changed")

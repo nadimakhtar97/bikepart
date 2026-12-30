@@ -136,10 +136,28 @@ internal data class SecondaryReceiptProjection(val sequence: Long, val heads: Li
     }
 }
 
+/** Non-PII server terminal evidence for a cart sold by another checkout.
+ * Never turn this into a receipt owned by the requesting cashier. */
+internal data class SecondarySoldTerminal(val saleId: String, val sequence: Long, val payloadSha256: String) {
+    companion object {
+        fun read(body: JSONObject, cartId: String): SecondarySoldTerminal {
+            body.keysExactly(setOf("saleId", "sequence", "payloadSha256"))
+            val id = body.string("saleId").also(::requireRequestId)
+            val hash = body.string("payloadSha256")
+            val raw = body.get("sequence")
+            require(raw is Int || raw is Long)
+            val sequence = (raw as Number).toLong()
+            require(id == cartId && requestHash.matches(hash) && sequence in 1..9_007_199_254_740_991L)
+            return SecondarySoldTerminal(id, sequence, hash)
+        }
+    }
+}
+
 internal data class SecondaryCheckoutReply(
     val summary: SecondaryCheckoutSummary, val payload: String? = null, val cashierUid: String? = null,
     val originInstallationId: String? = null, val receiptPayload: String? = null,
     val receiptProjectionJson: String? = null,
+    val terminalProofJson: String? = null,
 )
 
 /** No network result mutates Room here. The durable processor must compare the
@@ -162,7 +180,7 @@ internal class SecondaryCheckoutClient(
     private fun parse(body: JSONObject, epoch: Long, expectedRequestId: String?, expectedCartId: String?,
         expectedHash: String?, allowPayload: Boolean, status: Boolean = false): SecondaryCheckoutReply {
         body.keysExactly(setOf("requestId", "cartId", "state", "authorityEpoch", "payloadSha256"),
-            setOf("rejectionReason", "receiptSha256", "payload", "cashierUid", "originInstallationId", "receipt"))
+            setOf("rejectionReason", "receiptSha256", "payload", "cashierUid", "originInstallationId", "receipt", "terminal"))
         val requestId = body.string("requestId").also(::requireRequestId)
         val cartId = body.string("cartId").also(::requireRequestId)
         val state = body.string("state").also { require(it in requestStates) }
@@ -200,11 +218,16 @@ internal class SecondaryCheckoutClient(
             raw
         } else null
         require(!status || (state == "confirmed") == (receipt != null))
+        val terminal = body.optJSONObject("terminal")
+        val needsTerminal = state == "rejected" && reason == "cart-already-sold"
+        require(!body.has("terminal") || terminal != null && status && needsTerminal)
+        require(!status || needsTerminal == (terminal != null))
+        terminal?.let { SecondarySoldTerminal.read(it, cartId) }
         return SecondaryCheckoutReply(SecondaryCheckoutSummary(requestId, cartId, state, epoch, hash, reason, receiptHash),
             rawPayload, cashier, origin, receipt,
             if (receipt == null) null else body.getJSONObject("receipt").let {
                 JSONObject().put("sequence", it.get("sequence")).put("stockHeads", it.getJSONArray("stockHeads")).toString()
-            })
+            }, terminal?.toString())
     }
 
     suspend fun submit(device: PrimaryCheckoutDeviceSigner, epoch: Long, requestId: String, payload: String): SecondaryCheckoutReply {
