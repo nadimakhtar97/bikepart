@@ -57,11 +57,16 @@ active-entry gate surrounds Navigation 3's saveable-state decorator so a route
 can preserve its saved UI without composing two versions. Do not retain an
 outgoing scanner/camera/cart/checkout/receipt or sensitive account, backup,
 diagnostic or USB label route for visual animation. Those route boundaries snap
-rather than risking stale form state/callbacks. Predictive Back follows the
-current allowed surface for ordinary routes; cancellation leaves the same route,
-commit runs the existing Back action once. Do not compose a previous live route
-with the current selection merely to provide a preview. A richer previous-screen
-preview requires independent per-entry state/lifecycle and permission evidence.
+for ordinary push/pop rather than risking stale form state/callbacks. Predictive Back is independent of that snap policy: all
+nested routes preview the current allowed surface during a system edge gesture
+(100% to 90% scale, small translation toward the physical swipe edge).
+Cancellation leaves the same route and state; commitment calls the existing Back
+action once. Do not compose a previous live route with the current selection
+merely to provide a preview. A true preceding-screen content preview requires
+independent per-entry state/lifecycle and permission evidence; the current
+shared-state workspace uses a stable themed background instead. Do not cache
+protected screen pixels. If the route stack or busy state changes during a
+swipe, retire the old event owner so it cannot pop a newly displayed route.
 
 A same-route data update, list refresh, progress update, or active primary-tab
 reselection is not a new destination. Preserve search, scroll and saveable state;
@@ -533,9 +538,24 @@ Source: [Material Components](https://developer.android.com/design/ui/mobile/gui
 
 Source: [Predictive back design](https://developer.android.com/design/ui/mobile/guides/patterns/predictive-back).
 
-- Support preview, commit and cancellation using platform/navigation support;
-  preview the actual destination and restore the original state on cancellation.
-  Avoid drag targets that compete with system gesture insets.
+- Every nested BikePart screen uses the central Navigation 3 / NavigationEvent
+  handler. Do not add another destination-level BackHandler or swipe detector.
+  A gesture changes visuals only. Cancel preserves search, form edits, draft,
+  selections and scroll; commit invokes the existing Back action once (including
+  save/discard rules). Test both edges, button Back, cancelled and committed swipes.
+- Primary destinations at the root leave exit/back-to-home to Android; the
+  Debug Demo has its own explicit root action. Busy nested routes consume Back
+  without preview or commit. Do not use a gesture to bypass checkout, permission
+  or setup gates. The keyboard, native camera/gallery/USB and standard Material
+  sheets/confirmation dialogs retain their platform/component Back handling.
+- Use rememberShopLocalBackPreview for in-screen selection (dismiss on commit, not
+  delete) and ShopPredictiveDialog for full-screen photo or date-range dialogs.
+  The dialog owns its window dispatcher, so Back never pops the underlying route
+  or applies a date filter. Honor the framework animation-duration scale; when
+  disabled, the same commit/cancel contract works without animated preview.
+- Where a previous live destination cannot safely be recreated, preview only
+  the authorized outgoing surface over the stable themed background, as
+  documented above. Never fabricate previous content or duplicate effects.
 - Prefer built-in transitions. For genuinely custom full-screen transitions, the
   source specifies exit scale 100% to 90%, enter scale 110% to 100%, fade-through
   at 35% progress, and interpolation `(0.1, 0.1, 0, 1)`.

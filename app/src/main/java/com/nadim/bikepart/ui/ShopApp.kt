@@ -5,7 +5,6 @@ import com.nadim.bikepart.shop.BarcodeTargetKind
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -651,7 +650,12 @@ private fun AuthorizedShopApp(
         if (!shouldSelectPrimaryTab(route, destination, screen)) return
         if (screen == Screen.Stock) openStock(null) else selectTab(screen)
     }
-    BackHandler(route !in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More)) { if (!busy) back() }
+    // Only the neutral loading surface needs a fallback handler. Loaded
+    // destinations have exactly one Navigation 3 gesture/commit owner.
+    rememberShopLocalBackPreview(
+        enabled = state == null && backStack.size > 1,
+        onBack = { if (!busy) back() },
+    )
     val selectedCart = state?.carts?.find { it.id == selectedId }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -895,6 +899,8 @@ private fun AuthorizedShopApp(
                                     onBack = { if (!busy && backStack.size > 1) back() },
                                     modifier = Modifier.fillMaxSize(),
                                     motionAllowed = !busy,
+                                    backBlocked = busy || !mayOpen(route) ||
+                                        (route == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))),
                                     content = { key ->
                                     if (!mayOpen(key) || key == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))) {
                                         return@ShopNavigationDisplay

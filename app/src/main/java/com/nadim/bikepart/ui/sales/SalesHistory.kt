@@ -36,7 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.window.Dialog
+import com.nadim.bikepart.ui.ShopPredictiveDialog
 import androidx.compose.ui.window.DialogProperties
 import com.nadim.bikepart.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -207,7 +207,7 @@ internal fun SalesHistory(
             },
             initialDisplayMode = DisplayMode.Input,
         )
-        Dialog(
+        ShopPredictiveDialog(
             onDismissRequest = { choosingDates = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
