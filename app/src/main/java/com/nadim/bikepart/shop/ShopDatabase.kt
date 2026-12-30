@@ -223,6 +223,7 @@ internal interface ShopDao {
     @Query("DELETE FROM categories") suspend fun deletePristineCategories()
 
 
+    @Query("SELECT * FROM products WHERE categoryId = :categoryId") suspend fun productsInCategory(categoryId: String): List<ProductRow>
     @Query("SELECT * FROM products WHERE id = :id") suspend fun product(id: String): ProductRow?
     @Query("SELECT * FROM products WHERE id IN (:ids)") suspend fun checkoutProducts(ids: List<String>): List<ProductRow>
     @Query("SELECT * FROM balances WHERE productId IN (:ids)") suspend fun checkoutBalances(ids: List<String>): List<BalanceRow>
@@ -256,6 +257,8 @@ internal interface ShopDao {
     suspend fun insertPrimaryLedger(row: PrimaryStockLedgerRow)
     @Query("SELECT * FROM primary_stock_ledger WHERE operationId = :operationId")
     suspend fun primaryLedgerOperation(operationId: String): PrimaryStockLedgerRow?
+    @Query("SELECT * FROM primary_stock_ledger WHERE kind = 'catalog-stock' AND productId = :productId ORDER BY sequence")
+    suspend fun primaryCatalogRows(productId: String): List<PrimaryStockLedgerRow>
     @Query("SELECT * FROM primary_stock_ledger WHERE acknowledged = 0 ORDER BY sequence LIMIT :limit")
     suspend fun pendingPrimaryLedger(limit: Int): List<PrimaryStockLedgerRow>
     @Query("UPDATE primary_stock_ledger SET acknowledged = 1 WHERE operationId = :operationId")

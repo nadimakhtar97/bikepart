@@ -244,7 +244,18 @@ private suspend fun ShopDao.projectLiveRecords(records: List<Pair<Long, LiveReco
         val fields = JSONObject(record.fields.toString())
         val visibleStamps = record.stamps.toMutableMap()
         var visibleDeleted = record.deleted
-        for (intent in pending) {
+        val authority = primaryAuthority()
+        val primaryIntents = if (authority != null && authority.datasetId == session.datasetId &&
+            authority.liveEpoch == session.epoch && record.recordKey.startsWith("products-")) {
+            primaryCatalogRows(record.recordKey.substringAfter('-')).map { row ->
+                val catalog = row.checkedCatalog(authority)
+                val json = canonicalLiveJson(catalog)
+                LiveSyncOutboxRow(row.operationId, row.datasetId, row.liveEpoch, row.actorUid,
+                    catalog.getString("deviceId"), catalog.getString("kind"), catalog.getString("editedAtMillis").toLong(),
+                    catalog.getString("counter").toLong(), json, LocalBackup.hash(json.encodeToByteArray()))
+            }
+        } else emptyList()
+        for (intent in pending + primaryIntents) {
             require(LocalBackup.hash(intent.payloadJson.toByteArray(Charsets.UTF_8)) == intent.payloadDigest) { "intent-digest-mismatch" }
             val body = JSONObject(intent.payloadJson)
             require(body.getString("operationId") == intent.operationId && body.getString("actorUid") == intent.actorUid &&

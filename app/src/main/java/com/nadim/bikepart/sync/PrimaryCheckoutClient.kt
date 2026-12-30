@@ -128,8 +128,8 @@ internal class PrimaryCheckoutClient(
      * original operation. Never sign modified receipt bytes or acknowledge a
      * mismatched outcome. */
     suspend fun publishStockOperation(kind: String, proof: PrimaryStockProof, payload: String, signature: String): PrimaryStockConfirmation {
-        require(kind in setOf("sale", "arrival", "correction"))
-        val limit = if (kind == "sale") PRIMARY_SALE_PAYLOAD_LIMIT_BYTES else PRIMARY_MOVEMENT_PAYLOAD_LIMIT_BYTES
+        require(kind in setOf("sale", "arrival", "correction", "catalog-stock"))
+        val limit = primaryStockPayloadLimit(kind)
         proof.canonicalBytes()
         require(proof.scope == scope && proof.actorUid == actorUid)
         val bytes = payload.encodeToByteArray()
@@ -140,7 +140,7 @@ internal class PrimaryCheckoutClient(
             .put("authorityEpoch", proof.authorityEpoch).put("installationId", proof.installationId)
             .put("actorUid", proof.actorUid).put("operationId", proof.operationId).put("sequence", proof.sequence)
             .put("payloadSha256", proof.payloadSha256)
-        val reply = transport.call(if (kind == "sale") "PublishSale" else "PublishMovement", JSONObject().put("envelope", envelope)
+        val reply = transport.call(when (kind) { "sale" -> "PublishSale"; "catalog-stock" -> "PublishCatalog"; else -> "PublishMovement" }, JSONObject().put("envelope", envelope)
             .put("payload", payload).put("signature", signature))
         reply.exact("outcome", "operationId", "sequence", "payloadSha256")
         val confirmation = PrimaryStockConfirmation(reply.strictString("operationId"), reply.strictLong("sequence"),
@@ -170,11 +170,18 @@ private val checkoutCallableHttp = OkHttpClient.Builder()
 
 internal const val PRIMARY_SALE_PAYLOAD_LIMIT_BYTES = 480_000
 internal const val PRIMARY_MOVEMENT_PAYLOAD_LIMIT_BYTES = 12_000
+internal const val PRIMARY_CATALOG_PAYLOAD_LIMIT_BYTES = 120_000
+internal fun primaryStockPayloadLimit(kind: String): Int = when (kind) {
+    "sale" -> PRIMARY_SALE_PAYLOAD_LIMIT_BYTES
+    "catalog-stock" -> PRIMARY_CATALOG_PAYLOAD_LIMIT_BYTES
+    "arrival", "correction" -> PRIMARY_MOVEMENT_PAYLOAD_LIMIT_BYTES
+    else -> error("Unknown primary stock operation")
+}
 private const val PRIMARY_CALLABLE_LIMIT_BYTES = 16_384
 private const val PRIMARY_SALE_REQUEST_LIMIT_BYTES = 1_048_576
 private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus",
-    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement")
-private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "invalid-authority-request", "retry")
+    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement", "PublishCatalog")
+private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "invalid-authority-request", "authority-catalog-waiting", "retry")
 
 /** The endpoint is derived from trusted project configuration, not from a
  * request or response. Plain HTTP is only available to the exact debug demo project.
@@ -207,6 +214,7 @@ internal class PrimaryCheckoutHttpTransport(
         val limit = when (action) {
             "PublishSale" -> PRIMARY_SALE_REQUEST_LIMIT_BYTES
             "PublishMovement" -> 32_768
+            "PublishCatalog" -> 262_144
             else -> PRIMARY_CALLABLE_LIMIT_BYTES
         }
         require(payload.size <= limit)
