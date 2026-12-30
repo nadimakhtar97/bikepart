@@ -212,7 +212,7 @@ internal fun primaryStockPayloadLimit(kind: String): Int = when (kind) {
 private const val PRIMARY_CALLABLE_LIMIT_BYTES = 16_384
 private const val PRIMARY_SALE_REQUEST_LIMIT_BYTES = 1_048_576
 private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus",
-    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage")
+    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest", "SecondaryStockRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage")
 private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "invalid-authority-request", "authority-catalog-waiting", "retry")
 
 /** The endpoint is derived from trusted project configuration, not from a
@@ -251,6 +251,7 @@ internal class PrimaryCheckoutHttpTransport(
             "PublishMovement" -> 32_768
             "PublishCatalog" -> 262_144
             "SecondaryRequest" -> 192_000
+            "SecondaryStockRequest" -> 64_000
             else -> PRIMARY_CALLABLE_LIMIT_BYTES
         }
         require(payload.size <= limit)
@@ -270,7 +271,11 @@ internal class PrimaryCheckoutHttpTransport(
                             val body = it.body ?: throw PrimaryCheckoutFailure("retry")
                             // A confirmed secondary result carries the original signed receipt
                             // (up to 480 KB, escaped inside JSON); all other replies stay small.
-                            val responseLimit = if (action in setOf("SecondaryRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage")) 1_048_576 else PRIMARY_CALLABLE_LIMIT_BYTES
+                            val responseLimit = when (action) {
+                                "SecondaryRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage" -> 1_048_576
+                                "SecondaryStockRequest" -> 64_000
+                                else -> PRIMARY_CALLABLE_LIMIT_BYTES
+                            }
                             if (body.contentLength() > responseLimit) throw PrimaryCheckoutFailure("retry")
                             val bytes = body.byteStream().readNBytes(responseLimit + 1)
                             if (bytes.size > responseLimit) throw PrimaryCheckoutFailure("retry")
