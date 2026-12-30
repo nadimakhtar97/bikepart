@@ -3,9 +3,11 @@
 Open **More → Sales history**. This shows completed cash sales, not
 unfinished carts. Tap a sale to open its saved receipt.
 
-- **Find a receipt:** In **Search receipts or customer**, enter the receipt ID,
-  a displayed cart label such as `Cart 42`, or part of the customer name if
-  one was recorded. If a date filter is active, the receipt must match that too.
+- **Find a receipt:** In **Search receipts or customer**, enter a sale label
+  such as `Sale 42`, its earlier draft label `Draft 42`, or part of the customer
+  name if one was recorded. The receipt shows the sale number, not its internal
+  ID. A known internal ID can still be searched. If a date filter is active,
+  the receipt must match that too.
 - **Check a day:** Pick **Today** and leave the search empty. For an earlier
   shift, choose **Date range**, select the start and end dates, then tap
   **Apply dates**. Both selected dates are included, based on the phone’s
