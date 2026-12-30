@@ -1,21 +1,21 @@
 package com.nadim.bikepart.ui.products
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import com.nadim.bikepart.ui.theme.ShopSpacing
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.ShopSnapshot
-import com.nadim.bikepart.ui.components.ShopListGroup
-import com.nadim.bikepart.ui.components.ShopListPosition
-import com.nadim.bikepart.ui.components.ShopListRow
-import com.nadim.bikepart.ui.components.ShopSection
+import com.nadim.bikepart.ui.components.ShopSectionHeader
 
 @Composable
 internal fun FindingSummary(shop: ShopSnapshot, product: Product) {
-    ShopSection(stringResource(R.string.finding_fitment_locations)) {
+    Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+        ShopSectionHeader(stringResource(R.string.finding_fitment_locations))
         Text(if (product.modelIds.isEmpty()) stringResource(R.string.fitment_unknown) else stringResource(R.string.fitment_assigned), style = MaterialTheme.typography.bodyMedium)
         val assignedRows = buildList {
             shop.models.filter { it.id in product.modelIds }.forEach { model ->
@@ -31,11 +31,7 @@ internal fun FindingSummary(shop: ShopSnapshot, product: Product) {
                 )
             }
         }
-        if (assignedRows.isNotEmpty()) ShopListGroup {
-            assignedRows.forEachIndexed { index, label ->
-                ShopListRow(label, position = ShopListPosition(index, assignedRows.size), minHeight = 56.dp, wrapText = true)
-            }
-        }
+        assignedRows.forEach { label -> Text(label, style = MaterialTheme.typography.bodyLarge) }
         if (product.locationIds.isEmpty()) Text(stringResource(R.string.no_finding_locations_assigned), style = MaterialTheme.typography.bodyMedium)
     }
 }

@@ -114,7 +114,7 @@ class ShopWorkflowTest : HiltShopTest() {
                 await("Stock")
                 compose.onNodeWithText("Stock").performClick()
                 await(title); click(title)
-                compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
                 click("Correct stock")
                 click("Record physical count")
                 click("Save correction")
@@ -592,7 +592,7 @@ class ShopWorkflowTest : HiltShopTest() {
         compose.onNodeWithContentDescription("Selling price (whole rupees)").performScrollTo().performTextInput("9223372036854775807")
         compose.onNodeWithText("Save product").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("12 pieces").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Selling price: ₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("₹92,23,37,20,36,85,47,75,807").performScrollTo().assertIsDisplayed()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val originalSku = kotlinx.coroutines.runBlocking {
             com.nadim.bikepart.shop.Shop.open(context).use {
@@ -622,6 +622,6 @@ class ShopWorkflowTest : HiltShopTest() {
         }
         compose.onNodeWithText("Zinc finish").assertExists()
         compose.onNodeWithText("12 pieces").assertExists()
-        compose.onNodeWithText("Selling price: ₹180").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("₹180").performScrollTo().assertIsDisplayed()
     }
 }

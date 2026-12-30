@@ -171,11 +171,14 @@
     <string name="product_damage_supporting">Remove damaged pieces from stock</string>
     <string name="product_loss_supporting">Remove lost pieces from stock</string>
     <string name="product_details_section">Product details</string>
+    <string name="product_stock_quantity_label">Stock quantity</string>
+    <string name="product_details_description_label">Description</string>
     <string name="product_no_description">No description</string>
     <string name="product_sku_label">SKU: %s</string>
     <string name="product_opening_stock_label">Opening stock: %s pieces</string>
     <string name="product_historical_attributes">Historical attributes</string>
     <string name="product_preview_labels">Preview product labels</string>
+    <string name="product_preview_labels_short">Preview labels</string>
     <string name="product_preview_labels_supporting">Package or shared-bin label</string>
     <string name="product_actions">Product actions</string>
     <string name="product_receive_stock">Receive stock</string>
