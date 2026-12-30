@@ -60,3 +60,16 @@ internal data class PrimaryStockProjectionCursorRow(
 ) {
     fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
 }
+
+
+/** Installation-local fresh-follower snapshot progress. The incremental
+ * cursor is established only once every product-ID page is applied. */
+@Entity(tableName = "primary_stock_snapshot_progress")
+internal data class PrimaryStockSnapshotProgressRow(
+    @PrimaryKey val id: Int = 1, val projectId: String, val shopId: String,
+    val datasetId: String, val liveEpoch: String, val checkoutFence: Long,
+    val authorityEpoch: Long, val snapshotSequence: Long, val lastProductId: String?,
+    val finished: Boolean,
+) {
+    fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
+}

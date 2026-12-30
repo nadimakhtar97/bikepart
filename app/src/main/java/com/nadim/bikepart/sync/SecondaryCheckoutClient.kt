@@ -159,6 +159,55 @@ internal data class PrimaryProjectionPage(
     }
 }
 
+/** Fresh follower snapshot pages have a fixed start sequence. Latest
+ * heads may be newer; the incremental feed catches changes after the start. */
+internal data class PrimaryStockSnapshotPage(
+    val scope: PrimaryCheckoutScope, val authorityEpoch: Long, val snapshotSequence: Long,
+    val lastConfirmedSequence: Long, val afterProductId: String?, val nextProductId: String?,
+    val done: Boolean, val heads: List<PrimaryStockProjection>,
+) {
+    companion object {
+        fun read(body: JSONObject, scope: PrimaryCheckoutScope, epoch: Long, start: Long?, after: String?,
+            limit: Int): PrimaryStockSnapshotPage {
+            scope.validate()
+            require(epoch in 1..9_007_199_254_740_991L && limit in 1..200 && (start == null) == (after == null))
+            fun JSONObject.wireLong(key: String): Long {
+                val raw = get(key)
+                require(raw is Int || raw is Long)
+                return (raw as Number).toLong().also { require(it in 0..9_007_199_254_740_991L) }
+            }
+            fun JSONObject.cursor(key: String): String? = if (isNull(key)) null else string(key).also(::requireRequestId)
+            body.keysExactly(setOf("authorityEpoch", "snapshotSequence", "lastConfirmedSequence",
+                "afterProductId", "nextProductId", "done", "stockHeads"))
+            require(body.wireLong("authorityEpoch") == epoch && body.cursor("afterProductId") == after)
+            val snapshot = body.wireLong("snapshotSequence")
+            val last = body.wireLong("lastConfirmedSequence")
+            require(snapshot <= last && if (start == null) snapshot == last else snapshot == start)
+            val next = body.cursor("nextProductId")
+            val done = body.get("done") as? Boolean ?: error("invalid-snapshot")
+            val rows = body.getJSONArray("stockHeads")
+            require(rows.length() in 0..limit && (done || rows.length() == limit))
+            var previous = after
+            val heads = (0 until rows.length()).map { index ->
+                val head = rows.getJSONObject(index)
+                head.keysExactly(setOf("productId", "schemaVersion", "datasetId", "liveEpoch", "authorityEpoch",
+                    "onHand", "revision", "operationId"))
+                require(head.get("schemaVersion") == 1 && head.string("datasetId") == scope.datasetId &&
+                    head.string("liveEpoch") == scope.liveEpoch && head.wireLong("authorityEpoch") == epoch)
+                val product = head.string("productId").also(::requireRequestId)
+                require(previous?.let { product > it } ?: true)
+                previous = product
+                val revision = head.wireLong("revision")
+                require(revision in 1..last)
+                PrimaryStockProjection(product, scope, epoch, revision, head.decimal("onHand"),
+                    head.string("operationId").also(::requireRequestId))
+            }
+            require(next == previous)
+            return PrimaryStockSnapshotPage(scope, epoch, snapshot, last, after, next, done, heads)
+        }
+    }
+}
+
 internal data class SecondaryReceiptProjection(val sequence: Long, val heads: List<PrimaryStockProjection>) {
     companion object {
         fun read(json: JSONObject, scope: PrimaryCheckoutScope, epoch: Long, receipt: String): SecondaryReceiptProjection {

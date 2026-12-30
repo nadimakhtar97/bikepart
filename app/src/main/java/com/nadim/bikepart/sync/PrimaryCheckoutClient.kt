@@ -94,6 +94,18 @@ internal class PrimaryCheckoutClient(
         return PrimaryProjectionPage.read(response, scope, authorityEpoch, afterSequence, limit)
     }
 
+    /** Fresh follower bootstrap: stable ID cursor and fixed starting
+     * sequence, with no need to replay all historical openings and sales. */
+    suspend fun stockSnapshotPage(authorityEpoch: Long, snapshotSequence: Long?, afterProductId: String?,
+        limit: Int = 200): PrimaryStockSnapshotPage {
+        require(authorityEpoch in 1..9_007_199_254_740_991L && limit in 1..200 &&
+            (snapshotSequence == null) == (afterProductId == null))
+        val response = transport.call("StockSnapshotPage", JSONObject().put("scope", scope.json())
+            .put("authorityEpoch", authorityEpoch).put("snapshotSequence", snapshotSequence ?: JSONObject.NULL)
+            .put("afterProductId", afterProductId ?: JSONObject.NULL).put("limit", limit))
+        return PrimaryStockSnapshotPage.read(response, scope, authorityEpoch, snapshotSequence, afterProductId, limit)
+    }
+
     suspend fun enroll(device: PrimaryCheckoutDeviceSigner): String {
         val key = device.publicIdentity
         val reply = transport.call("BeginEnrollment", JSONObject().put("scope", scope.json())
@@ -189,7 +201,7 @@ internal fun primaryStockPayloadLimit(kind: String): Int = when (kind) {
 private const val PRIMARY_CALLABLE_LIMIT_BYTES = 16_384
 private const val PRIMARY_SALE_REQUEST_LIMIT_BYTES = 1_048_576
 private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus",
-    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest", "ProjectionPage")
+    "BeginActivation", "FinishActivation", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest", "ProjectionPage", "StockSnapshotPage")
 private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "invalid-authority-request", "authority-catalog-waiting", "retry")
 
 /** The endpoint is derived from trusted project configuration, not from a
@@ -244,7 +256,7 @@ internal class PrimaryCheckoutHttpTransport(
                             val body = it.body ?: throw PrimaryCheckoutFailure("retry")
                             // A confirmed secondary result carries the original signed receipt
                             // (up to 480 KB, escaped inside JSON); all other replies stay small.
-                            val responseLimit = if (action in setOf("SecondaryRequest", "ProjectionPage")) 1_048_576 else PRIMARY_CALLABLE_LIMIT_BYTES
+                            val responseLimit = if (action in setOf("SecondaryRequest", "ProjectionPage", "StockSnapshotPage")) 1_048_576 else PRIMARY_CALLABLE_LIMIT_BYTES
                             if (body.contentLength() > responseLimit) throw PrimaryCheckoutFailure("retry")
                             val bytes = body.byteStream().readNBytes(responseLimit + 1)
                             if (bytes.size > responseLimit) throw PrimaryCheckoutFailure("retry")

@@ -22,6 +22,7 @@ import com.nadim.bikepart.sync.SecondaryReceiptProjection
 import com.nadim.bikepart.sync.SecondarySoldTerminal
 import com.nadim.bikepart.sync.PrimaryStockProjection
 import com.nadim.bikepart.sync.PrimaryProjectionPage
+import com.nadim.bikepart.sync.PrimaryStockSnapshotPage
 import com.nadim.bikepart.sync.secondaryPayloadHash
 import com.nadim.bikepart.sync.DrivePhoto
 import com.nadim.bikepart.sync.LiveClockState
@@ -2113,9 +2114,68 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         return changed
     }
 
+    internal suspend fun primaryStockSnapshotProgress(scope: PrimaryCheckoutScope, epoch: Long): PrimaryStockSnapshotProgressRow? =
+        activeTransaction {
+            scope.validate(); require(epoch > 0)
+            check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+            dao.primaryStockSnapshotProgress()?.also { check(it.scope() == scope && it.authorityEpoch == epoch) }
+        }
+
+    /** Commit one stable-ID snapshot page with progress, and establish the
+     * incremental cursor only with the final page. A partial snapshot cannot
+     * skip unseen products by switching directly to incremental sync. */
+    internal suspend fun applyPrimaryStockSnapshotPage(page: PrimaryStockSnapshotPage,
+        sessionCurrent: () -> Boolean): PrimaryStockSnapshotProgressRow = activeTransaction {
+        val scope = page.scope
+        scope.validate(); require(page.authorityEpoch > 0)
+        check(sessionCurrent() && dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+        val cursor = dao.primaryStockProjectionCursor()
+        val progress = dao.primaryStockSnapshotProgress()
+        if (progress != null) {
+            check(progress.scope() == scope && progress.authorityEpoch == page.authorityEpoch &&
+                progress.snapshotSequence == page.snapshotSequence)
+            if (progress.finished) {
+                check(cursor != null && cursor.scope() == scope && cursor.authorityEpoch == page.authorityEpoch &&
+                    cursor.sequence >= page.snapshotSequence)
+                return@activeTransaction progress
+            }
+            if (page.afterProductId != progress.lastProductId) {
+                if (page.nextProductId != null && progress.lastProductId != null &&
+                    page.nextProductId <= progress.lastProductId) return@activeTransaction progress
+                error("snapshot-page-gap")
+            }
+        } else {
+            check(page.afterProductId == null && page.snapshotSequence == page.lastConfirmedSequence)
+        }
+        check(cursor == null || (cursor.scope() == scope && cursor.authorityEpoch == page.authorityEpoch &&
+            cursor.sequence == 0L))
+        check(page.snapshotSequence in 0..page.lastConfirmedSequence && page.heads.size <= 200 &&
+            page.heads.all { it.revision <= page.lastConfirmedSequence })
+        var previous = page.afterProductId
+        for (head in page.heads) {
+            check(previous?.let { head.productId > it } ?: true)
+            previous = head.productId
+        }
+        check(page.nextProductId == previous && (page.done || page.heads.isNotEmpty()))
+        val changed = applyPrimaryStockHeads(scope, page.authorityEpoch, page.heads)
+        val next = PrimaryStockSnapshotProgressRow(projectId = scope.projectId, shopId = scope.shopId,
+            datasetId = scope.datasetId, liveEpoch = scope.liveEpoch, checkoutFence = scope.checkoutFence,
+            authorityEpoch = page.authorityEpoch, snapshotSequence = page.snapshotSequence,
+            lastProductId = page.nextProductId, finished = page.done)
+        dao.putPrimaryStockSnapshotProgress(next)
+        if (page.done) dao.putPrimaryStockProjectionCursor(PrimaryStockProjectionCursorRow(projectId = scope.projectId,
+            shopId = scope.shopId, datasetId = scope.datasetId, liveEpoch = scope.liveEpoch,
+            checkoutFence = scope.checkoutFence, authorityEpoch = page.authorityEpoch, sequence = page.snapshotSequence))
+        reduceOverstockedCarts(changed, primary = true)
+        advanceRevision()
+        if (!sessionCurrent()) throw CancellationException("Primary snapshot session changed")
+        next
+    }
+
     internal suspend fun primaryProjectionSequence(scope: PrimaryCheckoutScope, epoch: Long): Long = activeTransaction {
         scope.validate(); require(epoch in 1..9_007_199_254_740_991L)
         check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+        dao.primaryStockSnapshotProgress()?.let { check(it.finished && it.scope() == scope && it.authorityEpoch == epoch) { "snapshot-incomplete" } }
         val cursor = dao.primaryStockProjectionCursor() ?: return@activeTransaction 0L
         check(cursor.scope() == scope && cursor.authorityEpoch == epoch)
         cursor.sequence
@@ -2128,6 +2188,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         activeTransaction {
             val scope = page.scope
             check(sessionCurrent() && dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+            dao.primaryStockSnapshotProgress()?.let { check(it.finished && it.scope() == scope && it.authorityEpoch == page.authorityEpoch) { "snapshot-incomplete" } }
             val cursor = dao.primaryStockProjectionCursor()
             if (cursor != null) check(cursor.scope() == scope && cursor.authorityEpoch == page.authorityEpoch)
             val current = cursor?.sequence ?: 0L

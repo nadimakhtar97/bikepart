@@ -324,6 +324,8 @@ class PrimaryCheckoutCallableEmulatorTest {
             }
             verifyFollowerProjection(localShop, secondaryShop, secondaryDbName, scope,
                 PrimaryCheckoutClient(scope, staffUid, staffTransport), transportProduct)
+            verifyFreshFollowerSnapshot(localShop, scope, signer, elevated, ownerClient,
+                PrimaryCheckoutClient(scope, staffUid, staffTransport), transportProduct)
         } finally {
             secondaryShop.close()
             context.deleteDatabase(secondaryDbName)
@@ -362,6 +364,60 @@ class PrimaryCheckoutCallableEmulatorTest {
         assertEquals(primaryProducts.associate { it.id to it.quantity }, follower.snapshot().products.associate { it.id to it.quantity })
         assertEquals(1, follower.salesForTest().size)
         assertTrue(runCatching { primaryShop.applyPrimaryProjectionPage(first) { true } }.isFailure)
+    }
+
+    private suspend fun verifyFreshFollowerSnapshot(primaryShop: Shop, scope: PrimaryCheckoutScope,
+        signer: PrimaryCheckoutDeviceSigner, member: ShopMembership, ownerClient: PrimaryCheckoutClient,
+        client: PrimaryCheckoutClient, productId: String) {
+        val dbName = "fresh-stock-snapshot-" + UUID.randomUUID() + ".db"
+        try {
+            val first = Shop.open(context, dbName).use { follower ->
+                val category = follower.snapshot().categories.first()
+                val db = Shop.openDatabase(context, dbName)
+                try {
+                    val dao = db.dao()
+                    dao.putState(requireNotNull(dao.state()).copy(datasetId = scope.datasetId))
+                    for (product in primaryShop.snapshot().products) {
+                        dao.insertProduct(com.nadim.bikepart.shop.ProductRow(product.id, product.sku, product.title, category.id,
+                            product.description, product.priceRupees, archived = product.archived, deleted = product.deleted))
+                        dao.insertBalance(com.nadim.bikepart.shop.BalanceRow(product.id, 0L))
+                    }
+                } finally { db.close() }
+                val page = client.stockSnapshotPage(1L, null, null, 1)
+                assertTrue(!page.done)
+                assertTrue(runCatching { follower.applyPrimaryStockSnapshotPage(page) { false } }.isFailure)
+                assertEquals(null, follower.primaryStockSnapshotProgress(scope, 1L))
+                val progress = follower.applyPrimaryStockSnapshotPage(page) { true }
+                assertTrue(!progress.finished)
+                assertEquals(page.nextProductId, progress.lastProductId)
+                assertTrue(runCatching { follower.primaryProjectionSequence(scope, 1L) }.isFailure)
+                assertTrue(runCatching { follower.applyPrimaryProjectionPage(client.projectionPage(1L, 0L, 1)) { true } }.isFailure)
+                assertTrue(runCatching { primaryShop.applyPrimaryStockSnapshotPage(page) { true } }.isFailure)
+                page
+            }
+            // A stock change lands after the snapshot started. Reopen the
+            // follower and continue with exactly the persisted cursor.
+            primaryShop.correctStockAsPrimary(scope, signer, member, UUID.randomUUID().toString(), productId,
+                CorrectionKind.PhysicalCount, "1", "Synthetic snapshot catch-up") { true }
+            assertTrue(primaryShop.publishNextPrimaryStock(scope, ownerClient) { true })
+            Shop.open(context, dbName).use { follower ->
+                var progress = requireNotNull(follower.primaryStockSnapshotProgress(scope, 1L))
+                assertEquals(first.snapshotSequence, progress.snapshotSequence)
+                assertEquals(first.nextProductId, progress.lastProductId)
+                assertEquals(progress, follower.applyPrimaryStockSnapshotPage(first) { true })
+                while (!progress.finished) {
+                    val page = client.stockSnapshotPage(1L, progress.snapshotSequence, progress.lastProductId, 1)
+                    progress = follower.applyPrimaryStockSnapshotPage(page) { true }
+                }
+                assertEquals(first.snapshotSequence, follower.primaryProjectionSequence(scope, 1L))
+                val latest = client.projectionPage(1L, first.snapshotSequence, 20)
+                assertEquals(requireNotNull(client.status().lastConfirmedSequence), follower.applyPrimaryProjectionPage(latest) { true })
+                assertEquals(primaryShop.snapshot().products.associate { it.id to it.quantity },
+                    follower.snapshot().products.associate { it.id to it.quantity })
+                assertEquals(1L, follower.snapshot().products.single { it.id == productId }.quantity)
+                assertTrue(follower.salesForTest().isEmpty())
+            }
+        } finally { context.deleteDatabase(dbName) }
     }
 
     private fun port(name: String): Int =

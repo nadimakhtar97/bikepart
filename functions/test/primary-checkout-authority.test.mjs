@@ -743,6 +743,17 @@ test('fresh stock snapshot pages by stable product ID and catches late inserts t
   await assert.rejects(read(5,id(20)))
   await assert.rejects(read(3,id(20),201))
 })
+test('empty initial snapshot is valid only before any authoritative stock commit',async()=>{
+  const p=publicationFixture(),scope=p.f.scope
+  const options={config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'}
+  const read=()=>authority.readPrimaryStockSnapshotPage(options,{scope,authorityEpoch:p.record.authorityEpoch,
+    snapshotSequence:null,afterProductId:null,limit:200})
+  assert.deepEqual(await read(),{authorityEpoch:p.record.authorityEpoch,snapshotSequence:0,lastConfirmedSequence:0,
+    afterProductId:null,nextProductId:null,done:true,stockHeads:[]})
+  p.db.rows.set(p.authority,{...p.record,lastConfirmedSequence:1})
+  await assert.rejects(read())
+})
 test('claimed request rejects changed cashier, quote, customer, cash, revoked permission and request fingerprint',async()=>{
   const p=mediatedSaleFixture()
   await p.call(p.make('submit'))
