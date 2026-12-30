@@ -5,7 +5,7 @@ under [Apache 2.0](material-symbols-LICENSE.txt). Icons render offline and inher
 the app's Material content color.
 
 The UI refinement adds the outlined 24px versions of `qr_code_scanner`,
-`content_copy`, `expand_more` and `calendar_month` from the official repository:
+`content_copy`, `expand_more`, `calendar_month` and `person` from the official repository:
 
 https://github.com/google/material-design-icons/tree/master/symbols/android
 

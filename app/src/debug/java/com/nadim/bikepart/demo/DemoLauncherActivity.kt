@@ -3,7 +3,6 @@ package com.nadim.bikepart.demo
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -103,7 +102,6 @@ private fun DemoCounter(demo: DemoShop, exit: () -> Unit) {
     val screen = demo.screen
     val root = screen in listOf(Screen.Home, Screen.Stock, Screen.Carts, Screen.More)
     val back = { if (screen == Screen.Home) exit() else demo.back() }
-    BackHandler { if (!demo.busy) back() }
     CompositionLocalProvider(LocalShopMembership provides (if (demo.admin) null else demo.staff), LocalShopRouteBack provides back) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
@@ -114,7 +112,8 @@ private fun DemoCounter(demo: DemoShop, exit: () -> Unit) {
             }
             if (root || demo.admin) demo.error?.let { Text(it.message, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error) }
             Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) {
-                ShopNavigationDisplay(demo.navigationStack, onBack = { if (!demo.busy) back() }, modifier = Modifier.fillMaxSize(), motionAllowed = !demo.busy) {
+                ShopNavigationDisplay(demo.navigationStack, onBack = back, modifier = Modifier.fillMaxSize(),
+                    motionAllowed = !demo.busy, backBlocked = demo.busy, rootBack = back) {
                     DemoRoutes(demo)
                 }
             }

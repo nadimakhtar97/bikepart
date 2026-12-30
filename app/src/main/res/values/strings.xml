@@ -301,6 +301,14 @@
     <string name="cart_delete">Delete</string>
     <string name="cart_no_carts_desc">Start a sale to create an automatically saved customer bill.</string>
     <string name="cart_customer_label">Customer label (optional)</string>
+    <string name="cart_customer_details">Customer details</string>
+    <string name="cart_customer_name_short">Customer label</string>
+    <string name="cart_customer_phone_short">Customer phone</string>
+    <string name="cart_customer_address_short">Customer address</string>
+    <string name="cart_auto_save_hint">Draft saves automatically</string>
+    <string name="cart_item_total_label">Item total</string>
+    <string name="cart_saved_item_total_label">Saved item total</string>
+    <string name="cart_saved_total_label">Saved draft total</string>
     <string name="cart_saving">Saving draft…</string>
     <string name="cart_changes_not_saved">Changes not saved</string>
     <string name="cart_unsaved_changes">Unsaved changes…</string>

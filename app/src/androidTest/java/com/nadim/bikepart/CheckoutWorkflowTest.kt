@@ -84,7 +84,7 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             click("Exact amount"); click("Complete cash sale")
             await("This draft changed. Reload the saved draft before editing again.")
             assertNull(receipt(cart.id))
-            click("Edit draft"); await("Customer label (optional)"); click("Checkout"); await("Cash received (₹)")
+            click("Edit draft"); await("Customer label"); click("Checkout"); await("Cash received (₹)")
             // Use the existing app write boundary to lose the response after real commit,
             // before write() refreshes state or invokes its success callback.
             scenario!!.onActivity { activity ->

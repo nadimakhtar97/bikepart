@@ -32,7 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.window.Dialog
+import com.nadim.bikepart.ui.ShopPredictiveDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nadim.bikepart.R
@@ -369,7 +369,7 @@ internal fun ReportsScreen(
             },
             initialDisplayMode = DisplayMode.Input,
         )
-        Dialog(
+        ShopPredictiveDialog(
             onDismissRequest = { choosingDates = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {

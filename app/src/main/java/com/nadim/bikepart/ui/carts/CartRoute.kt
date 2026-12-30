@@ -9,9 +9,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Scaffold
@@ -117,7 +121,7 @@ private fun CartAddItemsAction(enabled: Boolean, onAdd: () -> Unit) {
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 val colors = MaterialTheme.colorScheme
-                val container = if (enabled) FloatingActionButtonDefaults.containerColor else colors.onSurface.copy(alpha = .12f)
+                val container = if (enabled) colors.primary else colors.onSurface.copy(alpha = .12f)
                 // Material 3 FAB has no enabled argument. Preserve the original write guard
                 // and expose the disabled state to touch and accessibility users.
                 ExtendedFloatingActionButton(
@@ -149,17 +153,15 @@ private fun CartCheckoutBar(totalRupees: Long, enabled: Boolean, checkout: () ->
                 Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth().padding(ShopSpacing.content),
             ) {
                 val totalLabel = stringResource(R.string.saved_cart_total, indianNumber(totalRupees))
-                val totalStyle = MaterialTheme.typography.titleMedium
+                val totalStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
                 val density = LocalDensity.current
                 val halfWidth = (maxWidth - ShopSpacing.content) / 2
                 val amountWidth = rememberTextMeasurer().measure(stringResource(R.string.rupee_amount, indianNumber(totalRupees)), totalStyle, softWrap = false).size.width
                 val stack = maxWidth < 320.dp || density.fontScale >= 1.5f || amountWidth > with(density) { halfWidth.toPx() }
                 val total: @Composable (Modifier) -> Unit = { modifier ->
-                    Text(
-                        totalLabel,
-                        style = totalStyle,
-                        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
+                    CartSavedAmount(stringResource(R.string.cart_saved_total_label),
+                        stringResource(R.string.rupee_amount, indianNumber(totalRupees)), totalLabel,
+                        modifier = modifier, announce = true)
                 }
                 if (stack) {
                     Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
@@ -182,5 +184,18 @@ private fun CartCheckoutBar(totalRupees: Long, enabled: Boolean, checkout: () ->
                 }
             }
         }
+    }
+}
+
+/** Read each split label and value as the original complete saved-amount announcement. */
+@Composable
+internal fun CartSavedAmount(label: String, amount: String, spoken: String,
+    modifier: Modifier = Modifier, alignment: Alignment.Horizontal = Alignment.Start, announce: Boolean = false) {
+    Column(modifier.clearAndSetSemantics {
+        text = AnnotatedString(spoken)
+        if (announce) liveRegion = LiveRegionMode.Polite
+    }, horizontalAlignment = alignment) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(amount, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.nadim.bikepart.shop.CorrectionKind
 import com.nadim.bikepart.shop.Shop
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.util.UUID
@@ -25,11 +26,24 @@ class ProductDetailOverflowWorkflowTest : VerifiedActivityTest() {
         await(label)
         compose.onNode((hasText(label) or hasContentDescription(label)) and hasClickAction()).performClick()
     }
+    private fun openCorrectionHistory(reason: String) {
+        compose.onNodeWithText("Stock correction history").assertDoesNotExist()
+        compose.clickProductDetailAction("Stock correction history")
+        await("Corrections")
+        await(reason)
+        compose.onNodeWithText("Corrections").assertIsDisplayed()
+        compose.onNodeWithText(reason).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("More product actions").assertDoesNotExist()
+        compose.onNodeWithText("Receive stock").assertDoesNotExist()
+    }
+
     @Test fun productManagementLivesOnlyInOverflowAndArchiveCancelDoesNotWrite() {
         grantNotificationPermission()
         val title = "Synthetic brake pad assembly"
         val id = runBlocking { Shop.open(context, fixtureDatabase).use { shop ->
-            shop.createProduct(title, shop.snapshot().categories.first().id, "Synthetic archive description", "0", "250")
+            val product = shop.createProduct(title, shop.snapshot().categories.first().id, "Synthetic archive description", "0", "250")
+            shop.correctStock("archive-count", product, CorrectionKind.PhysicalCount, "0", "Counted empty shelf before archive")
+            product
         } }
         val before = runBlocking { Shop.open(context, fixtureDatabase).use { it.snapshot() } }
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -54,7 +68,19 @@ class ProductDetailOverflowWorkflowTest : VerifiedActivityTest() {
             compose.waitUntil(15_000) { runBlocking { Shop.open(context, fixtureDatabase).use { db -> db.snapshot().products.single { it.id == id }.archived } } }
             await("Inactive product")
             compose.onNodeWithText("Synthetic archive description").performScrollTo().assertExists()
+            val archivedSnapshot = runBlocking { Shop.open(context, fixtureDatabase).use { it.snapshot() } }
+            click("More product actions")
+            compose.onNodeWithText("Edit details").assertDoesNotExist()
+            compose.onNodeWithText("Archive product").assertDoesNotExist()
+            compose.onNodeWithText("Delete product").assertDoesNotExist()
+            compose.onNodeWithText("Stock correction history").performScrollTo().assertIsEnabled().performClick()
+            await("Corrections")
+            await("Counted empty shelf before archive")
+            compose.onNodeWithText("Counted empty shelf before archive").performScrollTo().assertIsDisplayed()
             compose.onNodeWithContentDescription("More product actions").assertDoesNotExist()
+            click("Back")
+            await("Inactive product")
+            assertEquals(archivedSnapshot, runBlocking { Shop.open(context, fixtureDatabase).use { it.snapshot() } })
         }
     }
     @Test fun actualMenuAndLifecycleDialogsHandleSystemLargeTextAndDarkTheme() {
@@ -64,7 +90,8 @@ class ProductDetailOverflowWorkflowTest : VerifiedActivityTest() {
         val title = "Synthetic motorcycle replacement bolt"
         val oldAppearance = runBlocking { Shop.open(context, fixtureDatabase).use { shop ->
             val old = shop.snapshot().appearance
-            shop.createProduct(title, shop.snapshot().categories.first().id, "Retained product details", "1", "80")
+            val product = shop.createProduct(title, shop.snapshot().categories.first().id, "Retained product details", "1", "80")
+            shop.correctStock("large-text-count", product, CorrectionKind.PhysicalCount, "1", "Verified shelf count")
             shop.setAppearance(com.nadim.bikepart.shop.Appearance.Dark)
             old
         } }
@@ -95,10 +122,14 @@ class ProductDetailOverflowWorkflowTest : VerifiedActivityTest() {
                 await("Archive product?"); capture("archive"); click("Cancel")
                 compose.clickProductDetailAction("Delete product")
                 await("Delete product?"); capture("delete"); click("Cancel")
-                compose.onNodeWithText("Stock correction history").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("Archive unused product").assertDoesNotExist()
                 compose.onNodeWithText("Product availability").assertDoesNotExist()
+                openCorrectionHistory("Verified shelf count")
+                compose.onNodeWithText("1 → 1 pieces").performScrollTo().assertIsDisplayed()
                 capture("history")
+                click("Back")
+                await("More product actions")
+                compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
             }
         } finally {
             shell("settings put system font_scale $oldScale")

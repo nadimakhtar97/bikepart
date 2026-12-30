@@ -58,7 +58,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
         search.performTextInput(title)
         search.performImeAction()
         compose.onNode(hasText(title) and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
-        await("Customer label (optional)")
+        await("Customer label")
         await("Saved on this phone")
         repeat(pieces.toInt() - 1) {
             compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo().performClick()
@@ -109,13 +109,13 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 compose.onNode(hasText(zeroTitle) and !hasSetTextAction()).performScrollTo().assertIsNotEnabled().performTouchInput { click() }
                 assertTrue(current().lines.isEmpty())
                 click("Back")
-                await("Customer label (optional)")
+                await("Customer label")
                 search(title)
                 val row = compose.onNode(hasText(title) and hasClickAction() and !hasSetTextAction()).performScrollTo()
                 // Two queued taps using the same semantics callback before recomposition.
                 val tap = requireNotNull(row.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action)
                 compose.runOnIdle { tap(); tap() }
-                await("Customer label (optional)")
+                await("Customer label")
                 await("Saved on this phone")
                 compose.waitUntil(15_000) { current().lines.singleOrNull()?.quantity == 1L }
                 assertEquals(80L, current().lines.single().quotedPriceRupees)
@@ -241,7 +241,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 await("Sales")
                 click("Sales")
                 click("Draft ${cart().displayNumber}")
-                await("Customer phone (optional)")
+                await("Customer phone")
                 compose.onNodeWithContentDescription("Decrease quantity of Mounting bolt $token")
                     .performScrollTo().performClick()
                 await("1 item · 3 pieces")
@@ -280,11 +280,11 @@ class CartWorkflowTest : VerifiedActivityTest() {
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
             await("New sale"); click("New sale")
-            await("Customer label (optional)")
+            await("Customer label")
             val preview = snapshot().carts.maxBy { it.number }
             await("Draft ${preview.displayNumber}")
             click("Back"); await("New sale"); click("New sale")
-            await("Customer label (optional)")
+            await("Customer label")
             await("Draft ${preview.displayNumber}")
             assertTrue(snapshot().carts.none { it.id == preview.id })
             label(customer)
@@ -302,7 +302,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             compose.onNodeWithContentDescription("Decrease quantity of $title").performScrollTo().performClick()
             await("Saved draft total: ₹240")
             returnToDrafts()
-            click("New sale"); await("Customer label (optional)"); label(secondCustomer)
+            click("New sale"); await("Customer label"); label(secondCustomer)
             val second = snapshot().carts.single { it.customer == secondCustomer }; cartIds += second.id
             addProduct(title, "1")
             compose.onNodeWithText("Other drafts: 3 pieces").assertDoesNotExist()
@@ -398,7 +398,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 await("Sales"); click("Sales"); await("Draft ${cart.displayNumber}")
                 compose.onNodeWithText("Draft ${cart.displayNumber}").performScrollTo().assertHeightIsAtLeast(48.dp)
                 capture("carts-list-${mode.name}-$scale")
-                click("Draft ${cart.displayNumber}"); await("Customer label (optional)")
+                click("Draft ${cart.displayNumber}"); await("Customer label")
                 capture("carts-label-${mode.name}-$scale")
                 compose.onNodeWithContentDescription("Customer phone (optional)").performScrollTo().performClick()
                 compose.waitUntil(10_000) {
@@ -408,14 +408,17 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithText("Add items").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("Checkout").performScrollTo().assertIsDisplayed()
                 capture("cart-keyboard-${mode.name}-$scale")
-                compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo()
-                    .assertHeightIsAtLeast(48.dp).performClick()
-                await("Current stock allows up to 1 piece")
-                await("Changes not saved")
-                capture("carts-error-keyboard-${mode.name}-$scale")
+                // The stock-cap workflow now disables Plus before an invalid write.
+                // A real tap must not change the saved draft or display a fake save error.
+                val plus = compose.onNodeWithContentDescription("Increase quantity of $title")
+                plus.performScrollTo().assertHeightIsAtLeast(48.dp).assertIsNotEnabled()
+                plus.performTouchInput { click() }
+                assertEquals(1L, snapshot().carts.single { it.id == cart.id }.lines.single().quantity)
+                compose.onNodeWithText("Changes not saved").assertDoesNotExist()
+                capture("carts-cap-keyboard-${mode.name}-$scale")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
-                click("Reload saved draft"); await("Saved on this phone")
-                val savedTotal = "Saved cart total: ₹92,23,37,20,36,85,47,75,807"
+                await("Saved on this phone")
+                val savedTotal = "Saved draft total: ₹92,23,37,20,36,85,47,75,807"
                 compose.onAllNodesWithText(savedTotal).assertCountEquals(1)
                 compose.onNodeWithText(savedTotal).assertIsDisplayed()
                 compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo()
