@@ -506,6 +506,7 @@ private fun AuthorizedShopApp(
     }
     var catalogPayload by rememberSaveable { mutableStateOf<String?>(null) }
     var formSession by rememberSaveable { mutableIntStateOf(0) }
+    val createOperation = rememberSaveable(formSession) { java.util.UUID.randomUUID().toString() }
     var templateId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedCategoryId by rememberSaveable { mutableStateOf("") }
     val catalog = catalogPayload?.let { decodeCatalog(it) }
@@ -811,6 +812,33 @@ private fun AuthorizedShopApp(
                                     } else {
                                         com.nadim.bikepart.shop.PhotoChange.Keep
                                     }
+                                    val saved: () -> Unit = {
+                                        val draftUris = input.photoUris + input.photoDraft?.items.orEmpty().mapNotNull { it.uri }
+                                        draftUris.distinct().forEach { uri ->
+                                            com.nadim.bikepart.ui.components.deleteSavedCameraDraft(context, uri.toUri())
+                                        }
+                                        if (mode == ProductFormMode.Edit && backStack.lastOrNull() == Screen.Edit) {
+                                            backStack.removeLastOrNull()
+                                        }
+                                        navigateTo(
+                                            if (mode == ProductFormMode.Template) {
+                                                Screen.TemplateDetail
+                                            } else {
+                                                Screen.Detail
+                                        }
+                                        )
+                                    }
+                                    if (mode == ProductFormMode.Create && primaryCheckoutEnabled) {
+                                        model.writePrimaryCatalog({ actor, scope, signer, active ->
+                                            selectedId = createFromCatalogAsPrimary(scope, signer, actor, createOperation,
+                                                input.catalog, input.openingPieces, input.priceRupees, input.allowSimilar,
+                                                input.locationIds, photo,
+                                                additionalPhotos = if (keepCatalogPhoto) selectedPhotos else selectedPhotos.drop(1),
+                                                buyingPriceRupees = if (actor.role == ShopRole.Admin) input.buyingPriceRupees else "0",
+                                                sessionCurrent = active)
+                                        }, saved)
+                                        return@save
+                                    }
                                     model.writeProduct(
                                         { actor ->
                                             when (mode) {
@@ -858,22 +886,7 @@ private fun AuthorizedShopApp(
                                                 }
                                             }
                                         },
-                                        {
-                                            val draftUris = input.photoUris + input.photoDraft?.items.orEmpty().mapNotNull { it.uri }
-                                            draftUris.distinct().forEach { uri ->
-                                                com.nadim.bikepart.ui.components.deleteSavedCameraDraft(context, uri.toUri())
-                                            }
-                                            if (mode == ProductFormMode.Edit && backStack.lastOrNull() == Screen.Edit) {
-                                                backStack.removeLastOrNull()
-                                            }
-                                            navigateTo(
-                                                if (mode == ProductFormMode.Template) {
-                                                    Screen.TemplateDetail
-                                                } else {
-                                                    Screen.Detail
-                                                },
-                                            )
-                                        },
+                                        saved,
                                     )
                                 },
                             )
@@ -1589,15 +1602,7 @@ private fun AuthorizedShopApp(
                                                 },
                                                 onDelete = { product?.let { model.deleteProduct(it.id) } },
                                                 onRestore = { product?.let { model.restoreProduct(it.id) } },
-                                                onArchive = {
-                                                    product?.let {
-                                                        model.write(ShopPermission.EditProducts, {
-                                                            archiveProduct(
-                                                                it.id
-                                                            )
-                                                        })
-                                                    }
-                                                },
+                                                onArchive = { product?.let { model.archiveProduct(it.id) } },
                                                 onReceive = { product?.let { receive(it.id) } },
                                                 onLabels = { navigateTo(Screen.Labels) },
                                                 onChange = { model.error.value = null },

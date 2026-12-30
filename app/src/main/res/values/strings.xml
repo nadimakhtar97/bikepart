@@ -1774,6 +1774,7 @@
     <string name="primary_stock_permission_denied">The original requester no longer has permission for this stock change.</string>
     <string name="primary_stock_product_unavailable">The product is no longer available for this stock change.</string>
     <string name="primary_stock_secondary_offline">Only the primary phone can change stock offline. Connect to send a request.</string>
+    <string name="primary_catalog_secondary">Save this stock-changing product action on the primary phone.</string>
     <string name="primary_stock_price_separate">Change the selling price from Edit product before sending this stock request.</string>
     <string name="primary_stock_cost_unavailable">This phone cannot send a private buying price. An Admin must manage that price.</string>
 </resources>

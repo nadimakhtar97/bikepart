@@ -247,7 +247,7 @@ internal suspend fun ShopDao.queueLiveProductEdit(
  * No independent catalog outbox entry is created for the stock operation. */
 internal suspend fun ShopDao.capturePrimaryCatalog(
     datasetId: String, epoch: String, actorUid: String, operationId: String,
-    kind: String, productId: String, fields: JSONObject,
+    kind: String, productId: String, fields: JSONObject, extraChanges: List<JSONObject> = emptyList(),
 ): JSONObject {
     initializeLiveSyncClock(LiveSyncClockRow(deviceId = UUID.randomUUID().toString()))
     val clock = requireNotNull(liveSyncClock())
@@ -269,9 +269,25 @@ internal suspend fun ShopDao.capturePrimaryCatalog(
     val body = JSONObject().put("schemaVersion", 2).put("datasetId", datasetId).put("epoch", epoch)
         .put("kind", kind).put("operationId", operationId).put("actorUid", actorUid).put("deviceId", clock.deviceId)
         .put("editedAtMillis", stamp.editedAtMillis.toString()).put("counter", stamp.counter.toString())
-        .put("changes", JSONArray().put(change))
+        .put("changes", JSONArray().put(change).also { changes -> extraChanges.forEach { changes.put(it) } })
+    require(extraChanges.size < 16 && canonicalLiveJson(body).encodeToByteArray().size <= 100 * 1024) { "catalog-change-budget" }
     putLiveSyncClock(clock.copy(lastIssuedMillis = nextClock.lastIssuedMillis, counter = nextClock.counter))
     return body
+}
+
+/** Product-owned definitions and options are part of the same signed opening.
+ * They are public catalog metadata, never private photo or cost evidence. */
+internal fun primaryCatalogCustomChanges(draft: CatalogDraft, productId: String): List<JSONObject> = buildList {
+    fun addChange(key: String, fields: JSONObject) {
+        require(liveFieldDependencies(key, fields).size <= 16)
+        add(JSONObject().put("audience", "public").put("recordKey", key).put("fields", fields)
+            .put("dependencies", JSONArray(liveFieldDependencies(key, fields).sorted())))
+    }
+    for (field in draft.customFields) {
+        addChange("attributes-${field.id}", CategoryAttribute(field.id, draft.categoryId, field.name,
+            field.type, field.required, field.unit, productId).liveFields())
+        for (option in field.options) addChange("options-${option.id}", option.liveFields())
+    }
 }
 
 internal suspend fun ShopDao.queuePrimaryOpeningCosts(productId: String, actorUid: String,
