@@ -161,9 +161,10 @@
     <string name="product_correct_stock">Correct stock</string>
     <string name="product_correct_stock_supporting">Physical count, damaged or lost pieces</string>
     <string name="product_more_actions">More product actions</string>
-    <string name="product_history_section">Stock activity</string>
-    <string name="product_history_expanded">Expanded</string>
-    <string name="product_history_collapsed">Collapsed</string>
+    <string name="product_history_corrections_title">Corrections</string>
+    <string name="product_history_arrivals_title">Arrivals</string>
+    <string name="product_history_sales_title">Sales</string>
+    <string name="product_history_unavailable">History unavailable for this account.</string>
     <string name="product_history_loading">Loading history…</string>
     <string name="product_history_empty">No records yet.</string>
     <string name="product_physical_count_supporting">Enter the total pieces counted</string>

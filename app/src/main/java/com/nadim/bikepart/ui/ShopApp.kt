@@ -117,6 +117,7 @@ import com.nadim.bikepart.ui.products.CatalogActions
 import com.nadim.bikepart.ui.products.CreateProductRoute
 import com.nadim.bikepart.ui.products.EditProductRoute
 import com.nadim.bikepart.ui.products.ProductDetailRoute
+import com.nadim.bikepart.ui.products.ProductHistoryRoute
 import com.nadim.bikepart.ui.products.ProductFormMode
 import com.nadim.bikepart.ui.products.CameraRecoveryDraft
 import com.nadim.bikepart.ui.products.CameraRecoveryStore
@@ -618,7 +619,7 @@ private fun AuthorizedShopApp(
             Screen.Checkout, Screen.CartProducts -> Screen.Cart
             Screen.Receipt -> Screen.Sales
             Screen.Detail -> if (product?.let { it.archived || it.deleted } == true) Screen.ArchivedProducts else destination
-            Screen.Edit, Screen.Fields, Screen.Correction, Screen.Labels -> Screen.Detail
+            Screen.Edit, Screen.Fields, Screen.Correction, Screen.Labels, is Screen.ProductHistory -> Screen.Detail
             Screen.Arrival -> Screen.ReceiveProducts
             Screen.TemplateDetail, Screen.TemplateForm -> Screen.Templates
             is Screen.CategoryDetail -> Screen.Categories
@@ -1573,6 +1574,7 @@ private fun AuthorizedShopApp(
                                         is Screen.Labels -> {
                                             LabelsRoute(shop, product, busy, error, labelUsb, model)
                                         }
+                                        is Screen.ProductHistory -> ProductHistoryRoute(shop, key, salesSession, model.stockHistory)
                                         is Screen.Detail -> {
                                             val lifecycle = stockRequest?.takeIf { it.productId == product?.id &&
                                                 it.kind in com.nadim.bikepart.sync.catalogLifecycleRequestKinds }
@@ -1584,6 +1586,7 @@ private fun AuthorizedShopApp(
                                                 error = error,
                                                 loadPhoto = model::readPhoto,
                                                 stockHistory = model.stockHistory,
+                                                onHistory = ::navigateTo,
                                                 lifecycleRequest = lifecycle,
                                                 canCancelLifecycleRequest = lifecycle?.let { it.state == "unsent" ||
                                                     (checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified) } == true,
