@@ -3,6 +3,9 @@
    enter a shop backup because they are tied to this install.
 -->
 <full-backup-content>
+    <!-- The verified BikePart archive excludes authority proof and pending operations.
+         A raw Room snapshot is not a portable shop backup. -->
+    <exclude domain="database" path="." />
     <exclude domain="file" path="app-updates/" />
     <exclude domain="file" path="product-camera-drafts/" />
         <exclude domain="sharedpref" path="bikepart_update_reminders.xml" />

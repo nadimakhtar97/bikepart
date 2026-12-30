@@ -113,7 +113,7 @@ private fun RequestRow(item: PrimaryRequestDashboardItem, remoteVerified: Boolea
             "confirmed" -> if (item.kind == "checkout" && item.direction == "outgoing") R.string.primary_checkout_recovering_receipt else R.string.primary_requests_confirmed
             "applied" -> R.string.primary_requests_confirmed
             "cancelled" -> R.string.primary_checkout_cancelled
-            "terminal-closed" -> R.string.primary_checkout_already_sold
+            "terminal-closed" -> if (item.rejectionReason == "primary-lost-review") R.string.primary_lost_review_closed else R.string.primary_checkout_already_sold
             else -> when (item.rejectionReason) {
                 "cart-already-sold" -> R.string.primary_checkout_already_sold
                 "primary-lost-review" -> R.string.primary_request_lost_review

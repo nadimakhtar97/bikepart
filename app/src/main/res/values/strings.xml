@@ -1783,6 +1783,11 @@
     <string name="primary_recovery_scan_progress">Stock rows verified: %1$d • Catalog rows verified: %2$d</string>
     <string name="primary_recovery_continue">Continue verification</string>
     <string name="primary_recovery_complete_help">Select a different registered phone. It must verify the counted stock before checkout can resume.</string>
+    <string name="primary_lost_review_close">Close reviewed cart</string>
+    <string name="primary_lost_review_close_confirmation">Only continue after reviewing the payment and physical goods with the Admin. Closing this draft will not make a receipt, deduct stock or allow this cart to be sold again.</string>
+    <string name="primary_lost_review_confirm_close">Close without receipt</string>
+    <string name="primary_lost_review_closed">Reviewed and closed without receipt</string>
+    <string name="primary_lost_review_closed_detail">The sale outcome was unknown and has been manually reviewed. This cart is closed; no receipt or stock change was created.</string>
     <string name="primary_setup_heading">Primary checkout phone</string>
     <string name="primary_setup_checking">Checking primary phone</string>
     <string name="primary_setup_ready">Primary phone ready</string>

@@ -1554,6 +1554,19 @@ class ShopViewModel @Inject internal constructor(
         }, { syncCoordinator.scheduleOutboxRecovery() }, { syncCoordinator.scheduleOutboxRecovery() })
     }
 
+    internal fun closeLostReviewedCheckout(cartId: String, requestId: String) {
+        val actor = access.value.membership ?: return
+        val notice = checkoutRequest.value?.takeIf { it.cartId == cartId && it.requestId == requestId &&
+            it.state == "rejected" && it.rejectionReason == "primary-lost-review" } ?: return
+        val revision = accessRevision
+        if (!workspaceServerVerified.value || access.value.status != ShopAccess.Status.Verified) return
+        write(ShopPermission.Checkout, {
+            shopRepository.closeLostReviewedCheckout(this, notice.cartId, notice.requestId, actor, checkoutAccessStatus()) {
+                revision == accessRevision && access.value.membership == actor && workspaceServerVerified.value
+            }
+        }, {}, {})
+    }
+
     internal fun assignOfflineCheckout(designationId: String, quantities: Map<String, Long>,
         confirmReplacement: Boolean, done: () -> Unit, failed: () -> Unit) {
         readyShop.value ?: return

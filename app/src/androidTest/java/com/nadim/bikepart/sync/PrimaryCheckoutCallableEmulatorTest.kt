@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -470,7 +471,8 @@ class PrimaryCheckoutCallableEmulatorTest {
             }
             Shop.open(context, name, primarySharedRuntime = true).use { follower ->
                 oldCart = follower.createDailyDraft()
-                val oldVersion = follower.saveCart(oldCart, 0L, "Synthetic historical", mapOf(productId to "1"))
+                val oldVersion = follower.saveCart(oldCart, 0L, "Synthetic historical", mapOf(productId to "1"),
+                    customerPhone = "+1 202 555 0100", customerAddress = "Synthetic historical private address")
                 follower.captureSecondaryCheckoutRequest(scope, old, staffSigner, staffMember, requestId,
                     oldCart, oldVersion, "100") { true }
                 val submitted = follower.submitSecondaryCheckoutRequest(requestId, requests, staffSigner, staffMember) { true }
@@ -481,6 +483,8 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
                 assertEquals("pending", follower.secondaryCheckoutRequest(requestId)?.state)
                 assertNull(follower.receipt(oldCart))
+                assertTrue(follower.customerContactOutbox().none { it.saleId == oldCart })
+                assertTrue(follower.findCustomerContacts("5550100").isEmpty())
                 uncertainCart = follower.createDailyDraft()
                 val uncertainVersion = follower.saveCart(uncertainCart, 0L, "Synthetic unsent", mapOf(productId to "1"))
                 follower.captureSecondaryCheckoutRequest(scope, old, staffSigner, staffMember, uncertainId,
@@ -501,6 +505,9 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertEquals("rejected", row.state);assertEquals("never-admitted", row.rejectionReason)
                 assertEquals(staffUid, follower.receipt(oldCart)?.cashierUid)
                 assertEquals(1, follower.salesForTest().count { it.id == oldCart })
+                assertEquals("Synthetic historical private address", follower.findCustomerContacts("5550100").single().address)
+                assertEquals(1, follower.customerContactOutbox().count { it.saleId == oldCart })
+                assertFalse(requireNotNull(follower.secondaryCheckoutRequest(requestId)?.receiptPayload).contains("Synthetic historical private address"))
                 assertNull(follower.receipt(uncertainCart))
                 val current = staffClient.stockSnapshotPage(epoch + 1, null, null)
                 assertEquals(current.heads.single { it.productId == productId }.onHand,

@@ -59,58 +59,43 @@ class CustomerContactsTest {
         } finally { context.deleteDatabase(name) }
     }
 
-    @Test fun offlineContactSharesTheExactlyOnceCommittedSaleJournalAndSurvivesReopen() = runBlocking {
-        val name = "contact-offline-${UUID.randomUUID()}.db"
+    @Test fun primaryOfflineContactSharesExactlyOnceSignedSaleAndSurvivesReopen() = runBlocking {
+        val name = "contact-primary-" + UUID.randomUUID() + ".db"
+        val alias = "contact-primary-key-" + UUID.randomUUID()
+        val device = com.nadim.bikepart.sync.PrimaryCheckoutDeviceKeyStore(alias).createForEnrollment()
+        val owner = com.nadim.bikepart.sync.ShopMembership("synthetic-owner", com.nadim.bikepart.sync.ShopRole.Owner, emptySet())
         try {
-            val device = com.nadim.bikepart.sync.OfflineCheckoutDevice("a".repeat(64))
             val saleId = Shop.open(context, name).use { shop ->
-                val product = shop.createProduct("Synthetic offline stock", shop.snapshot().categories.first().id, "", "3", "10")
-                shop.installOfflineAllocation(device.designationId, mapOf(product to 2L))
+                val product = shop.createProduct("Synthetic primary stock", shop.snapshot().categories.first().id, "", "3", "10")
+                val scope = com.nadim.bikepart.sync.PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(),
+                    UUID.randomUUID().toString(), 0L)
+                val db = Shop.openDatabase(context, name)
+                try { db.dao().putPrimaryAuthority(com.nadim.bikepart.shop.PrimaryLocalAuthorityRow(projectId = scope.projectId,
+                    shopId = scope.shopId, datasetId = scope.datasetId, liveEpoch = scope.liveEpoch, checkoutFence = scope.checkoutFence,
+                    authorityEpoch = 1L, installationId = device.publicIdentity.installationId)) } finally { db.close() }
                 val cart = shop.createSaleDraft()
                 val version = shop.saveCart(cart, 0, "Synthetic buyer", mapOf(product to "1"),
-                    customerPhone = "+1 202 555 0100", customerAddress = "Offline private address")
-                val sale = shop.checkoutOffline(cart, version, "10", device, "synthetic-actor")
-                assertEquals(sale, shop.checkoutOffline(cart, version, "10", device, "synthetic-actor"))
+                    customerPhone = "+1 202 555 0100", customerAddress = "Synthetic private address")
+                val first = shop.checkoutAsPrimary(scope, device, owner, cart, version, "10") { true }
+                assertEquals(first, shop.checkoutAsPrimary(scope, device, owner, cart, version, "10") { true })
                 assertEquals(2L, shop.snapshot().products.single { it.id == product }.quantity)
-                assertEquals(1L, shop.snapshot().offlineStockAllocations.getValue(product).remaining)
                 assertEquals(1, shop.salesForTest().size)
-                assertEquals(sale.id, shop.stockSyncOutbox().single().operationId)
-                assertFalse(shop.stockSyncOutbox().single().payload.contains("Offline private address"))
-                assertEquals(sale.id, shop.customerContactOutbox().single().saleId)
-                sale.id
+                val ledger = shop.pendingPrimaryLedger().single()
+                assertEquals(first.id, ledger.operationId)
+                assertFalse(ledger.payload.contains("Synthetic private address"))
+                assertEquals(first.id, shop.customerContactOutbox().single().saleId)
+                first.id
             }
             Shop.open(context, name).use { reopened ->
                 assertEquals(saleId, reopened.customerContactOutbox().single().saleId)
-                assertEquals(saleId, reopened.stockSyncOutbox().single().operationId)
-                assertEquals("Offline private address", reopened.findCustomerContacts("5550100").single().address)
+                assertEquals(saleId, reopened.pendingPrimaryLedger().single().operationId)
+                assertEquals("Synthetic private address", reopened.findCustomerContacts("5550100").single().address)
             }
-        } finally { context.deleteDatabase(name) }
+        } finally {
+            context.deleteDatabase(name)
+            java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
+        }
     }
 
-    @Test fun lostOnlineAcknowledgmentUsesCapturedPrivateAddressOnlyAfterConfirmationAndExactlyOnce() = runBlocking {
-        val name = "contact-online-${UUID.randomUUID()}.db"
-        try {
-            Shop.open(context, name).use { shop ->
-                val product = shop.createProduct("Synthetic stock", shop.snapshot().categories.first().id, "", "3", "10")
-                val cart = shop.createSaleDraft()
-                val v = shop.saveCart(cart, 0, "Synthetic buyer", mapOf(product to "1"),
-                    customerPhone = "+91 9876543210", customerAddress = "Private test address")
-                val attempt = shop.prepareOnlineCheckout(cart, v, "10", "cashier")
-                assertFalse(attempt.payload.contains("Private test address"))
-                assertTrue(shop.findCustomerContacts("98765").isEmpty())
-                assertTrue(shop.customerContactOutbox().isEmpty())
-                val lines = mapOf(product to mapOf("beforeBalance" to 3L, "resultBalance" to 2L, "resultRevision" to 1L))
-                assertTrue(shop.applyConfirmedSale(attempt.datasetId, attempt.payload, lines,
-                    settleStock = false, acknowledgeQueuedSale = true, confirmedActorUid = "cashier"))
-                assertEquals("Private test address", shop.findCustomerContacts("98765").single().address)
-                val queued = shop.customerContactOutbox().single()
-                assertEquals(cart, queued.saleId)
-                assertEquals("Private test address", queued.address)
-                assertTrue(shop.applyConfirmedSale(attempt.datasetId, attempt.payload, lines,
-                    settleStock = false, acknowledgeQueuedSale = true, confirmedActorUid = "cashier"))
-                assertEquals(listOf(queued), shop.customerContactOutbox())
-                assertEquals(1, shop.salesForTest().count { it.cartId == cart })
-            }
-        } finally { context.deleteDatabase(name) }
-    }
+
 }
