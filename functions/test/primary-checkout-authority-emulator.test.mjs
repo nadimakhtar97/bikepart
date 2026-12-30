@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { initializeApp, deleteApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
-import { processSecondaryStockRequest, processSecondaryCheckoutRequest, readDeviceKey, secondaryStockRequestProofBytes, secondaryRequestProofBytes } from '../src/primary-checkout-authority.mjs'
+import { processSecondaryStockRequest, processSecondaryCheckoutRequest, readDeviceKey, secondaryStockRequestProofBytes, secondaryRequestProofBytes, publishPrimaryMovement, authorityProofBytes, readPrimaryHistoryPage } from '../src/primary-checkout-authority.mjs'
 import { fixture, db, project } from './helpers.mjs'
 import { processRequest } from '../src/process-request.mjs'
 
@@ -42,7 +42,7 @@ test('authority records cannot be written by a client, and presence freezes dire
   await ref.set(head)
   const authority={schemaVersion:1,state:'preparing',datasetId:f.datasetId,liveEpoch:f.epoch,authorityEpoch:1,
     primaryInstallationId:'a'.repeat(64),publicKeySpki:'opaque-test-only',lastConfirmedSequence:0}
-  for(const path of ['checkoutAuthority/current','checkoutInstallations/'+randomUUID(),'checkoutEnrollmentChallenges/'+randomUUID(),'checkoutActivationChallenges/'+randomUUID(),'primaryCartTerminals/'+randomUUID(),'primaryStockCommits/'+randomUUID(),'primaryStockProjectionFeed/1/entries/0000000000000001','primaryCheckoutRequests/'+randomUUID(),'primaryCheckoutCartRequests/'+randomUUID(),'primaryCheckoutQueue/1/requests/'+randomUUID(),'primaryStockRequests/'+randomUUID(),'primaryStockQueue/1/requests/'+randomUUID()])
+  for(const path of ['checkoutAuthority/current','checkoutInstallations/'+randomUUID(),'checkoutEnrollmentChallenges/'+randomUUID(),'checkoutActivationChallenges/'+randomUUID(),'primaryCartTerminals/'+randomUUID(),'primaryStockCommits/'+randomUUID(),'primaryStockProjectionFeed/1/entries/0000000000000001','primaryCheckoutRequests/'+randomUUID(),'primaryCheckoutCartRequests/'+randomUUID(),'primaryCheckoutQueue/1/requests/'+randomUUID(),'primaryStockPrivateCosts/'+randomUUID(),'primaryStockRequests/'+randomUUID(),'primaryStockQueue/1/requests/'+randomUUID()])
     await commit(admin.idToken,f.shopId,[[path,authority]],403)
   const privateFeedPath=shop+'/primaryStockProjectionFeed/1/entries/0000000000000001'
   await db.doc(privateFeedPath).set({sequence:1,private:'synthetic evidence'})
@@ -172,5 +172,55 @@ test('real eligible queue query and concurrent cross-namespace reservations are 
     assert.notEqual(stock.exists,checkout.exists)
     assert.equal((await shop.collection('checkoutAuthority').doc('current').get()).data().lastConfirmedSequence,0)
     assert.equal((await shop.collection('stockBalances').doc(productId).get()).exists,false)
+  }finally{await deleteApp(authApp)}
+})
+
+
+test('redacted private arrival is atomically published and only Admin history receives the original zero cost',async()=>{
+  const f=await fixture(),owner=await user(),admin=await user(),shop=db.doc('shops/'+f.shopId)
+  const authApp=initializeApp({projectId:project},randomUUID()),verifier=getAuth(authApp)
+  try{
+    const scope={projectId:project,shopId:f.shopId,datasetId:f.datasetId,liveEpoch:f.epoch,checkoutFence:0}
+    const primaryKeys=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),adminKeys=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+    const primaryKey=primaryKeys.publicKey.export({type:'spki',format:'der'}).toString('base64url'),adminKey=adminKeys.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+    const primaryId=readDeviceKey(primaryKey).installationId,adminId=readDeviceKey(adminKey).installationId
+    await shop.collection('members').doc(owner.localId).set({active:true,role:'owner',permissions:['receiveStock']})
+    await shop.collection('members').doc(admin.localId).set({active:true,role:'admin',permissions:[]})
+    await shop.collection('checkoutAuthority').doc('current').set({schemaVersion:1,state:'active',datasetId:f.datasetId,liveEpoch:f.epoch,
+      authorityEpoch:1,primaryInstallationId:primaryId,publicKeySpki:primaryKey,lastConfirmedSequence:0})
+    await shop.collection('checkoutInstallations').doc(adminId).set({schemaVersion:1,installationId:adminId,publicKeySpki:adminKey,
+      enrolledUid:admin.localId,datasetId:f.datasetId,liveEpoch:f.epoch})
+    const productId=randomUUID(),id=randomUUID(),balance=shop.collection('stockBalances').doc(productId)
+    await balance.set({schemaVersion:1,datasetId:f.datasetId,liveEpoch:f.epoch,authorityEpoch:1,onHand:'10',revision:0,operationId:randomUUID()})
+    await f.base.collection('publicHeads').doc('products-'+productId).set({deleted:false,fields:{sku:'BP-'+productId.toUpperCase(),archived:false}})
+    const options=account=>({config:{projectId:project,shopId:f.shopId},db,auth:verifier,idToken:account.idToken})
+    const make=(action,account,key,installationId,payload)=>{
+      const envelope={action,scope,authorityEpoch:1,installationId,actorUid:account.localId,requestId:id,
+        payloadSha256:createHash('sha256').update(payload).digest('hex')}
+      return {envelope,payload,signature:sign('sha256',secondaryStockRequestProofBytes(envelope),key.privateKey).toString('base64url')}
+    }
+    const raw=JSON.stringify({schemaVersion:1,kind:'arrival',operationId:id,productId,quantity:'3',unitCostRupees:'0'})
+    const submitted=await processSecondaryStockRequest(options(admin),make('submit',admin,adminKeys,adminId,raw))
+    const claim=await processSecondaryStockRequest(options(owner),make('claim',owner,primaryKeys,primaryId,''))
+    assert.equal(JSON.parse(claim.payload).unitCostRupees,undefined)
+    assert.equal(claim.payloadSha256,submitted.payloadSha256)
+    assert.equal(claim.executionPayloadSha256,createHash('sha256').update(claim.payload).digest('hex'))
+    const payload=JSON.stringify({schemaVersion:1,kind:'arrival',actorUid:admin.localId,operationId:id,productId,quantity:'3',
+      before:'10',after:'13',recordedAt:'12345',secondaryRequest:{requestId:id,payloadSha256:claim.payloadSha256,
+        executionPayloadSha256:claim.executionPayloadSha256}})
+    const envelope={purpose:'publish-stock',scope,authorityEpoch:1,installationId:primaryId,actorUid:owner.localId,operationId:id,
+      sequence:1,payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    const signed={envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),primaryKeys.privateKey).toString('base64url')}
+    const confirmed=await publishPrimaryMovement(options(owner),signed)
+    assert.deepEqual(await publishPrimaryMovement(options(owner),signed),confirmed)
+    assert.equal((await balance.get()).data().onHand,'13')
+    const evidence=(await shop.collection('primaryStockPrivateCosts').doc(id).get()).data()
+    assert.equal(JSON.parse(evidence.originalPayloadJson).unitCostRupees,'0')
+    const history=account=>readPrimaryHistoryPage(options(account),{scope,authorityEpoch:1,afterSequence:0,limit:20,audienceKey:null})
+    assert.equal(JSON.parse((await history(owner)).entries[0].payload).unitCostRupees,undefined)
+    assert.equal(JSON.parse((await history(admin)).entries[0].payload).unitCostRupees,'0')
+    for(const account of [owner,admin])assert.equal((await fetch(api+'/'+shop.path+'/primaryStockPrivateCosts/'+id,
+      {headers:{Authorization:'Bearer '+account.idToken}})).status,403)
+    assert.equal((await processSecondaryStockRequest(options(admin),make('status',admin,adminKeys,adminId,''))).state,'confirmed')
   }finally{await deleteApp(authApp)}
 })

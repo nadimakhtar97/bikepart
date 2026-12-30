@@ -561,8 +561,11 @@ function validatePrimaryMovement(raw,envelope,member){
   if(!exactShape(body,mediated?[...keys,'secondaryRequest']:keys)||body.schemaVersion!==1||
     !userId(body.actorUid)||(!mediated&&body.actorUid!==envelope.actorUid)||
     body.operationId!==envelope.operationId||!uuid(body.productId))deny()
-  if(mediated&&(!exactShape(body.secondaryRequest,['requestId','payloadSha256'])||
-    body.secondaryRequest.requestId!==body.operationId||!hashHex(body.secondaryRequest.payloadSha256)))deny()
+  if(mediated){
+    const linked=body.secondaryRequest,redacted=Object.hasOwn(linked,'executionPayloadSha256')
+    if(!exactShape(linked,redacted?['requestId','payloadSha256','executionPayloadSha256']:['requestId','payloadSha256'])||
+      linked.requestId!==body.operationId||!hashHex(linked.payloadSha256)||redacted&&!hashHex(linked.executionPayloadSha256))deny()
+  }
   const permission=body.kind==='arrival'?'receiveStock':'correctStock'
   if(member.role!=='admin'&&!member.permissions.includes(permission))deny()
   const q=decimal(body.quantity),before=decimal(body.before),after=decimal(body.after)
@@ -593,28 +596,32 @@ export async function publishPrimaryMovement(options,request){
     const confirmation={outcome:'confirmed',operationId:id,sequence:envelope.sequence,payloadSha256:envelope.payloadSha256}
     const evidence={schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
       authorityEpoch:envelope.authorityEpoch,installationId:envelope.installationId,actorUid:uid,...confirmation}
-    const requestRef=shop.collection('primaryStockRequests').doc(id)
-    const [committed,prior,otherSale,requestSnap]=await tx.getAll(commitRef,operationRef,shop.collection('sales').doc(id),requestRef)
+    const requestRef=shop.collection('primaryStockRequests').doc(id),privateRef=shop.collection('primaryStockPrivateCosts').doc(id)
+    const [committed,prior,otherSale,requestSnap,privateSnap]=await tx.getAll(commitRef,operationRef,shop.collection('sales').doc(id),requestRef,privateRef)
     if(otherSale.exists)changed()
     const mediated=movement.secondaryRequest,row=requestSnap.data()
-    let intent=null,queueRef=null
+    let intent=null,queueRef=null,privateEvidence=null
     if(mediated){
       requireCheckoutMember(member)
       if(!sameRequestScope(row,scope,envelope.authorityEpoch)||row.requestId!==id||
         row.claimedInstallationId!==authority.primaryInstallationId)deny()
       intent=matchesStockIntent(movement,row)
+      if(Object.hasOwn(intent,'unitCostRupees'))privateEvidence=privateArrivalEvidence(movement,row,scope,
+        envelope.authorityEpoch,envelope.sequence,envelope.payloadSha256)
       queueRef=shop.collection('primaryStockQueue').doc(String(envelope.authorityEpoch)).collection('requests').doc(id)
     }else if(requestSnap.exists)changed()
     if(committed.exists){
       const original=committed.data(),receipt=prior.data()
       if(!exactShape(original,Object.keys(evidence))||Object.keys(evidence).some(key=>original[key]!==evidence[key])||
         envelope.sequence>authority.lastConfirmedSequence||receipt?.payloadJson!==request.payload||
+        (receipt?.privateCostSeparate===true)!==Boolean(privateEvidence)||privateSnap.exists!==Boolean(privateEvidence)||
+        privateEvidence&&canonical(privateSnap.data())!==canonical(privateEvidence)||
         receipt?.payloadSha256!==envelope.payloadSha256||receipt?.actorUid!==movement.actorUid||receipt?.kind!==movement.kind||
         (mediated&&(receipt.executorUid!==uid||receipt.requestId!==id||row.state!=='confirmed'||
           row.confirmationSha256!==envelope.payloadSha256||row.sequence!==envelope.sequence)))changed()
       return confirmation
     }
-    if(prior.exists||envelope.sequence!==authority.lastConfirmedSequence+1)changed()
+    if(prior.exists||privateSnap.exists||envelope.sequence!==authority.lastConfirmedSequence+1)changed()
     if(mediated){
       if(row.state!=='claimed')changed()
       const requester=(await tx.get(shop.collection('members').doc(row.requesterUid))).data()
@@ -634,8 +641,10 @@ export async function publishPrimaryMovement(options,request){
       datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
       authorityEpoch:envelope.authorityEpoch,sequence:envelope.sequence,operationId:id,productId:movement.productId,
       kind:movement.kind,outcome:'confirmed',payloadSha256:envelope.payloadSha256,payloadJson:request.payload,
-      privateCostIncluded:Object.hasOwn(movement,'unitCostRupees'),
+      privateCostIncluded:Object.hasOwn(movement,'unitCostRupees')||Boolean(privateEvidence),
+      ...(privateEvidence?{privateCostSeparate:true}:{}),
       quantity:movement.quantity,beforeBalance:movement.before,resultBalance:movement.after,resultRevision:envelope.sequence})
+    if(privateEvidence)tx.create(privateRef,privateEvidence)
     if(mediated){
       tx.update(requestRef,{state:'confirmed',confirmationSha256:envelope.payloadSha256,sequence:envelope.sequence})
       tx.delete(queueRef)
@@ -956,11 +965,24 @@ export async function readPrimaryHistoryPage(options,request){
           if(raw.kind!==e.kind||raw.operationId!==e.operationId||raw.productId!==original.productId||
             !uuid(raw.productId)||!Array.isArray(e.stock)||e.stock.length!==1||
             e.stock[0].productId!==raw.productId||e.stock[0].before!==raw.before||e.stock[0].after!==raw.after)changed()
+          // An Admin can read the exact separately retained original cost;
+          // non-Admin history never even loads the private evidence document.
+          let unitCost
+          if(member.role==='admin'&&e.kind==='arrival'){
+            if(original.privateCostSeparate===true){
+              if(original.privateCostIncluded!==true||Object.hasOwn(raw,'unitCostRupees'))changed()
+              const privateDoc=(await tx.get(shop.collection('primaryStockPrivateCosts').doc(e.operationId))).data()
+              unitCost=verifiedPrivateArrivalCost(privateDoc,raw,scope,epoch,sequence,e.payloadSha256)
+            }else if(Object.hasOwn(raw,'unitCostRupees')){
+              if(original.privateCostIncluded!==true)changed()
+              unitCost=raw.unitCostRupees
+            }else if(original.privateCostIncluded===true)changed()
+          }
           // Do not return the original actor or private cost to other users.
           const clean={schemaVersion:1,kind:e.kind,operationId:e.operationId,productId:raw.productId,
             quantity:raw.quantity,before:raw.before,after:raw.after,recordedAt:raw.recordedAt,
             ...(e.kind==='correction'?{correctionKind:raw.correctionKind,reason:raw.reason}:{}),
-            ...(member.role==='admin'&&e.kind==='arrival'&&Object.hasOwn(raw,'unitCostRupees')?{unitCostRupees:raw.unitCostRupees}:{})}
+            ...(unitCost!==undefined?{unitCostRupees:unitCost}:{})}
           const payload=JSON.stringify(clean)
           entry={sequence,kind:e.kind,operationId:e.operationId,payload,
             payloadSha256:createHash('sha256').update(payload,'utf8').digest('hex')}
@@ -1215,10 +1237,21 @@ function validateSecondaryStockIntent(raw,requestId){
   }
   return body
 }
-function canStockIntent(member,body){
+function canExecuteStockIntent(member,body){
   if(member?.active!==true||!['admin','owner','staff'].includes(member.role)||!Array.isArray(member.permissions))return false
-  if(Object.hasOwn(body,'unitCostRupees')&&member.role!=='admin')return false
   return member.role==='admin'||member.permissions.includes(body.kind==='arrival'?'receiveStock':'correctStock')
+}
+function canStockIntent(member,body){
+  return canExecuteStockIntent(member,body)&&(!Object.hasOwn(body,'unitCostRupees')||member.role==='admin')
+}
+/** All primary executors receive the same immutable public command, even if
+ * an Admin signs in after a claim. The original Admin request stays private. */
+function stockExecutionPayload(row){
+  if(typeof row.payload!=='string'||createHash('sha256').update(row.payload,'utf8').digest('hex')!==row.payloadSha256)deny()
+  const intent=validateSecondaryStockIntent(row.payload,row.requestId)
+  if(!Object.hasOwn(intent,'unitCostRupees'))return {payload:row.payload}
+  const {unitCostRupees,...publicIntent}=intent,payload=JSON.stringify(publicIntent)
+  return {payload,executionPayloadSha256:createHash('sha256').update(payload,'utf8').digest('hex')}
 }
 // Server-owned single-field queue class: filter before the bounded query,
 // rather than letting denied requests occupy every slot on the first page.
@@ -1229,7 +1262,7 @@ function stockQueueClass(intent){
 }
 function eligibleStockQueueClasses(member){
   if(member.role==='admin')return ['arrival-public','arrival-admin-cost','correction']
-  return [...(member.permissions.includes('receiveStock')?['arrival-public']:[]),
+  return [...(member.permissions.includes('receiveStock')?['arrival-public','arrival-admin-cost']:[]),
     ...(member.permissions.includes('correctStock')?['correction']:[])]
 }
 /** The primary may calculate current resulting balances, but it cannot change
@@ -1240,10 +1273,36 @@ function matchesStockIntent(movement,row){
     createHash('sha256').update(row.payload,'utf8').digest('hex')!==row.payloadSha256)deny()
   const intent=validateSecondaryStockIntent(row.payload,row.requestId)
   if(intent.kind!==movement.kind||intent.productId!==movement.productId||intent.quantity!==movement.quantity)deny()
+  const execution=stockExecutionPayload(row)
+  if(Object.hasOwn(movement.secondaryRequest,'executionPayloadSha256')!==(execution.executionPayloadSha256!==undefined)||
+    movement.secondaryRequest.executionPayloadSha256!==execution.executionPayloadSha256)deny()
   if(intent.kind==='arrival'){
-    if(Object.hasOwn(intent,'unitCostRupees')!==Object.hasOwn(movement,'unitCostRupees')||intent.unitCostRupees!==movement.unitCostRupees)deny()
+    // No mediated executor may supply or replace the Admin's private value.
+    if(Object.hasOwn(movement,'unitCostRupees'))deny()
   }else if(intent.expectedBalance!==movement.before||intent.correctionKind!==movement.correctionKind||intent.reason!==movement.reason)deny()
   return intent
+}
+/** Immutable private evidence is independent of the request queue retention
+ * and is bound to both the original request and signed public movement. */
+function privateArrivalEvidence(movement,row,scope,epoch,sequence,movementPayloadSha256){
+  return {schemaVersion:1,operationId:movement.operationId,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+    checkoutFence:scope.checkoutFence,authorityEpoch:epoch,sequence,requesterUid:movement.actorUid,
+    originalPayloadJson:row.payload,originalPayloadSha256:row.payloadSha256,
+    executionPayloadSha256:movement.secondaryRequest.executionPayloadSha256,movementPayloadSha256}
+}
+function verifiedPrivateArrivalCost(record,movement,scope,epoch,sequence,movementPayloadSha256){
+  if(!record||!movement.secondaryRequest||!hashHex(movement.secondaryRequest.executionPayloadSha256)||
+    !exactShape(record,['schemaVersion','operationId','datasetId','liveEpoch','checkoutFence','authorityEpoch','sequence','requesterUid',
+      'originalPayloadJson','originalPayloadSha256','executionPayloadSha256','movementPayloadSha256'])||
+    record.schemaVersion!==1||record.operationId!==movement.operationId||record.datasetId!==scope.datasetId||
+    record.liveEpoch!==scope.liveEpoch||record.checkoutFence!==scope.checkoutFence||record.authorityEpoch!==epoch||
+    record.sequence!==sequence||record.requesterUid!==movement.actorUid||record.movementPayloadSha256!==movementPayloadSha256||
+    record.originalPayloadSha256!==movement.secondaryRequest.payloadSha256||
+    record.executionPayloadSha256!==movement.secondaryRequest.executionPayloadSha256)changed()
+  const intent=matchesStockIntent(movement,{requestId:record.operationId,kind:'arrival',requesterUid:record.requesterUid,
+    payload:record.originalPayloadJson,payloadSha256:record.originalPayloadSha256})
+  if(!Object.hasOwn(intent,'unitCostRupees'))changed()
+  return intent.unitCostRupees
 }
 async function verifiedStockRequestConfirmation(tx,shop,row,scope,authority){
   if(row.state!=='confirmed'||!positive(row.sequence)||row.sequence>authority.lastConfirmedSequence||
@@ -1258,13 +1317,21 @@ async function verifiedStockRequestConfirmation(tx,shop,row,scope,authority){
     op.sequence!==row.sequence||commit.sequence!==row.sequence||op.payloadSha256!==row.confirmationSha256||
     commit.payloadSha256!==row.confirmationSha256||typeof op.payloadJson!=='string'||
     createHash('sha256').update(op.payloadJson,'utf8').digest('hex')!==row.confirmationSha256)changed()
-  matchesStockIntent(JSON.parse(op.payloadJson),row)
+  const movement=JSON.parse(op.payloadJson),intent=matchesStockIntent(movement,row)
+  const separate=Object.hasOwn(intent,'unitCostRupees')
+  if((op.privateCostSeparate===true)!==separate)changed()
+  if(separate){
+    const privateDoc=(await tx.get(shop.collection('primaryStockPrivateCosts').doc(row.requestId))).data()
+    if(op.privateCostIncluded!==true||!privateDoc||canonical(privateDoc)!==canonical(privateArrivalEvidence(movement,row,scope,
+      row.authorityEpoch,row.sequence,row.confirmationSha256)))changed()
+    verifiedPrivateArrivalCost(privateDoc,movement,scope,row.authorityEpoch,row.sequence,row.confirmationSha256)
+  }
   return {operationId:row.requestId,sequence:row.sequence,payloadSha256:row.confirmationSha256}
 }
 function stockRequestResult(row,includePayload=false){
   return {requestId:row.requestId,kind:row.kind,state:row.state,authorityEpoch:row.authorityEpoch,payloadSha256:row.payloadSha256,
     ...(row.rejectionReason?{rejectionReason:row.rejectionReason}:{}),
-    ...(includePayload?{payload:row.payload,requesterUid:row.requesterUid,originInstallationId:row.originInstallationId}:{})}
+    ...(includePayload?{...stockExecutionPayload(row),requesterUid:row.requesterUid,originInstallationId:row.originInstallationId}:{})}
 }
 /** Server-owned request queue only; no stock writes or authority sequence
  * advances here. A primary must retain durable local claim/commit evidence
@@ -1335,7 +1402,7 @@ export async function processSecondaryStockRequest(options,request){
     const intent=validateSecondaryStockIntent(row.payload,id)
     if(row.kind!==intent.kind||!userId(row.requesterUid))changed()
     const isOrigin=row.requesterUid===uid&&row.originInstallationId===installationId
-    if(!canStockIntent(member,intent))deny()
+    if(isOrigin?!canStockIntent(member,intent):!isPrimary||!canExecuteStockIntent(member,intent))deny()
     if(action==='status'){
       if(!isOrigin&&!isPrimary)deny()
       const result=stockRequestResult(row,isPrimary&&row.state==='claimed'&&row.claimedInstallationId===installationId)
