@@ -1,5 +1,7 @@
 # Legacy Sync Removal Implementation Plan
 
+> Historical evidence only. This predates the current strict primary checkout authority and is not an active rollout or stock-write guide. See [ADR 0012](../../adr/0012-primary-checkout-authority.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Delete every v1 "legacy" sync surface — catalog wire, catalog outbox/mutations, selling-price sync, cutover export, legacy Firestore paths and rules — so automatic v2 live sync is the only protocol in the app, backend and tooling.

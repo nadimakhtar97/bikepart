@@ -20,4 +20,4 @@ For the pre-release cutover, preserve the shop and product identities before cle
 
 Each phone uses one Room database. The signed-in account's permissions govern navigation, queries and actions. The last verified permissions allow offline browsing for that account. Firestore checks current permissions when the phone submits writes. Signing out must remove the previous account's route and display state.
 
-First sync catalog records and their category, attribute, fitment, storage location and barcode dependencies. Display confirmed on-hand stock during this phase. Connect arrivals, corrections, checkout and sales history together under [ADR 0006](0006-allocate-stock-for-offline-checkout.md). Unfinished carts stay on the phone that created them.
+Sync catalog records and their category, attribute, fitment, storage location and barcode dependencies. Display verified stock. Connect arrivals, corrections, checkout and sales history together under [ADR 0012](0012-primary-checkout-authority.md). Unfinished carts stay on the phone that created them.

@@ -1,10 +1,10 @@
 # One primary checkout authority for each shop
 
-**Status:** Accepted design, implementation underway (29 Dec 2026). Not a release or deployment claim. After replacement passes verification, remove manual allocation logic and obsolete documentation including ADR 0006. This ADR does not activate new runtime.
+**Status:** Accepted final architecture. Source implemented and locally exercised; Connected Staging and Production activation remain separately gated. The former manual allocation architecture is retired.
 
 ## Why change?
 
-Manual allocation requires an Admin to reserve quantities per product for one phone. Ten units with three reserved means seven sellable online and three offline. The current limit is 450 products. At 50,000 products this is impractical. Making the same ten independently available on two devices would allow duplicate selling.
+Manual allocation previously required an Admin to reserve quantities per product for one phone. Ten units with three reserved meant seven sellable online and three offline. The former limit was 450 products. At 50,000 products this is impractical. Making the same ten independently available on two devices would allow duplicate selling.
 
 ## Decision
 
@@ -38,6 +38,8 @@ The server cannot instantly detect disconnection. Presence is a UI hint, never a
 Primary sells all ten offline; one last unit and competing secondary requests; network/process interruption; duplicate retries; wrong-device same account; stale permission/epoch; replacement; 30k/50k synthetic catalog and bounded updates. Hosted Staging verification requires separate approval.
 
 ## Read next
+
+- [Simple primary checkout guide](../sync/primary-checkout.md)
 
 - [Interactive architecture explainer](../superpowers/plans/BikePart-Checkout-Architecture.html): historical models and approved final design.
 - [Implementation plan](../superpowers/plans/BikePart-Primary-Checkout-Implementation-Plan.md)

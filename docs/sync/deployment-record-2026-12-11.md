@@ -1,5 +1,7 @@
 # v2 live-sync backend deployment — 2026-12-11 (K1–K4 artifact)
 
+> Historical evidence only. This predates the current strict primary checkout authority and is not an active rollout or stock-write guide. See [ADR 0012](../adr/0012-primary-checkout-authority.md).
+
 Operator-authorized redeploy of the coverage completed by K1/K1b, K2, K3 and K4 to the
 exact approved project. This record covers the **code/config deploy only**; v2 is still
 inert (no `sync/live` marker), no data was written, and activation remains gated.

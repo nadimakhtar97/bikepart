@@ -1,22 +1,26 @@
 # Fresh-phone setup
 
-In Debug, choose **Open emulator mode** to exercise this flow. The [offline demo](../../../SETUP.md#open-the-offline-demo-shop) uses a separate temporary sample shop. It cannot establish membership, activate a dataset or supply evidence of setup.
+Room is the only source for screen reads. The Debug offline demo cannot
+establish membership or authority. See the [setup guide](../../sync/fresh-phone-setup.md).
 
-[Setup on a new or reset phone](../../sync/fresh-phone-setup.md) downloads the configured shop into an untouched installation. [Drive restore](../../restore-preview.md) replaces a shop from a selected backup. Live sync handles subsequent changes.
+1. `ShopViewModel.refreshPhoneSetup` and `VerifiedShopReader` validate the account,
+   shop grant, dataset and generation. Matching copies can reopen with verified
+   local evidence; denied/missing server evidence cannot establish a matching
+   grant. Different data with unsynced work blocks replacement.
+2. `PhoneSetupDownloader` and `PrimaryFreshSetupProjection` stage bounded catalog,
+   verified stock and permitted history pages with durable stage identity/cursors.
+   Staff need not receive other cashiers' private receipts to see verified stock.
+   Retry resumes rather than replacing the active database or replaying sales.
+3. `RestoreActivation` checks the target is untouched and the staged data matches;
+   a single recoverable activation journal switches the whole database. Setup
+   does not grant primary or backup writer status. Activation uses separate
+   verified local proof and enrolled installation key.
 
-1. [ShopViewModel.refreshPhoneSetup](../../../app/src/main/java/com/nadim/bikepart/ShopViewModel.kt) checks the phone after sign-in. [VerifiedShopReader](../../../app/src/main/java/com/nadim/bikepart/sync/VerifiedShopReader.kt) reads the live marker and membership together. A matching dataset can open. A different dataset with local work blocks replacement. With cached membership or a marker transaction that loses connectivity after membership verification (UNAVAILABLE or DEADLINE_EXCEEDED), [classification](../../../app/src/main/java/com/nadim/bikepart/sync/PhoneSetup.kt) requires evidence of prior setup to reopen offline. Denied, missing or invalid server evidence cannot use this fallback. Recheck the session after Room reads. Offline reopening supplies no marker for download or enrollment.
-2. [PhoneSetupDownloader.setup](../../../app/src/main/java/com/nadim/bikepart/sync/PhoneSetupDownloader.kt) builds a separate Room shop. [PhoneSetupSession](../../../app/src/main/java/com/nadim/bikepart/sync/PhoneSetup.kt) claims one automatic download per verified grant and Room generation. Rotation, duplicate access events and ordinary snapshots do not restart it. Retry rechecks eligibility. A changed account, grant or generation cancels the job. The downloader rejects a marker that changed since classification. It checks copied IDs and timestamps on migrated records and converts integer prices, thresholds and positions to decimal strings. Only explicitly unversioned migration records can start without field stamps. For those records, setup unpacks exported product details and maps the original price, attribute owner, option and model links before validating the complete record. Room preserves missing stamps at revision zero. Live commits still require complete stamps. Setup replays live changes and checks stock against readable history. The accepted private current buying price is authoritative: historical arrival replay retains the original unit cost without replacing an accepted current price (including zero); only the older no-private-head fallback remains. See [private cost/history replay](../../sync/private-cost-history-replay.md). For a structured checkout receipt it also verifies the committed attempt by sale ID (matching actor, dataset, stock lines and the original payload hash) before importing the original numbering origin and optional daily draft label. Cash, receipt lines and stock still come from the structured receipt. A missing or mismatched proof blocks activation; legacy receipts keep their existing wire format. Unfinished carts stay out of setup. Retry a failed download after reconnecting. If Staff cannot verify a movement with their access, ask an Admin for help.
-3. `ShopViewModel.runPhoneSetup` validates a capture of the staged shop and rechecks membership, dataset and epoch. [RestoreActivation](../../../app/src/main/java/com/nadim/bikepart/shop/RestoreActivation.kt) checks the target is still an untouched seed and the staged dataset matches under the activation lock. Until the journal switches, the previous shop remains active. After the switch, reopen through the repository.
+The exact local account/role/permission/dataset/epoch proof permits a cold offline
+workspace only for that grant. Same-grant background recheck does not interrupt
+permitted local editing; access pending is not offline checkout authority.
+Revoke or changed identity invalidates the evidence. Never clone it from backup.
 
-Only Ready unlocks permitted local writes; a separate actual server-proof flag unlocks remote work in the [existing sync coordinator](../../../app/src/main/java/com/nadim/bikepart/ShopSyncCoordinator.kt). Matching copies keep their outbox. Enrollment verifies the dataset and epoch before binding supported intents. Missing verification alone cannot establish a mismatch. Setup grants neither backup writer nor offline checkout authority.
-
-The new primary checkout mode (still inactive during implementation) records the exact verified account, role, permissions, dataset and epoch in a device-only Room proof. Same-grant rechecks retain the current workspace in the background. A cold offline start in that mode requires the exact local proof; a portable backup, different grant or fresh generation cannot supply it. A server rejection invalidates the stored grant; a changed identity remains blocked until a safe setup/recovery. New online checkout still needs server proof. See [background recheck](../../reviews/background-verified-workspace-recheck.md) and [device-local proof](../../reviews/device-local-verified-workspace-proof.md).
-
-## Regression checks
-
-- [ShopNavigationAccessRecheckTest](../../../app/src/androidTest/java/com/nadim/bikepart/ShopNavigationAccessRecheckTest.kt) exercises a delayed same-grant reconnect and epoch change on the real workspace. [WorkspaceProofDeviceTest](../../../app/src/androidTest/java/com/nadim/bikepart/WorkspaceProofDeviceTest.kt) covers exact cold proof, denied/changed identity and portable exclusion.
-
-- [PhoneSetupTest](../../../app/src/test/java/com/nadim/bikepart/sync/PhoneSetupTest.kt) checks automatic attempts and manual retry. [StockSyncOutboxTest](../../../app/src/androidTest/java/com/nadim/bikepart/StockSyncOutboxTest.kt) checks queued stock and sales across classification after reopen.
-
-- [PhoneSetupEmulatorTest](../../../app/src/androidTest/java/com/nadim/bikepart/PhoneSetupEmulatorTest.kt) covers encoded product details, attribute and option links, migration metadata, unversioned categories, conflicting IDs, incomplete stamps, edited and untouched products, missing evidence, interruption and retry, revoked access, epoch changes and offline reopening. Use the [isolated emulator environment](../../../tools/firestore/README.md).
-- [PhoneSetupActivationTest](../../../app/src/androidTest/java/com/nadim/bikepart/PhoneSetupActivationTest.kt) checks changed targets and incorrect datasets. [RestoreActivationTest](../../../app/src/androidTest/java/com/nadim/bikepart/RestoreActivationTest.kt) covers the shared journal and restore safety copy.
+Regression: `PrimaryFreshSetupProjectionTest`, `PrimaryFreshSetupActivationTest`,
+`PrimarySetupCatalogScaleTest`, `PhoneSetupActivationTest`,
+`WorkspaceProofDeviceTest`, and `ShopNavigationAccessRecheckTest`.

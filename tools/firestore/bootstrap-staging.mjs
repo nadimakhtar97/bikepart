@@ -2,7 +2,6 @@ import { randomUUID, createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { migrationOperationId } from './live-sync-migrate.mjs'
 
 const require = createRequire(new URL('../../functions/package.json', import.meta.url))
 const staging = 'bikepart-staging-97'
@@ -14,7 +13,20 @@ function check(ok) {
   if (!ok) throw new Error('refused')
 }
 
-// Match the migration planner's sorted JSON for an empty operation set.
+// Keep the stable deterministic identity namespace for an empty baseline.
+// It is not a migration or a writer for existing stock.
+function baselineOperationId(datasetId, kind, identity) {
+  const digest = createHash('sha256')
+    .update(`bikepart-migration:v1|${datasetId}|${kind}|${identity}`, 'utf8')
+    .digest()
+  const bytes = Buffer.from(digest.subarray(0, 16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x50
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+// Canonical sorted JSON for an empty operation set.
 function digest(value) {
   return createHash('sha256').update(JSON.stringify(value, (_, item) =>
     item && typeof item === 'object' && !Array.isArray(item)
@@ -23,7 +35,7 @@ function digest(value) {
 }
 
 function baseline(datasetId) {
-  const epoch = migrationOperationId(datasetId, 'epoch', datasetId)
+  const epoch = baselineOperationId(datasetId, 'epoch', datasetId)
   const identity = { datasetId, epoch, revision: 0 }
   const seedDigest = digest({ ...identity, operations: [] })
   const counts = { publicHeads: 0, privateHeads: 0, stockBalances: 0, stockHistory: 0, sales: 0, carts: 0 }
@@ -34,7 +46,7 @@ function baseline(datasetId) {
   })
   return {
     schemaVersion: 2, minimumClientProtocol: 2, state: 'active', datasetId, epoch,
-    activationId: migrationOperationId(datasetId, 'activation', epoch), seedDigest, parityDigest, counts,
+    activationId: baselineOperationId(datasetId, 'activation', epoch), seedDigest, parityDigest, counts,
   }
 }
 
@@ -58,6 +70,10 @@ function options() {
   let credential
   if (local) {
     check(!env.GOOGLE_APPLICATION_CREDENTIALS)
+    // Local emulator endpoints were validated above. The Firestore Admin
+    // wrapper requires ADC/certificate types; explicitly disable GCE metadata
+    // detection here so no hosted credential discovery is attempted.
+    env.METADATA_SERVER_DETECTION = 'none'
     credential = require('firebase-admin/app').applicationDefault()
   } else {
     const key = JSON.parse(readFileSync(env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'))

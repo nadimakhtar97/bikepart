@@ -12,6 +12,10 @@ plugins {
 }
 
 val connectedStaging = providers.gradleProperty("connectedStaging").orNull?.toBooleanStrict() ?: false
+val primaryCheckoutStaging = providers.gradleProperty("primaryCheckoutStaging").orNull?.toBooleanStrict() ?: false
+val primaryCheckoutEmulator = providers.gradleProperty("primaryCheckoutEmulator").orNull?.toBooleanStrict() ?: false
+check(!primaryCheckoutStaging || connectedStaging) { "Primary checkout requires explicit Connected Staging opt-in" }
+check(!primaryCheckoutEmulator || !connectedStaging) { "Primary checkout emulator cannot be combined with Connected Staging" }
 val managedPhotos = providers.gradleProperty("managedPhotos").orNull?.toBooleanStrict() ?: false
 check(!managedPhotos || connectedStaging) { "Managed photos require explicit Connected Staging opt-in" }
 val stagingConfig = layout.projectDirectory.file(
@@ -107,6 +111,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            buildConfigField("boolean", "PRIMARY_CHECKOUT_RUNTIME", primaryCheckoutEmulator.toString())
             // Explicit synthetic regression testing only; regular builds keep templates off.
             buildConfigField("boolean", "PRODUCT_TEMPLATES_ENABLED",
                 (providers.gradleProperty("bikepartTestProductTemplates").orNull == "true").toString())
@@ -114,6 +119,7 @@ android {
 
         create("staging") {
             initWith(getByName("debug"))
+            buildConfigField("boolean", "PRIMARY_CHECKOUT_RUNTIME", (connectedStaging && primaryCheckoutStaging).toString())
             buildConfigField("boolean", "PRODUCT_TEMPLATES_ENABLED", "false")
             applicationIdSuffix = ".staging"
             versionNameSuffix = "-staging"

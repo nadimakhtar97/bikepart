@@ -1,4 +1,6 @@
-# Active shop phone replacement
+# Active backup-writer phone replacement
+
+**Backup writer is not checkout authority.** For strict primary checkout replacement, drain/seal, lost phone and physical stock reconciliation, see [primary checkout](sync/primary-checkout.md#phone-replacement-and-loss). This page covers the independent Drive backup writer.
 
 Ticket 22 builds on [safe restore activation](safe-restore.md). Restoring shop
 records and designating the active backup writer are separate owner actions.

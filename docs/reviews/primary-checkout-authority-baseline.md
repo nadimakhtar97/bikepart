@@ -1,5 +1,7 @@
 # Primary checkout authority — phase 1
 
+> Historical evidence only. This predates the current strict primary checkout authority and is not an active rollout or stock-write guide. See [ADR 0012](../adr/0012-primary-checkout-authority.md).
+
 The approved design replaces manual offline per-product allocation. This first PR records the design and current safety boundary; no new runtime or hosted activation. Manual quota remains only pending the complete replacement.
 
 | Existing path | Responsibility | Required new boundary |

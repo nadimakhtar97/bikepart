@@ -1,6 +1,6 @@
 # bikepart
 
-**An offline-first Android app for motorcycle spare-parts shops.** Track what is in stock, find the right bin or shelf, and complete cash sales on a single shop phone. No internet connection is needed for day-to-day inventory and checkout.
+**An offline-first Android app for motorcycle spare-parts shops.** Track what is in stock, find the right bin or shelf, and complete cash sales in a single shop. The designated primary can sell offline; online secondary phones request checkout through the primary.
 
 ## What it does
 
@@ -11,7 +11,7 @@
 
 Google Drive backups are for recovery, **not live inventory sync between phones**.
 For Firebase sync, offline checkout, and how private photo access differs from backup, see
-[How BikePart sync works](docs/sync/live-sync-explainer.md). The approved [primary checkout authority redesign](docs/adr/0012-primary-checkout-authority.md) is being implemented; the [interactive explainer](docs/superpowers/plans/BikePart-Checkout-Architecture.html) shows the existing and planned models. The [TSC TE244 USB printing workflow](docs/usb-label-printing.md) is implemented, but physical printer validation is still pending.
+[How BikePart sync works](docs/sync/live-sync-explainer.md). The final [primary checkout guide](docs/sync/primary-checkout.md) and [ADR 0012](docs/adr/0012-primary-checkout-authority.md) describe the single-writer model; the [interactive explainer](docs/superpowers/plans/BikePart-Checkout-Architecture.html) includes the current model and historical comparisons. Hosted activation is separately gated. The [TSC TE244 USB printing workflow](docs/usb-label-printing.md) is implemented, but physical printer validation is still pending.
 
 ## Run locally
 

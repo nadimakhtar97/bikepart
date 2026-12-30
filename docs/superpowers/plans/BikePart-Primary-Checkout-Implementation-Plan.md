@@ -1,5 +1,7 @@
 # BikePart Primary Checkout Authority — Implementation Plan
 
+**Current status:** strict primary source implemented; prior allocation architecture is retired. See [current guide](../../sync/primary-checkout.md), [implementation checkpoint](../../sync/implementation-status.md) and [rollout gates](../../sync/live-rollout.md). Historical baseline and phase plan below explain why the decision was made; they are not active rollout instructions.
+
 > **Status:** Approved by Nadim on 29 Dec 2026. Implementation underway. Pre-release clean replacement: Room stays v1, no legacy allocation migration, no permanent dual protocol. No hosted deployment or data reset authorized.
 >
 > **For implementation:** Follow the repository AGENTS.md; execute sequentially, test-first, with a review and a separate PR per independently verifiable phase. Native execution or subagent-driven execution only as Nadim chooses.
@@ -29,7 +31,7 @@ Example: ten brake pads. Both counters see a projected ten; only primary can con
 
 ## 2. Baseline and exact change boundaries
 
-Current code currently reserves manual quantities in Firestore `offlineCheckout/current` and `stockBalances/{productId}`, then projects allocation into Room.
+Historically, the retired system reserved manual quantities in Firestore `offlineCheckout/current` and `stockBalances/{productId}`, then projects allocation into Room.
 
 - `app/src/main/java/com/nadim/bikepart/sync/StockSync.kt`: `assignOfflineAllocation`, active designation listener, stock projection, outbox.
 - `app/src/main/java/com/nadim/bikepart/sync/StagedStockCheckout.kt`: staged online and offline submission; currently checks unreserved or allocated quantity.
@@ -83,7 +85,7 @@ During reconnect, do not process new secondary operations until outstanding prim
 
 Remove per-SKU manual quota from the active new protocol. Grant authority at shop/installation/epoch scope, not a bulk allocation document or write per item. Initial setup loads verified stock snapshot via bounded, paginated, resumable reads and validates a completion marker; normal sync projects changed SKUs only. No giant transaction that touches every SKU and no fixed 450-product limit. Preserve Firestore per-SKU balance projection plus existing receipt history. Use bounded request pages, indexes on state/epoch, change cursors, retry with backoff and durable idempotency. Measure on a realistic synthetic 30k and 50k catalog; compare initial transfer time, memory, read/write counts, checkout latency and backlog drain. Do not promise performance before measuring.
 
-## 6. Implementation phases (test-first, one reviewable PR at a time)
+## 6. Implementation phases (reviewable source and verification history)
 
 **Every phase:** write named RED tests; verify they fail for the expected missing behavior; implement minimal changes; run focused tests + full relevant build/CI; document plain-language review and limitations. Keep new paths inactive until end-to-end cutover. Review exact current develop before branching. No merge, hosted deployment, production data, secrets, or reset without separate approval.
 
@@ -157,6 +159,6 @@ This is a meaningful architecture change, not merely removing the quantity field
 ### Source references
 - [Cash checkout flow](https://github.com/nadimakhtar97/bikepart/blob/develop/docs/agents/flows/cash-checkout.md)
 - [Receipt boundary](https://github.com/nadimakhtar97/bikepart/blob/develop/docs/sync/receipt-boundary.md)
-- [StockSync](https://github.com/nadimakhtar97/bikepart/blob/develop/app/src/main/java/com/nadim/bikepart/sync/StockSync.kt)
-- [Staged checkout](https://github.com/nadimakhtar97/bikepart/blob/develop/app/src/main/java/com/nadim/bikepart/sync/StagedStockCheckout.kt)
-- [Offline controls](https://github.com/nadimakhtar97/bikepart/blob/develop/app/src/main/java/com/nadim/bikepart/ui/settings/OfflineCheckoutControls.kt)
+- Retired StockSync (removed)
+- Retired staged checkout (removed)
+- Retired Offline checkout controls (removed)

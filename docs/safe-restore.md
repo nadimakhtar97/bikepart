@@ -1,5 +1,7 @@
 # Safe restore activation
 
+A restored copy does not grant checkout authority. Primary replacement requires separate verified [primary activation/recovery](sync/primary-checkout.md#phone-replacement-and-loss).
+
 After a successful **More → Restore preview** validation, **Replace shop with
 validated restore** opens an explicit replacement confirmation. It warns that
 local changes absent from the capture will be replaced and that the previous
