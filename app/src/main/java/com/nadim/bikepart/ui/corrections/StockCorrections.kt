@@ -95,6 +95,7 @@ internal fun CorrectionHistory(corrections: List<StockCorrection>) {
                     }
                 },
                 position = ShopListPosition(index, corrections.size),
+                wrapText = true,
             )
         }
     }
