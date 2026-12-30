@@ -29,9 +29,21 @@ internal data class SecondaryCheckoutRequestRow(
     val rejectionReason: String? = null,
     val receiptSha256: String? = null,
     val receiptPayload: String? = null,
+    val receiptProjectionJson: String? = null,
 ) {
     fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
     fun summary() = SecondaryCheckoutSummary(requestId, cartId,
         if (state == "unsent" || state == "submit-pending") "pending" else state,
         authorityEpoch, payloadSha256, rejectionReason, receiptSha256)
+}
+
+
+/** Secondary-local accepted stock head, never portable authority. */
+@Entity(tableName = "primary_stock_projection")
+internal data class PrimaryStockProjectionRow(
+    @PrimaryKey val productId: String, val projectId: String, val shopId: String,
+    val datasetId: String, val liveEpoch: String, val checkoutFence: Long,
+    val authorityEpoch: Long, val revision: Long, val onHand: Long, val operationId: String,
+) {
+    fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
 }

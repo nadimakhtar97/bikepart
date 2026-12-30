@@ -249,7 +249,7 @@ internal interface ShopDao {
         OR EXISTS(SELECT 1 FROM carts) OR EXISTS(SELECT 1 FROM stock_sync_outbox)
         OR EXISTS(SELECT 1 FROM stock_sync_heads) OR EXISTS(SELECT 1 FROM online_checkout_receipts)
         OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
-        OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests)""")
+        OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests) OR EXISTS(SELECT 1 FROM primary_stock_projection)""")
     suspend fun hasNonemptyPrimaryBaseline(): Boolean
     @Query("SELECT * FROM primary_local_authority WHERE id = 1")
     suspend fun primaryAuthority(): PrimaryLocalAuthorityRow?
@@ -264,6 +264,10 @@ internal interface ShopDao {
     suspend fun pendingPrimaryLedger(limit: Int): List<PrimaryStockLedgerRow>
     @Query("UPDATE primary_stock_ledger SET acknowledged = 1 WHERE operationId = :operationId")
     suspend fun markPrimaryLedgerAcknowledged(operationId: String)
+
+    @Query("SELECT * FROM primary_stock_projection WHERE productId = :productId")
+    suspend fun primaryStockProjection(productId: String): PrimaryStockProjectionRow?
+    @Upsert suspend fun putPrimaryStockProjection(row: PrimaryStockProjectionRow)
 
     @Query("SELECT * FROM secondary_checkout_requests WHERE requestId = :requestId")
     suspend fun secondaryCheckoutRequest(requestId: String): SecondaryCheckoutRequestRow?
@@ -602,7 +606,7 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
 
 internal const val SHOP_SCHEMA_VERSION = 1
 
-@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, PrimaryStockProjectionRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

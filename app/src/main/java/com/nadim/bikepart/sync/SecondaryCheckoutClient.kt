@@ -93,9 +93,53 @@ internal data class SecondaryCheckoutSummary(
     val requestId: String, val cartId: String, val state: String, val authorityEpoch: Long, val payloadSha256: String,
     val rejectionReason: String? = null, val receiptSha256: String? = null,
 )
+/** Verified current stock evidence is separate from the immutable receipt's
+ * historical before/after balances. Read only within its authority scope. */
+internal data class PrimaryStockProjection(
+    val productId: String, val scope: PrimaryCheckoutScope, val authorityEpoch: Long,
+    val revision: Long, val onHand: Long, val operationId: String,
+)
+internal data class SecondaryReceiptProjection(val sequence: Long, val heads: List<PrimaryStockProjection>) {
+    companion object {
+        fun read(json: JSONObject, scope: PrimaryCheckoutScope, epoch: Long, receipt: String): SecondaryReceiptProjection {
+            fun JSONObject.wireSequence(key: String): Long {
+                val raw = get(key)
+                require(raw is Int || raw is Long)
+                return (raw as Number).toLong().also { require(it in 1..9_007_199_254_740_991L) }
+            }
+            val sequence = json.wireSequence("sequence")
+            val sale = JSONObject(receipt)
+            val lines = sale.getJSONArray("lines")
+            val expected = (0 until lines.length()).associate { index ->
+                val line = lines.getJSONObject(index)
+                line.string("productId") to line.decimal("resultingBalance")
+            }
+            val stock = json.getJSONArray("stockHeads")
+            require(stock.length() == lines.length() && stock.length() in 1..200)
+            val heads = (0 until stock.length()).map { index ->
+                val head = stock.getJSONObject(index)
+                head.keysExactly(setOf("productId", "schemaVersion", "datasetId", "liveEpoch", "authorityEpoch",
+                    "onHand", "revision", "operationId"))
+                require(head.get("schemaVersion") == 1 && head.string("datasetId") == scope.datasetId &&
+                    head.string("liveEpoch") == scope.liveEpoch && head.wireSequence("authorityEpoch") == epoch)
+                val productId = head.string("productId").also(::requireRequestId)
+                val operationId = head.string("operationId").also(::requireRequestId)
+                val revision = head.wireSequence("revision")
+                val onHand = head.decimal("onHand")
+                require(productId in expected && revision >= sequence)
+                if (revision == sequence) require(operationId == sale.string("saleId") && onHand == expected.getValue(productId))
+                PrimaryStockProjection(productId, scope, epoch, revision, onHand, operationId)
+            }
+            require(heads.map { it.productId }.toSet() == expected.keys && expected.size == heads.size)
+            return SecondaryReceiptProjection(sequence, heads)
+        }
+    }
+}
+
 internal data class SecondaryCheckoutReply(
     val summary: SecondaryCheckoutSummary, val payload: String? = null, val cashierUid: String? = null,
     val originInstallationId: String? = null, val receiptPayload: String? = null,
+    val receiptProjectionJson: String? = null,
 )
 
 /** No network result mutates Room here. The durable processor must compare the
@@ -141,7 +185,7 @@ internal class SecondaryCheckoutClient(
             requestHash.matches(requireNotNull(origin)))
         val receipt = if (body.has("receipt")) body.getJSONObject("receipt").let {
             require(status && state == "confirmed")
-            it.keysExactly(setOf("payload", "payloadSha256"))
+            it.keysExactly(setOf("payload", "payloadSha256", "sequence", "stockHeads"))
             val raw = it.string("payload")
             require(raw.encodeToByteArray().size in 1..PRIMARY_SALE_PAYLOAD_LIMIT_BYTES &&
                 it.string("payloadSha256") == receiptHash && secondaryPayloadHash(raw) == receiptHash)
@@ -152,11 +196,15 @@ internal class SecondaryCheckoutClient(
             val reference = sale.getJSONObject("secondaryRequest")
             reference.keysExactly(setOf("requestId", "payloadSha256"))
             require(reference.string("requestId") == requestId && reference.string("payloadSha256") == hash)
+            SecondaryReceiptProjection.read(it, scope, epoch, raw)
             raw
         } else null
         require(!status || (state == "confirmed") == (receipt != null))
         return SecondaryCheckoutReply(SecondaryCheckoutSummary(requestId, cartId, state, epoch, hash, reason, receiptHash),
-            rawPayload, cashier, origin, receipt)
+            rawPayload, cashier, origin, receipt,
+            if (receipt == null) null else body.getJSONObject("receipt").let {
+                JSONObject().put("sequence", it.get("sequence")).put("stockHeads", it.getJSONArray("stockHeads")).toString()
+            })
     }
 
     suspend fun submit(device: PrimaryCheckoutDeviceSigner, epoch: Long, requestId: String, payload: String): SecondaryCheckoutReply {
