@@ -602,7 +602,7 @@ private fun DraftPhotoPreview(
         ProductPhoto(reference, load, if (view == null) preview else preview.viewPhoto(number - 1) { view() }, selectedUri = uri)
         if (replace != null) FilledIconButton(
             onClick = replace, enabled = !busy,
-            modifier = Modifier.align(Alignment.BottomStart),
+            modifier = Modifier.align(Alignment.BottomStart).size(ShopSpacing.touchTarget),
         ) {
             Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.photos_replace, number))
         }
@@ -616,7 +616,7 @@ private fun DraftPhotoPreview(
                 disabledContentColor = MaterialTheme.colorScheme.inverseOnSurface,
             ),
             shape = CircleShape,
-            modifier = Modifier.align(Alignment.TopEnd),
+            modifier = Modifier.align(Alignment.TopEnd).size(ShopSpacing.touchTarget),
         ) {
             Icon(
                 painterResource(R.drawable.ic_close),

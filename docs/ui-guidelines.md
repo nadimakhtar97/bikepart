@@ -564,9 +564,14 @@ Source: [Settings](https://developer.android.com/design/ui/mobile/guides/pattern
 - Write brief, direct, neutral labels with important words first. Supporting
   text should clarify state or consequences without repeating the heading.
   Existing System/Light/Dark shop choices remain the approved appearance control.
-- **Sync status:** The Sync status screen and the More entry are informational
-  only. Queued work syncs automatically, so normal product and sale work never
-  requires opening them. Do not add start, publish, or connect actions there.
+- **Sync status:** Normal queued work syncs automatically; product and sale
+  work never requires a manual start or publish action. Keep connection,
+  product-edit, photo and request states distinct. The role-gated primary
+  device registration, selection, activation, status refresh, eligible request
+  cancellation and replacement/recovery controls are explicit authority/setup
+  actions, not manual sync controls. Keep Admin-only controls restricted and
+  never imply that refreshing status grants checkout authority. See the
+  [current counter guide](sync/live-sync-explainer.md#using-sync-status-day-to-day).
 - User-facing conflict reasons must be localized and must never expose raw
   dataset, product, operation, or account ids or raw conflict codes. Retain
   receipt references and phone codes, which are legitimate user-facing values.

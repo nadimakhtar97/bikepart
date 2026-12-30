@@ -11,7 +11,13 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -41,22 +47,33 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
 
 @HiltAndroidTest
-class ProductPhotoWorkflowTest : HiltShopTest() {
+class ProductPhotoWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Before fun allowNotifications() = grantNotificationPermission()
 
     @Test fun detailsSwipesReadOnlyAndEditDeletesOnlyOnSave() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val title = "Gallery ${System.nanoTime()}"
-        fun image(value: String) = PhotoChange.Import { value.byteInputStream() }
+        fun image(color: Int): PhotoChange.Import {
+            val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+            val bytes = java.io.ByteArrayOutputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                output.toByteArray()
+            }
+            bitmap.recycle()
+            return PhotoChange.Import { bytes.inputStream() }
+        }
         val before = runBlocking { Shop.open(context).use { shop ->
             val id = shop.createFromCatalog(
                 com.nadim.bikepart.shop.CatalogDraft(title, shop.snapshot().categories.first().id), "1", "50",
-                photo = image("one"), additionalPhotos = listOf(image("two"), image("three")),
+                photo = image(android.graphics.Color.RED), additionalPhotos = listOf(image(android.graphics.Color.GREEN), image(android.graphics.Color.BLUE)),
             )
             shop.snapshot().products.single { it.id == id }
         } }
@@ -66,7 +83,10 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             click("Stock")
             click(title)
             await("Product details")
-            compose.onNodeWithTag("productDetailsGallery").performScrollTo().performTouchInput { swipeLeft() }
+            await("1 / 3")
+            compose.onNodeWithTag("productDetailsGallery").performScrollTo().performTouchInput {
+                swipeLeft(startX = width * 0.75f, endX = width * 0.25f, durationMillis = 400)
+            }
             await("2 / 3")
             clickDescription("View photo 2")
             await("2 / 3")
@@ -76,9 +96,9 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             compose.onNodeWithTag("photoPager").performTouchInput { swipeRight() }
             await("2 / 3")
             compose.onNodeWithContentDescription("Close").performClick()
-            compose.clickProductDetailAction("Edit details")
+            openPhotoEditor()
             clickDescription("View photo 2")
-            compose.onNodeWithContentDescription("Delete photo").performClick()
+            clickViewerDelete()
             await("2 / 2")
             assertEquals(before, saved())
             androidx.test.espresso.Espresso.pressBack()
@@ -86,14 +106,14 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             await("Product details")
             assertEquals(before.photo, saved().photo)
             assertEquals(before.additionalPhotos.drop(1), saved().additionalPhotos)
-            compose.clickProductDetailAction("Edit details")
+            openPhotoEditor()
             clickDescription("View photo 1")
-            repeat(2) { compose.onNodeWithContentDescription("Delete photo").performClick() }
+            repeat(2) { clickViewerDelete() }
             awaitDescription("No product photo")
             androidx.test.espresso.Espresso.pressBack()
             await("Product details")
             assertEquals(before.additionalPhotos.drop(1), saved().additionalPhotos)
-            compose.clickProductDetailAction("Edit details")
+            openPhotoEditor()
             clickDescription("View photo 2")
             await("2 / 2")
         }
@@ -103,6 +123,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val originalScale = android.provider.Settings.System.getFloat(context.contentResolver, android.provider.Settings.System.FONT_SCALE, 1f)
+        val originalAppearance = runBlocking { Shop.open(context).use { it.snapshot().appearance } }
         val title = "Workshop replacement assembly with a long staff supplied identification ${System.nanoTime()}"
         val id = runBlocking { Shop.open(context).use { shop ->
             shop.createProduct(title, shop.snapshot().categories.first().id, "Photo decoding must not hide the product", "12", Long.MAX_VALUE.toString())
@@ -132,10 +153,12 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
                 compose.onNodeWithText("₹92,23,37,20,36,85,47,75,807").assertExists()
                 screenshot("photo-fallback-${mode.name}-$scale")
                 runBlocking { Shop.open(context).use { assertEquals(before, it.snapshot()) } }
-                compose.clickProductDetailAction("Edit details")
+                openPhotoEditor()
                 compose.onNodeWithContentDescription("Photo unavailable").performScrollTo()
                     .assertHeightIsAtLeast(48.dp)
                 compose.onNodeWithContentDescription("Remove photo 1").performScrollTo()
+                    .assertHeightIsAtLeast(48.dp)
+                compose.onNodeWithContentDescription("Replace photo 1").performScrollTo()
                     .assertHeightIsAtLeast(48.dp)
                 screenshot("photo-controls-${mode.name}-$scale")
                 clickDescription("Remove photo 1")
@@ -149,6 +172,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
         } finally {
             scenario?.close()
             shell("settings put system font_scale $originalScale")
+            runBlocking { Shop.open(context).use { it.setAppearance(originalAppearance) } }
         }
     }
 
@@ -181,8 +205,9 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             click("Add product")
             compose.onNodeWithText("Title (required)").performTextInput(title)
             compose.onNodeWithContentDescription("Search categories").performScrollTo().performTextInput("Bolts")
-            compose.onNodeWithText("Bolts", useUnmergedTree = true).performScrollTo().performClick()
+            compose.onNode(hasText("Bolts") and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
             compose.onNode(hasContentDescription("Selling price (whole rupees)") and hasSetTextAction()).performScrollTo().performTextInput("80")
+            androidx.test.espresso.Espresso.closeSoftKeyboard()
             click("Add photos")
             compose.onNodeWithText("Choose from gallery").performClick()
             awaitDescription("Product photo")
@@ -199,18 +224,19 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             await("Stock")
             click("Stock")
             click(title)
-            await("2 / 2")
+            await("1 / 2")
             awaitDescription("Product photo")
-            compose.clickProductDetailAction("Edit details")
+            openPhotoEditor()
             awaitDescription("Product photo")
             Intents.intending(hasAction(MediaStore.ACTION_PICK_IMAGES)).respondWith(ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(replacement))))
             clickDescription("Replace photo 2")
             compose.onNodeWithText("Choose from gallery").performClick()
             clickDescription("View photo 2")
             await("2 / 2")
-            compose.onNodeWithContentDescription("Delete photo").performClick()
+            clickViewerDelete()
             await("1 / 1")
             compose.onNodeWithContentDescription("Close").performClick()
+            androidx.test.espresso.Espresso.closeSoftKeyboard()
             click("Add photos")
             compose.onNodeWithText("Choose from gallery").performClick()
             clickDescription("View photo 2")
@@ -218,7 +244,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             compose.onNodeWithContentDescription("Close").performClick()
             androidx.test.espresso.Espresso.pressBack()
             await("Product details")
-            compose.clickProductDetailAction("Edit details")
+            openPhotoEditor()
             clickDescription("Replace photo 1")
             compose.onNodeWithText("Choose from gallery").performClick()
             awaitDescription("Product photo")
@@ -226,7 +252,7 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
             await("Product details")
             runBlocking { Shop.open(context).use { shop -> assertNotEquals(first, shop.snapshot().products.single { it.title == title }.photo) } }
             assertTrue(replacement.delete())
-            compose.clickProductDetailAction("Edit details")
+            openPhotoEditor()
             clickDescription("Remove photo 1")
             click("Save product")
             await("Product details")
@@ -252,14 +278,21 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
         Intents.init()
         var scenario: ActivityScenario<MainActivity>? = null
         try {
-            Intents.intending(hasAction(MediaStore.ACTION_IMAGE_CAPTURE)).respondWith(ActivityResult(Activity.RESULT_OK, Intent()))
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                context.packageName, android.Manifest.permission.CAMERA,
+            )
+            val capture = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.CYAN) }
+            Intents.intending(hasAction(MediaStore.ACTION_IMAGE_CAPTURE)).respondWith(
+                ActivityResult(Activity.RESULT_OK, Intent().putExtra("data", capture)),
+            )
             scenario = ActivityScenario.launch(MainActivity::class.java)
             await("Add product")
             click("Add product")
             compose.onNodeWithText("Title (required)").performTextInput(title)
             compose.onNodeWithContentDescription("Search categories").performScrollTo().performTextInput("Bolts")
-            compose.onNodeWithText("Bolts", useUnmergedTree = true).performScrollTo().performClick()
+            compose.onNode(hasText("Bolts") and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
             compose.onNode(hasContentDescription("Selling price (whole rupees)") and hasSetTextAction()).performScrollTo().performTextInput("120")
+            androidx.test.espresso.Espresso.closeSoftKeyboard()
             click("Add photos")
             compose.onNodeWithText("Take photo").performClick()
             awaitDescription("Product photo")
@@ -281,9 +314,33 @@ class ProductPhotoWorkflowTest : HiltShopTest() {
         if (text !in listOf("Stock", "Home", "More", "Back")) node.performScrollTo()
         node.performClick()
     }
-    private fun clickDescription(text: String) {
-        compose.onNodeWithContentDescription(text).performScrollTo().performClick()
+    private fun openPhotoEditor() {
+        compose.clickProductDetailAction("Edit details")
+        await("Add photos")
+        // The thumbnails have their own horizontal LazyRow; scroll the outer form first.
+        compose.onNodeWithText("Add photos").performScrollTo().assertIsDisplayed()
     }
-    private fun await(text: String) { compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
-    private fun awaitDescription(text: String) { compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(text).fetchSemanticsNodes().isNotEmpty() } }
+    private fun clickViewerDelete() {
+        awaitDescription("Delete photo")
+        compose.onNodeWithContentDescription("Delete photo").assertIsDisplayed().performClick()
+    }
+    private fun clickDescription(text: String) {
+        val node = compose.onNodeWithContentDescription(text)
+        if (!node.isDisplayed()) node.performScrollTo()
+        node.assertIsDisplayed().performClick()
+    }
+    private fun await(text: String) {
+        try {
+            compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
+        } catch (error: ComposeTimeoutException) {
+            throw AssertionError("Waiting for $text\n${compose.onRoot().printToString()}", error)
+        }
+    }
+    private fun awaitDescription(text: String) {
+        try {
+            compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription(text).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
+        } catch (error: ComposeTimeoutException) {
+            throw AssertionError("Waiting for description $text\n${compose.onRoot().printToString()}", error)
+        }
+    }
 }

@@ -14,7 +14,7 @@ Think of the primary device as the shop's cash counter and stock notebook. If th
 | Secondary | Offline or primary unreachable | Keep the draft/request. Never fabricate a receipt or deduct stock. |
 | Any phone | Access check pending, revoked, or uncertain | Do not treat that state as offline permission. |
 
-An Admin selects the installation. The shop Owner can sign in there with their own Google account and Checkout permission. No manual popup approval is required for each secondary sale. A cashier's role and device authority are separate checks.
+An Admin selects the installation. The shop Owner can sign in there with their own Google account and Checkout permission. No manual popup approval is required for each secondary sale. A cashier's role and device authority are separate checks. See [Using Sync status day to day](live-sync-explainer.md#using-sync-status-day-to-day) for the exact setup and request labels.
 
 ```mermaid
 flowchart TD

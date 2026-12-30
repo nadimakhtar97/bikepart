@@ -1,5 +1,11 @@
 # Keep offline checkout setup out of the way
 
+> **Retired architecture (historical PR record only).** The allocation UI and
+> actions described below no longer exist. Use the
+> [current primary checkout guide](../sync/primary-checkout.md) and
+> [Sync status guide](../sync/live-sync-explainer.md#using-sync-status-day-to-day).
+> Do not follow the old steps.
+
 **Sync status** is mostly for checking progress and spotting problems. It used
 to show the phone code and every allocation field right away. It now keeps
 the current phone status, retirement action and conflict review visible.
