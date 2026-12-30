@@ -1,7 +1,10 @@
 # Read Sync status without redoing work
 
+> Historical PR note. The linked current guide now covers strict primary
+> checkout; only the primary can correct stock or sell offline.
+
 The old guide said the app showed a last successful sync time. The
-[current guide](../sync/live-sync-explainer.md#9-using-it-day-to-day) instead
+[current guide](../sync/live-sync-explainer.md#using-sync-status-day-to-day) instead
 explains the messages the screen actually shows: queued stock changes and
 sales, stock that needs review, phone enrollment, and private photos. It
 also separates seeing a change on one phone from seeing it on both.
