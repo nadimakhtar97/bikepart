@@ -1,5 +1,29 @@
 # External barcode aliases
 
+## Link a supplier barcode
+
+After an external barcode scan pauses, a user with catalog-edit permission can
+choose **Link barcode**, select the matching active stocked product and save the
+exact scanned code. Always verify the product name, category and stock before
+linking. Leading zeroes and upper/lowercase characters matter. Do not link a
+BikePart-generated code as a supplier barcode.
+
+If the barcode already belongs to another target, changing it requires
+**Confirm reassignment**. Review the old and new product first. Cancelling or
+scanning alone changes nothing. Linking a barcode does not add a draft line,
+receive stock or complete a sale: choose the next action separately.
+
+Only active stocked products are new linking targets in normal Debug, Staging
+and Release. Product templates are disabled; historical links to templates are
+retained, but do not create products or draft lines. Use manual search or scan
+an active stocked-product label instead. See the [counter scanning guide](contextual-offline-scanning.md).
+
+## Historical implementation
+
+The original engineering notes below describe the template-enabled behavior and
+additive schema before the current Room baseline and paused template UI. They are
+not fresh installation instructions.
+
 Ticket: `.scratch/shop-implementation/issues/14-barcode-aliases.md`.
 
 After an external scan pauses, staff can choose **Link barcode**, find an active
@@ -45,7 +69,7 @@ it opens the expected product before confirming any cart line or stock change.
 Saving a [local backup ZIP](local-backup.md) doesn't add it to the in-app Drive
 restore list.
 
-## Validation
+## Historical validation
 
 `BarcodeAliasesTest` exercises file-backed Room through `Shop`: exact codes,
 scoped uniqueness, conflict cancellation, confirmed reassignment, stale/ABA
