@@ -238,6 +238,7 @@
     <string name="finding_make_form_label">Motorcycle make</string>
     <string name="finding_model_form_label">Model</string>
     <string name="finding_location_form_label">Location</string>
+    <string name="photos_edit_description">Photo changes apply when you save. 20 MB max per photo.</string>
     <string name="photos_create_description">First photo appears in stock search · 20 MB max per photo.</string>
     <string name="form_create_basic_details">Basic details</string>
     <string name="form_buying_price_short">Buying price (₹)</string>

@@ -88,7 +88,7 @@ internal fun ProductForm(
     templateMode: Boolean = false,
     recoveredCameraDraft: CameraRecoveryDraft? = null,
     persistCameraDraft: ((CameraFormState, String?, Int?) -> Boolean)? = null,
-    createLayout: Boolean = false,
+    compactLayout: Boolean = false,
     save: (ProductFormInput) -> Unit
 ) {
     if (product != null && !product.availableForSelection) {
@@ -163,7 +163,7 @@ internal fun ProductForm(
                     onChange()
                 },
                 multipleUris = photoUris.takeIf { multiplePhotos },
-                compactCreate = createLayout,
+                compactForm = compactLayout,
                 removeSelected = { uri ->
                     photoUris = ArrayList(photoUris - uri)
                     onChange()
@@ -172,8 +172,8 @@ internal fun ProductForm(
         }
     }
     val formFields: @Composable ColumnScope.() -> Unit = {
-        if (createLayout) photoFields()
-        ShopSection(stringResource(if (createLayout) R.string.form_create_basic_details else R.string.form_basic_details)) {
+        if (compactLayout) photoFields()
+        ShopSection(stringResource(if (compactLayout) R.string.form_create_basic_details else R.string.form_basic_details)) {
             if (templateMode || initialCatalog != null) Text(
                 stringResource(R.string.form_catalog_only_note),
                 style = MaterialTheme.typography.bodyMedium
@@ -186,15 +186,15 @@ internal fun ProductForm(
                 onChange()
             }
             val categoryError = remember { BringIntoViewRequester() }
-            LaunchedEffect(error) { if (createLayout && error?.field == ProductField.Category) categoryError.bringIntoView() }
-            if (!createLayout) Text(stringResource(R.string.form_category_required), style = MaterialTheme.typography.labelLarge)
+            LaunchedEffect(error) { if (compactLayout && error?.field == ProductField.Category) categoryError.bringIntoView() }
+            if (!compactLayout) Text(stringResource(R.string.form_category_required), style = MaterialTheme.typography.labelLarge)
             val activeCategoryOptions = shop.categories.filter { !it.deleted }.map { it.id to it.name }
             val retainedCategory = shop.categories.firstOrNull { it.id == category && it.deleted }
             if (product != null && retainedCategory != null) {
                 Text(retainedCategory.name, style = MaterialTheme.typography.bodyLarge)
                 Text(stringResource(R.string.category_lifecycle_existing_product_note), style = MaterialTheme.typography.bodyMedium)
             }
-            if (product == null && !templateMode) {
+            if (!templateMode && (product == null || compactLayout)) {
                 Box(Modifier.bringIntoViewRequester(categoryError)) { SearchLookupDropdown(
                     label = stringResource(R.string.form_search_category),
                     emptyMessage = stringResource(R.string.form_no_matching_category),
@@ -204,7 +204,7 @@ internal fun ProductForm(
                     onSelect = selectCategory,
                     onRemove = { selectCategory("") },
                     singleChoice = true,
-                    formLabel = if (createLayout) stringResource(R.string.form_category_required) else null,
+                    formLabel = if (compactLayout) stringResource(R.string.form_category_required) else null,
                 ) }
             } else {
                 LookupSelector(
@@ -225,46 +225,39 @@ internal fun ProductForm(
                 buyingPrice, { buyingPrice = it; onChange() },
                 stringResource(R.string.form_buying_price_label), !busy,
                 error?.takeIf { it.field == ProductField.PurchaseCost }, number = true,
-                displayLabel = if (createLayout) stringResource(R.string.form_buying_price_short) else null,
+                displayLabel = if (compactLayout) stringResource(R.string.form_buying_price_short) else null,
             )
         }
+        val sellingPriceField: @Composable () -> Unit = {
+            ProductTextField(price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
+                error?.takeIf { it.field == ProductField.SellingPrice }, number = true,
+                displayLabel = if (compactLayout) stringResource(R.string.form_selling_price_short) else null)
+        }
+        val priceFields: @Composable () -> Unit = {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (compactLayout && canReadBuyingPrices && maxWidth >= 320.dp && LocalDensity.current.fontScale < 1.5f) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
+                        Box(Modifier.weight(1f)) { buyingPriceField() }
+                        Box(Modifier.weight(1f)) { sellingPriceField() }
+                    }
+                } else Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    if (canReadBuyingPrices) buyingPriceField()
+                    sellingPriceField()
+                }
+            }
+        }
         if (product != null && product.availableForSelection && !templateMode) ShopSection(stringResource(R.string.form_prices)) {
-            if (canReadBuyingPrices) buyingPriceField()
-            ProductTextField(
-                price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
-                error?.takeIf { it.field == ProductField.SellingPrice }, number = true
-            )
-            Text(
-                stringResource(R.string.form_price_update_note),
-                style = MaterialTheme.typography.bodyMedium
-            )
+            priceFields()
+            Text(stringResource(R.string.form_price_update_note), style = MaterialTheme.typography.bodyMedium)
         }
         if (product == null && !templateMode) ShopSection(stringResource(R.string.form_opening_stock_price)) {
             val stockField: @Composable (Modifier) -> Unit = { fieldModifier ->
                 ProductTextField(quantity, { quantity = it; onChange() }, stringResource(R.string.form_opening_stock_label), !busy,
                     error?.takeIf { it.field == ProductField.OpeningStock }, number = true, modifier = fieldModifier)
             }
-            val sellingPriceField: @Composable () -> Unit = {
-                ProductTextField(price, { price = it; onChange() }, stringResource(R.string.form_selling_price_label), !busy,
-                    error?.takeIf { it.field == ProductField.SellingPrice }, number = true,
-                    displayLabel = if (createLayout) stringResource(R.string.form_selling_price_short) else null)
-            }
-            val priceFields: @Composable () -> Unit = {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    if (createLayout && canReadBuyingPrices && maxWidth >= 320.dp && LocalDensity.current.fontScale < 1.5f) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-                            Box(Modifier.weight(1f)) { buyingPriceField() }
-                            Box(Modifier.weight(1f)) { sellingPriceField() }
-                        }
-                    } else Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                        if (canReadBuyingPrices) buyingPriceField()
-                        sellingPriceField()
-                    }
-                }
-            }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 // Create uses the full width for opening stock, then two responsive price fields.
-                if (!createLayout && maxWidth >= 480.dp && LocalDensity.current.fontScale < 1.5f) Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
+                if (!compactLayout && maxWidth >= 480.dp && LocalDensity.current.fontScale < 1.5f) Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
                     Box(Modifier.weight(1f)) { stockField(Modifier.fillMaxWidth()) }
                     Box(Modifier.weight(1f)) { priceFields() }
                 } else Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
@@ -278,7 +271,7 @@ internal fun ProductForm(
         if (category.isNotEmpty()) {
             val categoryName = shop.categories.firstOrNull { it.id == category }?.name ?: stringResource(R.string.category)
             val manageFields: @Composable () -> Unit = {
-                if (createLayout) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (compactLayout) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { onManageCategory(category) }, enabled = !busy,
                         modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
                         Text(stringResource(R.string.manage_fields_in_more, categoryName))
@@ -287,7 +280,7 @@ internal fun ProductForm(
                     Text(stringResource(R.string.manage_fields_in_more, categoryName))
                 }
             }
-            if (!createLayout) manageFields()
+            if (!compactLayout) manageFields()
             CategoryFields(
                 shop,
                 category,
@@ -296,8 +289,8 @@ internal fun ProductForm(
                 error,
                 lookups,
                 if (product != null) product.id else "catalog-draft",
-                useDropdown = product == null && !templateMode,
-                footer = if (createLayout) manageFields else null,
+                useDropdown = !templateMode && (product == null || compactLayout),
+                footer = if (compactLayout) manageFields else null,
                 onValue = { id, value ->
                     values = values.toMutableMap()
                         .apply { if (value == null) remove(id) else put(id, value) }; onChange()
@@ -318,11 +311,11 @@ internal fun ProductForm(
             busy,
             findingError ?: error,
             assigned,
-            useDropdown = product == null && !templateMode,
-            compactForm = createLayout,
+            useDropdown = !templateMode && (product == null || compactLayout),
+            compactForm = compactLayout,
             onAssigned = { assigned = it; findingError = null; onChange() },
             onModels = { models = it; findingError = null; onChange() }, onLocations = { locations = it; onChange() }, showLocations = !templateMode)
-        if (!createLayout) photoFields()
+        if (!compactLayout) photoFields()
         if (error?.similar == true) Row(
             Modifier
                 .fillMaxWidth()
@@ -358,14 +351,14 @@ internal fun ProductForm(
                 sellingPriceEditOrNull(initialSellingPrice, price), draft))
         }
     }
-    if (createLayout) {
+    if (compactLayout) {
         // One scroll owner, one save action; keep input fields above the persistent footer.
         Column(Modifier.fillMaxSize().widthIn(max = ShopSpacing.formWidth),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(ShopSpacing.content).testTag("newProductFields"),
+                .padding(ShopSpacing.content).testTag(if (product == null) "newProductFields" else "editProductFields"),
                 verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium), content = formFields)
-            Surface(Modifier.fillMaxWidth().testTag("newProductSaveBar"), color = MaterialTheme.colorScheme.surface) {
+            Surface(Modifier.fillMaxWidth().testTag(if (product == null) "newProductSaveBar" else "editProductSaveBar"), color = MaterialTheme.colorScheme.surface) {
                 Column {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Box(Modifier.padding(horizontal = ShopSpacing.content, vertical = ShopSpacing.medium)) { saveButton() }
