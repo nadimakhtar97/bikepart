@@ -1644,6 +1644,19 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         dao.saleForCart(cartId)?.let { sale -> sale.displaySale(dao.receiptLines(sale.id)) }
     }
 
+    /** Cashier checkout recovery is not general history permission. */
+    internal suspend fun primaryCheckoutReceiptForActor(cartId: String, actorUid: String): Sale? =
+        activeTransaction {
+            dao.saleForCart(cartId)?.takeIf { it.cashierUid == actorUid && it.authorityEpoch > 0L && it.authoritySequence > 0L }
+                ?.let { it.displaySale(dao.receiptLines(it.id)) }
+        }
+
+    internal fun observePrimaryCheckoutReceipt(cartId: String, actorUid: String) =
+        dao.revisions().map { primaryCheckoutReceiptForActor(cartId, actorUid) }
+
+    internal suspend fun pendingPrimaryCheckoutForCart(cartId: String, actorUid: String): SecondaryCheckoutRequestRow? =
+        activeTransaction { dao.pendingPrimaryCheckoutForCart(cartId, actorUid) }
+
     internal suspend fun salesForTest(): List<Sale> = activeTransaction {
         val lines = dao.saleLines().groupBy { it.saleId }
         dao.sales().map { sale -> sale.displaySale(lines[sale.id].orEmpty()) }
@@ -2524,6 +2537,17 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         sessionCurrent: () -> Boolean): Sale = checkout(cartId, expectedVersion, cashReceived, null,
         actorUid = member.uid, primary = PrimaryCheckoutContext(scope, device, member, sessionCurrent))
 
+    /** Freshness is decided inside the Room checkout transaction, so a
+     * concurrent retry can never trigger a second receipt-share side effect. */
+    internal suspend fun checkoutAsPrimaryOutcome(scope: PrimaryCheckoutScope, device: PrimaryCheckoutDeviceSigner,
+        member: ShopMembership, cartId: String, expectedVersion: Long, cashReceived: String,
+        current: () -> Boolean): com.nadim.bikepart.sync.PrimaryCheckoutOutcome.Confirmed {
+        var fresh = false
+        val sale = checkout(cartId, expectedVersion, cashReceived, null, actorUid = member.uid,
+            primary = PrimaryCheckoutContext(scope, device, member, current), primaryCommitted = { fresh = true })
+        return com.nadim.bikepart.sync.PrimaryCheckoutOutcome.Confirmed(sale, fresh)
+    }
+
     private suspend fun requireLegacyStockWriter() {
         check(dao.primaryAuthority() == null) { "Primary checkout authority requires the new stock ledger" }
     }
@@ -2675,7 +2699,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
      */
     private suspend fun checkout(cartId: String, expectedVersion: Long, cashReceived: String,
         offline: Pair<String, String>?, includeExistingReceipt: Boolean = true, actorUid: String? = null,
-        primary: PrimaryCheckoutContext? = null): Sale = activeTransaction {
+        primary: PrimaryCheckoutContext? = null, primaryCommitted: (() -> Unit)? = null): Sale = activeTransaction {
         val authority = if (primary == null) { requireLegacyStockWriter(); null }
             else requirePrimaryStockAuthority(primary, ShopPermission.Checkout)
         if (includeExistingReceipt) {
@@ -2697,7 +2721,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         }
         val prepared = prepareCheckout(cartId, expectedVersion, cashReceived,
             if (primary == null) UUID.randomUUID().toString() else cartId, offline, primary != null)
-        if (primary != null) return@activeTransaction commitPrimaryPreparedCheckout(prepared, primary, requireNotNull(authority))
+        if (primary != null) {
+            val sale = commitPrimaryPreparedCheckout(prepared, primary, requireNotNull(authority))
+            primaryCommitted?.invoke()
+            return@activeTransaction sale
+        }
         val (sale, snapshots, allocations, cartOriginDeviceId, cart, lines) = prepared
         dao.insertSale(sale)
         dao.insertSaleLines(snapshots)

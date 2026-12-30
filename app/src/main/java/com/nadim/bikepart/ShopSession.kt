@@ -27,10 +27,11 @@ import com.nadim.bikepart.sync.VerifiedShopReader
 import com.nadim.bikepart.sync.StockOutboxRemote
 import com.nadim.bikepart.sync.StockSync
 import com.nadim.bikepart.sync.PrimaryCheckoutClient
+import com.nadim.bikepart.sync.PrimaryCheckoutConnection
+import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
 import com.nadim.bikepart.sync.PrimaryCheckoutScope
 import com.nadim.bikepart.sync.PrimaryCheckoutHttpTransport
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceKeyStore
-import com.nadim.bikepart.sync.PrimaryCheckoutProcessor
 import com.nadim.bikepart.sync.PrimaryCheckoutDrainRunner
 import com.nadim.bikepart.sync.PrimaryCheckoutWakeObserver
 import com.nadim.bikepart.sync.SecondaryCheckoutClient
@@ -68,8 +69,12 @@ internal interface ShopSession {
     fun stockSync(): StockSync?
     val primaryCheckoutEnabled: Boolean get() = false
     fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> = emptyFlow()
+    fun primaryCheckoutDevice(): PrimaryCheckoutDeviceSigner? = null
+    fun primaryCheckoutConnection(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): PrimaryCheckoutConnection? = null
     fun primaryCheckoutRunner(datasetId: String, marker: LiveMarker, member: ShopMembership,
-        current: () -> Boolean): PrimaryCheckoutDrainRunner? = null
+        current: () -> Boolean): PrimaryCheckoutDrainRunner? =
+        primaryCheckoutConnection(datasetId, marker, member, current)?.processor(member)
     fun stockOutboxRemote(): StockOutboxRemote? = stockSync()
     suspend fun stockCatalogReady(shop: Shop, member: ShopMembership, current: () -> Boolean): Boolean =
         stockSync()?.catalogReadyForStock(shop, member, current) == true
@@ -114,15 +119,18 @@ internal class DefaultShopSession @Inject constructor(
         if (!primaryCheckoutEnabled) emptyFlow()
         else PrimaryCheckoutWakeObserver(sharedShop.shop(), auth, member.uid).observe(current)
 
-    override fun primaryCheckoutRunner(datasetId: String, marker: LiveMarker, member: ShopMembership,
-        current: () -> Boolean): PrimaryCheckoutDrainRunner? {
+    override fun primaryCheckoutDevice(): PrimaryCheckoutDeviceSigner? =
+        if (primaryCheckoutEnabled) PrimaryCheckoutDeviceKeyStore().existing() else null
+
+    override fun primaryCheckoutConnection(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): PrimaryCheckoutConnection? {
         if (!primaryCheckoutEnabled || !current() || auth.currentUser?.uid != member.uid) return null
         val project = requireNotNull(FirebaseApp.getInstance().options.projectId)
         val scope = PrimaryCheckoutScope(project, sharedShop.shop().id, datasetId, marker.epoch, marker.checkoutRevision)
         val transport = PrimaryCheckoutHttpTransport(auth, member.uid, project,
             if (BuildConfig.BUILD_TYPE == "debug") 5001 else null)
-        return PrimaryCheckoutProcessor(PrimaryCheckoutClient(scope, member.uid, transport),
-            SecondaryCheckoutClient(scope, member.uid, transport), PrimaryCheckoutDeviceKeyStore().existing(), member)
+        return PrimaryCheckoutConnection(PrimaryCheckoutClient(scope, member.uid, transport),
+            SecondaryCheckoutClient(scope, member.uid, transport), primaryCheckoutDevice())
     }
 
     override fun liveProductOutboxRemote(): LiveProductOutboxDrain = LiveProductOutboxDrain(sharedShop.shop(), auth,

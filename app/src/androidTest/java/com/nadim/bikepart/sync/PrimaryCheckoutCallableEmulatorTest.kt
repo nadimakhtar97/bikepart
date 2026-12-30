@@ -121,8 +121,15 @@ class PrimaryCheckoutCallableEmulatorTest {
                     "dependencies" to emptyList<String>()))
                 val cart = localShop.createCart()
                 val version = localShop.saveCart(cart, 0L, "Synthetic", mapOf(productId to "3"))
-                val sale = localShop.checkoutAsPrimary(scope, signer, member,
-                    cart, version, "100") { true }
+                val router = PrimaryCheckoutRouter(signer) { throw PrimaryCheckoutFailure("retry") }
+                assertTrue(runCatching {
+                    router.checkout(localShop, cart, version, "100", member, ShopAccess.Status.Verified, true) { true }
+                }.isFailure)
+                assertEquals(10L, localShop.snapshot().products.single().quantity)
+                assertTrue(localShop.salesForTest().isEmpty())
+                val offline = router.checkout(localShop, cart, version, "100", member, ShopAccess.Status.Offline, false) { true }
+                val sale = (offline as PrimaryCheckoutOutcome.Confirmed).sale
+                assertTrue(offline.freshlyCommitted)
                 assertEquals(cart, sale.id)
                 assertEquals(7L, localShop.snapshot().products.single().quantity)
                 assertTrue(localShop.publishNextPrimaryStock(scope, ownerClient) { true })
@@ -374,10 +381,18 @@ class PrimaryCheckoutCallableEmulatorTest {
         val automatic = PrimaryCheckoutProcessor(primaryClient, primaryRequests, primarySigner, primaryMember)
         val revokedCart = follower.createDailyDraft()
         val revokedVersion = follower.saveCart(revokedCart, 0L, "Revoked before claim", mapOf(productId to "1"))
-        val revoked = follower.captureSecondaryCheckoutRequest(scope, status, staffSigner, staffMember,
-            UUID.randomUUID().toString(), revokedCart, revokedVersion, "100") { true }
-        secondaryProcessor.drainOnce(follower) { true }
+        val router = PrimaryCheckoutRouter(staffSigner) { PrimaryCheckoutConnection(staffClient, staffRequests, staffSigner) }
+        assertTrue(runCatching {
+            router.checkout(follower, revokedCart, revokedVersion, "100", staffMember, ShopAccess.Status.Offline, false) { true }
+        }.isFailure)
+        assertEquals(null, follower.pendingPrimaryCheckoutForCart(revokedCart, staffMember.uid))
+        val revoked = router.checkout(follower, revokedCart, revokedVersion, "100", staffMember, ShopAccess.Status.Verified, true) { true }
+            as PrimaryCheckoutOutcome.Pending
         assertEquals("pending", follower.secondaryCheckoutRequest(revoked.requestId)?.state)
+        val retry = router.checkout(follower, revokedCart, revokedVersion, "100", staffMember, ShopAccess.Status.Offline, false) { true }
+            as PrimaryCheckoutOutcome.Pending
+        assertEquals(revoked.requestId, retry.requestId)
+        assertEquals(originalReceipts, primaryShop.salesForTest().size)
         seed("$root/members/${staffMember.uid}", mapOf("active" to true, "role" to "staff",
             "permissions" to listOf("readSales")))
         val refused = automatic.drainOnce(primaryShop) { true }
