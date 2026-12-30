@@ -588,7 +588,7 @@ class ShopViewModel @Inject internal constructor(
                     return@launch
                 }
                 val (setup, verified, failure) = session.checkPhoneSetup(
-                    account, current, retry, ::active,
+                    account, current, retry, ::active, ::invalidateReadyWorkspace,
                 ) { shopSession.verifiedShop(member, ::active) } ?: return@launch
                 if (setup != PhoneSetup.Ready) invalidateReadyWorkspace()
                 phoneSetup.value = setup
@@ -609,6 +609,11 @@ class ShopViewModel @Inject internal constructor(
                 if (active()) {
                     session.invalidateProof()
                     invalidateReadyWorkspace()
+                    if (current.primarySharedRuntime && active()) {
+                        try { current.invalidateWorkspaceAccessProof(current = ::active) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { /* Keep the in-process gate closed. */ }
+                    }
                     Timber.w("step=access outcome=failed reason=unknown")
                     setupFailure.value = if (error is FirebaseFirestoreException) setupFailureFor(error)
                         else SetupFailure.LoadFailed
@@ -809,6 +814,17 @@ class ShopViewModel @Inject internal constructor(
             clearCustomerLookup()
         }
         _access.value = next
+        val oldGrant = previous.membership
+        val proofShop = readyShop.value
+        val proofRevision = accessRevision
+        if (changedGrant && oldGrant != null && proofShop?.primarySharedRuntime == true) viewModelScope.launch {
+            try {
+                proofShop.invalidateWorkspaceAccessProof(oldGrant) {
+                    readyShop.value === proofShop && accessRevision == proofRevision && _access.value == next
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Changed grants stay gated; fresh server proof is required. */ }
+        }
         val photoShop = shop
         val photoRevision = accessRevision
         if (photoShop != null) viewModelScope.launch {

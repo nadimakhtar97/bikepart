@@ -33,6 +33,7 @@ import com.nadim.bikepart.sync.primaryHistoryAudience
 import com.nadim.bikepart.sync.secondaryPayloadHash
 import com.nadim.bikepart.sync.DrivePhoto
 import com.nadim.bikepart.sync.LiveClockState
+import com.nadim.bikepart.sync.VerifiedShop
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.ShopPermission
@@ -86,7 +87,7 @@ internal suspend fun ShopDao.projectProductPhotos(datasetId: String, id: String,
     return true
 }
 
-class Shop private constructor(private val database: ShopDatabase, private val photos: ProductPhotos, private val backupDirectory: java.io.File, private val driveDirectory: java.io.File, private val context: Context, private val storage: ShopStorage? = null, private val generation: String? = null, private val primarySharedRuntime: Boolean = false) : AutoCloseable {
+class Shop private constructor(private val database: ShopDatabase, private val photos: ProductPhotos, private val backupDirectory: java.io.File, private val driveDirectory: java.io.File, private val context: Context, private val storage: ShopStorage? = null, private val generation: String? = null, internal val primarySharedRuntime: Boolean = false) : AutoCloseable {
     val driveBackup = DriveBackup(this, driveDirectory, context)
     private val dao = database.dao()
     private var cartActorUid: String? = null
@@ -3328,6 +3329,39 @@ class Shop private constructor(private val database: ShopDatabase, private val p
 
     internal suspend fun observeStockSyncOutbox() = dao.observeStockSyncOutbox()
     internal suspend fun datasetId() = activeTransaction { requireNotNull(dao.datasetId()) }
+
+    internal suspend fun workspaceAccessProof(): WorkspaceAccessProofRow? = activeTransaction { dao.workspaceAccessProof() }
+
+    /** Persist only a verified member/identity for this exact open generation. */
+    internal suspend fun recordWorkspaceAccessProof(member: ShopMembership, verified: VerifiedShop,
+        current: () -> Boolean): Boolean = activeTransaction {
+        check(primarySharedRuntime && current())
+        check(member.uid.isNotBlank() && member.role != ShopRole.PendingApproval && dao.datasetId() == verified.datasetId)
+        val old = dao.workspaceAccessProof()
+        if (old != null && (old.identityChanged || old.identity() != verified)) {
+            dao.putWorkspaceAccessProof(old.copy(usable = false, identityChanged = true))
+            check(current())
+            return@activeTransaction false
+        }
+        dao.putWorkspaceAccessProof(WorkspaceAccessProofRow.verified(member, verified))
+        check(current())
+        true
+    }
+
+    /** Preserve the old identity, but never let a later cold offline start
+     * reuse a grant rejected by the server. Conditional member invalidation
+     * avoids erasing a newly verified different grant. */
+    internal suspend fun invalidateWorkspaceAccessProof(member: ShopMembership? = null, identityChanged: Boolean = false,
+        current: () -> Boolean) = activeTransaction {
+        if (!primarySharedRuntime || !current()) return@activeTransaction
+        val old = dao.workspaceAccessProof() ?: return@activeTransaction
+        if (member != null && !old.matches(member)) return@activeTransaction
+        if (old.usable || identityChanged && !old.identityChanged) {
+            dao.putWorkspaceAccessProof(old.copy(usable = false, identityChanged = old.identityChanged || identityChanged))
+            check(current())
+        }
+    }
+
     internal suspend fun stockSyncOutbox() = activeTransaction { dao.stockSyncOutbox() }
 
     /**
@@ -3389,7 +3423,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     internal suspend fun retargetDatasetForSetup(datasetId: String) {
         requireStableId(datasetId)
         activeTransaction {
-            check(isUnsetLocalSeed()) { "setup-target-not-seed" }
+            check(isUnsetLocalSeed() && dao.workspaceAccessProof() == null) { "setup-target-not-seed" }
             dao.deletePristineOptions()
             dao.deletePristineAttributes()
             dao.deletePristineCategories()

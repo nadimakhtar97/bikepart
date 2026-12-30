@@ -281,6 +281,9 @@ internal interface ShopDao {
     @Query("SELECT * FROM primary_history_cursor WHERE id = 1")
     suspend fun primaryHistoryCursor(): PrimaryHistoryCursorRow?
     @Upsert suspend fun putPrimaryHistoryCursor(row: PrimaryHistoryCursorRow)
+    @Query("SELECT * FROM workspace_access_proof WHERE id = 1")
+    suspend fun workspaceAccessProof(): WorkspaceAccessProofRow?
+    @Upsert suspend fun putWorkspaceAccessProof(row: WorkspaceAccessProofRow)
 
     @Query("SELECT * FROM secondary_checkout_requests WHERE requestId = :requestId")
     suspend fun secondaryCheckoutRequest(requestId: String): SecondaryCheckoutRequestRow?
@@ -661,7 +664,7 @@ internal fun ShopMember.toMemberProfileRow(updatedAtMillis: Long): MemberProfile
 
 internal const val SHOP_SCHEMA_VERSION = 1
 
-@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, SecondaryStockRequestRow::class, PrimaryStockProjectionRow::class, PrimaryStockProjectionCursorRow::class, PrimaryStockSnapshotProgressRow::class, PrimaryHistoryCursorRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
+@Database(entities = [DraftNumberRow::class, CategoryRow::class, ProductRow::class, BalanceRow::class, OpeningRow::class, StateRow::class, AttributeRow::class, OptionRow::class, AttributeValueRow::class, MakeRow::class, ModelRow::class, LocationRow::class, FitmentRow::class, ProductLocationRow::class, ProductPhotoRow::class, TemplateRow::class, CorrectionRow::class, CartRow::class, CartLineRow::class, CartSequenceRow::class, SaleRow::class, SaleLineRow::class, ArrivalRow::class, BarcodeAliasRow::class, BarcodeAssignmentRow::class, OfflineAllocationRow::class, OfflineSaleRow::class, PrimaryLocalAuthorityRow::class, PrimaryStockLedgerRow::class, SecondaryCheckoutRequestRow::class, SecondaryStockRequestRow::class, PrimaryStockProjectionRow::class, PrimaryStockProjectionCursorRow::class, PrimaryStockSnapshotProgressRow::class, PrimaryHistoryCursorRow::class, WorkspaceAccessProofRow::class, ProductPhotoSyncRow::class, ManagedPhotoStateRow::class, ManagedPhotoPendingRow::class, ManagedPhotoAcceptedRow::class, StockSyncOutboxRow::class, StockSyncHead::class, OnlineCheckoutReceiptOwner::class, LiveSyncOutboxRow::class, LiveRecordVersionRow::class, LiveSyncInboxRow::class, LiveSyncCheckpointRow::class, LiveSyncClockRow::class, LiveSyncErrorRow::class, LiveSyncEnrollmentRow::class, MemberProfileRow::class, CustomerContactRow::class, CustomerContactOutboxRow::class], version = SHOP_SCHEMA_VERSION, exportSchema = true)
 internal abstract class ShopDatabase : RoomDatabase() { abstract fun dao(): ShopDao }
 
 @Entity(tableName = "barcode_aliases", primaryKeys = ["namespace", "code"])

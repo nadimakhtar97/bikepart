@@ -81,6 +81,7 @@ internal class PhoneSetupSession {
         shop: Shop,
         retry: Boolean,
         active: () -> Boolean,
+        onProofInvalidated: () -> Unit = {},
         readMarker: suspend () -> VerifiedShop?,
     ): PhoneSetupCheck? {
         val member = account.membership ?: return null
@@ -91,7 +92,15 @@ internal class PhoneSetupSession {
         // response must not leave the old workspace active across more Room I/O.
         val local = shop.datasetId()
         val unset = shop.isUnsetLocalSeed()
+        val strict = shop.primarySharedRuntime
+        val durable = if (strict) shop.workspaceAccessProof() else null
         if (!active()) return null
+        if (durable != null && (durable.identityChanged || durable.datasetId != local)) identityChanged = true
+        if (strict) {
+            if (durable?.usable == true && durable.matches(member) && !identityChanged) {
+                readyIdentity = durable.identity()
+            } else requireServerProof = true
+        }
         var offline = cached && !retry
         var denied = false
         val verified = if (offline) null else try {
@@ -107,12 +116,27 @@ internal class PhoneSetupSession {
         if (!active()) return null
         // A later disconnect cannot undo a negative server response for this grant.
         if (!offline) requireServerProof = verified == null
-        if (verified != null && readyIdentity != null && verified != readyIdentity) identityChanged = true
+        val previousIdentity = durable?.identity() ?: readyIdentity
+        if (verified != null && previousIdentity != null && verified != previousIdentity) identityChanged = true
+        val wrongCachedGrant = strict && offline && durable != null && !durable.matches(member)
+        if (identityChanged || (!offline && verified == null) || wrongCachedGrant) {
+            requireServerProof = true
+            onProofInvalidated()
+            if (strict) shop.invalidateWorkspaceAccessProof(identityChanged = identityChanged, current = active)
+        }
         val proof = offline && !requireServerProof && !identityChanged &&
-            (mayKeepReady(local) || shop.wasPreviouslySetUp())
+            (mayKeepReady(local) || (!strict && shop.wasPreviouslySetUp()))
         if (!active()) return null
-        val setup = if (identityChanged) PhoneSetup.BlockedDifferentDataset else classify(local, unset, proof, verified)
-        if (setup == PhoneSetup.Ready && verified != null) readyIdentity = verified
+        var setup = if (identityChanged) PhoneSetup.BlockedDifferentDataset else classify(local, unset, proof, verified)
+        if (setup == PhoneSetup.Ready && verified != null) {
+            if (strict && !shop.recordWorkspaceAccessProof(member, verified, active)) {
+                identityChanged = true
+                requireServerProof = true
+                onProofInvalidated()
+                setup = PhoneSetup.BlockedDifferentDataset
+            } else readyIdentity = verified
+        }
+        if (!active()) return null
         val failure = when {
             identityChanged -> SetupFailure.SessionChanged
             setup != PhoneSetup.NeedsSetup || verified != null -> null
