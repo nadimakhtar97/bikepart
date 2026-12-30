@@ -28,6 +28,19 @@ internal data class PrimaryLocalAuthorityRow(
     fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
 }
 
+/** Device-only evidence that this exact local database observed a prepared
+ * activation challenge and verified its stock, catalog and audience before
+ * requesting server activation. Never exported or restored from a backup. */
+@Entity(tableName = "primary_activation_pending")
+internal data class PrimaryActivationPendingRow(
+    @PrimaryKey val id: Int = 1,
+    val projectId: String, val shopId: String, val datasetId: String, val liveEpoch: String, val checkoutFence: Long,
+    val authorityEpoch: Long, val installationId: String, val actorUid: String, val baselineSequence: Long,
+    val publicRevision: Long, val privateRevision: Long, val audienceKey: String, val challengeId: String,
+) {
+    fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
+}
+
 /** Compare grants across a network round trip without confusing progress
  * on the same journal with a replacement installation or authority epoch. */
 internal fun PrimaryLocalAuthorityRow?.sameGrantIdentity(other: PrimaryLocalAuthorityRow?): Boolean =

@@ -1754,6 +1754,7 @@
     <string name="primary_setup_ready">Primary phone ready</string>
     <string name="primary_setup_status_unavailable">Primary status unavailable. Connect and refresh.</string>
     <string name="primary_setup_no_primary">No primary phone selected</string>
+    <string name="primary_setup_missing_activation_proof">This selected phone lacks its verified local activation record. Recover or replace it; checkout stays locked.</string>
     <string name="primary_setup_needs_activation">This phone is selected. Activate it to start checkout.</string>
     <string name="primary_setup_secondary">Secondary phone</string>
     <string name="primary_setup_other_preparing">Selected phone is not activated yet</string>
@@ -1778,6 +1779,7 @@
     <string name="primary_setup_drain_confirmation">Keep the old primary phone connected and signed in. New requests will stop immediately. Once the old phone finishes syncing its pending work, it will permanently stop selling. You can select a new phone only after that is confirmed.</string>
     <string name="primary_setup_confirm_drain">Start closing old phone</string>
     <string name="primary_setup_draining_help">Keep the old phone connected until this status says it is closed. If it is offline, its existing local authority cannot be remotely removed.</string>
+    <string name="primary_setup_original_actor_required">Sign back in on the old phone with the user who created the pending stock work. Another user cannot publish that original signed work.</string>
     <string name="primary_setup_retired_help">The old phone is closed. Register and select a different phone, verify its stock and activate it.</string>
     <string name="primary_setup_action_failed">Setup reply was not confirmed. Review the current status before retrying.</string>
     <string name="primary_stock_submit">Submit stock change</string>

@@ -71,6 +71,7 @@ private val coverageMatrix: Map<String, TableCoverage> = linkedMapOf(
     "member_profiles" to TableCoverage(LOCAL),
     "motorcycle_makes" to TableCoverage(V2, listOf("makes-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
     "motorcycle_models" to TableCoverage(V2, listOf("models-*"), "public", listOf(APPLY_CATALOG), listOf(PUB_CATALOG)),
+    "primary_activation_pending" to TableCoverage(LOCAL),
     "primary_local_authority" to TableCoverage(LOCAL),
     "primary_stock_ledger" to TableCoverage(LOCAL),
     "secondary_checkout_requests" to TableCoverage(LOCAL),
@@ -116,7 +117,7 @@ class LiveTableCoverageTest {
         assertTrue("schema version must be $current but was $version", version == current)
         val schemaTables = Regex("\"tableName\"\\s*:\\s*\"([^\"]+)\"").findAll(schemaText)
             .map { it.groupValues[1] }.toSet()
-        assertEquals("schema table count", 53, schemaTables.size)
+        assertEquals("schema table count", 54, schemaTables.size)
         val unclassified = (schemaTables - coverageMatrix.keys).sorted()
         val stale = (coverageMatrix.keys - schemaTables).sorted()
         assertTrue("unclassified=$unclassified stale=$stale", unclassified.isEmpty() && stale.isEmpty())
@@ -174,14 +175,14 @@ class LiveTableCoverageTest {
         val codeCounts = coverageMatrix.values.groupingBy { it.bucket }.eachCount()
         assertEquals("code v2-replicated count", 16, codeCounts[V2] ?: -1)
         assertEquals("code legacy-immutable count", 6, codeCounts[LEGACY] ?: -1)
-        assertEquals("code local-only count", 30, codeCounts[LOCAL] ?: -1)
+        assertEquals("code local-only count", 31, codeCounts[LOCAL] ?: -1)
         assertEquals("code contact count", 1, codeCounts[CONTACT])
         val docCounts = parseDocCounts(docText)
         assertEquals("documented contact count", 1, docCounts[CONTACT])
         assertEquals("documented v2-replicated count", 16, docCounts[V2] ?: -1)
         assertEquals("documented legacy-immutable count", 6, docCounts[LEGACY] ?: -1)
-        assertEquals("documented local-only count", 30, docCounts[LOCAL] ?: -1)
-        assertEquals("documented total count", 53, docCounts["Total"] ?: -1)
+        assertEquals("documented local-only count", 31, docCounts[LOCAL] ?: -1)
+        assertEquals("documented total count", 54, docCounts["Total"] ?: -1)
     }
 
     @Test

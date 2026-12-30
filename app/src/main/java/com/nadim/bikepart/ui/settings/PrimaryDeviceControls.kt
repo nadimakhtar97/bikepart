@@ -36,7 +36,7 @@ import com.nadim.bikepart.ui.components.ShopTextField
 @Composable
 internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAccess: Boolean, busy: Boolean,
     error: String?, onRefresh: () -> Unit, onEnroll: () -> Unit, onSelect: (String) -> Unit, onActivate: () -> Unit,
-    onDrain: (PrimaryAuthorityStatus) -> Unit = {}) {
+    onDrain: (PrimaryAuthorityStatus) -> Unit = {}, blockedReason: String? = null) {
     val member = LocalShopMembership.current ?: return
     val context = LocalContext.current
     val code = state?.deviceCode
@@ -59,6 +59,7 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
         remote == null -> R.string.primary_setup_status_unavailable to ShopStatusTone.Warning
         remote.state == "unconfigured" -> R.string.primary_setup_no_primary to ShopStatusTone.Warning
         state.selectedHere && state.localGrantPresent -> R.string.primary_setup_paused to ShopStatusTone.Warning
+        state.selectedHere && remote.state == "active" && !state.activationRecoveryReady -> R.string.primary_setup_missing_activation_proof to ShopStatusTone.Warning
         state.selectedHere && remote.state in setOf("preparing", "active") -> R.string.primary_setup_needs_activation to ShopStatusTone.Warning
         remote.state == "active" -> R.string.primary_setup_secondary to ShopStatusTone.Accent
         remote.state == "preparing" -> R.string.primary_setup_other_preparing to ShopStatusTone.Warning
@@ -88,7 +89,12 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
         if (mayDrain) ShopSecondaryButton(onClick = { confirmDrain = true }, enabled = !busy) {
             Text(stringResource(R.string.primary_setup_start_drain))
         }
-        if (online && remote?.state == "draining") Text(stringResource(R.string.primary_setup_draining_help), style = MaterialTheme.typography.bodyMedium)
+        if (online && remote?.state == "draining") {
+            Text(stringResource(R.string.primary_setup_draining_help), style = MaterialTheme.typography.bodyMedium)
+            if (blockedReason == "original-actor-required")
+                Text(stringResource(R.string.primary_setup_original_actor_required), color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium)
+        }
         if (online && remote?.state == "retired") Text(stringResource(R.string.primary_setup_retired_help), style = MaterialTheme.typography.bodyMedium)
         if (selecting) {
             if (code != null && state?.enrollmentVerified == true && code != remote?.primaryInstallationId) ShopSecondaryButton(onClick = { targetCode = code },

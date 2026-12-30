@@ -82,6 +82,7 @@ class PrimaryDeviceSetupUiTest {
         val active = PrimaryAuthorityStatus("active", oldCode, 1L, 52L)
         val state = mutableStateOf(PrimaryDeviceSetupState(scope, newCode, true, active, false, false))
         val online = mutableStateOf(true)
+        val blocked = mutableStateOf<String?>(null)
         var drain: PrimaryAuthorityStatus? = null
         var selected: String? = null
         val shop = ShopSnapshot(emptyList(), emptyList(), 0L, Appearance.Light)
@@ -91,7 +92,8 @@ class PrimaryDeviceSetupUiTest {
                     SyncStatusRoute(shop, StockSyncOverview(), ProductPhotoSyncStatus.Ready, false, "old-code",
                         { _, _, _, _, _ -> error("Legacy allocation must be hidden") }, {}, { _, _, _ -> }, { _, _, _ -> },
                         primaryCheckoutEnabled = true, primarySetup = state.value, primarySetupVerifiedAccess = online.value,
-                        onDrainPrimaryDevice = { drain = it }, onSelectPrimaryDevice = { selected = it })
+                        onDrainPrimaryDevice = { drain = it }, onSelectPrimaryDevice = { selected = it },
+                        primarySetupBlockedReason = blocked.value)
                 }
             }
         }
@@ -105,8 +107,12 @@ class PrimaryDeviceSetupUiTest {
         compose.onNodeWithText("Replace primary phone").performScrollTo().performClick()
         compose.onNodeWithText("Start closing old phone").performClick()
         assertEquals(active, drain)
-        compose.runOnIdle { state.value = state.value.copy(remote = active.copy(state = "draining")) }
+        compose.runOnIdle {
+            state.value = state.value.copy(remote = active.copy(state = "draining"))
+            blocked.value = "original-actor-required"
+        }
         compose.onNodeWithText("Closing the old primary phone").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Sign back in on the old phone with the user who created the pending stock work.", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Select primary phone").assertDoesNotExist()
         compose.onNodeWithText("Replace primary phone").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(remote = active.copy(state = "retired")) }
