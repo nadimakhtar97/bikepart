@@ -1035,3 +1035,76 @@ test('correction is exact and stock permission is rechecked before claiming; pri
   assert.equal(denied.payload,undefined)
   assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
 })
+
+function mediatedMovementFixture(){
+  const p=secondaryStockFixture(),scope=p.f.scope,stock=p.base+'/stockBalances/'+p.productId
+  p.db.rows.set(stock,{schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,authorityEpoch:p.record.authorityEpoch,
+    onHand:'10',revision:0,operationId:randomUUID()})
+  p.db.rows.set(p.base+'/liveGenerations/'+scope.liveEpoch+'/publicHeads/products-'+p.productId,
+    {deleted:false,fields:{sku:'BP-'+p.productId.toUpperCase(),archived:false}})
+  const submit=p.make('submit')
+  const arrival={schemaVersion:1,kind:'arrival',actorUid:p.staff,operationId:p.requestId,productId:p.productId,quantity:'3',
+    before:'10',after:'13',recordedAt:'12345',secondaryRequest:{requestId:p.requestId,payloadSha256:submit.envelope.payloadSha256}}
+  const signed=(body=arrival,sequence=1)=>{
+    const payload=JSON.stringify(body),envelope={...p.envelope,operationId:body.operationId,sequence,
+      payloadSha256:createHash('sha256').update(payload).digest('hex')}
+    return {envelope,payload,signature:sign('sha256',authorityProofBytes(envelope),p.f.keys.privateKey).toString('base64url')}
+  }
+  const publish=(request=signed())=>authority.publishPrimaryMovement({config:p.config,db:p.db,
+    auth:{app:{options:{projectId:p.config.projectId}},verifyIdToken:async()=>({uid:'owner',aud:p.config.projectId})},idToken:'owner'},request)
+  return {...p,stock,submit,movement:arrival,signed,publish}
+}
+test('mediated stock publication consumes only the exact claimed operation and preserves requester identity',async()=>{
+  const p=mediatedMovementFixture()
+  await p.call(p.submit)
+  const direct={...p.movement,actorUid:'owner'};delete direct.secondaryRequest
+  await assert.rejects(p.publish(p.signed(direct))) // reserved request ID, even if primary signs direct
+  await assert.rejects(p.publish()) // not claimed
+  await p.call(p.make('claim','owner'))
+  const changed={...p.movement,quantity:'4',after:'14'}
+  await assert.rejects(p.publish(p.signed(changed)))
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  const committed=await p.publish()
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,1)
+  const operation=p.db.rows.get(p.base+'/stockOperations/'+p.requestId)
+  assert.equal(operation.actorUid,p.staff);assert.equal(operation.executorUid,'owner');assert.equal(operation.requestId,p.requestId)
+  assert.deepEqual(await p.publish(),committed)
+  assert.equal(p.db.rows.get(p.stock).onHand,'13')
+  const status=await p.call(p.make('status'))
+  assert.equal(status.state,'confirmed')
+  assert.deepEqual(status.confirmation,{operationId:p.requestId,sequence:1,payloadSha256:committed.payloadSha256})
+  assert.equal(status.payload,undefined)
+  assert.deepEqual((await p.call(p.make('list','owner',randomUUID()))).requests,[])
+  await assert.rejects(p.call(p.make('reject','owner',p.requestId,'stock-changed')))
+})
+test('mediated physical count cannot restore sold units using a stale reviewed balance, and revocation never discards a claim',async()=>{
+  const p=mediatedMovementFixture(),submitted=p.make('submit',p.staff,p.requestId,JSON.stringify(p.correction))
+  await p.call(submitted);await p.call(p.make('claim','owner'))
+  const body={schemaVersion:1,kind:'correction',actorUid:p.staff,operationId:p.requestId,productId:p.productId,
+    quantity:'6',before:'9',after:'6',recordedAt:'12345',correctionKind:'PhysicalCount',reason:p.correction.reason,
+    secondaryRequest:{requestId:p.requestId,payloadSha256:submitted.envelope.payloadSha256}}
+  p.db.rows.set(p.stock,{...p.db.rows.get(p.stock),onHand:'9'})
+  await assert.rejects(p.publish(p.signed(body)))
+  assert.equal(p.db.rows.get(p.stock).onHand,'9')
+  p.db.rows.set(p.stock,{...p.db.rows.get(p.stock),onHand:'10'})
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['checkout']})
+  await assert.rejects(p.publish(p.signed({...body,before:'10'})))
+  assert.equal(p.db.rows.get(p.stock).onHand,'10')
+  assert.equal(p.db.rows.get(p.base+'/primaryStockRequests/'+p.requestId).state,'claimed')
+  assert.equal(p.db.rows.get(p.authority).lastConfirmedSequence,0)
+})
+
+
+test('stock request IDs cannot reserve a known shared cart or previous catalog operation',async()=>{
+  const p=secondaryStockFixture(),scope=p.f.scope
+  for(const path of [p.base+'/primaryCheckoutCartRequests/'+p.requestId,
+    p.base+'/liveGenerations/'+scope.liveEpoch+'/cartHeads/carts-'+p.requestId,
+    p.base+'/liveGenerations/'+scope.liveEpoch+'/results/'+p.requestId]){
+    p.db.rows.set(path,{schemaVersion:1})
+    const before=structuredClone(p.db.rows)
+    await assert.rejects(p.call(p.make('submit')))
+    assert.deepEqual(p.db.rows,before)
+    p.db.rows.delete(path)
+  }
+})
