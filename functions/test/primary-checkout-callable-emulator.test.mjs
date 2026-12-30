@@ -421,7 +421,7 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   assert.deepEqual(confirmedStatus.payload.result.confirmation,{operationId:medStockId,sequence:12,payloadSha256:signedStock.envelope.payloadSha256})
   // Real Firestore query: 21 earlier correction requests cannot starve a
   // later arrival when the currently signed-in primary can only receive stock.
-  await shop.collection('members').doc(owner.uid).update({permissions:['receiveStock']})
+  await shop.collection('members').doc(owner.uid).update({role:'owner',permissions:['receiveStock']})
   for(let i=1;i<=21;i++){
     const id=`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`
     const intent=JSON.stringify({schemaVersion:1,kind:'correction',operationId:id,productId,quantity:'6',

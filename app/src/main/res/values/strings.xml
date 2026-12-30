@@ -356,6 +356,7 @@
     <string name="arrival_history_newer">Newer arrivals</string>
     <string name="arrival_history_older">Older arrivals</string>
     <string name="arrival_received_summary">Received %1$s pieces · ₹%2$s per piece</string>
+    <string name="arrival_received_cost_unavailable">Received %1$s pieces · Cost unavailable</string>
     <string name="arrival_stock_change">%1$s → %2$s pieces</string>
 
     <!-- Stock search -->

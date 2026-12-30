@@ -72,11 +72,11 @@ internal fun ArrivalHistory(arrivals: List<StockArrival>) {
             ShopListRow(
                 title = java.text.DateFormat.getDateTimeInstance()
                     .format(java.util.Date(arrival.recordedAt)),
-                supporting = stringResource(
+                supporting = if (arrival.historyCostVerified) stringResource(
                     R.string.arrival_received_summary,
                     indianNumber(arrival.quantity),
                     indianNumber(arrival.unitCostRupees)
-                ),
+                ) else stringResource(R.string.arrival_received_cost_unavailable, indianNumber(arrival.quantity)),
                 status = {
                     Text(
                         stringResource(

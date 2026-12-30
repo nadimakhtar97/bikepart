@@ -1953,7 +1953,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val row = requireNotNull(dao.secondaryStockRequest(requestId))
         check(row.direction == "outgoing" && row.scope() == scope && row.actorUid == member.uid && row.requesterUid == member.uid &&
             row.installationId == device.publicIdentity.installationId && row.originInstallationId == row.installationId &&
-            secondaryPayloadHash(row.payload) == row.payloadSha256)
+            row.executionPayloadSha256 == null && secondaryPayloadHash(row.payload) == row.payloadSha256)
         val intent = SecondaryStockIntent.read(row.payload)
         check(intent.operationId == row.requestId && intent.productId == row.productId && intent.kind == row.kind && canCaptureStockIntent(member, intent))
         return row
@@ -2014,7 +2014,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val row = requireOutgoingStockRequest(requestId, client.scope, device, member, sessionCurrent)
         val result = reply.summary
         check(result.requestId == row.requestId && result.kind == row.kind && result.authorityEpoch == row.authorityEpoch &&
-            result.payloadSha256 == row.payloadSha256 && reply.rawPayload == null)
+            result.payloadSha256 == row.payloadSha256 && reply.rawPayload == null && reply.executionPayloadSha256 == null)
         val confirmation = reply.confirmation
         check((result.state == "confirmed") == (confirmation != null) && (confirmation == null || confirmation.operationId == row.requestId))
         if (row.state in setOf("cancelled", "rejected", "confirmed")) {
@@ -2579,12 +2579,19 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val row = requireNotNull(dao.secondaryStockRequest(requestId))
         check(row.direction == "incoming" && row.scope() == primary.scope && row.authorityEpoch == authority.authorityEpoch &&
             row.installationId == authority.installationId && row.actorUid == primary.member.uid &&
-            row.originInstallationId != authority.installationId && secondaryPayloadHash(row.payload) == row.payloadSha256 &&
+            row.originInstallationId != authority.installationId &&
             primary.member.allows(ShopPermission.Checkout))
         val intent = SecondaryStockIntent.read(row.payload)
+        requireStockExecution(row.payload, row.payloadSha256, row.executionPayloadSha256, intent)
         check(intent.operationId == row.requestId && intent.productId == row.productId && intent.kind == row.kind &&
             canCaptureStockIntent(primary.member, intent))
         return row
+    }
+
+    private fun requireStockExecution(payload: String, originalHash: String, executionHash: String?, intent: SecondaryStockIntent) {
+        check(originalHash.matches(Regex("[a-f0-9]{64}")) && secondaryPayloadHash(payload) == (executionHash ?: originalHash))
+        check(intent !is SecondaryStockIntent.Arrival || intent.unitCostRupees == null)
+        if (executionHash != null) check(intent is SecondaryStockIntent.Arrival && executionHash != originalHash)
     }
 
     /** A server claim never changes stock. Persist the exact approved bytes
@@ -2611,11 +2618,13 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             val intent = requireNotNull(claim.intent)
             val payload = requireNotNull(claim.rawPayload)
             val origin = requireNotNull(claim.originInstallationId)
+            requireStockExecution(payload, request.payloadSha256, claim.executionPayloadSha256, intent)
             check(authority.authorityEpoch == claim.summary.authorityEpoch && origin != authority.installationId &&
-                secondaryPayloadHash(payload) == request.payloadSha256 && canCaptureStockIntent(member, intent))
+                claim.summary.payloadSha256 == request.payloadSha256 && canCaptureStockIntent(member, intent))
             val next = SecondaryStockRequestRow(request.requestId, intent.kind, intent.productId, "incoming", client.scope.projectId,
                 client.scope.shopId, client.scope.datasetId, client.scope.liveEpoch, client.scope.checkoutFence, authority.authorityEpoch,
-                authority.installationId, member.uid, requireNotNull(claim.requesterUid), origin, payload, request.payloadSha256, "claimed")
+                authority.installationId, member.uid, requireNotNull(claim.requesterUid), origin, payload, request.payloadSha256, "claimed",
+                executionPayloadSha256 = claim.executionPayloadSha256)
             dao.secondaryStockRequest(request.requestId)?.let { existing ->
                 check(existing.copy(state = "claimed", rejectionReason = null, confirmationSha256 = null, confirmationSequence = null) == next)
                 return@activeTransaction existing
@@ -2674,20 +2683,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val sequence = Math.addExact(authority.lastLocalSequence, 1L)
         val payload = primaryMovementPayload(intent.kind, row.requesterUid, requestId, intent.productId,
             intent.quantity, before, after, recorded)
-            .put("secondaryRequest", JSONObject().put("requestId", requestId).put("payloadSha256", row.payloadSha256))
+            .put("secondaryRequest", JSONObject().put("requestId", requestId).put("payloadSha256", row.payloadSha256).also {
+                row.executionPayloadSha256?.let { hash -> it.put("executionPayloadSha256", hash) }
+            })
         when (intent) {
             is SecondaryStockIntent.Arrival -> {
-                val verifiedCost = intent.unitCostRupees
-                dao.insertArrival(ArrivalRow(requestId, intent.productId, intent.quantity, verifiedCost ?: 0L, before, after, recorded,
-                    revision, authorityEpoch = authority.authorityEpoch, authoritySequence = sequence, historyCostVerified = verifiedCost != null))
-                // An omitted private cost is unknown, not a new zero price.
-                if (verifiedCost != null) {
-                    payload.put("unitCostRupees", verifiedCost.toString())
-                    if (verifiedCost != product.buyingPriceRupees) {
-                        dao.updateProduct(product.copy(buyingPriceRupees = verifiedCost))
-                        dao.queuePrimaryArrivalMetadata(intent.productId, member.uid, requestId, null, verifiedCost)
-                    }
-                }
+                // The original private cost is server-owned. A public executor
+                // cannot turn omitted data into a current or historical zero.
+                dao.insertArrival(ArrivalRow(requestId, intent.productId, intent.quantity, 0L, before, after, recorded,
+                    revision, authorityEpoch = authority.authorityEpoch, authoritySequence = sequence, historyCostVerified = false))
             }
             is SecondaryStockIntent.Correction -> {
                 val difference = Math.subtractExact(after, before)
