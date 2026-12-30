@@ -1,7 +1,7 @@
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 import { beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority,
-  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, readPrimaryProjectionPage, readPrimaryStockSnapshotPage } from './primary-checkout-authority.mjs'
+  readPrimaryAuthorityStatus, primaryAuthorityStatus, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, readPrimaryProjectionPage, readPrimaryStockSnapshotPage, readPrimaryHistoryPage } from './primary-checkout-authority.mjs'
 
 const actions={
   beginEnrollment:{keys:['scope','publicKeySpki'],run:beginPrimaryEnrollment},
@@ -16,6 +16,7 @@ const actions={
   secondaryRequest:{keys:['envelope','payload','signature'],run:processSecondaryCheckoutRequest},
   projectionPage:{keys:['scope','authorityEpoch','afterSequence','limit'],run:readPrimaryProjectionPage},
   stockSnapshotPage:{keys:['scope','authorityEpoch','snapshotSequence','afterProductId','limit'],run:readPrimaryStockSnapshotPage},
+  historyPage:{keys:['scope','authorityEpoch','afterSequence','limit','audienceKey'],run:readPrimaryHistoryPage},
   // Name this endpoint primaryCheckoutAuthorityStatus to avoid exposing raw records.
   authorityStatus:{keys:['scope'],run:readPrimaryAuthorityStatus},
 }
@@ -41,6 +42,11 @@ function parse(action,data){
     if(!Number.isSafeInteger(data.authorityEpoch)||!Number.isSafeInteger(data.limit)||
       (data.snapshotSequence!==null&&!Number.isSafeInteger(data.snapshotSequence))||
       (data.afterProductId!==null&&(typeof data.afterProductId!=='string'||data.afterProductId.length>36)))throw new Error('invalid-authority-request')
+    return {...data,scope:{...data.scope}}
+  }
+  if(action==='historyPage'){
+    if(!['authorityEpoch','afterSequence','limit'].every(key=>Number.isSafeInteger(data[key]))||
+      (data.audienceKey!==null&&(typeof data.audienceKey!=='string'||data.audienceKey.length!==64)))throw new Error('invalid-authority-request')
     return {...data,scope:{...data.scope}}
   }
   for(const key of actions[action].keys.filter(key=>key!=='scope')){

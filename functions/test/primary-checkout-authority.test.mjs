@@ -754,6 +754,51 @@ test('empty initial snapshot is valid only before any authoritative stock commit
   p.db.rows.set(p.authority,{...p.record,lastConfirmedSequence:1})
   await assert.rejects(read())
 })
+test('history audience permits own receipt but conceals other cashier and resets after readSales grant',async()=>{
+  const p=mediatedSaleFixture()
+  await p.call(p.make('submit'));await p.call(p.make('claim','owner'))
+  const first=p.signed()
+  await p.publish(first)
+  const {secondaryRequest,...direct}=p.sale,id=randomUUID()
+  const second=p.signed({...direct,saleId:id,cartId:id,cashierUid:'owner',
+    lines:[{...direct.lines[0],previousBalance:'8',resultingBalance:'6'}]},2)
+  await p.publish(second)
+  const scope=p.f.scope,epoch=p.record.authorityEpoch
+  const options={config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid:p.staff,aud:p.config.projectId})},idToken:p.staff}
+  const read=(afterSequence=0,audienceKey=null)=>authority.readPrimaryHistoryPage(options,
+    {scope,authorityEpoch:epoch,afterSequence,limit:20,audienceKey})
+  const restricted=await read()
+  assert.equal(restricted.entries[0].payload,first.payload)
+  assert.deepEqual(restricted.entries[1],{sequence:2,kind:'hidden'})
+  assert.equal(restricted.nextSequence,2)
+  assert.deepEqual((await read(2,restricted.audienceKey)).entries,[])
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['checkout','readSales']})
+  await assert.rejects(read(2,restricted.audienceKey))
+  const full=await read()
+  assert.notEqual(full.audienceKey,restricted.audienceKey)
+  assert.equal(full.entries[1].payload,second.payload)
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:false,role:'staff',permissions:['checkout','readSales']})
+  await assert.rejects(read())
+})
+test('history preserves stock movements but redacts private buying cost for stock-only members',async()=>{
+  const p=movementFixture(),scope=p.f.scope,epoch=p.record.authorityEpoch
+  p.db.rows.set(p.membership,{active:true,role:'admin',permissions:[]})
+  await p.publish(p.request({...p.arrival,unitCostRupees:'20'}))
+  const viewer='stock-viewer'
+  p.db.rows.set(p.base+'/members/'+viewer,{active:true,role:'staff',permissions:[]})
+  const read=uid=>authority.readPrimaryHistoryPage({config:p.config,db:p.db,auth:{app:{options:{projectId:p.config.projectId}},
+    verifyIdToken:async()=>({uid,aud:p.config.projectId})},idToken:uid},{scope,authorityEpoch:epoch,afterSequence:0,limit:20,audienceKey:null})
+  const publicEntry=(await read(viewer)).entries[0]
+  const publicBody=JSON.parse(publicEntry.payload)
+  assert.equal(publicBody.quantity,'3')
+  assert.equal(publicBody.unitCostRupees,undefined)
+  assert.equal(publicBody.actorUid,undefined)
+  assert.equal(createHash('sha256').update(publicEntry.payload).digest('hex'),publicEntry.payloadSha256)
+  const adminBody=JSON.parse((await read('owner')).entries[0].payload)
+  assert.equal(adminBody.unitCostRupees,'20')
+  assert.equal(adminBody.actorUid,undefined)
+})
 test('claimed request rejects changed cashier, quote, customer, cash, revoked permission and request fingerprint',async()=>{
   const p=mediatedSaleFixture()
   await p.call(p.make('submit'))
