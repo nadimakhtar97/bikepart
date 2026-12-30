@@ -58,3 +58,16 @@ chooser is a separate explicit manual action.
 ## First checks
 
 [CheckoutTest](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutTest.kt) covers local rollback, retry and a durable receipt; [CheckoutRepositoryTest](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutRepositoryTest.kt) covers online recovery via the repository; [PrimaryCheckoutLedgerTest](../../../app/src/androidTest/java/com/nadim/bikepart/PrimaryCheckoutLedgerTest.kt) covers durable primary publication and request recovery. [SharedCartCheckoutTest](../../../app/src/androidTest/java/com/nadim/bikepart/SharedCartCheckoutTest.kt) covers shared checkout. Before adding a duplicate test, check which failure boundary these already exercise. For a process-interruption test, restart after remote confirmation but before local receipt application, then verify one receipt, one deduction and no unfinished copy of the cart.
+
+## Which test to rerun
+
+| Change | Start with | What it checks |
+| --- | --- | --- |
+| Cash validation, stale draft or last piece | [`CheckoutTest`](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutTest.kt) | Isolated local rollback, checked amounts and competing drafts. |
+| Cashier UI and lost acknowledgement | [`CheckoutWorkflowTest`](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutWorkflowTest.kt) | Recover the original receipt after local commit; no duplicate sale. |
+| Primary offline checkout and local restart | [`PrimaryCheckoutLedgerTest`](../../../app/src/androidTest/java/com/nadim/bikepart/PrimaryCheckoutLedgerTest.kt) | Full verified stock, durable journal, atomic rollback and last-piece race. |
+| Secondary pending, cancellation, unknown result | [`PrimaryCheckoutPendingUiTest`](../../../app/src/androidTest/java/com/nadim/bikepart/PrimaryCheckoutPendingUiTest.kt) | A pending request is not a receipt and uncertain/claimed work cannot be cancelled blindly. |
+| Verified publication, secondary mediation or lost response | [`PrimaryCheckoutCallableEmulatorTest`](../../../app/src/androidTest/java/com/nadim/bikepart/sync/PrimaryCheckoutCallableEmulatorTest.kt) | Actual local Auth/Firestore/Functions signed protocol, original receipt and stock sequence, last-piece competition, restart and replacement. |
+| Inactive shared runtime | [`CheckoutRepositoryTest`](../../../app/src/androidTest/java/com/nadim/bikepart/CheckoutRepositoryTest.kt) | No fallback to isolated local writes or retired checkout path. |
+
+Use the [local emulator suite](../../../tools/firestore/README.md) and synthetic accounts. Record which point was interrupted; a UI lost-response test is not a physical process-death test. Hosted Staging and physical Samsung locked/idle acceptance remain separate.
