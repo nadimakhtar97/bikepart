@@ -26,6 +26,35 @@ import org.junit.Test
 class CheckoutRepositoryTest : HiltShopTest() {
     @Inject internal lateinit var offlineDevice: OfflineCheckoutDevice
 
+    @Test fun inactiveSharedRuntimeDoesNotFallBackToOldCheckoutOrStockWrites() = runBlocking {
+        val local = openFixture()
+        val cart = cartFor(local)
+        val product = local.snapshot().products.single()
+        shopSession.sharedCheckoutShop = true
+        val shared = repository.currentShop()
+        assertTrue(shared.primarySharedRuntime)
+        assertNotSame(local, shared)
+        var oldSubmissions = 0
+        shopSession.checkout = OnlineCheckout { _, _, _, _, _, _ ->
+            oldSubmissions++
+            error("Legacy checkout must never be called")
+        }
+        for (online in listOf(false, true)) {
+            shopSession.validated.value = online
+            val rejected = runCatching { repository.routeCheckout(shared, cart.id, cart.editVersion,
+                "10", TestShopSession.admin, com.nadim.bikepart.sync.ShopAccess.Status.Verified) { true } }
+            assertEquals("authority-not-ready", (rejected.exceptionOrNull() as? com.nadim.bikepart.sync.PrimaryCheckoutFailure)?.reason)
+        }
+        assertTrue(runCatching { shared.receiveStock("arrival", product.id, "1", "1") }.isFailure)
+        assertTrue(runCatching { shared.correctStock("count", product.id,
+            com.nadim.bikepart.shop.CorrectionKind.PhysicalCount, "1", "Test count") }.isFailure)
+        assertTrue(runCatching { shared.createProduct("Other", shared.snapshot().categories.first().id, "", "1", "10") }.isFailure)
+        assertEquals(0, oldSubmissions)
+        assertEquals(product.quantity, shared.snapshot().products.single().quantity)
+        assertNull(shared.receipt(cart.id))
+        assertEquals(cart.id, shared.snapshot().carts.single().id)
+    }
+
     @Test fun validatedCheckoutKeepsOnlineRecoveryAfterConnectivityLoss() = runBlocking {
         val shop = openFixture()
         val cart = cartFor(shop)

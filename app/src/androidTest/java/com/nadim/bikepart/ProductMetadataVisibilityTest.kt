@@ -39,8 +39,6 @@ import com.nadim.bikepart.shop.Product
 import com.nadim.bikepart.shop.Sale
 import com.nadim.bikepart.shop.SaleLine
 import com.nadim.bikepart.shop.ShopSnapshot
-import com.nadim.bikepart.shop.StockSyncOutboxRow
-import com.nadim.bikepart.sync.OfflineSaleReview
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.carts.CartEditor
 import com.nadim.bikepart.ui.carts.CartProductPicker
@@ -50,7 +48,6 @@ import com.nadim.bikepart.ui.receiving.StockArrivalForm
 import com.nadim.bikepart.ui.sales.SaleReceipt
 import com.nadim.bikepart.ui.scanner.BarcodeLinker
 import com.nadim.bikepart.ui.scanner.barcodeTargetLabel
-import com.nadim.bikepart.ui.settings.OfflineCheckoutControls
 import com.nadim.bikepart.ui.stock.StockProductRow
 import com.nadim.bikepart.ui.theme.BikepartTheme
 import org.junit.Assert.assertTrue
@@ -131,52 +128,6 @@ class ProductMetadataVisibilityTest(
                 useUnmergedTree = true
             ).assertCountEquals(0)
         }
-    }
-
-    private fun showCatalog(stock: StockSyncOverview = StockSyncOverview()) {
-        show(scrollable = true) {
-            OfflineCheckoutControls(
-                shop, stock, false, "test-phone-code",
-                { _, _, _, _, _ -> }, {}, { _, _, _ -> }, { _, _, _ -> })
-        }
-    }
-
-    @Test
-    fun missingOfflineReviewProductUsesUnavailableLabel() {
-        showCatalog(
-            stock = StockSyncOverview(
-                offlineSaleReviews = listOf(
-                    OfflineSaleReview(
-                        "test-receipt", "test-admin", "test-dataset",
-                        """{"lines":[{"productId":"missing-product-id","quantity":1}],"totalRupees":250}"""
-                    ),
-                )
-            )
-        )
-        compose.onNodeWithText("test-receipt", substring = true).performScrollTo()
-            .assertIsDisplayed()
-        compose.onAllNodesWithText("missing-product-id", substring = true, useUnmergedTree = true)
-            .assertCountEquals(0)
-        compose.onNodeWithText("Product unavailable", substring = true).assertExists()
-    }
-
-    @Test
-    fun missingStockConflictProductUsesUnavailableLabel() {
-        showCatalog(
-            stock = StockSyncOverview(
-                conflicts = listOf(
-                    StockSyncOutboxRow(
-                        "test-operation", "missing-product-id", "test-admin", "test-dataset",
-                        "arrival", "{}", 1, conflict = "test conflict", remoteBalance = 0
-                    ),
-                )
-            )
-        )
-        compose.onNodeWithText("test conflict", substring = true).performScrollTo()
-            .assertIsDisplayed()
-        compose.onAllNodesWithText("missing-product-id", substring = true, useUnmergedTree = true)
-            .assertCountEquals(0)
-        compose.onNodeWithText("Product unavailable", substring = true).assertExists()
     }
 
     @Test
