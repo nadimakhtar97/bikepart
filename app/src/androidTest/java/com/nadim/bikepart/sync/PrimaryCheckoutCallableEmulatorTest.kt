@@ -260,20 +260,53 @@ class PrimaryCheckoutCallableEmulatorTest {
         seed("$root/members/$staffUid", mapOf("active" to true, "role" to "staff", "permissions" to emptyList<String>()))
         val readOnly = ShopMembership(staffUid, ShopRole.Staff, emptySet())
         val staffFirestore = FirebaseFirestore.getInstance(staffApp).apply { useEmulator("127.0.0.1", firestorePort) }
-        val followerClient = PrimaryCheckoutClient(scope, staffUid, PrimaryCheckoutHttpTransport(staff, staffUid, project, functionPort))
+        val followerTransport = PrimaryCheckoutHttpTransport(staff, staffUid, project, functionPort)
+        var snapshotCalls = 0
+        var interruptedHistory = false
+        val followerClient = PrimaryCheckoutClient(scope, staffUid, PrimaryCheckoutTransport { action, payload ->
+            if (action == "StockSnapshotPage") snapshotCalls++
+            if (action == "HistoryPage" && !interruptedHistory) {
+                interruptedHistory = true
+                throw java.io.IOException("synthetic network loss after stock snapshot")
+            }
+            followerTransport.call(action, payload)
+        })
         val downloader = PhoneSetupDownloader(context, staffFirestore.collection("shops").document(shop), staff,
             primaryProjectionFactory = { verified, actor, current ->
                 check(verified == VerifiedShop(scope.datasetId, scope.liveEpoch) && actor == readOnly && current())
                 PrimaryFreshSetupProjection(followerClient, actor)
             })
         val targetName = "real-primary-fresh-phone-" + UUID.randomUUID() + ".db"
+        val unrelatedName = "synthetic-unrelated-" + UUID.randomUUID() + ".db"
+        val statusBefore = followerClient.status()
+        val staleName = PrimarySetupStageIdentity(scope, statusBefore.state, statusBefore.authorityEpoch,
+            statusBefore.primaryInstallationId, primaryHistoryAudience(readOnly.copy(permissions = setOf(ShopPermission.ReadSales))), 0L, 0L).name()
         try {
+            Shop.open(context, staleName, primarySharedRuntime = true).close()
+            Shop.open(context, unrelatedName).close()
+            var publicApply = 0
             Shop.open(context, targetName, primarySharedRuntime = true).use { target ->
-                val result = downloader.setup(target, readOnly, { true }, { dataset -> downloader.productionStagedShop(dataset) },
-                    VerifiedShop(scope.datasetId, scope.liveEpoch), validateAndActivate = { _, _ ->
+                suspend fun attempt(): SetupResult = downloader.setup(target, readOnly, { true },
+                    { error("Strict setup must use its durable private staging slot") }, VerifiedShop(scope.datasetId, scope.liveEpoch),
+                    onStage = { if (it == SetupStage.PublicApply) publicApply++ }, validateAndActivate = { _, _ ->
                         error("Strict setup must not use the portable restore path")
                     })
-                assertEquals(SetupResult.Ready, result)
+                val first = attempt()
+                assertTrue(first is SetupResult.Failed && interruptedHistory)
+                assertTrue(target.isUnsetLocalSeed())
+                assertTrue(!context.getDatabasePath(staleName).exists())
+                assertTrue(context.getDatabasePath(unrelatedName).isFile)
+                val firstSnapshotCalls = snapshotCalls
+                assertEquals(1, firstSnapshotCalls)
+                assertEquals(1, publicApply)
+                val stage = context.databaseList().single { PrimarySetupStageIdentity.ownedName.matches(it) }
+                assertTrue(context.getDatabasePath(stage).isFile)
+                assertEquals(SetupResult.Ready, attempt())
+                // Exact same grant, catalog, and authority: resume from the
+                // saved cursor, without reapplying catalog or fetching stock.
+                assertEquals(firstSnapshotCalls, snapshotCalls)
+                assertEquals(1, publicApply)
+                assertTrue(!context.getDatabasePath(stage).exists())
             }
             Shop.open(context, targetName, primarySharedRuntime = true).use { follower ->
                 val status = followerClient.status()
@@ -287,7 +320,7 @@ class PrimaryCheckoutCallableEmulatorTest {
                 assertNull(follower.primaryLocalAuthority())
                 assertNull(follower.restoreOrigin())
             }
-        } finally { context.deleteDatabase(targetName) }
+        } finally { context.deleteDatabase(targetName); context.deleteDatabase(staleName); context.deleteDatabase(unrelatedName) }
     }
 
     private suspend fun verifySecondaryRequestTransport(localShop: Shop, scope: PrimaryCheckoutScope,

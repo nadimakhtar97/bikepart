@@ -52,10 +52,19 @@ internal class PrimaryFreshSetupProjection(
         return cursor
     }
 
-    suspend fun load(staged: Shop, current: () -> Boolean): PrimarySetupProof {
+    suspend fun stageIdentity(publicRevision: Long, privateRevision: Long, current: () -> Boolean): PrimarySetupStageIdentity {
+        checkCurrent(current)
+        val status = client.status()
+        checkCurrent(current)
+        return PrimarySetupStageIdentity(scope, status.state, status.authorityEpoch, status.primaryInstallationId,
+            primaryHistoryAudience(member), publicRevision, privateRevision)
+    }
+
+    suspend fun load(staged: Shop, expected: PrimarySetupStageIdentity? = null, current: () -> Boolean): PrimarySetupProof {
         checkCurrent(current)
         val initial = client.status()
         val audience = primaryHistoryAudience(member)
+        check(expected == null || expected.matches(scope, initial, audience)) { "primary-setup-identity-changed" }
         if (initial.state in setOf("unconfigured", "preparing")) {
             // A fresh empty shop may enroll its first primary. Existing
             // stock or nonzero confirmed sequence requires recovery, never

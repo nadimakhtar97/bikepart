@@ -9,6 +9,8 @@ import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.sync.PrimaryCheckoutClient
 import com.nadim.bikepart.sync.PrimaryCheckoutScope
 import com.nadim.bikepart.sync.PrimaryFreshSetupProjection
+import com.nadim.bikepart.sync.PrimarySetupStageIdentity
+import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.primaryHistoryAudience
@@ -156,4 +158,29 @@ class PrimaryFreshSetupProjectionTest {
             }
         } finally { context.deleteDatabase(name) }
     }
+
+    @Test fun durableStageIdentityChangesWithExactGrantCatalogAndAuthorityButNotSaleSequence() = runBlocking {
+        val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", UUID.randomUUID().toString(), UUID.randomUUID().toString(), 2L)
+        var sequence = 4L
+        var epoch = 1L
+        var selected = "a".repeat(64)
+        val client = PrimaryCheckoutClient(scope, member.uid) { action, _ ->
+            check(action == "AuthorityStatus")
+            status(sequence).put("authorityEpoch", epoch).put("primaryInstallationId", selected)
+        }
+        val setup = PrimaryFreshSetupProjection(client, member)
+        val first = setup.stageIdentity(8L, 0L) { true }
+        assertTrue(PrimarySetupStageIdentity.ownedName.matches(first.name()))
+        sequence = 5L
+        assertEquals(first.name(), setup.stageIdentity(8L, 0L) { true }.name())
+        assertTrue(first.name() != setup.stageIdentity(9L, 0L) { true }.name())
+        val newGrant = member.copy(permissions = setOf(ShopPermission.ReadSales))
+        assertTrue(first.name() != PrimaryFreshSetupProjection(client, newGrant).stageIdentity(8L, 0L) { true }.name())
+        selected = "b".repeat(64)
+        assertTrue(first.name() != setup.stageIdentity(8L, 0L) { true }.name())
+        selected = "a".repeat(64); epoch = 2L
+        assertTrue(first.name() != setup.stageIdentity(8L, 0L) { true }.name())
+        Unit
+    }
+
 }

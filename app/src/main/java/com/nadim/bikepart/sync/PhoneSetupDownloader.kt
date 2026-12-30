@@ -16,6 +16,9 @@ import timber.log.Timber
 import com.nadim.bikepart.shop.StateRow
 import com.nadim.bikepart.shop.canonicalLiveJson
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import com.nadim.bikepart.shop.ShopStorage
 import org.json.JSONObject
 
 /** Confirmed sale as read from Firestore (internal mirror of StockSync's private type). */
@@ -57,9 +60,9 @@ internal class PhoneSetupDownloader(
 
     /**
      * Stage the configured shop separately so an interrupted download can be retried without
-     * replacing local data. If Staff cannot verify a balance from readable history, request
-     * Admin help. Retrying with the same permissions cannot supply missing access.
-     * The activation callback must recheck the session after validating the staged capture.
+     * replacing local data. Strict setup owns a durable exact-grant stage and
+     * proves stock independently of hidden history. The inactive legacy path
+     * needs readable history and uses the supplied staging/activation callbacks.
      */
     suspend fun setup(
         target: Shop,
@@ -124,7 +127,7 @@ internal class PhoneSetupDownloader(
                 ?: return SetupResult.Failed(SetupFailure.LoadFailed, "private-revision")
         } else 0L
         if (primary != null) return setupPrimary(target, member, verified, session, primary, base,
-            publicTarget, privateTarget, ::ok, sessionCurrent, stagedShopFactory, onStage, onReadFailure)
+            publicTarget, privateTarget, ::ok, sessionCurrent, onStage, onReadFailure)
         onStage(SetupStage.PublicHeads)
         val publicHeads = readHeads(base, "public", uid, sessionCurrent, onReadFailure)
             ?: return SetupResult.Failed(SetupFailure.LoadFailed, "public-heads")
@@ -345,19 +348,54 @@ internal class PhoneSetupDownloader(
     private suspend fun setupPrimary(target: Shop, member: ShopMembership, verified: VerifiedShop,
         session: LiveSyncSession, primary: PrimaryFreshSetupProjection, base: DocumentReference,
         publicTarget: Long, privateTarget: Long, ok: () -> Boolean, sessionCurrent: () -> Boolean,
-        stagedShopFactory: suspend (String) -> Shop, onStage: (SetupStage) -> Unit,
-        onReadFailure: (SetupReadReason) -> Unit): SetupResult {
+        onStage: (SetupStage) -> Unit, onReadFailure: (SetupReadReason) -> Unit): SetupResult {
+        val identity = try { primary.stageIdentity(publicTarget, privateTarget, ok) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { return SetupResult.Failed(SetupFailure.NotReady, "primary-setup-identity") }
+        val name = identity.name()
+        return primaryStageLocks.computeIfAbsent(name) { Mutex() }.withLock {
+            if (!ok()) return@withLock SetupResult.Failed(SetupFailure.SessionChanged, "before-stage")
+            discardObsoletePrimaryStages(name)
+            setupPrimaryInStage(target, member, verified, session, primary, base, identity, ok, sessionCurrent, onStage, onReadFailure)
+        }
+    }
+
+    private suspend fun setupPrimaryInStage(target: Shop, member: ShopMembership, verified: VerifiedShop,
+        session: LiveSyncSession, primary: PrimaryFreshSetupProjection, base: DocumentReference,
+        identity: PrimarySetupStageIdentity, ok: () -> Boolean, sessionCurrent: () -> Boolean,
+        onStage: (SetupStage) -> Unit, onReadFailure: (SetupReadReason) -> Unit): SetupResult {
         val isAdmin = member.role == ShopRole.Admin
+        val publicTarget = identity.publicRevision
+        val privateTarget = identity.privateRevision
         onStage(SetupStage.Staging)
-        val staged = stagedShopFactory(verified.datasetId)
+        val storage = ShopStorage(context, identity.name())
+        if (storage.active != null) return SetupResult.Failed(SetupFailure.LoadFailed, "setup-stage-selected")
+        val staged = try { Shop.open(context, identity.name(), primarySharedRuntime = true) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            discardPrimaryStage(storage)
+            return SetupResult.Failed(SetupFailure.LoadFailed, "setup-stage-open")
+        }
+        var discard = false
+        var activated = false
         try {
+            // New blank stage receives its verified dataset once; an existing
+            // stage keeps the exact durable catalog and stock/history cursors.
+            try {
+                if (staged.datasetId() != identity.scope.datasetId) staged.retargetDatasetForSetup(identity.scope.datasetId)
+                staged.requirePrimarySetupStageIdentity(identity, session)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                discard = true
+                return SetupResult.Failed(SetupFailure.LoadFailed, "setup-stage-invalid")
+            }
             readAndApplyPrimaryCatalog(staged, base, "public", publicTarget, verified, session, ok, sessionCurrent,
                 onStage, onReadFailure)?.let { return it }
             if (isAdmin) readAndApplyPrimaryCatalog(staged, base, "private", privateTarget, verified, session, ok,
                 sessionCurrent, onStage, onReadFailure)?.let { return it }
             if (!ok()) return SetupResult.Failed(SetupFailure.SessionChanged, "after-catalog")
             onStage(SetupStage.StockBalances)
-            val proof = primary.load(staged, ok)
+            val proof = primary.load(staged, identity, ok)
             if (member.allows(ShopPermission.Checkout)) {
                 val contacts = CustomerContactSync(remoteShop, auth).read(session, ok)
                     ?: return SetupResult.Failed(SetupFailure.LoadFailed, "customer-contacts")
@@ -376,6 +414,7 @@ internal class PhoneSetupDownloader(
                     check(ok()) { "setup-session-changed" }
                     onStage(SetupStage.Activation)
                 })
+            activated = true
             return SetupResult.Ready
         } catch (e: CancellationException) {
             throw e
@@ -383,13 +422,21 @@ internal class PhoneSetupDownloader(
             return SetupResult.Failed(setupFailureFor(e), "fetch:" + e.code.name)
         } catch (e: Exception) {
             return SetupResult.Failed(SetupFailure.LoadFailed, e.message ?: e.javaClass.simpleName)
-        } finally { staged.close() }
+        } finally {
+            staged.close()
+            if (activated || discard) discardPrimaryStage(storage)
+            if (activated) discardObsoletePrimaryStages(identity.name())
+        }
     }
 
     private suspend fun readAndApplyPrimaryCatalog(staged: Shop, base: DocumentReference, audience: String, revision: Long,
         verified: VerifiedShop, session: LiveSyncSession, ok: () -> Boolean, sessionCurrent: () -> Boolean,
         onStage: (SetupStage) -> Unit, onReadFailure: (SetupReadReason) -> Unit): SetupResult.Failed? {
         val public = audience == "public"
+        if (staged.hasExactSetupCatalogCheckpoint(session, audience, revision)) {
+            Timber.d("step=primary_setup_catalog outcome=resumed")
+            return null
+        }
         val evidence = PrimarySetupCatalogEvidence(session, audience, revision)
         onStage(if (public) SetupStage.PublicCommits else SetupStage.PrivateCommits)
         readCommits(base, audience, revision, verified, session.member.uid, sessionCurrent, evidence::accept)
@@ -408,6 +455,25 @@ internal class PhoneSetupDownloader(
         if (staged.liveSyncAppliedRevision(session, audience) != revision)
             return SetupResult.Failed(SetupFailure.LoadFailed, "$audience-apply-incomplete")
         return null
+    }
+
+    private fun discardPrimaryStage(storage: ShopStorage) {
+        runCatching { storage.discardPrimarySetupStage() }.onFailure {
+            Timber.w("step=primary_setup_stage outcome=cleanup_failed")
+        }
+    }
+
+    private fun discardObsoletePrimaryStages(keep: String) {
+        for (name in context.databaseList().filter { it != keep && PrimarySetupStageIdentity.ownedName.matches(it) }) {
+            val lock = primaryStageLocks.computeIfAbsent(name) { Mutex() }
+            if (!lock.tryLock()) continue
+            try { discardPrimaryStage(ShopStorage(context, name)) }
+            finally { lock.unlock() }
+        }
+    }
+
+    private companion object {
+        val primaryStageLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
     }
 
     /** Production staging factory: fresh Room DB file whose state carries the verified dataset. */
