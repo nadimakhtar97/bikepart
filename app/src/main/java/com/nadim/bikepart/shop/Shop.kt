@@ -39,6 +39,7 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.issueLiveEditStamp
+import com.nadim.bikepart.sync.allowsStockRequest
 import java.io.IOException
 import java.time.ZoneId
 import java.util.Locale
@@ -1750,19 +1751,21 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 val checkout = member.allows(ShopPermission.Checkout)
                 val receive = member.allows(ShopPermission.ReceiveStock)
                 val correct = member.allows(ShopPermission.CorrectStock)
+                val edit = member.allows(ShopPermission.EditProducts)
+                val restore = member.role == ShopRole.Admin
                 val primary = dao.primaryAuthority()?.takeIf { checkout && !it.blocked && it.datasetId == dataset &&
                     it.liveEpoch == proof.liveEpoch && it.installationId == installationId }
                 val counts = (if (checkout) dao.checkoutDashboardCounts(member.uid, installationId, dataset, proof.liveEpoch,
                     primary?.authorityEpoch, primary?.checkoutFence, primary?.projectId, primary?.shopId) else emptyList()) +
                     dao.stockDashboardCounts(member.uid, installationId, dataset, proof.liveEpoch, primary?.authorityEpoch,
-                        primary?.checkoutFence, primary?.projectId, primary?.shopId, receive, correct)
+                        primary?.checkoutFence, primary?.projectId, primary?.shopId, receive, correct, edit, restore)
                 val recent = buildList {
                     for (direction in listOf("outgoing", "incoming")) {
                         if (direction == "incoming" && primary == null) continue
                         if (checkout) addAll(dao.checkoutDashboardRecent(member.uid, installationId, dataset, proof.liveEpoch,
                             primary?.authorityEpoch, primary?.checkoutFence, primary?.projectId, primary?.shopId, direction))
                         addAll(dao.stockDashboardRecent(member.uid, installationId, dataset, proof.liveEpoch,
-                            primary?.authorityEpoch, primary?.checkoutFence, primary?.projectId, primary?.shopId, receive, correct, direction))
+                            primary?.authorityEpoch, primary?.checkoutFence, primary?.projectId, primary?.shopId, receive, correct, edit, restore, direction))
                     }
                 }
                 PrimaryRequestDashboard(member, dataset, primary != null, counts, recent)
@@ -1954,6 +1957,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         is SecondaryStockIntent.Arrival -> member.allows(ShopPermission.ReceiveStock) &&
             (intent.unitCostRupees == null || member.role == ShopRole.Admin)
         is SecondaryStockIntent.Correction -> member.allows(ShopPermission.CorrectStock)
+        is SecondaryStockIntent.Lifecycle -> member.allowsStockRequest(intent.kind)
     }
 
     /** Freeze a secondary inventory command before touching the network.
@@ -1991,7 +1995,14 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         check(dao.primaryLedgerOperation(next.requestId) == null && dao.arrival(next.requestId) == null &&
             dao.correction(next.requestId) == null && dao.cart(next.requestId) == null && dao.saleForCart(next.requestId) == null &&
             dao.secondaryCheckoutRequest(next.requestId) == null)
-        requireActiveProduct(intent.productId)
+        if (intent is SecondaryStockIntent.Lifecycle) {
+            val product = requireNotNull(dao.product(intent.productId))
+            when (intent.kind) {
+                "restore" -> check(product.deleted)
+                "delete" -> check(!product.deleted)
+                "archive" -> check(!product.deleted && !product.archived && dao.checkoutBalances(listOf(intent.productId)).single().quantity == 0L)
+            }
+        } else requireActiveProduct(intent.productId)
         if (intent is SecondaryStockIntent.Correction) check(dao.checkoutBalances(listOf(intent.productId)).single().quantity == intent.expectedBalance)
         if (!sessionCurrent()) throw CancellationException("Secondary stock request session changed")
         dao.insertSecondaryStockRequest(next)
@@ -2721,6 +2732,43 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             dao.cart(requestId) == null && dao.saleForCart(requestId) == null)
         val intent = SecondaryStockIntent.read(row.payload)
         val product = dao.product(intent.productId)
+        if (intent is SecondaryStockIntent.Lifecycle) {
+            if (product == null) return@activeTransaction reject("product-unavailable")
+            val changed = when (intent.kind) {
+                "archive" -> {
+                    if (product.deleted || product.archived) return@activeTransaction reject("product-unavailable")
+                    if (dao.checkoutBalances(listOf(product.id)).single().quantity != 0L ||
+                        dao.checkoutAffectedCartLines(listOf(product.id)).isNotEmpty()) return@activeTransaction reject("stock-changed")
+                    product.copy(archived = true)
+                }
+                "delete" -> {
+                    if (product.deleted) return@activeTransaction reject("product-unavailable")
+                    product.copy(deleted = true)
+                }
+                "restore" -> {
+                    if (!product.deleted) return@activeTransaction reject("product-unavailable")
+                    product.copy(deleted = false)
+                }
+                else -> error("Unknown lifecycle")
+            }
+            dao.updateProduct(changed)
+            val kind = if (intent.kind == "archive") "edit" else intent.kind
+            val fields = if (intent.kind == "archive") JSONObject().put("archived", true) else JSONObject()
+            // The primary assigns the lifecycle execution stamp, but the
+            // original authorized requester remains the catalog actor.
+            val catalog = dao.capturePrimaryCatalog(scope.datasetId, scope.liveEpoch, row.requesterUid,
+                operationId = requestId, kind = kind, productId = product.id, fields = fields)
+            val body = canonicalLiveJson(JSONObject().put("schemaVersion", 1).put("kind", "catalog-stock")
+                .put("actorUid", row.requesterUid).put("operationId", requestId).put("catalog", catalog)
+                .put("secondaryRequest", JSONObject().put("requestId", requestId).put("payloadSha256", row.payloadSha256)))
+            appendPrimaryJournal(primary, authority, requestId, "catalog-stock", body, product.id)
+            val ledger = requireNotNull(dao.primaryLedgerOperation(requestId))
+            val next = row.copy(state = "local-movement", confirmationSha256 = ledger.payloadSha256, confirmationSequence = ledger.sequence)
+            dao.updateSecondaryStockRequest(next)
+            advanceRevision()
+            if (!sessionCurrent()) throw CancellationException("Primary catalog request session changed")
+            return@activeTransaction next
+        }
         if (product == null || product.deleted || product.archived) return@activeTransaction reject("product-unavailable")
         val balance = dao.checkoutBalances(listOf(intent.productId)).singleOrNull()
             ?: return@activeTransaction reject("product-unavailable")
@@ -2728,6 +2776,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
         val after = when (intent) {
             is SecondaryStockIntent.Arrival -> try { Math.addExact(before, intent.quantity) }
                 catch (_: ArithmeticException) { return@activeTransaction reject("stock-changed") }
+            is SecondaryStockIntent.Lifecycle -> error("Lifecycle handled before stock calculation")
             is SecondaryStockIntent.Correction -> {
                 if (before != intent.expectedBalance) return@activeTransaction reject("stock-changed")
                 if (intent.correctionKind == CorrectionKind.PhysicalCount) intent.quantity else {
@@ -2751,6 +2800,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 dao.insertArrival(ArrivalRow(requestId, intent.productId, intent.quantity, 0L, before, after, recorded,
                     revision, authorityEpoch = authority.authorityEpoch, authoritySequence = sequence, historyCostVerified = false))
             }
+            is SecondaryStockIntent.Lifecycle -> error("Lifecycle handled before stock calculation")
             is SecondaryStockIntent.Correction -> {
                 val difference = Math.subtractExact(after, before)
                 dao.insertCorrection(CorrectionRow(requestId, intent.productId, intent.correctionKind.name, intent.quantity,
@@ -2894,13 +2944,15 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 dao.updateSecondaryCheckoutRequest(request.copy(state = "applied"))
             }
         }
-        if (row.kind in setOf("arrival", "correction")) {
+        if (row.kind in setOf("arrival", "correction", "catalog-stock")) {
             val movement = JSONObject(row.payload)
+            val requestKind = if (row.kind == "catalog-stock") movement.getJSONObject("catalog").getString("kind")
+                .let { if (it == "edit") "archive" else it } else row.kind
             movement.optJSONObject("secondaryRequest")?.let { reference ->
                 val request = requireNotNull(dao.secondaryStockRequest(reference.getString("requestId")))
                 check(request.requestId == operationId && request.direction == "incoming" && request.state == "local-movement" &&
                     request.scope() == scope && request.authorityEpoch == authorityEpoch && request.installationId == authority.installationId &&
-                    request.actorUid == row.actorUid && request.requesterUid == movement.getString("actorUid") && request.kind == row.kind &&
+                    request.actorUid == row.actorUid && request.requesterUid == movement.getString("actorUid") && request.kind == requestKind &&
                     request.payloadSha256 == reference.getString("payloadSha256") && request.confirmationSha256 == payloadSha256 &&
                     request.confirmationSequence == sequence)
                 dao.updateSecondaryStockRequest(request.copy(state = "confirmed"))

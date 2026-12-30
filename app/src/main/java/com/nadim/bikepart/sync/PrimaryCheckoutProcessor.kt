@@ -80,11 +80,7 @@ internal class PrimaryCheckoutProcessor(
         return drainFollower(shop, requireNotNull(status.authorityEpoch), current)
     }
 
-    private fun canProcessStock(kind: String): Boolean = when (kind) {
-        "arrival" -> member.allows(ShopPermission.ReceiveStock)
-        "correction" -> member.allows(ShopPermission.CorrectStock)
-        else -> false
-    }
+    private fun canProcessStock(kind: String): Boolean = member.allowsStockRequest(kind)
 
     private fun canProcessStock(row: SecondaryStockRequestRow): Boolean = canProcessStock(row.kind) &&
         (member.role == ShopRole.Admin || (SecondaryStockIntent.read(row.payload) as? SecondaryStockIntent.Arrival)?.unitCostRupees == null)
@@ -92,7 +88,7 @@ internal class PrimaryCheckoutProcessor(
     // A selected checkout user executes only durable, server-claimed requests.
     // The requester, not the executor, owns the stock permission.
     private fun canProcessDelegatedStock(kind: String): Boolean =
-        member.allows(ShopPermission.Checkout) && kind in setOf("arrival", "correction")
+        member.allows(ShopPermission.Checkout) && (kind in setOf("arrival", "correction") || kind in catalogLifecycleRequestKinds)
 
     private suspend fun drainPrimary(shop: Shop, grant: PrimaryLocalAuthorityRow,
         signer: PrimaryCheckoutDeviceSigner, current: () -> Boolean): PrimaryCheckoutDrain {

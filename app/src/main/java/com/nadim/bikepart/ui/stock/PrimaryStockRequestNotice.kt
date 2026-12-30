@@ -10,18 +10,20 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.nadim.bikepart.R
 import com.nadim.bikepart.sync.PrimaryStockNotice
+import com.nadim.bikepart.sync.catalogLifecycleRequestKinds
 import com.nadim.bikepart.ui.components.ShopGroup
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 
 @Composable
 internal fun PrimaryStockRequestNotice(request: PrimaryStockNotice, busy: Boolean, canCancel: Boolean, onCancel: () -> Unit) {
+    val lifecycle = request.kind in catalogLifecycleRequestKinds
     val title = when (request.state) {
         "unsent", "submit-pending" -> R.string.primary_checkout_sending_request
         "pending" -> R.string.primary_checkout_waiting_primary
         "claimed" -> R.string.primary_checkout_processing
-        "confirmed" -> R.string.primary_stock_confirmed
+        "confirmed" -> if (lifecycle) R.string.primary_catalog_request_confirmed else R.string.primary_stock_confirmed
         "cancelled" -> R.string.primary_checkout_cancelled
-        else -> R.string.primary_stock_rejected
+        else -> if (lifecycle) R.string.primary_catalog_request_rejected else R.string.primary_stock_rejected
     }
     val detail = when (request.rejectionReason) {
         "stock-changed" -> R.string.primary_stock_review_changed
@@ -29,10 +31,10 @@ internal fun PrimaryStockRequestNotice(request: PrimaryStockNotice, busy: Boolea
         "product-unavailable" -> R.string.primary_stock_product_unavailable
         "insufficient-stock" -> R.string.primary_checkout_insufficient_stock
         else -> when (request.state) {
-            "confirmed" -> R.string.primary_stock_confirmed_detail
+            "confirmed" -> if (lifecycle) R.string.primary_catalog_request_confirmed_detail else R.string.primary_stock_confirmed_detail
             "cancelled" -> R.string.primary_stock_cancelled_detail
             "rejected" -> R.string.primary_stock_rejected_detail
-            else -> R.string.primary_stock_pending_detail
+            else -> if (lifecycle) R.string.primary_catalog_request_pending_detail else R.string.primary_stock_pending_detail
         }
     }
     ShopGroup {

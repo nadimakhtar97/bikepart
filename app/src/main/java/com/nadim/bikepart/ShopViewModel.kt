@@ -24,6 +24,9 @@ import com.nadim.bikepart.sync.OfflineCheckoutDevice
 import com.nadim.bikepart.sync.SharedShop
 import com.nadim.bikepart.sync.ShopMember
 import com.nadim.bikepart.sync.ShopMembership
+import com.nadim.bikepart.sync.allowsStockRequest
+import com.nadim.bikepart.sync.catalogLifecycleRequestKinds
+import com.nadim.bikepart.sync.stockRequestPermission
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.visibleTo
@@ -331,8 +334,10 @@ class ShopViewModel @Inject internal constructor(
         val member = access.value.membership ?: return
         val current = readyShop.value ?: return
         val revision = accessRevision
-        if (!member.allows(item.permission)) return
-        write(item.permission, {
+        if (item.kind == "checkout") {
+            if (!member.allows(ShopPermission.Checkout)) return
+        } else if (!member.allowsStockRequest(item.kind)) return
+        writeAuthorized(true, {
             fun active() = readyShop.value === current && revision == accessRevision && access.value.membership == member
             if (item.kind == "checkout") {
                 val row = requireNotNull(secondaryCheckoutRequest(item.requestId))
@@ -476,35 +481,39 @@ class ShopViewModel @Inject internal constructor(
     }
 
     private fun submitStockCommand(operationId: String, productId: String, permission: ShopPermission, done: () -> Unit,
+        kind: String = if (permission == ShopPermission.ReceiveStock) "arrival" else "correction",
         command: () -> com.nadim.bikepart.sync.PrimaryStockCommand) {
         val actor = access.value.membership ?: return
         val current = readyShop.value ?: return
         val revision = accessRevision
         var outcome: com.nadim.bikepart.sync.PrimaryStockOutcome? = null
         watchPrimaryStockRequest(operationId)
-        write(permission, {
+        val action: suspend Shop.() -> Unit = {
             outcome = shopRepository.routeStockCommand(this, command(), actor, checkoutAccessStatus()) {
                 revision == accessRevision && readyShop.value === current && access.value.membership == actor
             }
-        }, {
+        }
+        val completed: () -> Unit = {
             if (readyShop.value === current && revision == accessRevision) when (val result = outcome) {
                 is com.nadim.bikepart.sync.PrimaryStockOutcome.LocalCommitted -> done()
                 is com.nadim.bikepart.sync.PrimaryStockOutcome.Requested -> {
                     if (_stockRequest.value?.requestId != result.requestId) _stockRequest.value = com.nadim.bikepart.sync.PrimaryStockNotice(
-                        result.requestId, productId, if (permission == ShopPermission.ReceiveStock) "arrival" else "correction", result.state, result.rejectionReason)
+                        result.requestId, productId, kind, result.state, result.rejectionReason)
                     syncCoordinator.scheduleOutboxRecovery()
                 }
                 null -> Unit
             }
-        })
+        }
+        if (kind in catalogLifecycleRequestKinds) writeAuthorized(actor.allowsStockRequest(kind), action, completed, {})
+        else write(permission, action, completed)
     }
 
     internal fun cancelStockRequest(requestId: String) {
         val actor = access.value.membership ?: return
         val request = stockRequest.value?.takeIf { it.requestId == requestId && it.canCancel } ?: return
         val revision = accessRevision
-        val permission = if (request.kind == "arrival") ShopPermission.ReceiveStock else ShopPermission.CorrectStock
-        write(permission, {
+        if (!actor.allowsStockRequest(request.kind)) return
+        writeAuthorized(true, {
             shopRepository.cancelPrimaryStockRequest(this, requestId, actor, checkoutAccessStatus()) {
                 revision == accessRevision && access.value.membership == actor
             }
@@ -1375,25 +1384,29 @@ class ShopViewModel @Inject internal constructor(
             write(ShopPermission.EditProducts, { archiveProduct(id) })
             return
         }
-        val operation = java.util.UUID.randomUUID().toString()
-        writePrimaryCatalog({ actor, scope, signer, active -> archiveProductAsPrimary(scope, signer, actor, operation, id, active) })
+        submitCatalogLifecycle(id, "archive")
     }
 
     // Lifecycle methods own their catalog transaction and durable intent.
     internal fun deleteProduct(id: String) {
         val member = _access.value.membership?.takeIf { it.allows(ShopPermission.EditProducts) } ?: return
         if (primaryCheckoutEnabled) {
-            val operation = java.util.UUID.randomUUID().toString()
-            writePrimaryCatalog({ actor, scope, signer, active -> deleteProductAsPrimary(scope, signer, actor, operation, id, active) })
+            submitCatalogLifecycle(id, "delete")
         } else writeAuthorized(true, { deleteProduct(id, member) }, {}, {})
     }
 
     internal fun restoreProduct(id: String) {
         val member = _access.value.membership?.takeIf { it.role == ShopRole.Admin } ?: return
         if (primaryCheckoutEnabled) {
-            val operation = java.util.UUID.randomUUID().toString()
-            writePrimaryCatalog({ actor, scope, signer, active -> restoreProductAsPrimary(scope, signer, actor, operation, id, active) })
+            submitCatalogLifecycle(id, "restore")
         } else writeAuthorized(true, { restoreProduct(id, member) }, {}, {})
+    }
+
+    private fun submitCatalogLifecycle(productId: String, kind: String) {
+        val operation = java.util.UUID.randomUUID().toString()
+        submitStockCommand(operation, productId, stockRequestPermission(kind), {}, kind) {
+            com.nadim.bikepart.sync.PrimaryStockCommand(com.nadim.bikepart.sync.SecondaryStockIntent.Lifecycle(operation, productId, kind))
+        }
     }
 
     internal fun changeAppearance(appearance: Appearance) =

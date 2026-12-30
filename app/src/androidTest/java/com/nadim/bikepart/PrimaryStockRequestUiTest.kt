@@ -41,6 +41,24 @@ class PrimaryStockRequestUiTest {
         assertEquals(0, saves)
     }
 
+    @Test fun lifecycleRequestShowsPendingAndConfirmedWithoutClaimingLocalProductChange() {
+        val notice = mutableStateOf(PrimaryStockNotice("delete-request", product.id, "delete", "pending"))
+        var cancelled = 0
+        compose.setContent {
+            BikepartTheme(Appearance.Light) {
+                com.nadim.bikepart.ui.stock.PrimaryStockRequestNotice(notice.value, false, true) { cancelled++ }
+            }
+        }
+        compose.onNodeWithText("Waiting for primary phone").assertIsDisplayed()
+        compose.onNodeWithText("No product change has been made on this phone. Wait for the primary, or check Sync status.").assertExists()
+        compose.onNodeWithText("Cancel request").performClick()
+        assertEquals(1, cancelled)
+        compose.runOnIdle { notice.value = notice.value.copy(state = "confirmed") }
+        compose.onAllNodesWithText("Product change confirmed").onFirst().assertIsDisplayed()
+        compose.onNodeWithText("The primary completed this request. Product details update after catalog sync.").assertExists()
+        compose.onNodeWithText("Cancel request").assertDoesNotExist()
+    }
+
     @Test fun changingStockDuringAReviewRequiresAnExplicitNewCount() {
         val current = mutableStateOf(product)
         var reviewed = -1L

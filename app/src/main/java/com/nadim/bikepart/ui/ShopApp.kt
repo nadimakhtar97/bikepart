@@ -1565,6 +1565,8 @@ private fun AuthorizedShopApp(
                                             LabelsRoute(shop, product, busy, error, labelUsb, model)
                                         }
                                         is Screen.Detail -> {
+                                            val lifecycle = stockRequest?.takeIf { it.productId == product?.id &&
+                                                it.kind in com.nadim.bikepart.sync.catalogLifecycleRequestKinds }
                                             ProductDetailRoute(
                                                 shop = shop,
                                                 product = product,
@@ -1573,6 +1575,10 @@ private fun AuthorizedShopApp(
                                                 error = error,
                                                 loadPhoto = model::readPhoto,
                                                 stockHistory = model.stockHistory,
+                                                lifecycleRequest = lifecycle,
+                                                canCancelLifecycleRequest = lifecycle?.let { it.state == "unsent" ||
+                                                    (checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified) } == true,
+                                                onCancelLifecycleRequest = { lifecycle?.let { model.cancelStockRequest(it.requestId) } },
                                                 onEdit = ::editProductDetails,
                                                 onManageFields = { navigateTo(Screen.Fields) },
                                                 onCopy = {

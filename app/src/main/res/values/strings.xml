@@ -1728,6 +1728,13 @@
     <string name="primary_requests_checkout">Checkout request</string>
     <string name="primary_requests_arrival">Receive stock</string>
     <string name="primary_requests_correction">Correct stock</string>
+    <string name="primary_requests_archive">Archive product</string>
+    <string name="primary_requests_delete">Delete product</string>
+    <string name="primary_requests_restore">Restore product</string>
+    <string name="primary_catalog_request_confirmed">Product change confirmed</string>
+    <string name="primary_catalog_request_confirmed_detail">The primary completed this request. Product details update after catalog sync.</string>
+    <string name="primary_catalog_request_pending_detail">No product change has been made on this phone. Wait for the primary, or check Sync status.</string>
+    <string name="primary_catalog_request_rejected">Product change not completed</string>
     <string name="primary_requests_reference">Request …%1$s</string>
     <string name="primary_requests_unsent">Saved; not sent yet</string>
     <string name="primary_requests_uncertain">Checking earlier submission</string>
