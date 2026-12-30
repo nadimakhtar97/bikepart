@@ -59,8 +59,13 @@ arguments in that guide. The Android test uses an independent empty fixture.
    JSON key outside the checkout. Stop if credentials or permissions are missing.
    Never paste credentials, identity values or raw output into tickets.
 
+In Windows File Explorer use **Copy as path**, then paste the path at the prompt, not the file contents. A colon means the shell is asking for input. The check confirms a file exists, not that its credentials are valid or authorized. Do not substitute Android JSON, a signing key, or Production credentials.
+
 ```powershell
-$env:GOOGLE_APPLICATION_CREDENTIALS = Read-Host 'Protected Staging key file path'
+$env:GOOGLE_APPLICATION_CREDENTIALS = (Read-Host 'Protected Staging key file path').Trim().Trim('"')
+if (-not $env:GOOGLE_APPLICATION_CREDENTIALS -or -not (Test-Path -LiteralPath $env:GOOGLE_APPLICATION_CREDENTIALS -PathType Leaf)) {
+    throw 'Staging key file not found. Stop and correct the path.'
+}
 $env:BIKEPART_TEST_ADMIN = Read-Host 'Approved Staging Google email' -MaskInput
 node tools/firestore/bootstrap-staging.mjs --project bikepart-staging-97 --database '(default)'
 ```
