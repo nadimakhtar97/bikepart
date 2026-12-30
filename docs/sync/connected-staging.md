@@ -77,6 +77,8 @@ Use the [Firebase emulators](../../tools/firestore/README.md) while waiting.
    separate approval for an empty shop and its designated test admin.
    Approve test staff separately. The old migration planner is retired; incompatible nonempty shops fail closed. No hosted reset is implicit.
 
+The fixed shop document is `shops/bikepart-shop` in `bikepart-staging-97`; do not change document IDs or create another shop for a workaround. The supported bootstrap uses fresh Staging-only dataset/generation identity.
+
 ## 3. Verify the connected Android build
 
 Install normal and staging APKs side by side on a test device. Sign in with a
@@ -85,6 +87,11 @@ build and that the connected staging build rejects a wrong project
 configuration. Do not inspect or copy credentials into Git or test evidence.
 
 Before checkout acceptance, follow the separate [primary checkout drills](primary-connected-staging-drills.md). Source configuration is gated and not deployed by this guide.
+
+### Record two-phone and idle usage evidence
+
+Follow the [strict primary checkout drills](primary-connected-staging-drills.md) rather than legacy allocation checks. Record the APK/Functions/rules commit, device identities without account secrets, one confirmed receipt and one stock deduction in the reconnect case.
+After a separately approved deployment, check whether the normal [reconciliation schedule](../../functions/src/index.mjs) is deployed (every five minutes in source). Measure [Firestore reads over a known idle interval](https://firebase.google.com/docs/firestore/monitor-usage) on Staging with both phones closed; record retained synthetic requests and timestamps. Set a project-scoped budget alert before billing-enabled tests; alerts do not cap spending. CI or sign-in is not proof of this measurement.
 
 ## 4. Verify private product photos on both connected staging phones
 
