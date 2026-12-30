@@ -42,3 +42,30 @@ cover the unchanged actions. See the PR for actual build/device results.
 Actual emulator captures from the final UI test: [dark](modern-draft-screen/actual-dark.png),
 [light](modern-draft-screen/actual-light.png), and [320dp at 200% text, scrolled to address](modern-draft-screen/actual-dark-200-percent.png).
 These are rendered Compose screens with synthetic data, not generated mockups.
+
+The full targeted workflow run initially reported four failures. A comparison
+run of the preceding app (develop UI/checkout code and tests byte-identical to
+base; #405 only changes separate Product Details tests) reproduced all four:
+
+- `CartWorkflowTest.cartScreensRemainUsableAcrossThemesAndTwoHundredPercentText`
+  expected an invalid increment to show a rejection; the current stock cap
+  disables Plus instead. The test now asserts the 48dp disabled control, that
+  a tap leaves the draft unchanged, and that the committed long amount remains
+  readable. This is a test correction, not a runtime behavior change.
+- `CheckoutWorkflowTest.cashierFlushesPendingEditsShowsStockReductionAndReopensTheSameReceipt`
+  waits for the old stock-change notice.
+- `CheckoutWorkflowTest.lostResponseAfterCommitRecoversReceiptBeforeCheckoutAcknowledgement`
+  waits for the old Edit draft action.
+- `CheckoutWorkflowTest.checkoutAndReceiptsRemainUsableAcrossThemesAndLargeText`
+  waits for the old exact-change text.
+
+The three CheckoutWorkflowTest failures are tracked here as baseline failures,
+not claimed as passing. Checkout code is untouched. They need an independent
+review rather than silently changing checkout behavior to make this UI PR pass.
+
+Final verification: 14/14 focused Compose tests passed, including 320dp and
+200% text, stock cap/removal, pinned actions and keyboard. 12/15 actual Activity
+workflow cases passed (including the repaired large-text case on rerun); the
+three checkout baseline failures above remain. 165 JVM tests, Debug APK,
+test APK, and lint passed. All tests used synthetic local data and the API 37
+emulator. No hosted Staging or Production data was used.

@@ -408,14 +408,17 @@ class CartWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithText("Add items").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("Checkout").performScrollTo().assertIsDisplayed()
                 capture("cart-keyboard-${mode.name}-$scale")
-                compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo()
-                    .assertHeightIsAtLeast(48.dp).performClick()
-                await("Current stock allows up to 1 piece")
-                await("Changes not saved")
-                capture("carts-error-keyboard-${mode.name}-$scale")
+                // The stock-cap workflow now disables Plus before an invalid write.
+                // A real tap must not change the saved draft or display a fake save error.
+                val plus = compose.onNodeWithContentDescription("Increase quantity of $title")
+                plus.performScrollTo().assertHeightIsAtLeast(48.dp).assertIsNotEnabled()
+                plus.performTouchInput { click() }
+                assertEquals(1L, snapshot().carts.single { it.id == cart.id }.lines.single().quantity)
+                compose.onNodeWithText("Changes not saved").assertDoesNotExist()
+                capture("carts-cap-keyboard-${mode.name}-$scale")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
-                click("Reload saved draft"); await("Saved on this phone")
-                val savedTotal = "Saved cart total: ₹92,23,37,20,36,85,47,75,807"
+                await("Saved on this phone")
+                val savedTotal = "Saved draft total: ₹92,23,37,20,36,85,47,75,807"
                 compose.onAllNodesWithText(savedTotal).assertCountEquals(1)
                 compose.onNodeWithText(savedTotal).assertIsDisplayed()
                 compose.onNodeWithContentDescription("Increase quantity of $title").performScrollTo()
