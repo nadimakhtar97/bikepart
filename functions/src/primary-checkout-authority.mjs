@@ -332,12 +332,17 @@ function requireDrainAuthority(record,scope,epoch,installation){
     !nonnegative(record.lastConfirmedSequence)||readDeviceKey(record.publicKeySpki).installationId!==installation)changed()
 }
 function requireDrainTransition(transition,record,scope,state){
-  if(transition?.schemaVersion!==1||transition.mode!=='normal'||transition.state!==state||transition.datasetId!==scope.datasetId||
+  const lost=state==='retired'&&transition?.mode==='lost'
+  if(transition?.schemaVersion!==1||(transition.mode!=='normal'&&!lost)||transition.state!==state||transition.datasetId!==scope.datasetId||
     transition.liveEpoch!==scope.liveEpoch||transition.checkoutFence!==scope.checkoutFence||
     transition.authorityEpoch!==record.authorityEpoch||transition.installationId!==record.primaryInstallationId||
     !uuid(transition.drainId)||!userId(transition.requestedBy)||!nonnegative(transition.requestedAt))changed()
   if(state==='retired'&&(!userId(transition.sealedBy)||!nonnegative(transition.sealedAt)||
     transition.sealedSequence!==record.lastConfirmedSequence))changed()
+  if(lost&&(transition.physicalRetirementAcknowledged!==true||transition.unsyncedSalesAcknowledged!==true||
+    transition.recoveryVerified!==true||transition.recoveryId!==transition.drainId||transition.scanPhase!=='complete'||
+    transition.verifiedSequence!==record.lastConfirmedSequence||!nonnegative(transition.countedProducts)||
+    transition.verifiedStock!==transition.countedProducts||transition.verifiedCatalog!==transition.countedProducts))changed()
 }
 async function requireDrainedQueues(tx,shop,epoch){
   const [sales,stock]=await Promise.all([
@@ -397,6 +402,269 @@ export async function finishPrimarySeal(options,request){
   })
 }
 
+/** Explicit business recovery. No server can remotely stop an offline phone;
+ * the Admin must acknowledge physical retirement and unknown unsynced sales. */
+export async function declarePrimaryLost(options,request){
+  if(!exactShape(request,['scope','authorityEpoch','installationId','physicalRetirementAcknowledged','unsyncedSalesAcknowledged'])||
+    !positive(request.authorityEpoch)||!hashHex(request.installationId)||request.physicalRetirementAcknowledged!==true||request.unsyncedSalesAcknowledged!==true)deny()
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope)
+  return options.db.runTransaction(async tx=>{
+    const ref=shop.collection('checkoutAuthority').doc('current'),transitionRef=shop.collection('checkoutAuthorityTransitions').doc(String(request.authorityEpoch))
+    const [live,admin,snap,transitionSnap]=await tx.getAll(shop.collection('sync').doc('live'),shop.collection('members').doc(uid),ref,transitionRef)
+    requireAuthorityScope(options.config,live.data(),scope);requireRecoveryAdmin(admin.data())
+    const record=snap.data(),prior=transitionSnap.data()
+    if(record?.schemaVersion!==1||record.datasetId!==scope.datasetId||record.liveEpoch!==scope.liveEpoch||
+      record.authorityEpoch!==request.authorityEpoch||record.primaryInstallationId!==request.installationId||!nonnegative(record.lastConfirmedSequence))changed()
+    if(record.state==='recovery-required'){
+      requireLostTransition(record,prior,scope,request.authorityEpoch,prior?.recoveryId,['counting','verifying'])
+      return lostStatus(record,prior)
+    }
+    requireDrainAuthority(record,scope,request.authorityEpoch,request.installationId)
+    if(record.state==='draining')requireDrainTransition(prior,record,scope,'draining')
+    else if(record.state!=='active'||transitionSnap.exists)changed()
+    const recoveryId=randomUUID(),next={schemaVersion:1,mode:'lost',state:'counting',datasetId:scope.datasetId,
+      liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,authorityEpoch:record.authorityEpoch,installationId:record.primaryInstallationId,
+      recoveryId,drainId:recoveryId,requestedBy:uid,requestedAt:time(options),physicalRetirementAcknowledged:true,
+      unsyncedSalesAcknowledged:true,countedProducts:0,resolvedRequests:0,...(prior?{priorDrain:prior}:{})}
+    tx.set(transitionRef,next);tx.update(ref,{state:'recovery-required'})
+    writeCheckoutWake(tx,shop,scope,record.authorityEpoch)
+    return lostStatus({...record,state:'recovery-required'},next)
+  })
+}
+function requireRecoveryAdmin(member){if(member?.active!==true||member.role!=='admin')deny()}
+function requireLostTransition(record,transition,scope,epoch,recoveryId,states){
+  if(record?.schemaVersion!==1||(record.state!=='recovery-required'&&!(record.state==='retired'&&states.includes('retired')&&transition?.state==='retired'))||record.datasetId!==scope.datasetId||record.liveEpoch!==scope.liveEpoch||
+    record.authorityEpoch!==epoch||!nonnegative(record.lastConfirmedSequence)||transition?.schemaVersion!==1||transition.mode!=='lost'||
+    !states.includes(transition.state)||transition.datasetId!==scope.datasetId||transition.liveEpoch!==scope.liveEpoch||transition.checkoutFence!==scope.checkoutFence||
+    transition.authorityEpoch!==epoch||transition.installationId!==record.primaryInstallationId||!uuid(recoveryId)||transition.recoveryId!==recoveryId||
+    transition.drainId!==recoveryId||!userId(transition.requestedBy)||!nonnegative(transition.requestedAt)||transition.physicalRetirementAcknowledged!==true||
+    transition.unsyncedSalesAcknowledged!==true||!nonnegative(transition.countedProducts)||!nonnegative(transition.resolvedRequests)||
+    (record.state==='retired'&&transition.state!=='retired')||(record.state==='recovery-required'&&transition.state==='retired'))changed()
+  if(record.state==='retired')requireDrainTransition(transition,record,scope,'retired')
+}
+function lostStatus(record,transition){
+  return {state:transition.state,recoveryId:transition.recoveryId,authorityEpoch:record.authorityEpoch,
+    lastConfirmedSequence:record.lastConfirmedSequence,countedProducts:transition.countedProducts,resolvedRequests:transition.resolvedRequests,
+    scanPhase:transition.scanPhase??null,verifiedStock:transition.verifiedStock??0,verifiedCatalog:transition.verifiedCatalog??0}
+}
+function recoveryRequest(request,extras=[],discover=false){
+  if(!exactShape(request,['scope','authorityEpoch','recoveryId',...extras])||!validScope(request.scope)||
+    !positive(request.authorityEpoch)||(!uuid(request.recoveryId)&&!(discover&&request.recoveryId===null)))deny()
+}
+async function recoveryContext(tx,options,shop,request,uid,states,discover=false){
+  const scope=request.scope,ref=shop.collection('checkoutAuthority').doc('current'),transitionRef=shop.collection('checkoutAuthorityTransitions').doc(String(request.authorityEpoch))
+  const [live,member,snap,t]=await tx.getAll(shop.collection('sync').doc('live'),shop.collection('members').doc(uid),ref,transitionRef)
+  requireAuthorityScope(options.config,live.data(),scope);requireRecoveryAdmin(member.data())
+  const record=snap.data(),transition=t.data();requireLostTransition(record,transition,scope,request.authorityEpoch,discover&&request.recoveryId===null?transition?.recoveryId:request.recoveryId,states)
+  return {record,transition,ref,transitionRef}
+}
+export async function readLostRecoveryStatus(options,request){
+  recoveryRequest(request,[],true)
+  const uid=await verifiedUid(options),shop=shopFor(options,request.scope)
+  return options.db.runTransaction(async tx=>{
+    const {record,transition}=await recoveryContext(tx,options,shop,request,uid,['counting','verifying','retired'],true)
+    return lostStatus(record,transition)
+  })
+}
+/** Explicitly resolve old admitted requests as unknown, not as confirmed
+ * receipts or automatically retryable checkout. Keep the immutable evidence. */
+export async function resolveLostRecoveryRequests(options,request){
+  recoveryRequest(request)
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope),epoch=request.authorityEpoch
+  return options.db.runTransaction(async tx=>{
+    const {record,transition,transitionRef}=await recoveryContext(tx,options,shop,request,uid,['counting'])
+    const queues=await Promise.all([tx.get(shop.collection('primaryCheckoutQueue').doc(String(epoch)).collection('requests').limit(20)),
+      tx.get(shop.collection('primaryStockQueue').doc(String(epoch)).collection('requests').limit(20))])
+    const entries=queues.flatMap((page,i)=>page.docs.map(doc=>({doc,stock:i===1,id:doc.id??doc.ref.path.split('/').at(-1)})))
+    const plans=[]
+    for(const {doc,stock,id} of entries){
+      if(!uuid(id)||doc.data()?.requestId!==id)changed()
+      const ref=shop.collection(stock?'primaryStockRequests':'primaryCheckoutRequests').doc(id),row=(await tx.get(ref)).data()
+      if(!sameRequestScope(row,scope,epoch)||row.requestId!==id||!['pending','claimed'].includes(row.state))changed()
+      const operation=stock?id:row.cartId
+      if(!uuid(operation))changed()
+      const existing=await tx.getAll(shop.collection('sales').doc(operation),shop.collection('stockOperations').doc(operation),
+        shop.collection('primaryStockCommits').doc(operation))
+      if(existing.some(s=>s.exists))changed() // never overwrite confirmed evidence
+      plans.push({ref,queueRef:doc.ref})
+    }
+    for(const {ref,queueRef} of plans){
+      tx.update(ref,{state:'rejected',rejectionReason:'primary-lost-review',recoveryId:request.recoveryId,unknownOutcome:true})
+      tx.delete(queueRef)
+    }
+    if(plans.length){
+      tx.update(transitionRef,{resolvedRequests:transition.resolvedRequests+plans.length})
+      writeCheckoutWake(tx,shop,scope,record.authorityEpoch)
+    }
+    return {resolved:plans.length,done:queues.every(p=>p.docs.length<20)}
+  })
+}
+function checkedRecoveryStock(head,product,scope,record,productId){
+  if(!exactShape(head,['schemaVersion','datasetId','liveEpoch','authorityEpoch','onHand','revision','operationId'])||head.schemaVersion!==1||
+    head.datasetId!==scope.datasetId||head.liveEpoch!==scope.liveEpoch||!positive(head.authorityEpoch)||head.authorityEpoch>record.authorityEpoch||
+    !positive(head.revision)||head.revision>record.lastConfirmedSequence||!uuid(head.operationId)||!product||typeof product.deleted!=='boolean'||
+    typeof product.fields?.archived!=='boolean'||product.fields.sku!=='BP-'+productId.toUpperCase())changed()
+  decimal(head.onHand)
+}
+function validRecoveryCount(count,scope,record,recoveryId,productId,head){
+  return count?.schemaVersion===1&&count.recoveryId===recoveryId&&count.datasetId===scope.datasetId&&count.liveEpoch===scope.liveEpoch&&
+    count.checkoutFence===scope.checkoutFence&&count.authorityEpoch===record.authorityEpoch&&count.productId===productId&&positive(count.version)&&
+    count.resultRevision===head.revision&&count.actualQuantity===head.onHand&&uuid(count.requestId)
+}
+/** Admin-confirmed physical counts, each retry has immutable request identity.
+ * A recount must explicitly compare the current count version, and is audited. */
+export async function recordLostRecoveryCounts(options,request){
+  recoveryRequest(request,['counts'])
+  if(!Array.isArray(request.counts)||request.counts.length<1||request.counts.length>40)deny()
+  const ids=new Set(),requests=new Set()
+  for(const count of request.counts){
+    if(!exactShape(count,['productId','quantity','requestId','expectedCountVersion'])||!uuid(count.productId)||!uuid(count.requestId)||
+      (count.expectedCountVersion!==null&&!positive(count.expectedCountVersion))||ids.has(count.productId)||requests.has(count.requestId))deny()
+    decimal(count.quantity);ids.add(count.productId);requests.add(count.requestId)
+  }
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope),epoch=request.authorityEpoch
+  return options.db.runTransaction(async tx=>{
+    const {record,transition,ref,transitionRef}=await recoveryContext(tx,options,shop,request,uid,['counting'])
+    let sequence=record.lastConfirmedSequence,countedProducts=transition.countedProducts
+    const plans=[],results=[],generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+    for(const input of request.counts){
+      const {productId,quantity,requestId,expectedCountVersion}=input
+      const countRef=transitionRef.collection('counts').doc(productId),requestRef=transitionRef.collection('countRequests').doc(requestId)
+      const headRef=shop.collection('stockBalances').doc(productId),productRef=generation.collection('publicHeads').doc('products-'+productId)
+      const operationRef=shop.collection('stockOperations').doc(requestId),commitRef=shop.collection('primaryStockCommits').doc(requestId)
+      const [saved,prior,snap,productSnap,operation,commit,sale,secondaryStock,secondaryCheckout,cartPointer,cartHead,catalogResult]=await tx.getAll(requestRef,countRef,headRef,productRef,
+        operationRef,commitRef,shop.collection('sales').doc(requestId),shop.collection('primaryStockRequests').doc(requestId),shop.collection('primaryCheckoutRequests').doc(requestId),
+        shop.collection('primaryCheckoutCartRequests').doc(requestId),generation.collection('cartHeads').doc('carts-'+requestId),generation.collection('results').doc(requestId))
+      if(saved.exists){
+        const value=saved.data()
+        if(value.recoveryId!==request.recoveryId||value.productId!==productId||value.actualQuantity!==quantity||value.expectedCountVersion!==expectedCountVersion)changed()
+        results.push(value.result);continue
+      }
+      if([operation,commit,sale,secondaryStock,secondaryCheckout,cartPointer,cartHead,catalogResult].some(s=>s.exists))changed()
+      const head=snap.data(),product=productSnap.data(),old=prior.data()
+      checkedRecoveryStock(head,product,scope,record,productId)
+      if(product.fields.archived&&quantity!=='0')changed()
+      if(old){if(!validRecoveryCount(old,scope,record,request.recoveryId,productId,head)||expectedCountVersion!==old.version)changed()}
+      else{if(expectedCountVersion!==null)changed();countedProducts++}
+      const version=old?old.version+1:1
+      if(!positive(version)||!nonnegative(countedProducts))changed()
+      const changedStock=head.onHand!==quantity
+      if(changedStock){sequence++;if(!positive(sequence))changed()}
+      const result={productId,quantity,version,resultRevision:changedStock?sequence:head.revision}
+      const count={schemaVersion:1,recoveryId:request.recoveryId,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
+        authorityEpoch:epoch,productId,requestId,version,actualQuantity:quantity,before:head.onHand,resultRevision:result.resultRevision,actorUid:uid,recordedAt:time(options)}
+      plans.push({input,result,count,countRef,requestRef,headRef,operationRef,commitRef,changedStock,head});results.push(result)
+    }
+    for(const plan of plans){
+      const {input,result,count,countRef,requestRef,headRef,operationRef,commitRef,changedStock,head}=plan
+      if(changedStock){
+        const payload=JSON.stringify({schemaVersion:1,kind:'correction',actorUid:uid,operationId:input.requestId,
+          productId:input.productId,quantity:input.quantity,correctionKind:'PhysicalCount',reason:'Lost primary physical reconciliation',
+          before:head.onHand,after:input.quantity,recordedAt:String(count.recordedAt)})
+        const evidence={schemaVersion:1,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence,
+          authorityEpoch:epoch,sequence:result.resultRevision,operationId:input.requestId,payloadSha256:createHash('sha256').update(payload,'utf8').digest('hex')}
+        tx.update(headRef,{authorityEpoch:epoch,onHand:input.quantity,revision:result.resultRevision,operationId:input.requestId})
+        tx.create(operationRef,{...evidence,kind:'correction',actorUid:uid,productId:input.productId,outcome:'confirmed',payloadJson:payload,
+          recoveryId:request.recoveryId,beforeBalance:head.onHand,resultBalance:input.quantity,resultRevision:result.resultRevision})
+        tx.create(commitRef,{...evidence,kind:'correction',actorUid:uid,outcome:'confirmed',writer:'admin-recovery',recoveryId:request.recoveryId,payloadJson:payload})
+        tx.create(projectionRef(shop,result.resultRevision),{...evidence,kind:'correction',stock:[{productId:input.productId,before:head.onHand,after:input.quantity}]})
+      }
+      tx.set(countRef,count)
+      tx.create(requestRef,{recoveryId:request.recoveryId,productId:input.productId,actualQuantity:input.quantity,expectedCountVersion:input.expectedCountVersion,result})
+    }
+    if(plans.length){
+      tx.update(transitionRef,{countedProducts})
+      if(sequence!==record.lastConfirmedSequence)tx.update(ref,{lastConfirmedSequence:sequence})
+      writeCheckoutWake(tx,shop,scope,epoch)
+    }
+    return {counts:results,lastConfirmedSequence:sequence,countedProducts}
+  })
+}
+/** Admin recovery-only list. A current quantity is the server record, not a
+ * promise about unsynced sales; the explicitly entered physical count is separate. */
+export async function readLostRecoveryCountPage(options,request){
+  recoveryRequest(request,['afterProductId','limit'])
+  if((request.afterProductId!==null&&!uuid(request.afterProductId))||!positive(request.limit)||request.limit>100)deny()
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope)
+  return options.db.runTransaction(async tx=>{
+    const {record,transitionRef}=await recoveryContext(tx,options,shop,request,uid,['counting','verifying'])
+    let query=shop.collection('stockBalances').orderBy('__name__')
+    if(request.afterProductId!==null)query=query.startAfter(request.afterProductId)
+    const page=await tx.get(query.limit(request.limit+1)),docs=page.docs.slice(0,request.limit),generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+    const products=[];let previous=request.afterProductId
+    for(const doc of docs){
+      const productId=doc.id??doc.ref.path.split('/').at(-1),head=doc.data()
+      if(!uuid(productId)||(previous!==null&&productId<=previous))changed()
+      const [productSnap,countSnap]=await tx.getAll(generation.collection('publicHeads').doc('products-'+productId),transitionRef.collection('counts').doc(productId))
+      const product=productSnap.data(),count=countSnap.data();checkedRecoveryStock(head,product,scope,record,productId)
+      if(count&&!validRecoveryCount(count,scope,record,request.recoveryId,productId,head))changed()
+      products.push({productId,title:product.fields.title??'',onHand:head.onHand,archived:product.fields.archived,deleted:product.deleted,
+        countedQuantity:count?.actualQuantity??null,countVersion:count?.version??null});previous=productId
+    }
+    return {products,nextProductId:previous,done:page.docs.length<=request.limit}
+  })
+}
+export async function beginLostRecoveryVerification(options,request){
+  recoveryRequest(request)
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope)
+  return options.db.runTransaction(async tx=>{
+    const {record,transition,transitionRef}=await recoveryContext(tx,options,shop,request,uid,['counting','verifying','retired'])
+    if(transition.state==='retired')return lostStatus(record,transition)
+    await requireDrainedQueues(tx,shop,record.authorityEpoch)
+    if(transition.state==='verifying')return lostStatus(record,transition)
+    const next={state:'verifying',scanPhase:'stock',scanCursor:null,verifiedSequence:record.lastConfirmedSequence,verifiedStock:0,verifiedCatalog:0}
+    tx.update(transitionRef,next)
+    return lostStatus(record,{...transition,...next})
+  })
+}
+/** Coverage is two bounded, server-cursor scans. No client-selected cursor or
+ * missing SKU may skip the physical count. Count entry is frozen while scanning. */
+export async function verifyLostRecoveryPage(options,request){
+  recoveryRequest(request)
+  const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope),epoch=request.authorityEpoch
+  return options.db.runTransaction(async tx=>{
+    const {record,transition,ref,transitionRef}=await recoveryContext(tx,options,shop,request,uid,['verifying','retired'])
+    if(transition.state==='retired')return {...lostStatus(record,transition),missingProductIds:[]}
+    if(transition.verifiedSequence!==record.lastConfirmedSequence||!['stock','catalog'].includes(transition.scanPhase)||
+      (transition.scanCursor!==null&&typeof transition.scanCursor!=='string')||!nonnegative(transition.verifiedStock)||!nonnegative(transition.verifiedCatalog))changed()
+    const stockPhase=transition.scanPhase==='stock',generation=shop.collection('liveGenerations').doc(scope.liveEpoch)
+    let query=(stockPhase?shop.collection('stockBalances'):generation.collection('publicHeads')).orderBy('__name__')
+    if(transition.scanCursor!==null)query=query.startAfter(transition.scanCursor)
+    else if(!stockPhase)query=query.startAt('products-')
+    if(!stockPhase)query=query.endBefore('products.')
+    const page=await tx.get(query.limit(101)),docs=page.docs.slice(0,100),missing=[];let previous=transition.scanCursor
+    for(const doc of docs){
+      const id=doc.id??doc.ref.path.split('/').at(-1),productId=stockPhase?id:id.slice('products-'.length)
+      if(!uuid(productId)||(!stockPhase&&!id.startsWith('products-'))||(previous!==null&&id<=previous))changed()
+      const [other,countSnap]=await tx.getAll(stockPhase?generation.collection('publicHeads').doc('products-'+productId):shop.collection('stockBalances').doc(productId),transitionRef.collection('counts').doc(productId))
+      const head=stockPhase?doc.data():other.data(),product=stockPhase?other.data():doc.data(),count=countSnap.data()
+      checkedRecoveryStock(head,product,scope,record,productId)
+      if(!count)missing.push(productId)
+      else if(!validRecoveryCount(count,scope,record,request.recoveryId,productId,head)||(product.fields.archived&&head.onHand!=='0'))changed()
+      previous=id
+    }
+    if(missing.length){
+      const reset={state:'counting',scanPhase:null,scanCursor:null,verifiedSequence:null,verifiedStock:0,verifiedCatalog:0}
+      tx.update(transitionRef,reset)
+      return {...lostStatus(record,{...transition,...reset}),missingProductIds:missing}
+    }
+    const done=page.docs.length<=100,progress={scanCursor:previous,
+      verifiedStock:transition.verifiedStock+(stockPhase?docs.length:0),verifiedCatalog:transition.verifiedCatalog+(stockPhase?0:docs.length)}
+    if(done&&stockPhase){progress.scanPhase='catalog';progress.scanCursor=null}
+    if(done&&!stockPhase){
+      await requireDrainedQueues(tx,shop,epoch)
+      if(progress.verifiedStock!==progress.verifiedCatalog||progress.verifiedStock!==transition.countedProducts)changed()
+      const retired={...progress,state:'retired',scanPhase:'complete',scanCursor:null,recoveryVerified:true,
+        sealedBy:uid,sealedAt:time(options),sealedSequence:record.lastConfirmedSequence}
+      tx.update(transitionRef,retired);tx.update(ref,{state:'retired'})
+      writeCheckoutWake(tx,shop,scope,epoch)
+      return {...lostStatus({...record,state:'retired'},{...transition,...retired}),missingProductIds:[]}
+    }
+    tx.update(transitionRef,progress)
+    return {...lostStatus(record,{...transition,...progress}),missingProductIds:[]}
+  })
+}
+
 /** First assignment only: no migration, cleanup or implicit import. Bounded
  * existence probes include tombstones and partially committed legacy artifacts.
  * A normal shop can retain its non-stock category/setup metadata.
@@ -439,11 +707,9 @@ function requirePreparedAuthority(record,scope){
 async function requireReplacementBaseline(tx,shop,scope,record,baseline=record.lastConfirmedSequence){
   if(record.authorityEpoch<=1||!nonnegative(baseline))changed()
   const previous=(await tx.get(shop.collection('checkoutAuthorityTransitions').doc(String(record.authorityEpoch-1)))).data()
-  if(previous?.schemaVersion!==1||previous.mode!=='normal'||previous.state!=='retired'||previous.datasetId!==scope.datasetId||previous.liveEpoch!==scope.liveEpoch||
-    previous.checkoutFence!==scope.checkoutFence||previous.authorityEpoch!==record.authorityEpoch-1||
-    !hashHex(previous.installationId)||previous.installationId===record.primaryInstallationId||!uuid(previous.drainId)||
-    !userId(previous.requestedBy)||!nonnegative(previous.requestedAt)||!userId(previous.sealedBy)||!nonnegative(previous.sealedAt)||
-    previous.sealedSequence!==baseline)changed()
+  if(!previous||!hashHex(previous.installationId)||previous.installationId===record.primaryInstallationId)changed()
+  requireDrainTransition(previous,{authorityEpoch:record.authorityEpoch-1,primaryInstallationId:previous.installationId,
+    lastConfirmedSequence:baseline},scope,'retired')
 }
 async function requirePreparedBaseline(tx,shop,scope,record){
   requirePreparedAuthority(record,scope)

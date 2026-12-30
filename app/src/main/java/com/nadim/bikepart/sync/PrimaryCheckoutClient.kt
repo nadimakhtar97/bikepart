@@ -82,6 +82,8 @@ internal class PrimaryCheckoutClient(
         require(identifier.matches(actorUid))
     }
 
+    fun lostRecovery(): PrimaryLostRecoveryClient = PrimaryLostRecoveryClient(scope, transport)
+
     suspend fun status(): PrimaryAuthorityStatus =
         transport.call("AuthorityStatus", JSONObject().put("scope", scope.json())).status()
 
@@ -237,6 +239,149 @@ internal class PrimaryCheckoutClient(
     }
 }
 
+internal data class PrimaryLostRecoveryStatus(
+    val recoveryId: String, val authorityEpoch: Long, val state: String,
+    val lastConfirmedSequence: Long, val countedProducts: Long, val resolvedRequests: Long,
+    val scanPhase: String?, val verifiedStock: Long, val verifiedCatalog: Long,
+    val missingProductIds: List<String> = emptyList(),
+)
+internal data class PrimaryLostCountProduct(val productId: String, val title: String, val onHand: Long,
+    val archived: Boolean, val deleted: Boolean, val countedQuantity: Long?, val countVersion: Long?)
+internal data class PrimaryLostCountPage(val products: List<PrimaryLostCountProduct>, val nextProductId: String?, val done: Boolean)
+internal data class PrimaryLostCountInput(val productId: String, val quantity: Long, val requestId: String, val expectedCountVersion: Long?)
+internal data class PrimaryLostCountResult(val productId: String, val quantity: Long, val version: Long, val resultRevision: Long)
+internal data class PrimaryLostCountConfirmation(val counts: List<PrimaryLostCountResult>, val lastConfirmedSequence: Long, val countedProducts: Long)
+internal data class PrimaryLostRequestsResolution(val resolved: Int, val done: Boolean)
+private val recoveryUuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+private fun JSONObject.recoveryUuid(key: String) = strictString(key).also { require(recoveryUuid.matches(it)) }
+private fun JSONObject.recoveryNullableUuid(key: String) = if (isNull(key)) null else recoveryUuid(key)
+private fun JSONObject.recoveryQuantity(key: String): Long =
+    strictString(key).also { require(it.matches(Regex("0|[1-9][0-9]{0,18}"))) }.toLong().also { require(it >= 0) }
+private fun JSONObject.recoveryBoolean(key: String): Boolean = get(key) as? Boolean ?: error("invalid-recovery-response")
+private fun JSONObject.recoveryStatus(epoch: Long, recoveryId: String?, verification: Boolean = false): PrimaryLostRecoveryStatus {
+    val keys = arrayOf("state", "recoveryId", "authorityEpoch", "lastConfirmedSequence", "countedProducts",
+        "resolvedRequests", "scanPhase", "verifiedStock", "verifiedCatalog")
+    exact(*(if (verification) keys + "missingProductIds" else keys))
+    val id = recoveryUuid("recoveryId")
+    val state = strictString("state")
+    val scan = if (isNull("scanPhase")) null else strictString("scanPhase")
+    val count = strictLong("countedProducts")
+    val stock = strictLong("verifiedStock")
+    val catalog = strictLong("verifiedCatalog")
+    require(strictLong("authorityEpoch") == epoch && (recoveryId == null || recoveryId == id))
+    require(stock <= count && catalog <= count)
+    when (state) {
+        "counting" -> require(scan == null && stock == 0L && catalog == 0L)
+        "verifying" -> require(scan in setOf("stock", "catalog"))
+        "retired" -> require(scan == "complete" && stock == count && catalog == count)
+        else -> error("invalid-recovery-state")
+    }
+    val missing = if (verification) getJSONArray("missingProductIds").let { arr ->
+        require(arr.length() <= 100)
+        List(arr.length()) { i -> (arr.get(i) as? String ?: error("invalid-product-id")).also { require(recoveryUuid.matches(it)) } }
+    } else emptyList()
+    require(missing.distinct().size == missing.size && (missing.isEmpty() || state == "counting"))
+    return PrimaryLostRecoveryStatus(id, epoch, state, strictLong("lastConfirmedSequence"), count,
+        strictLong("resolvedRequests"), scan, stock, catalog, missing)
+}
+
+/** Admin-only recovery wire. No device or UI code can infer successful sales
+ * from a lost phone or promote a replacement before the server's coverage proof. */
+internal class PrimaryLostRecoveryClient(private val scope: PrimaryCheckoutScope, private val transport: PrimaryCheckoutTransport) {
+    private fun request(recovery: PrimaryLostRecoveryStatus): JSONObject {
+        require(recoveryUuid.matches(recovery.recoveryId) && recovery.authorityEpoch in 1..9_007_199_254_740_991L)
+        return JSONObject().put("scope", scope.json()).put("authorityEpoch", recovery.authorityEpoch)
+            .put("recoveryId", recovery.recoveryId)
+    }
+    suspend fun declareLost(authority: PrimaryAuthorityStatus, physicalRetirementAcknowledged: Boolean,
+        unsyncedSalesAcknowledged: Boolean): PrimaryLostRecoveryStatus {
+        require(authority.state in setOf("active", "draining", "recovery-required") &&
+            physicalRetirementAcknowledged && unsyncedSalesAcknowledged)
+        val epoch = requireNotNull(authority.authorityEpoch)
+        val installation = requireNotNull(authority.primaryInstallationId)
+        require(epoch > 0 && fingerprint.matches(installation))
+        return transport.call("DeclareLost", JSONObject().put("scope", scope.json()).put("authorityEpoch", epoch)
+            .put("installationId", installation).put("physicalRetirementAcknowledged", true)
+            .put("unsyncedSalesAcknowledged", true)).recoveryStatus(epoch, null).also {
+                require(it.lastConfirmedSequence >= requireNotNull(authority.lastConfirmedSequence))
+            }
+    }
+    /** Resume an Admin's durable workflow after process death without repeating the declaration. */
+    suspend fun discover(authority: PrimaryAuthorityStatus): PrimaryLostRecoveryStatus {
+        require(authority.state in setOf("recovery-required", "retired"))
+        val epoch = requireNotNull(authority.authorityEpoch)
+        return transport.call("LostRecoveryStatus", JSONObject().put("scope", scope.json())
+            .put("authorityEpoch", epoch).put("recoveryId", JSONObject.NULL)).recoveryStatus(epoch, null)
+    }
+    suspend fun status(recovery: PrimaryLostRecoveryStatus) =
+        transport.call("LostRecoveryStatus", request(recovery)).recoveryStatus(recovery.authorityEpoch, recovery.recoveryId)
+    suspend fun resolveRequests(recovery: PrimaryLostRecoveryStatus): PrimaryLostRequestsResolution {
+        require(recovery.state == "counting")
+        val result = transport.call("ResolveLostRequests", request(recovery))
+        result.exact("resolved", "done")
+        return PrimaryLostRequestsResolution(result.strictLong("resolved").also { require(it <= 40) }.toInt(), result.recoveryBoolean("done"))
+    }
+    suspend fun countPage(recovery: PrimaryLostRecoveryStatus, afterProductId: String?, limit: Int = 100): PrimaryLostCountPage {
+        require(recovery.state in setOf("counting", "verifying") && limit in 1..100 &&
+            (afterProductId == null || recoveryUuid.matches(afterProductId)))
+        val result = transport.call("LostCountPage", request(recovery).put("afterProductId", afterProductId ?: JSONObject.NULL).put("limit", limit))
+        result.exact("products", "nextProductId", "done")
+        val products = result.getJSONArray("products")
+        require(products.length() <= limit)
+        var previous = afterProductId
+        val parsed = List(products.length()) { i ->
+            val row = products.getJSONObject(i)
+            row.exact("productId", "title", "onHand", "archived", "deleted", "countedQuantity", "countVersion")
+            val id = row.recoveryUuid("productId")
+            require(previous?.let { id > it } != false)
+            previous = id
+            val quantity = if (row.isNull("countedQuantity")) null else row.recoveryQuantity("countedQuantity")
+            val version = if (row.isNull("countVersion")) null else row.strictLong("countVersion").also { require(it > 0) }
+            val onHand = row.recoveryQuantity("onHand")
+            val archived = row.recoveryBoolean("archived")
+            val deleted = row.recoveryBoolean("deleted")
+            require((quantity == null) == (version == null) && (quantity == null || quantity == onHand))
+            require(!archived || onHand == 0L)
+            PrimaryLostCountProduct(id, row.strictString("title"), onHand, archived, deleted, quantity, version)
+        }
+        val next = result.recoveryNullableUuid("nextProductId")
+        val done = result.recoveryBoolean("done")
+        require(next == previous && (done || parsed.size == limit))
+        return PrimaryLostCountPage(parsed, next, done)
+    }
+    suspend fun recordCounts(recovery: PrimaryLostRecoveryStatus, inputs: List<PrimaryLostCountInput>): PrimaryLostCountConfirmation {
+        require(recovery.state == "counting" && inputs.size in 1..40 && inputs.map { it.productId }.distinct().size == inputs.size &&
+            inputs.map { it.requestId }.distinct().size == inputs.size)
+        val counts = org.json.JSONArray()
+        for (input in inputs) {
+            require(recoveryUuid.matches(input.productId) && recoveryUuid.matches(input.requestId) && input.quantity >= 0 &&
+                (input.expectedCountVersion == null || input.expectedCountVersion in 1..9_007_199_254_740_990L))
+            counts.put(JSONObject().put("productId", input.productId).put("quantity", input.quantity.toString())
+                .put("requestId", input.requestId).put("expectedCountVersion", input.expectedCountVersion ?: JSONObject.NULL))
+        }
+        val result = transport.call("RecordLostCounts", request(recovery).put("counts", counts))
+        result.exact("counts", "lastConfirmedSequence", "countedProducts")
+        val sequence = result.strictLong("lastConfirmedSequence")
+        val rows = result.getJSONArray("counts")
+        require(rows.length() == inputs.size)
+        val parsed = List(rows.length()) { i ->
+            val input = inputs[i]
+            val row = rows.getJSONObject(i)
+            row.exact("productId", "quantity", "version", "resultRevision")
+            val confirmed = PrimaryLostCountResult(row.recoveryUuid("productId"), row.recoveryQuantity("quantity"),
+                row.strictLong("version"), row.strictLong("resultRevision"))
+            require(confirmed.productId == input.productId && confirmed.quantity == input.quantity &&
+                confirmed.version == (input.expectedCountVersion ?: 0L) + 1L && confirmed.resultRevision in 1..sequence)
+            confirmed
+        }
+        return PrimaryLostCountConfirmation(parsed, sequence, result.strictLong("countedProducts"))
+    }
+    suspend fun beginVerification(recovery: PrimaryLostRecoveryStatus) =
+        transport.call("BeginLostVerification", request(recovery)).recoveryStatus(recovery.authorityEpoch, recovery.recoveryId)
+    suspend fun verifyPage(recovery: PrimaryLostRecoveryStatus) =
+        transport.call("VerifyLostPage", request(recovery)).recoveryStatus(recovery.authorityEpoch, recovery.recoveryId, true)
+}
+
 private val checkoutCallableHttp = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
@@ -258,7 +403,7 @@ internal fun primaryStockPayloadLimit(kind: String): Int = when (kind) {
 private const val PRIMARY_CALLABLE_LIMIT_BYTES = 16_384
 private const val PRIMARY_SALE_REQUEST_LIMIT_BYTES = 1_048_576
 private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus",
-    "BeginActivation", "FinishActivation", "RequestDrain", "BeginSeal", "FinishSeal", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest", "SecondaryStockRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage")
+    "BeginActivation", "FinishActivation", "RequestDrain", "BeginSeal", "FinishSeal", "DeclareLost", "LostRecoveryStatus", "ResolveLostRequests", "RecordLostCounts", "LostCountPage", "BeginLostVerification", "VerifyLostPage", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest", "SecondaryStockRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage")
 private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "authority-drain-pending", "invalid-authority-request", "authority-catalog-waiting", "retry")
 
 /** The endpoint is derived from trusted project configuration, not from a
@@ -318,7 +463,7 @@ internal class PrimaryCheckoutHttpTransport(
                             // A confirmed secondary result carries the original signed receipt
                             // (up to 480 KB, escaped inside JSON); all other replies stay small.
                             val responseLimit = when (action) {
-                                "SecondaryRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage" -> 1_048_576
+                                "SecondaryRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage", "LostCountPage" -> 1_048_576
                                 "SecondaryStockRequest" -> 64_000
                                 else -> PRIMARY_CALLABLE_LIMIT_BYTES
                             }

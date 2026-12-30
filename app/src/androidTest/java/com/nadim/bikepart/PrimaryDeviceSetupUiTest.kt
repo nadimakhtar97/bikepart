@@ -126,4 +126,60 @@ class PrimaryDeviceSetupUiTest {
         assertEquals(newCode, selected)
     }
 
+    @Test fun lostRecoveryRequiresBothAcknowledgementsAndOnlyVerifiedAdminCanEnterCounts() {
+        val owner = ShopMembership("owner", ShopRole.Owner, emptySet())
+        val admin = TestShopSession.admin
+        val member = mutableStateOf(owner)
+        val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "shop", "dataset", "epoch", 0L)
+        val code = "a".repeat(64)
+        val active = PrimaryAuthorityStatus("active", code, 1L, 12L)
+        val state = mutableStateOf(PrimaryDeviceSetupState(scope, "b".repeat(64), true, active, false, false))
+        val online = mutableStateOf(true)
+        val recovery = mutableStateOf<PrimaryLostRecoveryUiState?>(null)
+        var action: PrimaryLostRecoveryAction? = null
+        val shop = ShopSnapshot(emptyList(), emptyList(), 0L, Appearance.Light)
+        compose.setContent {
+            BikepartTheme(Appearance.Light) {
+                CompositionLocalProvider(LocalShopMembership provides member.value) {
+                    SyncStatusRoute(shop, StockSyncOverview(), ProductPhotoSyncStatus.Ready, false, "old-code",
+                        { _, _, _, _, _ -> error("Legacy allocation must be hidden") }, {}, { _, _, _ -> }, { _, _, _ -> },
+                        primaryCheckoutEnabled = true, primarySetup = state.value, primarySetupVerifiedAccess = online.value,
+                        lostRecovery = recovery.value, onLostRecovery = { action = it })
+                }
+            }
+        }
+        compose.onNodeWithText("Recover lost phone").assertDoesNotExist()
+        compose.runOnIdle { member.value = admin }
+        compose.onNodeWithText("Recover lost phone").performScrollTo().performClick()
+        compose.onNodeWithText("Confirm recovery").assertIsNotEnabled()
+        compose.onAllNodes(isToggleable()).onFirst().performClick()
+        compose.onNodeWithText("Confirm recovery").assertIsNotEnabled()
+        compose.onAllNodes(isToggleable()).onLast().performClick()
+        compose.onNodeWithText("Confirm recovery").assertIsEnabled().performClick()
+        assertEquals(PrimaryLostRecoveryAction.Declare(active, true, true), action)
+        val id = java.util.UUID.randomUUID().toString()
+        val product = PrimaryLostCountProduct(id, "Synthetic retained stock", 5L, false, true, null, null)
+        val status = PrimaryLostRecoveryStatus(java.util.UUID.randomUUID().toString(), 1L, "counting", 12L, 0L, 0L, null, 0L, 0L)
+        compose.runOnIdle {
+            state.value = state.value.copy(remote = active.copy(state = "recovery-required"))
+            recovery.value = PrimaryLostRecoveryUiState(scope, admin.uid, status, PrimaryLostCountPage(listOf(product), id, true))
+        }
+        compose.onNodeWithText("Select primary phone").assertDoesNotExist()
+        compose.onNodeWithText("Last server quantity: 5").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Save entered counts").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Physical count for Synthetic retained stock").performScrollTo().performTextInput("4")
+        compose.onNodeWithText("Save entered counts").performScrollTo().performClick()
+        val record = action as PrimaryLostRecoveryAction.Record
+        assertEquals(id, record.counts.single().productId)
+        assertEquals(4L, record.counts.single().quantity)
+        assertEquals(null, record.counts.single().expectedCountVersion)
+        compose.runOnIdle { recovery.value = recovery.value?.copy(uncertainCounts = record.counts) }
+        compose.onNodeWithText("Retry exact counts").performScrollTo().performClick()
+        assertEquals(PrimaryLostRecoveryAction.RetryCounts, action)
+        compose.runOnIdle { online.value = false }
+        compose.onNodeWithText("Retry exact counts").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { member.value = owner }
+        compose.onNodeWithText("Lost primary phone recovery").assertDoesNotExist()
+    }
+
 }

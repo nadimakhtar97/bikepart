@@ -355,6 +355,11 @@ class ShopViewModel @Inject internal constructor(
 
     private fun publishPrimaryDeviceSetup(next: com.nadim.bikepart.sync.PrimaryDeviceSetupState) {
         val previous = _primaryDeviceSetup.value
+        val recovery = _primaryLostRecovery.value
+        if (recovery != null && (recovery.scope != next.scope ||
+                next.remote?.authorityEpoch?.let { it != recovery.recovery.authorityEpoch } == true ||
+                access.value.membership?.uid != recovery.actorUid || access.value.membership?.role != ShopRole.Admin))
+            clearPrimaryLostRecovery()
         _primaryDeviceSetup.value = if (previous?.enrollmentVerified == true && previous.scope == next.scope &&
             previous.deviceCode == next.deviceCode) next.copy(enrollmentVerified = true) else next
     }
@@ -415,6 +420,55 @@ class ShopViewModel @Inject internal constructor(
             refreshPrimaryDeviceSetup()
         })
     }
+    private var primaryLostRecoveryJob: Job? = null
+    private var primaryLostRecoveryRun = 0L
+    private val _primaryLostRecovery = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryLostRecoveryUiState?>(null)
+    internal val primaryLostRecovery = _primaryLostRecovery.asStateFlow()
+    private val _primaryLostRecoveryBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val primaryLostRecoveryBusy = _primaryLostRecoveryBusy.asStateFlow()
+    private val _primaryLostRecoveryFailed = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val primaryLostRecoveryFailed = _primaryLostRecoveryFailed.asStateFlow()
+
+    private fun clearPrimaryLostRecovery() {
+        primaryLostRecoveryRun++
+        primaryLostRecoveryJob?.cancel()
+        primaryLostRecoveryJob = null
+        _primaryLostRecovery.value = null
+        _primaryLostRecoveryBusy.value = false
+        _primaryLostRecoveryFailed.value = false
+    }
+
+    internal fun changePrimaryLostRecovery(action: com.nadim.bikepart.sync.PrimaryLostRecoveryAction) {
+        if (!primaryCheckoutEnabled || busy.value || _primaryLostRecoveryBusy.value) return
+        val shop = readyShop.value ?: return
+        val account = access.value
+        val member = account.membership ?: return
+        if (member.role != ShopRole.Admin || account.status != ShopAccess.Status.Verified || !workspaceServerVerified.value) return
+        val revision = accessRevision
+        _primaryLostRecoveryFailed.value = false
+        _primaryLostRecoveryBusy.value = true
+        val run = ++primaryLostRecoveryRun
+        primaryLostRecoveryJob = viewModelScope.launch {
+            fun active() = readyShop.value === shop && revision == accessRevision && access.value == account && workspaceServerVerified.value
+            try {
+                shopRepository.primaryLostRecovery(shop, member, checkoutAccessStatus(), _primaryLostRecovery.value, action, ::active) {
+                    if (active()) _primaryLostRecovery.value = it
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (active()) _primaryLostRecoveryFailed.value = true
+            } finally {
+                if (run == primaryLostRecoveryRun) {
+                    _primaryLostRecoveryBusy.value = false
+                    // Session changes must not leave a stale busy flag or
+                    // expose another actor's counts.
+                    if (active()) refreshPrimaryDeviceSetup()
+                    else _primaryLostRecovery.value = null
+                }
+            }
+        }
+    }
+
     private val _stockRequest = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryStockNotice?>(null)
     internal val stockRequest = _stockRequest.asStateFlow()
     private var stockRequestWatch: Job? = null
@@ -563,6 +617,7 @@ class ShopViewModel @Inject internal constructor(
     private fun resetPhoneSetup() {
         clearStockRequest()
         primaryDeviceSetupJob?.cancel()
+        clearPrimaryLostRecovery()
         _primaryDeviceSetup.value = null
         primaryDeviceSetupError.value = null
         clearCustomerLookup()
@@ -599,6 +654,7 @@ class ShopViewModel @Inject internal constructor(
         clearCheckoutReceipt()
         clearStockRequest()
         primaryDeviceSetupJob?.cancel()
+        clearPrimaryLostRecovery()
         _primaryDeviceSetup.value = null
         syncCoordinator.reset()
     }

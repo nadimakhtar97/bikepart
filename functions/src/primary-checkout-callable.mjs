@@ -1,7 +1,7 @@
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 import { beginPrimaryEnrollment, finishPrimaryEnrollment, preparePrimaryAuthority,
-  readPrimaryAuthorityStatus, primaryAuthorityStatus, requestPrimaryDrain, beginPrimarySeal, finishPrimarySeal, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, processSecondaryStockRequest, readPrimaryProjectionPage, readPrimaryStockSnapshotPage, readPrimaryHistoryPage } from './primary-checkout-authority.mjs'
+  readPrimaryAuthorityStatus, primaryAuthorityStatus, requestPrimaryDrain, beginPrimarySeal, finishPrimarySeal, declarePrimaryLost, readLostRecoveryStatus, resolveLostRecoveryRequests, recordLostRecoveryCounts, readLostRecoveryCountPage, beginLostRecoveryVerification, verifyLostRecoveryPage, beginPrimaryActivation, finishPrimaryActivation, publishPrimarySale, publishPrimaryMovement, publishPrimaryCatalog, processSecondaryCheckoutRequest, processSecondaryStockRequest, readPrimaryProjectionPage, readPrimaryStockSnapshotPage, readPrimaryHistoryPage } from './primary-checkout-authority.mjs'
 
 const actions={
   beginEnrollment:{keys:['scope','publicKeySpki'],run:beginPrimaryEnrollment},
@@ -11,6 +11,13 @@ const actions={
   requestDrain:{keys:['scope','authorityEpoch','installationId'],run:requestPrimaryDrain},
   beginSeal:{keys:['scope'],run:beginPrimarySeal},
   finishSeal:{keys:['scope','challenge','signature'],run:finishPrimarySeal},
+  declareLost:{keys:['scope','authorityEpoch','installationId','physicalRetirementAcknowledged','unsyncedSalesAcknowledged'],run:declarePrimaryLost},
+  lostRecoveryStatus:{keys:['scope','authorityEpoch','recoveryId'],run:readLostRecoveryStatus},
+  resolveLostRequests:{keys:['scope','authorityEpoch','recoveryId'],run:resolveLostRecoveryRequests},
+  recordLostCounts:{keys:['scope','authorityEpoch','recoveryId','counts'],run:recordLostRecoveryCounts},
+  lostCountPage:{keys:['scope','authorityEpoch','recoveryId','afterProductId','limit'],run:readLostRecoveryCountPage},
+  beginLostVerification:{keys:['scope','authorityEpoch','recoveryId'],run:beginLostRecoveryVerification},
+  verifyLostPage:{keys:['scope','authorityEpoch','recoveryId'],run:verifyLostRecoveryPage},
   beginActivation:{keys:['scope'],run:beginPrimaryActivation},
   finishActivation:{keys:['scope','challengeId','signature'],run:finishPrimaryActivation},
   publishSale:{keys:['envelope','payload','signature'],run:publishPrimarySale},
@@ -45,6 +52,17 @@ function parse(action,data){
   if(action==='finishSeal'){
     if(typeof data.signature!=='string'||data.signature.length>144||!data.challenge||
       Buffer.byteLength(JSON.stringify(data.challenge),'utf8')>2048)throw new Error('invalid-authority-request')
+    return {...data,scope:{...data.scope}}
+  }
+  if(action==='declareLost'){
+    if(!Number.isSafeInteger(data.authorityEpoch)||typeof data.installationId!=='string'||data.installationId.length!==64||
+      data.physicalRetirementAcknowledged!==true||data.unsyncedSalesAcknowledged!==true)throw new Error('invalid-authority-request')
+    return {...data,scope:{...data.scope}}
+  }
+  if(['lostRecoveryStatus','resolveLostRequests','recordLostCounts','lostCountPage','beginLostVerification','verifyLostPage'].includes(action)){
+    if(!Number.isSafeInteger(data.authorityEpoch)||((typeof data.recoveryId!=='string'||data.recoveryId.length!==36)&&!(action==='lostRecoveryStatus'&&data.recoveryId===null)))throw new Error('invalid-authority-request')
+    if(action==='recordLostCounts'&&(!Array.isArray(data.counts)||data.counts.length>40||Buffer.byteLength(JSON.stringify(data.counts),'utf8')>16384))throw new Error('invalid-authority-request')
+    if(action==='lostCountPage'&&(!Number.isSafeInteger(data.limit)||(data.afterProductId!==null&&(typeof data.afterProductId!=='string'||data.afterProductId.length!==36))))throw new Error('invalid-authority-request')
     return {...data,scope:{...data.scope}}
   }
   if(action==='projectionPage'){

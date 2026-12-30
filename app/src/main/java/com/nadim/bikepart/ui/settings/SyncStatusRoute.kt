@@ -56,6 +56,10 @@ internal fun SyncStatusRoute(
     onSelectPrimaryDevice: (String) -> Unit = {},
     onActivatePrimaryDevice: () -> Unit = {},
     onDrainPrimaryDevice: (com.nadim.bikepart.sync.PrimaryAuthorityStatus) -> Unit = {},
+    lostRecovery: com.nadim.bikepart.sync.PrimaryLostRecoveryUiState? = null,
+    lostRecoveryBusy: Boolean = false,
+    lostRecoveryFailed: Boolean = false,
+    onLostRecovery: (com.nadim.bikepart.sync.PrimaryLostRecoveryAction) -> Unit = {},
     primarySetupBlockedReason: String? = null,
     accessRechecking: Boolean = false,
     requestDashboard: com.nadim.bikepart.sync.PrimaryRequestDashboard? = null,
@@ -76,8 +80,10 @@ internal fun SyncStatusRoute(
             ConnectionCard(liveSync)
             if (adminCards) PhotoSyncCard(photoStatus, shop.managedPhotoMode, shop.managedPhotoPendingCount)
             if (primaryCheckoutEnabled) {
-                PrimaryDeviceControls(primarySetup, primarySetupVerifiedAccess, busy,
+                PrimaryDeviceControls(primarySetup, primarySetupVerifiedAccess, busy || lostRecoveryBusy,
                     primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice, onDrainPrimaryDevice, primarySetupBlockedReason)
+                PrimaryLostRecoveryControls(primarySetup, primarySetupVerifiedAccess, busy || lostRecoveryBusy,
+                    lostRecovery, lostRecoveryFailed, onLostRecovery)
                 PrimaryRequestsCard(requestDashboard?.takeIf { it.member == member && it.datasetId == shop.datasetId },
                     primarySetupVerifiedAccess, busy, onCancelDashboardRequest)
             } else OfflineCheckoutControls(

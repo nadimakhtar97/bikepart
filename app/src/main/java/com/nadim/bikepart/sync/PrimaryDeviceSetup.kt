@@ -54,7 +54,13 @@ internal class PrimaryDeviceSetup(
         status: PrimaryAuthorityStatus?, enrolled: Boolean, current: () -> Boolean): PrimaryDeviceSetupState {
         val before = shop.primaryLocalAuthority()
         val code = signer?.publicIdentity?.installationId
-        if (status?.state == "draining" && before != null && before.scope() == scope &&
+        if (status != null && before != null &&
+            (before.scope() != scope || status.primaryInstallationId != before.installationId ||
+                status.authorityEpoch != before.authorityEpoch || status.state in setOf("retired", "recovery-required", "unconfigured") ||
+                status.lastConfirmedSequence == null || status.lastConfirmedSequence > before.lastLocalSequence)) {
+            requireCurrent(current)
+            shop.blockLocalPrimaryAuthority(before.scope(), before.authorityEpoch)
+        } else if (status?.state == "draining" && before != null && before.scope() == scope &&
             status.primaryInstallationId == before.installationId && status.authorityEpoch == before.authorityEpoch) {
             requireCurrent(current)
             shop.markLocalPrimaryDraining(before.scope(), before.authorityEpoch, before.installationId)
