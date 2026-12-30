@@ -20,6 +20,8 @@ import com.nadim.bikepart.sync.SecondaryCheckoutSummary
 import com.nadim.bikepart.sync.SecondaryCheckoutReply
 import com.nadim.bikepart.sync.SecondaryReceiptProjection
 import com.nadim.bikepart.sync.SecondarySoldTerminal
+import com.nadim.bikepart.sync.PrimaryStockProjection
+import com.nadim.bikepart.sync.PrimaryProjectionPage
 import com.nadim.bikepart.sync.secondaryPayloadHash
 import com.nadim.bikepart.sync.DrivePhoto
 import com.nadim.bikepart.sync.LiveClockState
@@ -2065,25 +2067,7 @@ class Shop private constructor(private val database: ShopDatabase, private val p
                 snapshot.customerPhone, row.cashierUid)
             dao.insertSale(sale)
             dao.insertSaleLines(lines)
-            val projected = linkedMapOf<String, Long>()
-            for (head in projection.heads) {
-                val previous = dao.primaryStockProjection(head.productId)
-                if (previous != null) {
-                    check(previous.scope() == scope && previous.authorityEpoch == row.authorityEpoch)
-                    if (previous.revision > head.revision) continue
-                    if (previous.revision == head.revision) {
-                        check(previous.onHand == head.onHand && previous.operationId == head.operationId)
-                        continue
-                    }
-                }
-                val product = requireNotNull(dao.product(head.productId))
-                check(head.onHand == 0L || (!product.archived && !product.deleted))
-                check(dao.checkoutBalances(listOf(head.productId)).size == 1)
-                dao.updateBalance(BalanceRow(head.productId, head.onHand))
-                dao.putPrimaryStockProjection(PrimaryStockProjectionRow(head.productId, scope.projectId, scope.shopId,
-                    scope.datasetId, scope.liveEpoch, scope.checkoutFence, head.authorityEpoch, head.revision, head.onHand, head.operationId))
-                projected[head.productId] = head.onHand
-            }
+            val projected = applyPrimaryStockHeads(scope, row.authorityEpoch, projection.heads)
             recordCompletedContact(sale, snapshot.customerAddress, row.cashierUid)
             dao.deleteCart(row.cartId)
             dao.markLiveCartTerminal(row.cartId, sale.revision)
@@ -2092,6 +2076,83 @@ class Shop private constructor(private val database: ShopDatabase, private val p
             advanceRevision()
             if (!sessionCurrent()) throw CancellationException("Secondary receipt session changed")
             sale.displaySale(lines)
+        }
+
+    /** Current absolute balances may be ahead of the returned operation
+     * cursor. Never let a delayed page or receipt overwrite a newer head.
+     * Deleted products retain their physical stock (restore may re-enable
+     * them); archived products must have zero stock. Caller owns transaction. */
+    private suspend fun applyPrimaryStockHeads(scope: PrimaryCheckoutScope, epoch: Long,
+        heads: List<PrimaryStockProjection>): Map<String, Long> {
+        require(heads.size <= 200 && heads.map { it.productId }.distinct().size == heads.size)
+        if (heads.isEmpty()) return emptyMap()
+        val ids = heads.map { it.productId }
+        val products = dao.checkoutProducts(ids).associateBy { it.id }
+        val balances = dao.checkoutBalances(ids).associateBy { it.productId }
+        val previous = dao.primaryStockProjections(ids).associateBy { it.productId }
+        check(products.size == ids.size && balances.size == ids.size)
+        val changed = linkedMapOf<String, Long>()
+        for (head in heads) {
+            check(head.scope == scope && head.authorityEpoch == epoch && head.revision > 0 && head.onHand >= 0)
+            val old = previous[head.productId]
+            if (old != null) {
+                check(old.scope() == scope && old.authorityEpoch == epoch)
+                if (old.revision > head.revision) continue
+                if (old.revision == head.revision) {
+                    check(old.onHand == head.onHand && old.operationId == head.operationId &&
+                        balances.getValue(head.productId).quantity == old.onHand)
+                    continue
+                }
+            }
+            check(!products.getValue(head.productId).archived || head.onHand == 0L)
+            dao.updateBalance(BalanceRow(head.productId, head.onHand))
+            dao.putPrimaryStockProjection(PrimaryStockProjectionRow(head.productId, scope.projectId, scope.shopId,
+                scope.datasetId, scope.liveEpoch, scope.checkoutFence, epoch, head.revision, head.onHand, head.operationId))
+            changed[head.productId] = head.onHand
+        }
+        return changed
+    }
+
+    internal suspend fun primaryProjectionSequence(scope: PrimaryCheckoutScope, epoch: Long): Long = activeTransaction {
+        scope.validate(); require(epoch in 1..9_007_199_254_740_991L)
+        check(dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+        val cursor = dao.primaryStockProjectionCursor() ?: return@activeTransaction 0L
+        check(cursor.scope() == scope && cursor.authorityEpoch == epoch)
+        cursor.sequence
+    }
+
+    /** Follower-only. A missing catalog product, changed session or invalid
+     * head rolls back the entire page and cursor together. Re-fetch a page if
+     * there is a gap/overlap; an older fully applied page is a no-op. */
+    internal suspend fun applyPrimaryProjectionPage(page: PrimaryProjectionPage, sessionCurrent: () -> Boolean): Long =
+        activeTransaction {
+            val scope = page.scope
+            check(sessionCurrent() && dao.datasetId() == scope.datasetId && dao.primaryAuthority() == null)
+            val cursor = dao.primaryStockProjectionCursor()
+            if (cursor != null) check(cursor.scope() == scope && cursor.authorityEpoch == page.authorityEpoch)
+            val current = cursor?.sequence ?: 0L
+            if (page.nextSequence <= current) return@activeTransaction current
+            check(page.afterSequence == current && page.nextSequence > current && page.nextSequence <= page.lastConfirmedSequence)
+            check(page.events.size.toLong() == page.nextSequence - page.afterSequence && page.events.size <= 20)
+            val lastByProduct = linkedMapOf<String, com.nadim.bikepart.sync.PrimaryProjectionEvent>()
+            page.events.forEachIndexed { index, event ->
+                check(event.sequence == page.afterSequence + index + 1 && event.productIds.size in 1..200)
+                event.productIds.forEach { lastByProduct[it] = event }
+            }
+            check(page.heads.map { it.productId }.toSet() == lastByProduct.keys && lastByProduct.size <= 200)
+            page.heads.forEach { head ->
+                val event = lastByProduct.getValue(head.productId)
+                check(head.revision in event.sequence..page.lastConfirmedSequence &&
+                    (head.revision > event.sequence || head.operationId == event.operationId))
+            }
+            val changed = applyPrimaryStockHeads(scope, page.authorityEpoch, page.heads)
+            dao.putPrimaryStockProjectionCursor(PrimaryStockProjectionCursorRow(projectId = scope.projectId,
+                shopId = scope.shopId, datasetId = scope.datasetId, liveEpoch = scope.liveEpoch, checkoutFence = scope.checkoutFence,
+                authorityEpoch = page.authorityEpoch, sequence = page.nextSequence))
+            reduceOverstockedCarts(changed, primary = true)
+            advanceRevision()
+            if (!sessionCurrent()) throw CancellationException("Primary projection session changed")
+            page.nextSequence
         }
 
     /** Claim is server-owned and durable. A crash before this local insert can

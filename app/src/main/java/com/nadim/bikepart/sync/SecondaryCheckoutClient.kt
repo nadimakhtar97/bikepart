@@ -99,6 +99,66 @@ internal data class PrimaryStockProjection(
     val productId: String, val scope: PrimaryCheckoutScope, val authorityEpoch: Long,
     val revision: Long, val onHand: Long, val operationId: String,
 )
+/** Public follower response: operation IDs and affected products only.
+ * Historical receipt details are separately permissioned. */
+internal data class PrimaryProjectionEvent(val sequence: Long, val operationId: String, val productIds: List<String>)
+internal data class PrimaryProjectionPage(
+    val scope: PrimaryCheckoutScope, val authorityEpoch: Long, val afterSequence: Long,
+    val nextSequence: Long, val lastConfirmedSequence: Long, val events: List<PrimaryProjectionEvent>,
+    val heads: List<PrimaryStockProjection>,
+) {
+    companion object {
+        fun read(body: JSONObject, scope: PrimaryCheckoutScope, epoch: Long, after: Long, limit: Int): PrimaryProjectionPage {
+            scope.validate()
+            require(epoch in 1..9_007_199_254_740_991L && after in 0..9_007_199_254_740_991L && limit in 1..20)
+            fun JSONObject.wireLong(key: String): Long {
+                val raw = get(key)
+                require(raw is Int || raw is Long)
+                return (raw as Number).toLong().also { require(it in 0..9_007_199_254_740_991L) }
+            }
+            body.keysExactly(setOf("authorityEpoch", "afterSequence", "nextSequence", "lastConfirmedSequence", "entries", "stockHeads"))
+            require(body.wireLong("authorityEpoch") == epoch && body.wireLong("afterSequence") == after)
+            val next = body.wireLong("nextSequence")
+            val last = body.wireLong("lastConfirmedSequence")
+            require(next >= after && next <= last && next - after <= limit && (next > after || next == last))
+            val rows = body.getJSONArray("entries")
+            require(rows.length().toLong() == next - after)
+            val expected = linkedMapOf<String, PrimaryProjectionEvent>()
+            val events = (0 until rows.length()).map { index ->
+                val row = rows.getJSONObject(index)
+                row.keysExactly(setOf("sequence", "operationId", "productIds"))
+                require(row.wireLong("sequence") == after + index + 1)
+                val operationId = row.string("operationId").also(::requireRequestId)
+                val ids = row.getJSONArray("productIds")
+                require(ids.length() in 1..200)
+                val products = (0 until ids.length()).map { i -> (ids.get(i) as String).also(::requireRequestId) }
+                require(products.distinct().size == products.size)
+                PrimaryProjectionEvent(after + index + 1, operationId, products).also { event ->
+                    products.forEach { expected[it] = event }
+                }
+            }
+            require(expected.size <= 200 && events.map { it.operationId }.distinct().size == events.size)
+            val stock = body.getJSONArray("stockHeads")
+            require(stock.length() == expected.size)
+            val heads = (0 until stock.length()).map { index ->
+                val head = stock.getJSONObject(index)
+                head.keysExactly(setOf("productId", "schemaVersion", "datasetId", "liveEpoch", "authorityEpoch",
+                    "onHand", "revision", "operationId"))
+                require(head.get("schemaVersion") == 1 && head.string("datasetId") == scope.datasetId &&
+                    head.string("liveEpoch") == scope.liveEpoch && head.wireLong("authorityEpoch") == epoch)
+                val id = head.string("productId").also(::requireRequestId)
+                val event = requireNotNull(expected[id])
+                val revision = head.wireLong("revision")
+                val operationId = head.string("operationId").also(::requireRequestId)
+                require(revision in event.sequence..last && (revision > event.sequence || operationId == event.operationId))
+                PrimaryStockProjection(id, scope, epoch, revision, head.decimal("onHand"), operationId)
+            }
+            require(heads.map { it.productId }.toSet() == expected.keys)
+            return PrimaryProjectionPage(scope, epoch, after, next, last, events, heads)
+        }
+    }
+}
+
 internal data class SecondaryReceiptProjection(val sequence: Long, val heads: List<PrimaryStockProjection>) {
     companion object {
         fun read(json: JSONObject, scope: PrimaryCheckoutScope, epoch: Long, receipt: String): SecondaryReceiptProjection {
