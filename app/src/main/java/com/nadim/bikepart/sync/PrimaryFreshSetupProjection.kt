@@ -67,6 +67,7 @@ internal class PrimaryFreshSetupProjection(
         check(initial.state == "active")
         val epoch = requireNotNull(initial.authorityEpoch)
         val sequence = downloadStock(staged, initial, current)
+        staged.requirePrimarySetupAudience(scope, epoch, member)
         var history = staged.primaryHistorySequence(scope, epoch, member)
         check(history <= sequence)
         while (history < sequence) {
@@ -93,6 +94,7 @@ internal class PrimaryFreshSetupProjection(
             "active" -> {
                 val epoch = requireNotNull(proof.status.authorityEpoch)
                 val sequence = requireNotNull(proof.status.lastConfirmedSequence)
+                staged.requirePrimarySetupAudience(scope, epoch, member)
                 staged.requirePrimarySetupStock(scope, epoch, sequence)
                 check(staged.primaryHistorySequence(scope, epoch, member) == sequence)
             }

@@ -1,5 +1,6 @@
 package com.nadim.bikepart
 
+import com.nadim.bikepart.shop.ForeignCartCheckout
 import com.nadim.bikepart.shop.Shop
 import com.nadim.bikepart.shop.ShopReplaced
 import com.nadim.bikepart.sync.OfflineCheckoutDevice
@@ -131,7 +132,19 @@ class CheckoutRepositoryTest : HiltShopTest() {
         assertNull(restored.receipt(cart.id))
         val stale = runCatching { repository.checkout(shop, cart.id, cart.editVersion, "10", actor) { true } }
         assertTrue(stale.exceptionOrNull() is ShopReplaced)
-        assertEquals(cart.id, repository.checkout(restored, cart.id, cart.editVersion, "10", actor) { true }.cartId)
+        // Portable archives preserve the old draft's origin, never the local
+        // device identity that grants its checkout. A restored draft must not
+        // silently become payable on a second phone.
+        assertEquals(cart.originDeviceId, restored.snapshot().carts.single().originDeviceId)
+        val foreign = runCatching { repository.checkout(restored, cart.id, cart.editVersion, "10", actor) { true } }
+        assertTrue(foreign.exceptionOrNull() is ForeignCartCheckout)
+        assertNull(restored.receipt(cart.id))
+        assertEquals(initial.products.single().quantity, restored.snapshot().products.single().quantity)
+        val newCartId = restored.createCart()
+        restored.saveCart(newCartId, 0, "", mapOf(initial.products.single().id to "1"))
+        val newCart = restored.snapshot().carts.single { it.id == newCartId }
+        assertEquals(newCartId, repository.checkout(restored, newCartId, newCart.editVersion, "10", actor) { true }.cartId)
+        assertEquals(initial.products.single().quantity - 1, restored.snapshot().products.single().quantity)
     }
 
     private suspend fun openFixture(): Shop {

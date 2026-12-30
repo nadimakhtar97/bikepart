@@ -263,6 +263,17 @@ internal interface ShopDao {
         OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
         OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests) OR EXISTS(SELECT 1 FROM secondary_stock_requests) OR EXISTS(SELECT 1 FROM primary_stock_projection) OR EXISTS(SELECT 1 FROM primary_stock_projection_cursor) OR EXISTS(SELECT 1 FROM primary_stock_snapshot_progress) OR EXISTS(SELECT 1 FROM primary_history_cursor)""")
     suspend fun hasNonemptyPrimaryBaseline(): Boolean
+    @Query("""SELECT EXISTS(SELECT 1 FROM primary_local_authority)
+        OR EXISTS(SELECT 1 FROM primary_stock_ledger) OR EXISTS(SELECT 1 FROM secondary_checkout_requests)
+        OR EXISTS(SELECT 1 FROM secondary_stock_requests) OR EXISTS(SELECT 1 FROM workspace_access_proof)
+        OR EXISTS(SELECT 1 FROM carts) OR EXISTS(SELECT 1 FROM stock_sync_outbox)
+        OR EXISTS(SELECT 1 FROM offline_allocations) OR EXISTS(SELECT 1 FROM offline_sale_queue)
+        OR EXISTS(SELECT 1 FROM online_checkout_receipts) OR EXISTS(SELECT 1 FROM customer_contact_outbox)
+        OR EXISTS(SELECT 1 FROM live_sync_outbox) OR EXISTS(SELECT 1 FROM live_sync_enrollments)""")
+    suspend fun hasPrimarySetupLocalWrites(): Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM live_record_versions WHERE audience = 'private')")
+    suspend fun hasPrivateSetupRecords(): Boolean
+
     @Query("SELECT * FROM primary_local_authority WHERE id = 1")
     suspend fun primaryAuthority(): PrimaryLocalAuthorityRow?
     @Upsert suspend fun putPrimaryAuthority(row: PrimaryLocalAuthorityRow)

@@ -49,7 +49,7 @@ internal class ShopStorage(private val context: Context, val name: String) {
     }
 
     val active: String? get() = committedJournal()?.getString("generation")
-    fun origin(): RestoreOrigin? = committedJournal()?.let { value ->
+    fun origin(): RestoreOrigin? = committedJournal()?.takeUnless { it.optString("sourceKind") == "primary-setup" }?.let { value ->
         RestoreOrigin(value.getString("sourceDataset"), value.getString("sourceCapture"), value.getLong("sourceRevision"), value.getLong("sourceCapturedAt"),
             value.optString("sourceManifest").ifEmpty { null }, value.optString("sourceAccount").ifEmpty { null },
             value.optString("sourceFolder").ifEmpty { null }, value.optString("sourceWriter").ifEmpty { null })
@@ -63,8 +63,11 @@ internal class ShopStorage(private val context: Context, val name: String) {
     fun checkActive(generation: String?) { if (active != generation) throw ShopReplaced(context.getString(R.string.the_shop_was_restored_reopen_it)) }
 
     suspend fun <T> exclusive(block: suspend () -> T): T {
-        if (currentCoroutineContext()[Held]?.gate === gate) return block()
-        return gate.mutex.withLock { withContext(Held(gate)) { block() } }
+        val held = currentCoroutineContext()[Held]?.gates.orEmpty()
+        if (gate in held) return block()
+        // Trusted setup holds a distinct staged source and target. Preserve
+        // both reentrant capabilities while validating the copied generation.
+        return gate.mutex.withLock { withContext(Held(held + gate)) { block() } }
     }
 
     /**
@@ -111,7 +114,11 @@ internal class ShopStorage(private val context: Context, val name: String) {
             shop.captureLocalBackup(File(base, "recovery")).also { captured ->
                 boundary(RestoreBoundary.SafetySaved)
                 shop.validateLocalRestore(captured.file).use { restored ->
-                    check(restored.history == shop.restoreHistory() && restored.snapshot == shop.snapshot()) {
+                    // The current installation's numbering clock is device-only.
+                    // Receipt and cart origin identities are business columns and
+                    // must still compare exactly; never copy the local clock.
+                    check(restored.history == shop.restoreHistory() &&
+                        restored.snapshot == shop.snapshot().copy(localOriginDeviceId = "")) {
                         context.getString(R.string.recovery_copy_verification_failed)
                     }
                 }
@@ -142,49 +149,94 @@ internal class ShopStorage(private val context: Context, val name: String) {
             // kept underneath; caller values win and are never invented when
             // the source had none. The new activation generation still wins.
             val validatedProvenance = validated.provenance
-            val next = UUID.randomUUID().toString()
-            val root = File(base, next).apply { check(mkdirs()) }
-            copySynced(File(staged.directory, "shop.db"), File(root, "shop.db"))
-            boundary(RestoreBoundary.DatabaseStaged)
-            val blobs = File(root, "blobs").apply { check(mkdirs()) }
-            File(staged.directory, "blobs").listFiles().orEmpty().forEach { copySynced(it, File(blobs, it.name)) }
-            sync(blobs)
-            boundary(RestoreBoundary.AttachmentsStaged)
-            val target = shop.driveBackup.status()
-            val operational = drive(next).apply { check(mkdirs()) }
-            val state = JSONObject().put("generation", next).put("connection", UUID.randomUUID().toString())
-                .put("allowMobileData", target.allowMobileData)
-            target.target?.let { state.put("target", JSONObject().put("account", it.account).put("folderId", it.folderId).put("folderName", it.folderName)) }
-            writeSynced(File(operational, "state.json"), state.toString().toByteArray())
-            syncAncestors(operational, context.noBackupFilesDir)
-            boundary(RestoreBoundary.GenerationStaged)
             val provenance = JSONObject(staged.provenance.toString())
             for (key in validatedProvenance.keys()) provenance.put(key, validatedProvenance.get(key))
-            provenance.put("generation", next)
-                .put("recovery", safety?.file?.absolutePath ?: JSONObject.NULL)
-                .put("previousGeneration", generation ?: JSONObject.NULL)
-            writeSynced(File(root, "provenance.json"), provenance.toString().toByteArray())
-            syncAncestors(root, context.filesDir)
-            boundary(RestoreBoundary.RootPrepared)
-            // AtomicFile recovers the previous entry if death interrupts this write.
-            val output = journal.startWrite()
-            try {
-                output.write(provenance.toString().toByteArray()); output.fd.sync()
-                boundary(RestoreBoundary.JournalWritten)
-                journal.finishWrite(output)
-            }
-            catch (error: Throwable) { journal.failWrite(output); throw error }
-            try {
-                check(active == next) { context.getString(R.string.could_not_commit_the_restore_activation) }
-                boundary(RestoreBoundary.JournalCommitted)
-                sync(base)
-            } finally {
-                // A lost response/fsync failure after rename must still wake old handles.
-                gate.changes.value++
-            }
-            boundary(RestoreBoundary.Activated)
+            installPreparedGeneration(shop, generation, File(staged.directory, "shop.db"),
+                File(staged.directory, "blobs").listFiles().orEmpty().toList(), provenance, safety, boundary)
         }
         safety
+    }
+
+    /** The new path accepts an isolated server-staged DB, not a user-supplied
+     * archive. Full foreign keys/integrity and proof cursors are checked in
+     * the prepared copy; the old archive validator is untouched. */
+    suspend fun activatePrimarySetup(shop: Shop, staged: Shop, generation: String?,
+        proof: com.nadim.bikepart.sync.PrimarySetupProof, member: com.nadim.bikepart.sync.ShopMembership,
+        publicRevision: Long, privateRevision: Long, verifyImmediatelyBeforeFlip: suspend () -> Unit,
+        boundary: suspend (RestoreBoundary) -> Unit) = exclusive {
+        checkActive(generation)
+        check(shop.isUnsetLocalSeed() && !shop.hasLocalPrimaryAuthority()) { "setup-target-changed" }
+        staged.withPrimarySetupSource(proof, member, publicRevision, privateRevision) { sourceDb, blobs, revision ->
+            val provenance = JSONObject().put("sourceKind", "primary-setup").put("sourceDataset", proof.scope.datasetId)
+                .put("sourceRevision", revision).put("sourceCapturedAt", System.currentTimeMillis())
+                .put("liveEpoch", proof.scope.liveEpoch).put("checkoutFence", proof.scope.checkoutFence)
+                .put("authorityEpoch", proof.status.authorityEpoch ?: JSONObject.NULL)
+                .put("confirmedSequence", proof.status.lastConfirmedSequence ?: JSONObject.NULL)
+            installPreparedGeneration(shop, generation, sourceDb, blobs, provenance, null, boundary,
+                validatePrepared = { root ->
+                    boundary(RestoreBoundary.StagedDatabaseOpening)
+                    val db = Shop.openDatabase(context, File(root, "shop.db").absolutePath)
+                    try {
+                        val sql = db.openHelper.writableDatabase
+                        sql.query("PRAGMA integrity_check").use { check(it.moveToFirst() && it.getString(0) == "ok") }
+                        sql.query("PRAGMA foreign_key_check").use { check(!it.moveToFirst()) }
+                        Shop.staged(context, db, root).validatePrimarySetupLocal(proof, member, publicRevision, privateRevision)
+                        sql.query("PRAGMA wal_checkpoint(TRUNCATE)").use { check(it.moveToFirst() && it.getInt(0) == 0) }
+                    } finally { db.close() }
+                }, beforeFlip = {
+                    checkActive(generation)
+                    check(shop.isUnsetLocalSeed()) { "setup-target-changed" }
+                    verifyImmediatelyBeforeFlip()
+                    check(shop.isUnsetLocalSeed()) { "setup-target-changed" }
+                })
+        }
+    }
+
+    private suspend fun installPreparedGeneration(shop: Shop, generation: String?, sourceDb: File,
+        sourceBlobs: List<File>, provenance: JSONObject, safety: LocalCapture?,
+        boundary: suspend (RestoreBoundary) -> Unit, validatePrepared: suspend (File) -> Unit = {},
+        beforeFlip: suspend () -> Unit = {}) {
+        val next = UUID.randomUUID().toString()
+        val root = File(base, next).apply { check(mkdirs()) }
+        copySynced(sourceDb, File(root, "shop.db"))
+        boundary(RestoreBoundary.DatabaseStaged)
+        val blobs = File(root, "blobs").apply { check(mkdirs()) }
+        sourceBlobs.forEach { copySynced(it, File(blobs, it.name)) }
+        sync(blobs)
+        boundary(RestoreBoundary.AttachmentsStaged)
+        validatePrepared(root)
+        val target = shop.driveBackup.status()
+        val operational = drive(next).apply { check(mkdirs()) }
+        val state = JSONObject().put("generation", next).put("connection", UUID.randomUUID().toString())
+            .put("allowMobileData", target.allowMobileData)
+        target.target?.let { state.put("target", JSONObject().put("account", it.account).put("folderId", it.folderId).put("folderName", it.folderName)) }
+        writeSynced(File(operational, "state.json"), state.toString().toByteArray())
+        syncAncestors(operational, context.noBackupFilesDir)
+        boundary(RestoreBoundary.GenerationStaged)
+        provenance.put("generation", next)
+            .put("recovery", safety?.file?.absolutePath ?: JSONObject.NULL)
+            .put("previousGeneration", generation ?: JSONObject.NULL)
+        writeSynced(File(root, "provenance.json"), provenance.toString().toByteArray())
+        syncAncestors(root, context.filesDir)
+        boundary(RestoreBoundary.RootPrepared)
+        beforeFlip()
+        // AtomicFile recovers the previous entry if death interrupts this write.
+        val output = journal.startWrite()
+        try {
+            output.write(provenance.toString().toByteArray()); output.fd.sync()
+            boundary(RestoreBoundary.JournalWritten)
+            journal.finishWrite(output)
+        }
+        catch (error: Throwable) { journal.failWrite(output); throw error }
+        try {
+            check(active == next) { context.getString(R.string.could_not_commit_the_restore_activation) }
+            boundary(RestoreBoundary.JournalCommitted)
+            sync(base)
+        } finally {
+            // A lost response/fsync failure after rename must still wake old handles.
+            gate.changes.value++
+        }
+        boundary(RestoreBoundary.Activated)
     }
 
     private class Gate {
@@ -192,7 +244,7 @@ internal class ShopStorage(private val context: Context, val name: String) {
         val changes = MutableStateFlow(0L)
         val submissions = FirestoreSubmissions()
     }
-    private class Held(val gate: Gate) : AbstractCoroutineContextElement(Key) {
+    private class Held(val gates: Set<Gate>) : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<Held>
     }
     private companion object {
