@@ -773,6 +773,9 @@ test('history audience permits own receipt but conceals other cashier and resets
   assert.deepEqual(restricted.entries[1],{sequence:2,kind:'hidden'})
   assert.equal(restricted.nextSequence,2)
   assert.deepEqual((await read(2,restricted.audienceKey)).entries,[])
+  // Android ignores legacy empty/unknown names; the effective audience must match.
+  p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['checkout','']})
+  assert.deepEqual((await read(2,restricted.audienceKey)).entries,[])
   p.db.rows.set(p.base+'/members/'+p.staff,{active:true,role:'staff',permissions:['checkout','readSales']})
   await assert.rejects(read(2,restricted.audienceKey))
   const full=await read()

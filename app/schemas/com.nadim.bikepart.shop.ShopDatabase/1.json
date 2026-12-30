@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "c9a5869bffaebbbea03bd5d75984cdc3",
+    "identityHash": "23862156cab298d8483c0cae49c31f65",
     "entities": [
       {
         "tableName": "draft_numbers",
@@ -1028,7 +1028,7 @@
       },
       {
         "tableName": "stock_corrections",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `productId` TEXT NOT NULL, `kind` TEXT NOT NULL, `quantity` INTEGER NOT NULL, `reason` TEXT NOT NULL, `previousBalance` INTEGER NOT NULL, `resultingBalance` INTEGER NOT NULL, `movement` INTEGER, `recordedAt` INTEGER NOT NULL, `revision` INTEGER NOT NULL, PRIMARY KEY(`operationId`), FOREIGN KEY(`productId`) REFERENCES `products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `productId` TEXT NOT NULL, `kind` TEXT NOT NULL, `quantity` INTEGER NOT NULL, `reason` TEXT NOT NULL, `previousBalance` INTEGER NOT NULL, `resultingBalance` INTEGER NOT NULL, `movement` INTEGER, `recordedAt` INTEGER NOT NULL, `revision` INTEGER NOT NULL, `authorityEpoch` INTEGER NOT NULL DEFAULT 0, `authoritySequence` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`operationId`), FOREIGN KEY(`productId`) REFERENCES `products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
         "fields": [
           {
             "fieldPath": "operationId",
@@ -1088,6 +1088,20 @@
             "columnName": "revision",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "authorityEpoch",
+            "columnName": "authorityEpoch",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "authoritySequence",
+            "columnName": "authoritySequence",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -1302,7 +1316,7 @@
       },
       {
         "tableName": "sales",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `cartId` TEXT NOT NULL, `cartNumber` INTEGER NOT NULL, `customer` TEXT NOT NULL, `recordedAt` INTEGER NOT NULL, `revision` INTEGER NOT NULL, `totalRupees` INTEGER NOT NULL, `cashRupees` INTEGER NOT NULL, `changeRupees` INTEGER NOT NULL, `originDeviceId` TEXT NOT NULL DEFAULT '', `originLabel` TEXT NOT NULL DEFAULT '', `customerPhone` TEXT NOT NULL DEFAULT '', `cashierUid` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `cartId` TEXT NOT NULL, `cartNumber` INTEGER NOT NULL, `customer` TEXT NOT NULL, `recordedAt` INTEGER NOT NULL, `revision` INTEGER NOT NULL, `totalRupees` INTEGER NOT NULL, `cashRupees` INTEGER NOT NULL, `changeRupees` INTEGER NOT NULL, `originDeviceId` TEXT NOT NULL DEFAULT '', `originLabel` TEXT NOT NULL DEFAULT '', `customerPhone` TEXT NOT NULL DEFAULT '', `cashierUid` TEXT NOT NULL DEFAULT '', `authorityEpoch` INTEGER NOT NULL DEFAULT 0, `authoritySequence` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -1385,6 +1399,20 @@
             "affinity": "TEXT",
             "notNull": true,
             "defaultValue": "''"
+          },
+          {
+            "fieldPath": "authorityEpoch",
+            "columnName": "authorityEpoch",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "authoritySequence",
+            "columnName": "authoritySequence",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -1527,7 +1555,7 @@
       },
       {
         "tableName": "stock_arrivals",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `productId` TEXT NOT NULL, `quantity` INTEGER NOT NULL, `unitCostRupees` INTEGER NOT NULL, `previousBalance` INTEGER NOT NULL, `resultingBalance` INTEGER NOT NULL, `recordedAt` INTEGER NOT NULL, `revision` INTEGER NOT NULL, `requestedSellingPriceRupees` INTEGER, PRIMARY KEY(`operationId`), FOREIGN KEY(`productId`) REFERENCES `products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `productId` TEXT NOT NULL, `quantity` INTEGER NOT NULL, `unitCostRupees` INTEGER NOT NULL, `previousBalance` INTEGER NOT NULL, `resultingBalance` INTEGER NOT NULL, `recordedAt` INTEGER NOT NULL, `revision` INTEGER NOT NULL, `requestedSellingPriceRupees` INTEGER, `authorityEpoch` INTEGER NOT NULL DEFAULT 0, `authoritySequence` INTEGER NOT NULL DEFAULT 0, `historyCostVerified` INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(`operationId`), FOREIGN KEY(`productId`) REFERENCES `products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
         "fields": [
           {
             "fieldPath": "operationId",
@@ -1581,6 +1609,27 @@
             "fieldPath": "requestedSellingPriceRupees",
             "columnName": "requestedSellingPriceRupees",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "authorityEpoch",
+            "columnName": "authorityEpoch",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "authoritySequence",
+            "columnName": "authoritySequence",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "historyCostVerified",
+            "columnName": "historyCostVerified",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
           }
         ],
         "primaryKey": {
@@ -2343,6 +2392,72 @@
           {
             "fieldPath": "finished",
             "columnName": "finished",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "primary_history_cursor",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `projectId` TEXT NOT NULL, `shopId` TEXT NOT NULL, `datasetId` TEXT NOT NULL, `liveEpoch` TEXT NOT NULL, `checkoutFence` INTEGER NOT NULL, `authorityEpoch` INTEGER NOT NULL, `audienceKey` TEXT NOT NULL, `sequence` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "projectId",
+            "columnName": "projectId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "shopId",
+            "columnName": "shopId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "datasetId",
+            "columnName": "datasetId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "liveEpoch",
+            "columnName": "liveEpoch",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "checkoutFence",
+            "columnName": "checkoutFence",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authorityEpoch",
+            "columnName": "authorityEpoch",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "audienceKey",
+            "columnName": "audienceKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sequence",
+            "columnName": "sequence",
             "affinity": "INTEGER",
             "notNull": true
           }
@@ -3288,7 +3403,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c9a5869bffaebbbea03bd5d75984cdc3')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '23862156cab298d8483c0cae49c31f65')"
     ]
   }
 }

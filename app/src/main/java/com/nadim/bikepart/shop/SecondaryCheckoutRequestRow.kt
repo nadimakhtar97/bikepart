@@ -73,3 +73,13 @@ internal data class PrimaryStockSnapshotProgressRow(
 ) {
     fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
 }
+
+/** Current audience-specific durable history progress, excluded from backup. */
+@Entity(tableName = "primary_history_cursor")
+internal data class PrimaryHistoryCursorRow(
+    @PrimaryKey val id: Int = 1, val projectId: String, val shopId: String,
+    val datasetId: String, val liveEpoch: String, val checkoutFence: Long,
+    val authorityEpoch: Long, val audienceKey: String, val sequence: Long,
+) {
+    fun scope() = PrimaryCheckoutScope(projectId, shopId, datasetId, liveEpoch, checkoutFence)
+}
