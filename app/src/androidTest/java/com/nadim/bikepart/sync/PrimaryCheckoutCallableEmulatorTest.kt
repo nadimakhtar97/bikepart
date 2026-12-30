@@ -475,6 +475,44 @@ class PrimaryCheckoutCallableEmulatorTest {
         primary.drainOnce(primaryShop) { true }
         assertEquals(5L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
         assertTrue(primaryShop.pendingPrimaryLedger().isEmpty())
+        verifyStockRouter(primaryShop, follower, scope, primarySigner, staffSigner, executor, member,
+            ownerTransport, staffTransport, productId, primary, secondary)
+    }
+
+    private suspend fun verifyStockRouter(primaryShop: Shop, follower: Shop, scope: PrimaryCheckoutScope,
+        primarySigner: PrimaryCheckoutDeviceSigner, staffSigner: PrimaryCheckoutDeviceSigner, executor: ShopMembership,
+        member: ShopMembership, ownerTransport: PrimaryCheckoutTransport, staffTransport: PrimaryCheckoutTransport,
+        productId: String, primary: PrimaryCheckoutProcessor, secondary: PrimaryCheckoutProcessor) {
+        val ownerClient = PrimaryCheckoutClient(scope, executor.uid, ownerTransport)
+        val staffClient = PrimaryCheckoutClient(scope, member.uid, staffTransport)
+        val ownerConnection = PrimaryCheckoutConnection(ownerClient, SecondaryCheckoutClient(scope, executor.uid, ownerTransport),
+            primarySigner, SecondaryStockRequestClient(scope, executor.uid, ownerTransport))
+        val staffConnection = PrimaryCheckoutConnection(staffClient, SecondaryCheckoutClient(scope, member.uid, staffTransport),
+            staffSigner, SecondaryStockRequestClient(scope, member.uid, staffTransport))
+        val ownerRouter = PrimaryStockRouter(primarySigner) { ownerConnection }
+        val staffRouter = PrimaryStockRouter(staffSigner) { staffConnection }
+        val failedRouter = PrimaryStockRouter(primarySigner) { throw PrimaryCheckoutFailure("retry") }
+        val arrival = PrimaryStockCommand(SecondaryStockIntent.Arrival(UUID.randomUUID().toString(), productId, 1), localUnitCostRupees = 20)
+        assertTrue(runCatching { failedRouter.submit(primaryShop, arrival, executor, ShopAccess.Status.Verified, true) { true } }.isFailure)
+        assertEquals(5L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        assertTrue(ownerRouter.submit(primaryShop, arrival, executor, ShopAccess.Status.Offline, false) { true } is PrimaryStockOutcome.LocalCommitted)
+        assertEquals(6L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
+        primary.drainOnce(primaryShop) { true }
+        val secondaryArrival = PrimaryStockCommand(SecondaryStockIntent.Arrival(UUID.randomUUID().toString(), productId, 1))
+        assertTrue(runCatching { staffRouter.submit(follower, secondaryArrival, member, ShopAccess.Status.Offline, false) { true } }.isFailure)
+        assertNull(follower.secondaryStockRequest(secondaryArrival.intent.operationId))
+        val pending = staffRouter.submit(follower, secondaryArrival, member, ShopAccess.Status.Verified, true) { true } as PrimaryStockOutcome.Requested
+        assertEquals("pending", pending.state)
+        val retry = staffRouter.submit(follower, secondaryArrival, member, ShopAccess.Status.Offline, false) { true } as PrimaryStockOutcome.Requested
+        assertEquals(pending, retry)
+        primary.drainOnce(primaryShop) { true }
+        repeat(4) { secondary.drainOnce(follower) { true } }
+        assertEquals(7L, follower.snapshot().products.single { it.id == productId }.quantity)
+        assertEquals("confirmed", follower.secondaryStockRequest(pending.requestId)?.state)
+        val stale = PrimaryStockCommand(SecondaryStockIntent.Correction(UUID.randomUUID().toString(), productId, 6, 6,
+            CorrectionKind.PhysicalCount, "Stale reviewed count"))
+        assertTrue(runCatching { ownerRouter.submit(primaryShop, stale, executor, ShopAccess.Status.Verified, true) { true } }.isFailure)
+        assertEquals(7L, primaryShop.snapshot().products.single { it.id == productId }.quantity)
     }
 
     private suspend fun verifyDeviceSetup(localShop: Shop, scope: PrimaryCheckoutScope, alias: String,
