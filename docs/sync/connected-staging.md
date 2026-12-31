@@ -116,6 +116,8 @@ staging account. Check that staging test data is not accessible from the normal
 build and that the connected staging build rejects a wrong project
 configuration. Do not inspect or copy credentials into Git or test evidence.
 
+If Google sign-in succeeds but **Shop setup isn't ready** or **Couldn't load shop data** persists, follow the [setup troubleshooting checklist](fresh-phone-setup.md#connected-staging-if-retry-setup-keeps-failing) before changing the server or clearing app data.
+
 Before checkout acceptance, follow the separate [primary checkout drills](primary-connected-staging-drills.md). Source configuration is gated and not deployed by this guide.
 
 ### Record two-phone and idle usage evidence

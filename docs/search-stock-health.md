@@ -94,6 +94,10 @@ full-suite debug run measured:
 
 These are observed emulator samples, not timing guarantees.
 
+For the larger, in-memory 5,000/50,000-product CPU diagnostic, see
+[large-catalog search measurement](reviews/large-catalog-search-measurement.md).
+It complements the persisted test but does not measure screen responsiveness.
+
 Prepared scanning fits the measured local catalog and preserves arbitrary text
 substring behavior without maintaining another durable index. It remains O(n)
 in catalog size, with O(n) prepared memory. Revisit a candidate index such as
