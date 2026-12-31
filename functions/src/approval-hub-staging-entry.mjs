@@ -4,8 +4,9 @@ import {onDocumentCreated} from 'firebase-functions/v2/firestore'
 import {onSchedule} from 'firebase-functions/v2/scheduler'
 import {logger} from 'firebase-functions'
 import {makeApprovalCallables} from './approval-callable.mjs'
+import {makeAdminGrantCallable} from './admin-grant-callable.mjs'
 import {dispatchApprovalNotificationPage,dispatchDueApprovalNotifications} from './approval-notification-outbox.mjs'
-import {makeApprovalHubStagingOptions,makeApprovalNotificationStagingOptions,
+import {makeApprovalHubStagingOptions,makeApprovalNotificationStagingOptions,makeIamGrantStagingOptions,
   APPROVAL_HUB_STAGING_ACCOUNT,APPROVAL_NOTIFY_STAGING_ACCOUNT} from './approval-hub-staging-runtime.mjs'
 
 const enabled=defineString('BIKEPART_APPROVAL_HUB_ENABLED',{default:'false'})
@@ -22,6 +23,11 @@ export const approvalHubDetail=handlers.approvalHubDetail
 export const approvalHubList=handlers.approvalHubList
 export const approvalHubBindNotificationBegin=handlers.approvalHubBindNotificationBegin
 export const approvalHubBindNotificationFinish=handlers.approvalHubBindNotificationFinish
+// Source packaging only. Deploy verified Rules denial before independently
+// approved activation; no revisionless active-member migration is assumed.
+export const iamUpdateGrant=makeAdminGrantCallable(()=>makeIamGrantStagingOptions({
+  env:{...process.env,BIKEPART_APPROVAL_HUB_ENABLED:enabled.value()},serviceAccount:APPROVAL_HUB_STAGING_ACCOUNT
+}),{serviceAccount:APPROVAL_HUB_STAGING_ACCOUNT})
 
 function notificationRuntime(){
   if(enabled.value()!=='true'||notifyEnabled.value()!=='true')return null

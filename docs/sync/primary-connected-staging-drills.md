@@ -26,3 +26,16 @@ Use only after the exact reviewed code and matching Staging Functions/rules are 
 - Staff/Owner with Checkout can use the selected primary without Admin logged in; only Admin can change assignment/recover. Revoked membership or replaced installation cannot execute stale operations.
 - Crash/restart during pending request, count save, seal, or activation: exact durable retry or safe recovery, no double write. A wiped Room store retaining a signing key is not a lost-response recovery; do not recreate active authority.
 - Test full catalog setup and existing follower rebind at 50k synthetic products. Separate local Room measurements from actual network/photo throughput. Keep all results with exact app/Functions/rules commit and device/Android version.
+
+
+## 5. IAM and Approval Hub (only after separately approved Staging cutover)
+Follow the [IAM Rules-first rollout](../reviews/iam-final-cutover.md); do not use these drills to authorize deployment or reset. Use the exact signed app and server/rules commit, current Admin and verified synthetic Owner/Staff on two phones.
+
+- Before enabling, verify the old client cannot create/update/delete another membership; the pending signup, membership reads and self device registrations still work. Review and prepare valid existing revisionless Owner/Staff, prove protected Admin and pending records unchanged, and stop on malformed records.
+- Request shop access as a verified pending applicant, receive Admin notification/in-app request, approve exact role/grants, and verify the user enters only after verified membership refresh. Repeat with rejection/cancel/expiry and disabled notifications; inbox remains authoritative.
+- Request a missing known permission as an active Staff/Owner, approve only the specified delta, verify no other grant or role changes. Approve or save conflicting edits concurrently; exactly one revision wins, stale intent must refresh. Owner's inherited Checkout remains effective.
+- In Google account → Manage access on the verified Admin phone, change a grant and revoke access. Lost response/restart must recover the same operation, not duplicate; account/access loss removes protected UI. Admin cannot edit own/Admin membership. Revoked active member cannot begin restricted new connected work.
+- While primary is genuinely offline, verify only previously authorized local work under the strict primary protocol; no new grant is created offline. Reconnect, reverify role and current authority, reconcile accepted queued receipts without duplicate stock deduction and block newly denied work. Disconnect primary with pending requests and verify secondary cannot bypass stock ownership.
+- Request primary-device selection/replacement through Approval Hub. The approval alone never activates stock authority. Confirm the existing drain/seal/recovery gates and no second stock writer. Notification miss or stale tap opens only authoritative verified request detail; do not trust notification payload to grant access.
+
+Record exact revision, operation/event evidence, UI screenshots and device/Android versions. If any drill fails, keep production off and don't reopen the obsolete writer.

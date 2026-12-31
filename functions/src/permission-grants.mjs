@@ -1,6 +1,6 @@
-// INACTIVE SOURCE ONLY. No deployed callable or approval effect imports this module.
-// Caller must first verify actor identity and resolve the shop on the server;
-// the coordinated Rules cutover must disable all legacy grant writers.
+// Shared authoritative grant writer for the mediated Admin callable and typed
+// Approval Hub effects. The caller verifies identity and resolves the shop
+// on the server; hosted activation requires verified unconditional Rules cutover.
 import { createHash } from 'node:crypto'
 import { isKnownPermission, isRequestablePermission, mayGrantPermission, allowsPermission, IAM_SCHEMA_VERSION } from './permission-registry.mjs'
 

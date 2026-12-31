@@ -27,5 +27,5 @@ const packagePath=join(out,'functions/package.json'),pkg=JSON.parse(readFileSync
 pkg.main='src/approval-hub-staging-entry.mjs'
 writeFileSync(packagePath,JSON.stringify(pkg,null,2)+'\n')
 writeFileSync(join(out,'firebase.json'),JSON.stringify({functions:[{source:'functions',codebase:'approval-hub-staging',runtime:'nodejs22',ignore:['node_modules','*-debug.log']}]},null,2)+'\n')
-writeFileSync(join(out,'BUILD_PROVENANCE.json'),JSON.stringify({commit,project:'bikepart-staging-97',codebase:'approval-hub-staging',activationDefault:false,notificationsDefault:false,deployed:false},null,2)+'\n')
+writeFileSync(join(out,'BUILD_PROVENANCE.json'),JSON.stringify({commit,project:'bikepart-staging-97',codebase:'approval-hub-staging',activationDefault:false,notificationsDefault:false,grantWriterProtocol:1,revisionlessTransitionDefault:false,legacyRulesCutoverRequired:true,deployed:false},null,2)+'\n')
 console.log(JSON.stringify({localArtifact:out,commit,project:'bikepart-staging-97',deployed:false}))

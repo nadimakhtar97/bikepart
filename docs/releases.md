@@ -95,6 +95,8 @@ an approved release candidate. Follow the
 [production-readiness audit](reviews/production-readiness.md) and
 [physical Staging drills](sync/primary-connected-staging-drills.md) first.
 
+**IAM and Approval Hub are a separate release gate.** Source merge and local synthetic tests do not enable either hosted runtime. Follow the [IAM Rules-first cutover, revision preparation and rollout guide](reviews/iam-final-cutover.md), then the physical two-phone Staging acceptance drills before an approved production release. Do not reopen legacy direct membership writes to bypass a disabled or unverified callable.
+
 1. Increase `versionCode` and set `versionName` in `app/build.gradle.kts`.
    Every distributed update must use a larger version code.
 2. Commit and push the version change to `main`.

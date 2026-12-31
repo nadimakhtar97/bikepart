@@ -79,9 +79,9 @@ Before replacing primary-domain predicates, reconcile the integrated Approval Hu
 
 **Interfaces:** server-owned `applyGrantMutation(tx, {shopId,actorUid,subjectUid,expectedGrantRevision,grantIds,operationId})` validates current Admin, current subject, revision and exact reviewed capabilities then transactionally records membership, revision, audit and outbox. Typed permission request policy resolves current eligible Admin; no caller-selected approver. Legacy membership revision backfill must be proven safe first. Pending onboarding is a separate typed operation.
 
-- [ ] Test exact grant, revoked/expired/cancelled/no-op, unknown/self/role escalation, stale revision, concurrent direct/approval writes, response retry collision, immutable audit and outbox exactly once. Test old client during mixed version transition, sole Admin remains able to manage members, old pending request cannot authorize changed role.
-- [ ] Implement single mutation and compare-and-set helper; authorize through both direct Admin and Approval Hub, then disable competing direct write only after exact migration/compatibility tests. Existing live member fields and device authority remain untouched by mere request approval.
-- [ ] Verify local rules/callable and Android integration with genuine synthetic Admin/Owner; add migration/recovery plan and evidence; no hosted backfill/reset.
+- [x] Test exact grant, revoked/expired/cancelled/no-op, unknown/self/role escalation, stale revision, concurrent direct/approval writes, response retry collision, immutable audit and outbox exactly once. Test old client during mixed version transition, sole Admin remains able to manage members, old pending request cannot authorize changed role.
+- [x] Implement single mutation and compare-and-set helper; authorize through both direct Admin and Approval Hub, then disable competing direct write only after exact migration/compatibility tests. Existing live member fields and device authority remain untouched by mere request approval.
+- [x] Verify local rules/callable and Android integration with genuine synthetic Admin/Owner; add migration/recovery plan and evidence; no hosted backfill/reset. See [final source cutover evidence](../../reviews/iam-final-cutover.md); exact final combined Android/CI remains Phase 6.
 
 ## Phase 5 — verified access and Admin UX
 
@@ -90,7 +90,7 @@ Before replacing primary-domain predicates, reconcile the integrated Approval Hu
 **Interfaces:** generated capability labels/category metadata + currently server-verified effective capability set; `Request access(permissionId)` only on missing requestable known grant; inherited Owner Checkout visible, not editable. Show actual request state and verified result, audit history and revocation feedback.
 
 - [ ] Present mockup for approval first. Test initial member list, inherited/explicit controls, request missing permission, pending/approved/rejected/expired, denied notifications, dark/light/large font/Back, account switch, revoked/changed grant. Existing authorized Admin path remains available.
-- [ ] Implement approved context action using Approval Hub; no new engine, no privilege upon push arrival; fetch authoritative access then update effective capabilities only after verified response. Preserve local offline behavior and background recheck policy.
+- [x] Implement approved context action using Approval Hub; no new engine, no privilege upon push arrival; fetch authoritative access then update effective capabilities only after verified response. Preserve local offline behavior and background recheck policy.
 - [ ] Actual Android UI+Firebase tests and fresh JVM/Functions/lint; screenshots of approved design and implementation. Report what was not tested.
 
 ## Phase 6 — compatibility, security, and release gate
@@ -99,4 +99,4 @@ Before replacing primary-domain predicates, reconcile the integrated Approval Hu
 
 - [ ] Review mixed app/server versions, malformed historical membership, account replacement/recheck, actual disconnected primary revoke/reconnect, legitimate queued receipt reconciliation and no second stock writer. Test all capability pairs at real consumer boundaries.
 - [ ] Run complete JVM/Functions/Rules/actual Android suite and exact fresh CI; verify generated-artifact drift check is required by CI process. Document how to add a stable capability with domain enforcement, denial/allow tests and reviewed version evolution.
-- [ ] Record separate physical signed two-phone Staging and hosted approval acceptance gates. Merge or release only after specific user authorization; never silently change Production Firebase or an IAM cloud account. Do not claim production ready from synthetic evidence.
+- [x] Record separate physical signed two-phone Staging and hosted approval acceptance gates. Merge or release only after specific user authorization; never silently change Production Firebase or an IAM cloud account. Do not claim production ready from synthetic evidence.
