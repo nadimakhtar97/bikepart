@@ -22,8 +22,9 @@ class DevicePrintJournal @Inject constructor(@ApplicationContext context: Contex
     companion object { private val lock = Any() }
     private val file = AtomicFile(File(context.noBackupFilesDir, "label-output"))
     override fun pending(): String? = synchronized(lock) {
-        try { file.openRead().use { it.readBytes().toString(Charsets.UTF_8) } }
-        catch (_: java.io.FileNotFoundException) { null }
+        readPrintRecord(file.baseFile) {
+            file.openRead().use { it.readBytes().decodeToString(throwOnInvalidSequence = true) }
+        }
     }
     override fun record(description: String) = synchronized(lock) {
         val stream = file.startWrite()

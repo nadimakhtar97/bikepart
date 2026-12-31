@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -37,10 +41,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import com.nadim.bikepart.R
@@ -130,7 +132,7 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
     session: PrinterSession? = null,
     onOpenPrinter: () -> Unit = {},
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     var mediaName by rememberSaveable(shop.datasetId, product.id) { mutableStateOf(shop.labelPreferences.media.name) }
     var copies by rememberSaveable(shop.datasetId, product.id) { mutableStateOf(shop.labelPreferences.copies.toString()) }
     var reviewing by rememberSaveable(shop.datasetId, product.id) { mutableStateOf(false) }
@@ -140,20 +142,30 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
     val content = remember(shop, product) { shop.labelContent(product) }
     val fits = content.fitment?.let { stringResource(R.string.label_fits, it) }
     val bitmap = remember(content, payload, media, fits) { renderProductLabel(content, payload, media, fits) }
-    val preview: @Composable () -> Unit = {
+    fun changed() { reviewing = false; validation = null; onChange() }
+    val preview: @Composable (Boolean) -> Unit = { canEdit ->
         ShopGroup {
-            Text(stringResource(R.string.label_preview_section),
-                style = MaterialTheme.typography.titleMedium)
+            val dimensions = stringResource(R.string.label_dimensions, media.widthMm, media.heightMm)
+            if (reviewing) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.copies, media.rollName(), context.copyQuantity(copies.toLong())),
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(dimensions, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(enabled = canEdit, onClick = { changed() }) { Text(stringResource(R.string.label_edit)) }
+                }
+            } else {
+                LabelPair(stringResource(R.string.label_preview_section), dimensions)
+            }
             Image(remember(bitmap) { bitmap.asImageBitmap() },
                 contentDescription = stringResource(R.string.product_label_qr, product.title),
                 filterQuality = FilterQuality.None,
                 modifier = Modifier.fillMaxWidth().aspectRatio(media.widthMm.toFloat() / media.heightMm)
                     .clip(MaterialTheme.shapes.small))
-            Text(if (reviewing) stringResource(R.string.copies, stringResource(media.label), copies.toLong())
-                else product.title, style = MaterialTheme.typography.bodyMedium)
+            if (!reviewing) Text(product.title, style = MaterialTheme.typography.bodyMedium)
         }
     }
-    fun changed() { reviewing = false; validation = null; onChange() }
     if (reviewing) {
         key(bitmap, copies, media) {
             LabelPrintControls(media, copies.toLong(), product.title, bitmap, usbAccess, createPrinter, session, onOpenPrinter,
@@ -177,21 +189,23 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
             Column(Modifier.selectableGroup()) {
                 LabelMedia.entries.forEach { option ->
                     val selected = media == option
-                    ShopListRow(
-                        title = stringResource(option.label),
-                        selected = selected,
-                        enabled = !busy,
-                        role = Role.RadioButton,
-                        onClick = { mediaName = option.name; changed() },
-                        leading = { RadioButton(selected, onClick = null, enabled = !busy) },
-                        wrapText = true,
-                        minHeight = ShopSpacing.touchTarget,
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected, enabled = !busy, role = Role.RadioButton) {
+                            mediaName = option.name
+                            changed()
+                        }.heightIn(min = ShopSpacing.touchTarget).padding(vertical = ShopSpacing.small),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium),
+                    ) {
+                        RadioButton(selected, onClick = null, enabled = !busy)
+                        LabelPair(option.rollName(), stringResource(R.string.label_dimensions, option.widthMm, option.heightMm))
+                    }
                 }
             }
             val count = copies.trim().toLongOrNull()
             val copiesError = validation ?: error?.takeIf { it.field == ProductField.LabelCopies }?.message
-            Row(Modifier.fillMaxWidth().bringIntoViewRequester(requester), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().bringIntoViewRequester(requester), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
                 CopyStep("−", R.string.label_decrease, !busy && count != null && count > 1) {
                     copies = (count!! - 1).toString(); changed()
                 }
@@ -204,18 +218,16 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
                 }
             }
             val saved = shop.labelPreferences
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.saved_default_copies, stringResource(saved.media.label), saved.copies),
-                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodyMedium)
-                if (saved.media != media || saved.copies != count) {
-                    TextButton(enabled = !busy, onClick = { save(media, copies) }, modifier = Modifier.weight(0.8f)) {
-                        Text(stringResource(R.string.label_save_preferences))
-                    }
+            Text(stringResource(R.string.saved_default_copies, saved.media.rollName(), context.copyQuantity(saved.copies)),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            if (saved.media != media || saved.copies != count) {
+                TextButton(enabled = !busy, onClick = { save(media, copies) }, contentPadding = PaddingValues(ShopSpacing.tiny)) {
+                    Text(stringResource(R.string.label_save_preferences))
                 }
             }
         }
-        preview()
+        preview(false)
         ShopListRow(
             title = stringResource(R.string.printer_settings),
             supporting = stringResource(R.string.printer_summary),
@@ -233,7 +245,42 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
 @Composable
 private fun CopyStep(symbol: String, @androidx.annotation.StringRes description: Int, enabled: Boolean, step: () -> Unit) {
     val label = stringResource(description)
-    IconButton(onClick = step, enabled = enabled, modifier = Modifier.size(ShopSpacing.touchTarget)) {
+    FilledTonalIconButton(onClick = step, enabled = enabled, modifier = Modifier.size(ShopSpacing.touchTarget),
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )) {
         Text(symbol, Modifier.clearAndSetSemantics { contentDescription = label }, style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+private fun LabelMedia.rollName() = stringResource(when (this) {
+    LabelMedia.Package -> R.string.label_package
+    LabelMedia.SharedBin -> R.string.label_shared_bin
+})
+
+/** Keep the full legacy count visible even when a saved value exceeds today's batch limit. */
+internal fun android.content.Context.copyQuantity(count: Long): String =
+    resources.getQuantityString(R.plurals.label_quantity, count.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), count)
+
+/** At larger font sizes stack values below their labels so neither column gets squeezed. */
+@Composable
+internal fun LabelPair(label: String, value: String) {
+    val large = LocalDensity.current.fontScale >= 1.3f
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val name: @Composable () -> Unit = { Text(label, style = MaterialTheme.typography.titleMedium) }
+        val detail: @Composable () -> Unit = {
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (large || maxWidth < 240.dp) {
+            Column { name(); detail() }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                Box(Modifier.weight(1f)) { name() }
+                detail()
+            }
+        }
     }
 }

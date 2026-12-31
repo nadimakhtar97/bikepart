@@ -22,7 +22,7 @@ class LabelPrintingTest {
         val restarted = LabelPrinter(journal)
         restarted.send("remaining", 9, byteArrayOf(9), CopyTransport { copiesSent++ }) { false }
         assertEquals(1, copiesSent)
-        restarted.inspected()
+        restarted.inspected(checkNotNull(restarted.pending()))
         assertNull(restarted.pending())
     }
 
@@ -76,7 +76,7 @@ class LabelPrintingTest {
         assertNotNull(marker)
         printer.send("SKU 123 · 3 copies", 3, byteArrayOf(1), broken) { false }
         assertEquals(1, transfers)
-        printer.inspected()
+        printer.inspected(checkNotNull(printer.pending()))
         val output = mutableListOf<Byte>()
         val result = printer.send("SKU 123 · 2 remaining", 2, byteArrayOf(7), CopyTransport { output.addAll(it.toList()) }) { false }
         assertEquals(listOf<Byte>(7, 7), output)

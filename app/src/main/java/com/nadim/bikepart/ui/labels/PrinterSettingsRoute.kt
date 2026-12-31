@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -23,6 +27,7 @@ import timber.log.Timber
 /** Selection is local to this installation. A failed read or write never implies a usable printer. */
 @Composable
 internal fun PrinterSettingsRoute(shop: ShopSnapshot, model: ShopViewModel, busy: Boolean) {
+    val context = LocalContext.current
     val session = remember(model, shop.datasetId) { model.printerSession(shop) }
     var selection by remember(session) { mutableStateOf<SelectionState?>(null) }
     var failed by remember(session) { mutableStateOf(false) }
@@ -55,7 +60,8 @@ internal fun PrinterSettingsRoute(shop: ShopSnapshot, model: ShopViewModel, busy
             else -> CircularProgressIndicator()
         }
     }) {
-        ShopGroup(stringResource(R.string.printer_phone)) {
+        ShopGroup {
+            PrinterHeading(R.drawable.ic_phone, R.string.printer_phone)
             val printer = PrintProfiles.te244
             for ((label, value) in listOf(
                 R.string.printer_model to "TSC ${printer.model}",
@@ -63,10 +69,7 @@ internal fun PrinterSettingsRoute(shop: ShopSnapshot, model: ShopViewModel, busy
                 R.string.printer_resolution to stringResource(R.string.printer_dpi, printer.dpi),
                 R.string.printer_language to printer.protocol,
             )) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-                    Text(stringResource(label), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(value, style = MaterialTheme.typography.titleMedium)
-                }
+                LabelPair(stringResource(label), value)
                 HorizontalDivider()
             }
             Text(stringResource(R.string.printer_fixed))
@@ -75,14 +78,24 @@ internal fun PrinterSettingsRoute(shop: ShopSnapshot, model: ShopViewModel, busy
                     color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
-        ShopGroup(stringResource(R.string.printer_calibration)) {
+        ShopGroup {
+            PrinterHeading(R.drawable.ic_settings, R.string.printer_calibration)
             Text(stringResource(R.string.printer_calibrate))
         }
-        ShopGroup(stringResource(R.string.printer_default)) {
+        ShopGroup {
+            PrinterHeading(R.drawable.ic_inventory, R.string.printer_default)
             val saved = shop.labelPreferences
-            Text(stringResource(R.string.copies, stringResource(saved.media.label), saved.copies))
+            Text(stringResource(R.string.copies, stringResource(saved.media.label), context.copyQuantity(saved.copies)))
             Text(stringResource(R.string.printer_change))
         }
         Text(stringResource(R.string.printer_local))
+    }
+}
+
+@Composable
+internal fun PrinterHeading(@androidx.annotation.DrawableRes icon: Int, @androidx.annotation.StringRes title: Int, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
+        Icon(painterResource(icon), contentDescription = null, tint = color)
+        Text(stringResource(title), Modifier.semantics { heading() }, color = color, style = MaterialTheme.typography.titleMedium)
     }
 }
