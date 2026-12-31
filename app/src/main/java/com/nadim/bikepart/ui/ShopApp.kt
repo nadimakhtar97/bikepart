@@ -175,7 +175,8 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
     updater: @Composable () -> AppUpdater = { viewModel<UpdateViewModel>().updater },
     reminders: @Composable () -> UpdateReminders = { viewModel<UpdateViewModel>().reminders },
     installer: @Composable () -> AppInstaller = { viewModel<UpdateViewModel>().installer },
-    openMemberReview: Boolean = false, onMemberReviewHandled: () -> Unit = {}) {
+    openMemberReview: Boolean = false, onMemberReviewHandled: () -> Unit = {},
+    openApprovalHint: Map<String, String>? = null, onApprovalHintHandled: (Map<String, String>) -> Unit = {}) {
     val access by model.access.collectAsStateWithLifecycle()
     val membership = access.membership
     val ownProfileRow by model.ownMemberProfile.collectAsStateWithLifecycle()
@@ -232,7 +233,7 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
                     if (ready && workspaceKey != null) SideEffect { hadReadyWorkspace = true }
                     if (ready) {
                         val shopContent: @Composable () -> Unit = {
-                            AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled, workspaceKey, cameraRecovery)
+                            AuthorizedShopApp(model, authorized, camera, labelUsb, updater, reminders, installer, openMemberReview, onMemberReviewHandled, workspaceKey, cameraRecovery, openApprovalHint, onApprovalHintHandled)
                         }
                         // Use the normal loading/error content before the dataset is known.
                         if (workspaceKey == null) shopContent()
@@ -308,6 +309,8 @@ private fun AuthorizedShopApp(
     onMemberReviewHandled: () -> Unit,
     cameraWorkspaceKey: String?,
     cameraRecovery: CameraRecoveryStore,
+    openApprovalHint: Map<String, String>?,
+    onApprovalHintHandled: (Map<String, String>) -> Unit,
 ) {
     val unlock = remember(membership.uid, membership.role) { com.nadim.bikepart.diagnostics.DiagnosticUnlock() }
     var diagnosticsUnlocked by remember(membership.uid, membership.role) { mutableStateOf(false) }
@@ -428,6 +431,18 @@ private fun AuthorizedShopApp(
             navigateTo(Screen.GoogleAccount)
         }
         if (openMemberReview) onMemberReviewHandled()
+    }
+    LaunchedEffect(openApprovalHint, membership, approvalHubEnabled, remoteAccessVerified, checkoutAccess.status, busy, approvalBusy) {
+        val data = openApprovalHint ?: return@LaunchedEffect
+        if (!approvalHubEnabled) { onApprovalHintHandled(data); return@LaunchedEffect }
+        if (!remoteAccessVerified || checkoutAccess.status != com.nadim.bikepart.sync.ShopAccess.Status.Verified || busy || approvalBusy) return@LaunchedEffect
+        val hint = com.nadim.bikepart.notifications.ApprovalNotificationHint.parse(data)
+        try {
+            val id = hint?.let { model.resolveApprovalNotification(it) }
+            if (id != null) navigateTo(Screen.ApprovalRequest(id))
+            onApprovalHintHandled(data)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { onApprovalHintHandled(data) }
     }
     val currentRoute by rememberUpdatedState(route)
     val currentReceiptShareId by rememberUpdatedState(selectedId)

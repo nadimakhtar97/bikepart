@@ -9,6 +9,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.notifications.*
 import com.nadim.bikepart.sync.*
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.util.UUID
@@ -40,6 +41,8 @@ class ApprovalHubOwnerRequestTest : VerifiedActivityTest() {
         val adminAuth = FirebaseAuth.getInstance(adminApp).apply { useEmulator("127.0.0.1", 9099) }
         val alias = "approval-owner-route-${UUID.randomUUID()}"
         val signer = PrimaryCheckoutDeviceKeyStore(alias).createForEnrollment()
+        val notificationSigner = PrimaryCheckoutDeviceKeyStore(APPROVAL_NOTIFICATION_KEY_ALIAS).createForEnrollment()
+        val notificationStore = ApprovalNotificationRegistrationStore.forPhone(context)
         try {
             lateinit var admin: ApprovalHubClient
             runBlocking {
@@ -77,7 +80,7 @@ class ApprovalHubOwnerRequestTest : VerifiedActivityTest() {
                         PrimaryCheckoutHttpTransport(auth, member.uid, project, 5001, SignedCallableFamily.ApprovalHub))
                 }
             }
-            ActivityScenario.launch(MainActivity::class.java).use {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 compose.waitUntil(30_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("More").performClick()
                 compose.onNodeWithText("Sync status").performScrollTo().performClick()
@@ -98,19 +101,40 @@ class ApprovalHubOwnerRequestTest : VerifiedActivityTest() {
                 assertEquals("Set up counter", request.request.reason)
                 assertEquals(signer.publicIdentity.installationId, request.request.installationId)
                 runBlocking { assertFalse(repository.currentShop().hasLocalPrimaryAuthority()) }
-                runBlocking { assertEquals("APPROVED", admin.review(request.request.requestId, request.revision, "APPROVED", "").status) }
-                compose.onNodeWithText("Refresh").performClick()
+                val registered = runBlocking {
+                    val token = "synthetic-route-token-${UUID.randomUUID()}"
+                    val client = ApprovalNotificationBindingClient(request.request.scope, ownerUid,
+                        PrimaryCheckoutHttpTransport(auth, ownerUid, project, 5001, SignedCallableFamily.ApprovalHub))
+                    ApprovalNotificationRegistration(notificationStore).ensure(ownerUid, request.request.scope,
+                        notificationSigner.publicIdentity.installationId, token, { auth.currentUser?.uid == ownerUid }) {
+                        client.bind(token, notificationSigner)
+                    }
+                } ?: error("Local notification binding failed")
+                // Leave the detail first. A synthetic notification intent must
+                // return to the verified result via MainActivity's actual entry.
+                compose.onNodeWithContentDescription("Back").performClick()
+                compose.waitUntil(30_000) { compose.onAllNodesWithText("My request").fetchSemanticsNodes().isEmpty() }
+                val approved = runBlocking { admin.review(request.request.requestId, request.revision, "APPROVED", "") }
+                assertEquals("APPROVED", approved.status)
+                val hint = ApprovalNotificationHint(request.request.requestId, approved.revision, registered.bindingId)
+                // Invoke the actual new-intent entry on the ActivityScenario's instance.
+                // Starting a second task instance made the instrumentation close wait
+                // on the original PAUSED activity, after all business assertions passed.
+                scenario.onActivity { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, ApprovalNotificationTap.intent(it, hint)) }
+                compose.waitUntil(30_000) { compose.onAllNodesWithText("My request").fetchSemanticsNodes().isNotEmpty() }
                 compose.waitUntil(30_000) {
                     compose.onAllNodes(hasText("Activate this phone") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }
+                scenario.onActivity { assertNull(ApprovalNotificationTap.parse(it.intent)) }
                 runBlocking { assertFalse(repository.currentShop().hasLocalPrimaryAuthority()) }
                 compose.onNodeWithText("Activate this phone").performScrollTo().performClick()
                 compose.waitUntil(30_000) { compose.onAllNodesWithText("Primary phone ready").fetchSemanticsNodes().isNotEmpty() }
                 runBlocking { assertTrue(repository.currentShop().hasLocalPrimaryAuthority()) }
             }
         } finally {
+            notificationStore.clear()
             adminAuth.signOut(); adminApp.delete()
-            java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
+            java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias); deleteEntry(APPROVAL_NOTIFICATION_KEY_ALIAS) }
         }
     }
 }

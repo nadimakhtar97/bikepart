@@ -341,6 +341,31 @@ class ShopViewModel @Inject internal constructor(
         }
     }
 
+    /** A notification only names a target. Re-fetch it with the current
+     * authenticated workspace, and ensure the binding survived the roundtrip. */
+    internal suspend fun resolveApprovalNotification(hint: com.nadim.bikepart.notifications.ApprovalNotificationHint): String? {
+        val opened = readyShop.value ?: return null
+        val account = access.value
+        val member = account.membership ?: return null
+        val revision = accessRevision
+        fun current() = approvalHubEnabled && workspaceServerVerified.value && phoneSetup.value == PhoneSetup.Ready &&
+            accessRevision == revision && readyShop.value === opened && access.value == account && auth.currentUser?.uid == member.uid
+        if (!current()) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val signer = com.nadim.bikepart.sync.PrimaryCheckoutDeviceKeyStore(
+                com.nadim.bikepart.notifications.APPROVAL_NOTIFICATION_KEY_ALIAS).existing() ?: return@withContext null
+            val store = com.nadim.bikepart.notifications.ApprovalNotificationRegistrationStore.forPhone(context)
+            if (!store.matches(hint, member.uid, signer.publicIdentity.installationId, System.currentTimeMillis())) return@withContext null
+            approvalHub { client ->
+                com.nadim.bikepart.notifications.ApprovalNotificationTap.resolve(hint, store, member.uid,
+                    signer.publicIdentity.installationId, client.scope, System::currentTimeMillis, ::current) { id ->
+                    val record = client.detail(id)
+                    com.nadim.bikepart.notifications.VerifiedApprovalNotificationTarget(record.request.scope, record.request.requestId, record.revision)
+                }
+            }
+        }
+    }
+
     internal val primaryCheckoutStatus get() = syncCoordinator.primaryCheckoutStatus
     private val _primaryDeviceSetup = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryDeviceSetupState?>(null)
     internal val primaryDeviceSetup = _primaryDeviceSetup.asStateFlow()
