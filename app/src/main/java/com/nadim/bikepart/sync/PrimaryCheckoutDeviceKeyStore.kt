@@ -74,6 +74,17 @@ internal class PrimaryCheckoutDeviceSigner(
         return Base64.getUrlEncoder().withoutPadding().encodeToString(signature)
     }
 
+    /** Notification-only purpose; signing this never enrolls stock authority. */
+    fun signNotificationBinding(challenge: NotificationBindingChallenge): String {
+        require(challenge.installationId == publicIdentity.installationId)
+        val signature = Signature.getInstance("SHA256withECDSA").run {
+            initSign(privateKey)
+            update(challenge.canonicalBytes())
+            sign()
+        }
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(signature)
+    }
+
     fun signActivation(challenge: PrimaryActivationChallenge): String {
         require(challenge.installationId == publicIdentity.installationId)
         val signature = Signature.getInstance("SHA256withECDSA").run {

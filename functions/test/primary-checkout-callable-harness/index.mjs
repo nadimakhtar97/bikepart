@@ -57,3 +57,6 @@ export const approvalHubDecision=approvals.approvalHubDecision
 export const approvalHubCancel=approvals.approvalHubCancel
 export const approvalHubDetail=approvals.approvalHubDetail
 export const approvalHubList=approvals.approvalHubList
+
+export const approvalHubBindNotificationBegin=approvals.approvalHubBindNotificationBegin
+export const approvalHubBindNotificationFinish=approvals.approvalHubBindNotificationFinish

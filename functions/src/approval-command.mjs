@@ -1,4 +1,5 @@
 import { approvalError,approvalId,approvalText,exactApprovalShape,parseApprovalCreate } from './approval-policy.mjs'
+import { parseNotificationBindingCommand } from './approval-notification-contract.mjs'
 const revision=value=>Number.isSafeInteger(value)&&value>=1
 
 /** Validate client data before lazy runtime initialization. Store entrypoints
@@ -29,6 +30,8 @@ export function parseApprovalCommand(action,input){
           !Number.isSafeInteger(input.after.createdAt)||input.after.createdAt<0||!approvalId(input.after.requestId))))
         approvalError('invalid')
       return {mode:input.mode,after:input.after===null?null:{createdAt:input.after.createdAt,requestId:input.after.requestId},limit:input.limit}
+    case 'bindNotificationBegin':
+    case 'bindNotificationFinish':return parseNotificationBindingCommand(action,input)
     default:approvalError('invalid')
   }
 }

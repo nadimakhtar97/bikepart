@@ -396,7 +396,8 @@ test('adminApprovesPendingMemberWithAlertSentAt', async () => {
 
 test('approval records, conflict locks, events and notification outbox are never direct client documents',async()=>{
   for(const path of ['approvals/synthetic-request','approvalConflictKeys/synthetic-key',
-    'approvalEvents/synthetic-event','approvalNotificationOutbox/synthetic-outbox','approvalNotificationDevices/synthetic-device']){
+    'approvalEvents/synthetic-event','approvalNotificationOutbox/synthetic-outbox','approvalNotificationDevices/synthetic-device','approvalNotificationChallenges/synthetic-challenge',
+    'approvalNotificationTokenClaims/synthetic-claim','approvalNotificationRates/synthetic-rate']){
     await write(null,path,{schemaVersion:1,status:'PENDING'})
     for(const uid of ['admin','owner','staff','inactive']){
       await denied(uid,path)

@@ -5,7 +5,9 @@ import { logger } from 'firebase-functions'
 import { submitApproval,reviewApproval,withdrawApproval } from './approval-store.mjs'
 import { getApproval,listApprovals } from './approval-inbox.mjs'
 import { parseApprovalCommand } from './approval-command.mjs'
-const actions=Object.freeze({create:submitApproval,decision:reviewApproval,cancel:withdrawApproval,detail:getApproval,list:listApprovals})
+import { beginApprovalNotificationBinding,finishApprovalNotificationBinding } from './approval-notification-binding.mjs'
+const actions=Object.freeze({create:submitApproval,decision:reviewApproval,cancel:withdrawApproval,detail:getApproval,list:listApprovals,
+  bindNotificationBegin:beginApprovalNotificationBinding,bindNotificationFinish:finishApprovalNotificationBinding})
 const errors={
   'approval-invalid':['invalid-argument','approval-invalid'],
   'approval-denied':['permission-denied','approval-denied'],

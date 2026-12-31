@@ -20,7 +20,7 @@ export function approvalText(value,max,{required=false}={}){
 export function activeApprovalMember(member){
   return member?.active===true&&['admin','owner','staff'].includes(member.role)&&Array.isArray(member.permissions)
 }
-function parseScope(scope){
+export function parseApprovalScope(scope){
   if(!exactApprovalShape(scope,['projectId','shopId','datasetId','liveEpoch','checkoutFence'])||
     !identifier(scope.projectId)||!identifier(scope.shopId)||!approvalId(scope.datasetId)||!approvalId(scope.liveEpoch)||
     !nonnegative(scope.checkoutFence))approvalError('invalid')
@@ -81,7 +81,7 @@ export function parseApprovalCreate(input){
     !approvalId(input.requestId))approvalError('invalid')
   const policy=policyFor(input.type,input.policyVersion)
   return {requestId:input.requestId,type:input.type,policyVersion:input.policyVersion,
-    scope:parseScope(input.scope),target:policy.parseTarget(input.target),reason:approvalText(input.reason,500)}
+    scope:parseApprovalScope(input.scope),target:policy.parseTarget(input.target),reason:approvalText(input.reason,500)}
 }
 export function mayReviewApproval(record,actorUid,member){
   if(record?.schemaVersion!==1||!identifier(record.requesterUid)||!identifier(actorUid)||actorUid===record.requesterUid)return false

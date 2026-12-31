@@ -42,5 +42,18 @@ test('invalid transport input never invokes the lazy trusted runtime',async()=>{
   await assert.rejects(()=>approvalCallableHandler(options,'create')({data:{}}),error=>error.code==='permission-denied')
   assert.equal(calls,0)
   assert.deepEqual(Object.keys(makeApprovalCallables({})).sort(),
-    ['approvalHubCancel','approvalHubCreate','approvalHubDecision','approvalHubDetail','approvalHubList'])
+    ['approvalHubBindNotificationBegin','approvalHubBindNotificationFinish','approvalHubCancel','approvalHubCreate','approvalHubDecision','approvalHubDetail','approvalHubList'])
+})
+
+test('notification transport rejects caller supplied account, malformed hash and token before runtime initialization',async()=>{
+  const x=fixture(),scope=x.input.scope
+  let initialized=0
+  const opts=()=>{initialized++;throw Error('runtime must not initialize')}
+  const req={auth:{uid:x.uid},rawRequest:{headers:{authorization:'Bearer synthetic'}}}
+  const begin={scope,publicKeySpki:x.enrollment.publicKeySpki,tokenHash:'a'.repeat(64),operation:'bind'}
+  const finish={scope,challengeId:randomUUID(),token:'synthetic-token',signature:x.signature}
+  for(const [action,data] of [['bindNotificationBegin',{...begin,uid:'forged'}],['bindNotificationBegin',{...begin,tokenHash:'bad'}],
+    ['bindNotificationFinish',{...finish,token:'with spaces'}],['bindNotificationFinish',{...finish,actorUid:'forged'}]])
+    await assert.rejects(()=>approvalCallableHandler(opts,action)({...req,data}),error=>error.code==='invalid-argument')
+  assert.equal(initialized,0)
 })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { generateKeyPairSync,randomUUID,sign } from 'node:crypto'
+import { createHash,generateKeyPairSync,randomUUID,sign } from 'node:crypto'
 import { getAuth } from 'firebase-admin/auth'
 import { initializeApp } from 'firebase-admin/app'
 import { fixture,db,project } from './helpers.mjs'
@@ -423,4 +423,100 @@ test('authorized inbox returns only bounded current requester name and role, nev
   await assert.rejects(()=>getApproval(x.opts(x.staff),{requestId:x.input.requestId}),getError('denied'))
   await x.shop.collection('members').doc(x.owner.localId).update({displayName:'bad\u202ename'})
   assert.deepEqual((await getApproval(x.opts(x.admin),{requestId:x.input.requestId})).requesterDisplay,{name:null,role:'owner'})
+})
+
+const notificationTokenHash=token=>createHash('sha256').update(token).digest('hex')
+function notificationKey(){
+  const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+  const publicKeySpki=keys.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  return {...keys,publicKeySpki,installationId:readDeviceKey(publicKeySpki).installationId}
+}
+async function beginNotification(x,actor,key,token,operation='bind'){
+  const {beginApprovalNotificationBinding,notificationBindingProofBytes}=await import('../src/approval-notification-binding.mjs')
+  const challenge=await beginApprovalNotificationBinding(x.opts(actor),{
+    scope:x.input.scope,publicKeySpki:key.publicKeySpki,tokenHash:notificationTokenHash(token),operation
+  })
+  return {challenge,command:{scope:x.input.scope,challengeId:challenge.challengeId,token,
+    signature:sign('sha256',notificationBindingProofBytes(challenge),key.privateKey).toString('base64url')}}
+}
+
+test('notification bind verifies current Auth and key, rotates accounts and refuses stale replay',async()=>{
+  const {finishApprovalNotificationBinding}=await import('../src/approval-notification-binding.mjs')
+  const x=await setup(),key=notificationKey(),token='synthetic-notifier-token'
+  const first=await beginNotification(x,x.admin,key,token)
+  assert.equal(first.challenge.tokenHash,notificationTokenHash(token))
+  assert.equal(first.challenge.expectedBindingId,null)
+  await assert.rejects(()=>finishApprovalNotificationBinding(x.opts(x.owner),first.command),getError('denied'))
+  const forged={...first.command,signature:sign('sha256',Buffer.from('wrong-key'),notificationKey().privateKey).toString('base64url')}
+  await assert.rejects(()=>finishApprovalNotificationBinding(x.opts(x.admin),forged),getError('denied'))
+  await assert.rejects(()=>finishApprovalNotificationBinding(x.opts(x.admin),{...first.command,token:'different'}),getError('denied'))
+  const result=await finishApprovalNotificationBinding(x.opts(x.admin),first.command)
+  assert.equal(result.installationId,key.installationId)
+  assert.ok(result.bindingId)
+  assert.equal(Object.hasOwn(result,'token'),false)
+  const device=x.shop.collection('approvalNotificationDevices').doc(key.installationId)
+  assert.equal((await device.get()).data().uid,x.admin.localId)
+  assert.deepEqual(await finishApprovalNotificationBinding(x.opts(x.admin),first.command),result)
+  const other=notificationKey(),conflict=await beginNotification(x,x.second,other,token)
+  await assert.rejects(()=>finishApprovalNotificationBinding(x.opts(x.second),conflict.command),getError('conflict'))
+  // Same physical key switches to another currently authorized account.
+  const switched=await beginNotification(x,x.owner,key,token)
+  assert.equal(switched.challenge.expectedBindingId,result.bindingId)
+  const current=await finishApprovalNotificationBinding(x.opts(x.owner),switched.command)
+  assert.notEqual(current.bindingId,result.bindingId)
+  assert.equal((await device.get()).data().uid,x.owner.localId)
+  await assert.rejects(()=>finishApprovalNotificationBinding(x.opts(x.admin),first.command),getError('stale'))
+})
+
+test('token rotation and signed unregister release only the exact current account binding',async()=>{
+  const {finishApprovalNotificationBinding}=await import('../src/approval-notification-binding.mjs')
+  const x=await setup(),key=notificationKey(),token='synthetic-old-notifier'
+  const old=await beginNotification(x,x.admin,key,token)
+  const bound=await finishApprovalNotificationBinding(x.opts(x.admin),old.command)
+  const otherToken='synthetic-new-notifier',rotation=await beginNotification(x,x.admin,key,otherToken)
+  const rotated=await finishApprovalNotificationBinding(x.opts(x.admin),rotation.command)
+  assert.notEqual(rotated.bindingId,bound.bindingId)
+  const claims=x.shop.collection('approvalNotificationTokenClaims')
+  assert.equal((await claims.doc(notificationTokenHash(token)).get()).exists,false)
+  assert.equal((await claims.doc(notificationTokenHash(otherToken)).get()).data().bindingId,rotated.bindingId)
+  await assert.rejects(()=>beginNotification(x,x.owner,key,otherToken,'unbind'),getError('denied'))
+  const logout=await beginNotification(x,x.admin,key,otherToken,'unbind')
+  const removed=await finishApprovalNotificationBinding(x.opts(x.admin),logout.command)
+  assert.equal(removed.bindingId,null)
+  assert.equal((await claims.doc(notificationTokenHash(otherToken)).get()).exists,false)
+  assert.equal((await x.shop.collection('approvalNotificationDevices').doc(key.installationId).get()).exists,false)
+  assert.deepEqual(await finishApprovalNotificationBinding(x.opts(x.admin),logout.command),removed)
+  const next=await beginNotification(x,x.owner,key,otherToken)
+  await finishApprovalNotificationBinding(x.opts(x.owner),next.command)
+  await assert.rejects(()=>finishApprovalNotificationBinding(x.opts(x.admin),logout.command),getError('stale'))
+})
+
+test('notification challenges expire, verify current membership/scope, and rate limit issuance',async()=>{
+  const {finishApprovalNotificationBinding}=await import('../src/approval-notification-binding.mjs')
+  const x=await setup(),key=notificationKey(),token='synthetic-limited-notifier'
+  const expired=await beginNotification(x,x.staff,key,token)
+  x.setTime(expired.challenge.expiresAt)
+  await assert.rejects(()=>finishApprovalNotificationBinding(x.opts(x.staff),expired.command),getError('denied'))
+  const revoked=await beginNotification(x,x.staff,key,token)
+  await x.shop.collection('members').doc(x.staff.localId).update({active:false})
+  await assert.rejects(()=>finishApprovalNotificationBinding(x.opts(x.staff),revoked.command),getError('denied'))
+  const stale=await beginNotification(x,x.admin,key,token)
+  await x.shop.collection('sync').doc('live').update({checkoutFence:1})
+  await assert.rejects(()=>finishApprovalNotificationBinding(x.opts(x.admin),stale.command),getError('stale'))
+  const y=await setup()
+  for(let i=0;i<20;i++)await beginNotification(y,y.admin,key,token)
+  await assert.rejects(()=>beginNotification(y,y.admin,key,token),getError('conflict'))
+})
+
+test('terminal invalid token pruning releases an exact notification token claim',async()=>{
+  const {finishApprovalNotificationBinding}=await import('../src/approval-notification-binding.mjs')
+  const {dispatchApprovalNotificationPage}=await import('../src/approval-notification-outbox.mjs')
+  const x=await setup(),key=notificationKey(),token='synthetic-prune-notifier'
+  const proposed=await beginNotification(x,x.admin,key,token)
+  await finishApprovalNotificationBinding(x.opts(x.admin),proposed.command)
+  await submitApproval(x.opts(x.owner),x.signed())
+  await dispatchApprovalNotificationPage(deliveryOptions(x,{sendEach:async messages=>
+    ({responses:messages.map(()=>({success:false,error:{code:'messaging/registration-token-not-registered'}}))})}),deliveryRef(x).id)
+  assert.equal((await x.shop.collection('approvalNotificationDevices').doc(key.installationId).get()).exists,false)
+  assert.equal((await x.shop.collection('approvalNotificationTokenClaims').doc(notificationTokenHash(token)).get()).exists,false)
 })

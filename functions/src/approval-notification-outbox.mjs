@@ -6,6 +6,7 @@ import { FieldPath } from 'firebase-admin/firestore'
 import { approvalNow,requireStoredApproval } from './approval-auth.mjs'
 import { activeApprovalMember,approvalError,approvalId,mayReviewApproval } from './approval-policy.mjs'
 import { readDeviceKey,requireAuthorityScope } from './primary-checkout-authority.mjs'
+import { notificationTokenHash } from './approval-notification-contract.mjs'
 
 const PAGE_SIZE=25
 const LEASE_MS=120000
@@ -106,10 +107,15 @@ async function finishPage(options,ref,leaseId,claim,responses){
       }
     }
     const current=prune.length?await tx.getAll(...prune.map(target=>target.ref)):[]
+    const claims=prune.length?await tx.getAll(...prune.map(target=>
+      target.ref.parent.parent.collection('approvalNotificationTokenClaims').doc(notificationTokenHash(target.binding.token)))):[]
     for(let i=0;i<prune.length;i++){
       const old=prune[i].binding,latest=current[i].data()
-      if(latest?.bindingId===old.bindingId&&latest.token===old.token&&latest.uid===old.uid&&latest.updatedAt===old.updatedAt)
+      if(latest?.bindingId===old.bindingId&&latest.token===old.token&&latest.uid===old.uid&&latest.updatedAt===old.updatedAt){
         tx.delete(prune[i].ref)
+        const claim=claims[i].data()
+        if(claim?.installationId===old.installationId&&claim.bindingId===old.bindingId)tx.delete(claims[i].ref)
+      }
     }
     const accepted=(event.acceptedCount??0)+sent
     let patch
