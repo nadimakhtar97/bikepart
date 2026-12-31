@@ -92,6 +92,8 @@ sealed class Screen : NavKey, java.io.Serializable {
     @Serializable
     data object Labels : Screen()
     @Serializable
+    data object PrinterSettings : Screen()
+    @Serializable
     data object Detail : Screen()
     @Serializable
     data class ProductHistory(val productId: String, val kind: ProductHistoryKind) : Screen()
@@ -136,7 +138,7 @@ internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Bool
         Screen.CatalogSync, Screen.SyncStatus -> role == ShopRole.Admin ||
             (primaryCheckoutEnabled && mayRegisterPrimaryDevice())
         Screen.AdminPermissions -> approvalHubEnabled && role == ShopRole.Admin
-        Screen.DeveloperOption, Screen.Backups, Screen.Labels -> role == ShopRole.Admin
+        Screen.DeveloperOption, Screen.Backups, Screen.Labels, Screen.PrinterSettings -> role == ShopRole.Admin
         Screen.GoogleAccount -> true
     }
 }

@@ -26,16 +26,26 @@ class LabelPreviewTest {
                 val product = before.products.single()
                 payload = ItemQr.product(before.datasetId, id)
                 for (media in LabelMedia.entries) {
-                    val bitmap = renderProductLabel(product, payload, media)
+                    val bitmap = renderProductLabel(before.labelContent(product), payload, media, null)
+                    val changed = product.copy(sku = "HIDDEN", priceRupees = 42, quantity = 7)
+                    val same = renderProductLabel(before.labelContent(changed), payload, media, null)
+                    assertTrue(bitmap.sameAs(same))
+                    same.recycle()
                     assertEquals(media.widthMm * 8, bitmap.width)
                     assertEquals(media.heightMm * 8, bitmap.height)
                     val pixels = IntArray(bitmap.width * bitmap.height)
                     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                    val commands = com.nadim.bikepart.printing.TsplLabel.encode(media, bitmap)
+                    val offset = commands.size - pixels.size / 8 - "\r\nPRINT 1,1\r\n".length
+                    for (i in pixels.indices) {
+                        val white = commands[offset + i / 8].toInt() and (128 shr (i % 8)) != 0
+                        assertEquals(if (white) android.graphics.Color.WHITE else android.graphics.Color.BLACK, pixels[i])
+                    }
                     assertEquals(payload, QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(bitmap.width, bitmap.height, pixels)))).text)
                     bitmap.recycle()
                 }
                 assertEquals(before, shop.snapshot())
-                for (invalid in listOf("", "0", "-1", "1.5", "１", "9223372036854775808")) {
+                for (invalid in listOf("", "0", "-1", "1.5", "１", "101", "9223372036854775808")) {
                     try { shop.setLabelPreferences(LabelMedia.SharedBin, invalid); fail("Invalid copies: $invalid") } catch (_: ShopValidation) { }
                     assertEquals(before, shop.snapshot())
                 }
@@ -48,6 +58,7 @@ class LabelPreviewTest {
                 shop.setSellingPrice(id, "90")
                 val edited = shop.snapshot()
                 assertEquals(payload, ItemQr.product(edited.datasetId, edited.products.single().id))
+                assertEquals(90L, (edited.resolveScan(payload) as ScanTarget.StockedProduct).product.priceRupees)
                 assertEquals(product.quantity, edited.products.single().quantity)
                 assertEquals(product.sku, edited.products.single().sku)
             }

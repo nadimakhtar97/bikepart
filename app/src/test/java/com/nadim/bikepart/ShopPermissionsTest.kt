@@ -18,6 +18,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ShopPermissionsTest {
+    @Test fun printerSettingsAndLabelsShareTheAdminGate() {
+        for (role in ShopRole.entries) {
+            val member = ShopMembership("member", role, emptySet())
+            assertEquals(member.allows(Screen.Labels), member.allows(Screen.PrinterSettings))
+            assertEquals(role == ShopRole.Admin, member.allows(Screen.PrinterSettings))
+        }
+        assertFalse((null as ShopMembership?).allows(Screen.PrinterSettings))
+    }
+
     private val shop = ShopSnapshot(
         emptyList(), listOf(Product("product", "sku", "Brake pads", "category", "", 100, 2, buyingPriceRupees = 65)),
         1, Appearance.System,

@@ -5,6 +5,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -42,12 +44,15 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class ScanWorkflowTest : HiltShopTest() {
+class ScanWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Before fun grantUnrelatedNotificationPermission() = grantNotificationPermission()
 
     private fun awaitSearch(label: String) = compose.waitUntil(20_000) {
         compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
@@ -56,14 +61,27 @@ class ScanWorkflowTest : HiltShopTest() {
     private var frame: ((String) -> Unit)? = null
     private var failure: ((String) -> Unit)? = null
     private fun await(text: String) {
-        try { compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
-        catch (e: androidx.compose.ui.test.ComposeTimeoutException) { throw AssertionError("Waiting for $text\n${compose.onRoot().printToString()}", e) }
+        // Font-scale changes can recreate the activity between launch and its
+        // first attached Compose root. Wait for that root, without swallowing
+        // any other UI-test exception or treating a missing screen as a pass.
+        try {
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(hasText(text) or hasContentDescription(text))
+                    .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val tree = runCatching { compose.onRoot().printToString() }.getOrDefault("No Compose root attached")
+            throw AssertionError("Waiting for $text\n$tree", e)
+        }
     }
     private fun click(text: String) {
-        val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
+        val matcher = (hasText(text) or hasContentDescription(text)) and hasClickAction()
+        // Navigation 3 transitions may commit after the initiating tap.
+        compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
+        val node = compose.onNode(matcher)
         if (text == "Save product") node.scrollProductSaveIntoView()
         else if (text !in listOf("Back", "Stock", "Home", "More", "Sales", "Scan stock") &&
-            (text != "Add items" || !node.isDisplayed())) node.performScrollTo()
+            !node.isDisplayed()) node.performScrollTo()
         node.performClick()
     }
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
@@ -241,7 +259,7 @@ class ScanWorkflowTest : HiltShopTest() {
         val before = snapshot()
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
-                await("Add product"); click("Add product"); click("Scan catalog details")
+                click("Scan stock")
                 compose.waitUntil(15_000) { automation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId("com.android.permissioncontroller:id/permission_deny_button")?.isNotEmpty() == true }
                 automation.rootInActiveWindow.findAccessibilityNodeInfosByViewId("com.android.permissioncontroller:id/permission_deny_button").first().performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
                 await("Camera permission denied. Use manual search or resume to try again.")
@@ -263,7 +281,7 @@ class ScanWorkflowTest : HiltShopTest() {
         val before = snapshot()
         val last = before.templates.filter { it.catalog.title.startsWith(prefix) }.last()
         launch().use {
-            await("Add product"); click("Add product"); click("Scan catalog details"); click("Manual search")
+            click("Scan stock"); await("Substituted camera transport"); click("Manual search")
             compose.onNodeWithContentDescription("Search products manually").performTextInput(prefix)
             compose.onAllNodesWithText("Use template: ${last.catalog.title}").assertCountEquals(0)
             click("Show more results")
@@ -380,7 +398,9 @@ class ScanWorkflowTest : HiltShopTest() {
                 .assertIsDisplayed().assertTextContains("20").performTextReplacement("25")
             compose.onNode(hasContentDescription("Selling price (whole rupees)") and hasSetTextAction())
                 .performScrollTo().assertIsDisplayed().assertTextContains("80").performTextReplacement("95")
-            click("Save arrival"); await("Stock arrival history")
+            click("Save arrival"); await("Product details")
+            compose.clickProductDetailAction("Stock arrival history")
+            await("Received 3 pieces · ₹25 per piece")
             val after = snapshot()
             assertEquals(before.revision + 1, after.revision)
             val received = after.products.single { it.id == id }
@@ -394,8 +414,10 @@ class ScanWorkflowTest : HiltShopTest() {
                 compose.onNode(hasText("Stock") and hasClickAction()).performClick()
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextInput(title)
                 compose.onNode(hasText(title) and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
-                await("Stock arrival history")
-                reopened.recreate(); await("Stock arrival history")
+                await("Product details")
+                compose.clickProductDetailAction("Stock arrival history")
+                await("Received 3 pieces · ₹25 per piece")
+                reopened.recreate(); await("Received 3 pieces · ₹25 per piece")
             }
             assertEquals(after, snapshot())
         } finally { scenario.close() }
@@ -418,40 +440,49 @@ class ScanWorkflowTest : HiltShopTest() {
         val before = snapshot()
         val scenario = launch()
         try {
-            await("Add product"); click("Add product")
-            compose.onNodeWithText("Title (required)").performScrollTo().performTextReplacement("Unsaved draft $token")
-            click("Scan catalog details"); await("Substituted camera transport")
+            click("Scan stock"); await("Substituted camera transport")
             compose.runOnIdle { failure!!("Camera permission denied. Use manual search or resume to try again.") }
             await("Recognition paused"); click("Manual search"); awaitSearch("Search products manually")
             compose.onAllNodesWithText("Continue new product").assertCountEquals(0)
             click("Back"); await("Scan Barcode")
-            click("Back")
-            compose.onNodeWithText("Title (required)").assertTextContains("Unsaved draft $token")
+            click("Back"); await("Add product")
+            // Catalog lookup and new-product creation are deliberately separate entry points.
+            click("Add product"); await("Title (required)")
+            compose.onNodeWithText("Title (required)").performScrollTo().assert(
+                SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText,
+                    androidx.compose.ui.text.AnnotatedString("")))
+            click("Back"); await("Scan stock")
             assertEquals(before, snapshot())
-            click("Scan catalog details"); await("Substituted camera transport")
+            click("Scan stock"); await("Substituted camera transport")
             emit(productQr); await("Open existing"); click("Open existing"); await("Shop description")
             assertEquals(before, snapshot())
-            click("Back"); await("Add product"); click("Add product"); click("Scan catalog details")
+            click("Back"); await("Scan Barcode"); click("Resume scanning")
             await("Substituted camera transport"); emit(productQr)
-            click("Copy catalog details"); await("Catalog details only. Enter stock, selling price and locations separately for each new product.")
+            click("Copy catalog details"); await("Catalog details only. Enter stock, prices and locations separately for each new product.")
             compose.onNodeWithText("Title (required)").assertTextContains(title)
             compose.onNodeWithText("Opening stock (pieces)").performScrollTo().assertTextEquals("Opening stock (pieces)", "")
             assertEquals(before, snapshot())
-            click("Scan catalog details"); await("Substituted camera transport"); emit(templateQr)
+            click("Back"); await("Scan Barcode"); click("Resume scanning")
+            await("Substituted camera transport"); emit(templateQr)
             if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) {
-                click("Use template details"); compose.onNodeWithText("Title (required)").assertTextContains("Template nut $token")
+                click("Use template details"); await("Title (required)")
+                compose.onNodeWithText("Title (required)").assertTextContains("Template nut $token")
+                click("Back"); await("Scan Barcode")
             } else {
                 await("Product templates are currently disabled. Use manual search or scan a product.")
                 compose.onAllNodesWithText("Use template details").assertCountEquals(0)
-                click("Back")
             }
             assertEquals(before, snapshot())
             click("Back"); await("Receive stock"); click("Receive stock"); click("Scan for receiving")
             await("Substituted camera transport"); emit(templateQr)
             await(if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) "Template codes only prefill new products. They cannot be sold or received." else "Product templates are currently disabled. Use manual search or scan a product.")
             compose.onAllNodesWithText("Enter quantity and cost").assertCountEquals(0)
-            click("Resume scanning"); await("Substituted camera transport"); click("Cancel camera"); await("Recognition paused")
             click("Resume scanning"); await("Substituted camera transport")
+            val staleFrame = requireNotNull(frame)
+            click("Manual search"); awaitSearch("Search products manually")
+            compose.runOnIdle { staleFrame(productQr) }
+            assertEquals(before, snapshot())
+            click("Back"); await("Substituted camera transport")
             compose.runOnIdle { failure!!("Recognition failed. Use manual search or resume to try again.") }
             click("Manual search"); awaitSearch("Search products manually")
             compose.onNodeWithContentDescription("Search products manually").performTextInput(title)
@@ -484,7 +515,7 @@ class ScanWorkflowTest : HiltShopTest() {
                 runBlocking { Shop.open(context).use { it.setAppearance(appearance) } }
                 val before = snapshot()
                 launch().use {
-                    await("Add product"); click("Add product"); click("Scan catalog details")
+                    click("Scan stock")
                     await("Substituted camera transport"); emit(payload)
                     compose.onNodeWithText("Open existing").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                     capture("scan-catalog-${appearance.name}-$scale")
@@ -494,10 +525,13 @@ class ScanWorkflowTest : HiltShopTest() {
                     compose.onNodeWithContentDescription("Find barcode target").performScrollTo().assertIsDisplayed()
                     capture("barcode-keyboard-${appearance.name}-$scale")
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
-                    compose.onNodeWithText(if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) "No active targets found. Use manual search to create a product or template first." else "No active products found. Use manual search to find or create a product first.").performScrollTo().assertIsDisplayed()
+                    val empty = if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) "No active targets found. Use manual search to create a product or template first." else "No active products found. Use manual search to find or create a product first."
+                    await(empty)
+                    compose.onNodeWithText(empty).performScrollTo().assertIsDisplayed()
                     capture("barcode-empty-${appearance.name}-$scale")
                     compose.onNodeWithContentDescription("Find barcode target").performScrollTo().performTextReplacement("Stainless motorcycle flanged bolt with an exceptionally long shared bin label $token")
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
+                    await("Product: Stainless motorcycle flanged bolt with an exceptionally long shared bin label $token")
                     compose.onNodeWithText("Product: Stainless motorcycle flanged bolt with an exceptionally long shared bin label $token").performScrollTo().performClick()
                     compose.onNodeWithText("Product: Stainless motorcycle flanged bolt with an exceptionally long shared bin label $token").assertIsSelected()
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
@@ -506,6 +540,7 @@ class ScanWorkflowTest : HiltShopTest() {
                     compose.onNodeWithContentDescription("Find barcode target").performScrollTo().performTextReplacement(templateTitle)
                     androidx.test.espresso.Espresso.closeSoftKeyboard()
                     if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) {
+                        await("Template: $templateTitle")
                         compose.onNodeWithText("Template: $templateTitle").performScrollTo().performClick()
                         androidx.test.espresso.Espresso.closeSoftKeyboard()
                         compose.onNodeWithText("Confirm reassignment").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
@@ -514,8 +549,9 @@ class ScanWorkflowTest : HiltShopTest() {
                     click("Cancel barcode link")
                     click("Manual search"); awaitSearch("Search products manually")
                     compose.onNodeWithContentDescription("Search products manually").performTextInput("No matching scan $token")
+                    await("No matching products")
                     compose.onNodeWithText("No matching products").assertExists()
-                    click("Back"); await("Receive stock"); click("Receive stock"); click("Scan for receiving")
+                    click("Back"); await("Scan Barcode"); click("Back"); await("Receive stock"); click("Receive stock"); click("Scan for receiving")
                     await("Substituted camera transport"); emit(payload); click("Enter quantity and cost")
                     compose.onNodeWithText("Received pieces").performScrollTo().performClick().performTextInput("0")
                     compose.onNodeWithContentDescription("Buying price (whole rupees)").performScrollTo().performTextReplacement("2")

@@ -28,6 +28,8 @@ import com.nadim.bikepart.sync.catalogLifecycleRequestKinds
 import com.nadim.bikepart.sync.stockRequestPermission
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
+import com.nadim.bikepart.shop.labelContent
+import com.nadim.bikepart.printing.PrinterSession
 import com.nadim.bikepart.sync.visibleTo
 import com.nadim.bikepart.ui.account.OnboardingValidator
 import com.nadim.bikepart.ui.account.messageRes
@@ -99,6 +101,20 @@ class ShopViewModel @Inject internal constructor(
     internal val usbLabelPrinterFactory: UsbLabelPrinter.Factory,
     private val labelPrinter: Provider<LabelPrinter>,
 ) : ViewModel() {
+    /** Capture the authorized generation. Revalidate on IO before local setup and each USB write. */
+    internal fun printerSession(snapshot: ShopSnapshot, product: com.nadim.bikepart.shop.Product? = null): PrinterSession? {
+        val opened = readyShop.value ?: return null
+        val revision = accessRevision
+        val content = product?.let { snapshot.labelContent(it) }
+        return PrinterSession(opened.printerSelection(snapshot.datasetId)) {
+            val latest = state.value
+            isAdmin && revision == accessRevision && readyShop.value === opened &&
+                latest != null && latest.datasetId == snapshot.datasetId && shopRepository.isCurrent(opened) &&
+                (product == null || latest.products.singleOrNull { it.id == product.id && !it.deleted && !it.archived }
+                    ?.let { latest.labelContent(it) } == content)
+        }
+    }
+
     internal fun createLabelPrinter(): LabelPrinter = labelPrinter.get()
 
     private var shop: Shop? = null

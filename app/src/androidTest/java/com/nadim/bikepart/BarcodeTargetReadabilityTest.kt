@@ -65,6 +65,7 @@ class BarcodeTargetReadabilityTest {
                 }
             }
         }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(labels.first()).fetchSemanticsNodes().isNotEmpty() }
         for (theme in listOf(Appearance.Light, Appearance.Dark)) for (font in listOf(1f, 2f)) {
             compose.runOnIdle { appearance.value = theme; scale.value = font }
             for (label in labels) {
@@ -92,5 +93,31 @@ class BarcodeTargetReadabilityTest {
         compose.runOnIdle { assertTrue(confirmations.isEmpty()) }
         compose.onNodeWithText(context.getString(R.string.barcode_confirm_reassignment)).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf(newTarget to 7L), confirmations) }
+    }
+
+    @Test fun pagedTargetsKeepProductOrderAndExistingTemplateGate() {
+        val category = Category("synthetic-parts", "Synthetic parts")
+        val products = List(31) { i -> Product("p$i", "SKU-$i", "Bolt $i", category.id, "", 10, 1) }
+        val template = com.nadim.bikepart.shop.ProductTemplate("t1", com.nadim.bikepart.shop.CatalogDraft("Synthetic template", category.id), false)
+        val shop = ShopSnapshot(listOf(category), products, 1L, Appearance.Light, templates = listOf(template))
+        val confirmations = mutableListOf<BarcodeTarget>()
+        compose.setContent {
+            BikepartTheme(Appearance.Light) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    BarcodeLinker(shop, "synthetic123", false, {}, {}, { target, _ -> confirmations += target })
+                }
+            }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Product: Bolt 0").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Product: Bolt 30").assertDoesNotExist()
+        compose.onNodeWithText("Show more barcode targets").performScrollTo().performClick()
+        compose.onNodeWithText("Product: Bolt 30").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("Save barcode link").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(BarcodeTarget(BarcodeTargetKind.Product, "p30")), confirmations) }
+        if (BuildConfig.PRODUCT_TEMPLATES_ENABLED) {
+            compose.onNodeWithText("Template: Synthetic template").performScrollTo().performClick().assertIsSelected()
+            compose.onNodeWithText("Save barcode link").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(BarcodeTarget(BarcodeTargetKind.Template, "t1"), confirmations.last()) }
+        } else compose.onNodeWithText("Template: Synthetic template").assertDoesNotExist()
     }
 }

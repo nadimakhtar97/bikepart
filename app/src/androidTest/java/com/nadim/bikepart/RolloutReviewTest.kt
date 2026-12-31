@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.imePadding
 import com.nadim.bikepart.ui.scanner.*
 import com.nadim.bikepart.ui.labels.LabelPreview
 import com.nadim.bikepart.ui.reports.ReportsRoute
-import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.sync.ShopAccess
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -156,8 +155,9 @@ class RolloutReviewTest {
                                 5 -> CatalogFieldsRoute(shop, product, false, null, {},
                                     CatalogActions({ _, _ -> }, { _, _ -> }, {}, {}, { _, _ -> }, { _, _, _ -> }))
                                 6 -> CorrectionRoute(product, "count", CorrectionKind.PhysicalCount, false, null, {}, { _, _ -> })
-                                7 -> ShopRouteColumn {
-                                    LabelPreview(shop, product, false, null, {}, { _, _ -> error("No USB") },
+                                7 -> {
+                                    LabelPreview(shop.copy(datasetId = "00000000-0000-4000-8000-000000000001"),
+                                        product.copy(id = "00000000-0000-4000-8000-000000000002"), false, null, {}, { _, _ -> error("No USB") },
                                         { error("No printer") }, { _, _ -> })
                                 }
                                 8 -> ArrivalRoute(product, "arrival", false, null, {}, { _, _, _ -> })
