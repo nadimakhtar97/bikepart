@@ -387,6 +387,23 @@ class ShopViewModel @Inject internal constructor(
         return pendingShopAccessApproval(expectedUid = pending.uid) { pendingShopAccessStore.read(pending.uid) }
     }
 
+    /** Confirm locally retained bytes only against an authenticated matching
+     * status. An unmatched intent stays retained even if the list is empty. */
+    internal suspend fun readPendingShopAccessStatus():
+        Pair<com.nadim.bikepart.sync.PendingShopAccessApprovalStatus?, com.nadim.bikepart.sync.PendingShopAccessIntent?> {
+        val pending = requireNotNull(access.value.pendingMember)
+        return pendingShopAccessApproval(expectedUid = pending.uid) { client ->
+            val intent = pendingShopAccessStore.read(pending.uid)
+            val records = client.list(null, 25).items
+            val matching = intent?.let { expected ->
+                records.firstOrNull { it.requestId == expected.requestId && it.reason == expected.reason }
+            }
+            if (matching != null) pendingShopAccessStore.confirm(pending.uid,
+                com.nadim.bikepart.sync.PendingShopAccessIntent(matching.requestId, matching.reason))
+            records.firstOrNull() to (if (matching != null) null else intent)
+        }
+    }
+
     internal suspend fun requestShopAccessApproval(reason: String): com.nadim.bikepart.sync.PendingShopAccessApprovalStatus {
         val pending = requireNotNull(access.value.pendingMember)
         return pendingShopAccessApproval(mutating = true, expectedUid = pending.uid) { client ->

@@ -70,4 +70,25 @@
     <string name="approval_notification_channel">Approval updates</string>
     <string name="approval_notification_title">Approval update</string>
     <string name="approval_notification_body">Open BikePart to review your approval update.</string>
+    <string name="shop_access_title">Shop access</string>
+    <string name="shop_access_request_title">Request shop access</string>
+    <string name="shop_access_request_body">Send a request to an authorized Admin.</string>
+    <string name="shop_access_awaiting">Awaiting approval</string>
+    <string name="shop_access_approved_title">Access approved</string>
+    <string name="shop_access_your_account">Your account</string>
+    <string name="shop_access_your_request">Your request</string>
+    <string name="shop_access_access_locked">Access remains locked</string>
+    <string name="shop_access_verify_explanation">An Admin must approve, followed by a verified membership refresh. No shop access until verification succeeds.</string>
+    <string name="shop_access_verify_membership">Verify membership</string>
+    <string name="shop_access_admin_review">Admin review</string>
+    <string name="shop_access_waiting_decision">Waiting for decision</string>
+    <string name="shop_access_received">Received by Approval Hub</string>
+    <string name="shop_access_reason_count">%1$d / 500</string>
+    <string name="shop_access_not_confirmed">Not confirmed</string>
+    <string name="shop_access_connection_interrupted">Connection interrupted</string>
+    <string name="shop_access_retry_explanation">We could not confirm your request. Retry safely with the same request. No duplicate request will be created.</string>
+    <string name="shop_access_refresh_status">Refresh status</string>
+    <string name="shop_access_refresh_access">Refresh access</string>
+    <string name="shop_access_check_status">Check status</string>
+    <string name="shop_access_rejection_reason">Rejection reason</string>
 </resources>
