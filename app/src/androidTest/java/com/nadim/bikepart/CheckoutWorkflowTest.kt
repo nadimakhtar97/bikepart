@@ -24,8 +24,11 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
         catch (failure: Throwable) { throw AssertionError("Waiting for $text\n" + compose.onRoot().printToString(), failure) }
     }
     private fun click(text: String) {
-        val node = compose.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction())
-        if (text in listOf("Sales", "More", "Back", "Checkout")) node.performClick() else node.performScrollTo().performClick()
+        val target = (hasText(text) or hasContentDescription(text)) and hasClickAction()
+        compose.waitUntil(15_000) { compose.onAllNodes(target and isEnabled()).fetchSemanticsNodes().size == 1 }
+        val node = compose.onNode(target)
+        if (!node.isDisplayed()) node.performScrollTo()
+        node.assertIsEnabled().performClick()
     }
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
     private fun receipt(cartId: String) = runBlocking { Shop.open(context).use { it.receipt(cartId) } }
@@ -84,7 +87,13 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             click("Exact amount"); click("Complete cash sale")
             await("This draft changed. Reload the saved draft before editing again.")
             assertNull(receipt(cart.id))
-            click("Edit draft"); await("Customer label"); click("Checkout"); await("Cash received (₹)")
+            click("Back"); await("Customer label")
+            // The fixture writes through a separate Room instance. A fresh activity reads
+            // that saved version; Back alone need not observe an out-of-band fixture write.
+            scenario!!.close()
+            scenario = ActivityScenario.launch(MainActivity::class.java)
+            await("Sales"); click("Sales"); click("Draft ${cart.number}")
+            await("Changed while reviewing"); click("Checkout"); await("Cash received (₹)")
             // Use the existing app write boundary to lose the response after real commit,
             // before write() refreshes state or invokes its success callback.
             scenario!!.onActivity { activity ->
@@ -115,6 +124,41 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
         }
     }
 
+    @Test fun draftShowsSavedStockReductionsEvenWhenAnItemWasRemoved() {
+        val title = "Synthetic reduced pad ${System.nanoTime()}"
+        val removedTitle = "Synthetic removed cable ${System.nanoTime()}"
+        val cart = runBlocking { Shop.open(context).use { shop ->
+            val category = shop.snapshot().categories.first().id
+            val reduced = shop.createProduct(title, category, "", "3", "80")
+            val removed = shop.createProduct(removedTitle, category, "", "1", "50")
+            val id = shop.createCart()
+            shop.saveCart(id, 0, "", mapOf(reduced to "3", removed to "1"))
+            shop.correctStock("reduce-$id", reduced, CorrectionKind.PhysicalCount, "1", "Counted one")
+            shop.correctStock("remove-$id", removed, CorrectionKind.PhysicalCount, "0", "Counted none")
+            shop.snapshot().carts.single { it.id == id }
+        } }
+        try {
+            assertEquals(2, cart.stockReductions.size)
+            assertEquals(1L, cart.lines.single().quantity)
+            assertEquals(80L, cart.totalRupees)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                await("Sales"); click("Sales"); click("Draft ${cart.number}")
+                val reducedNotice = "$title reduced to 1 piece because stock changed"
+                val removedNotice = "$removedTitle reduced to 0 pieces because stock changed"
+                await(reducedNotice)
+                compose.onNodeWithText(reducedNotice).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText(removedNotice).performScrollTo().assertIsDisplayed()
+                scenario.recreate(); await(reducedNotice); await(removedNotice)
+                assertNull(receipt(cart.id))
+                assertEquals(cart, snapshot().carts.single { it.id == cart.id })
+            }
+        } finally {
+            runBlocking { Shop.open(context).use { shop ->
+                shop.snapshot().carts.find { it.id == cart.id }?.let { shop.discardCart(it.id, it.editVersion) }
+            } }
+        }
+    }
+
     @Test fun cashierFlushesPendingEditsShowsStockReductionAndReopensTheSameReceipt() {
         val title = "Checkout bolt ${System.nanoTime()}"
         val pair = runBlocking { Shop.open(context).use { shop ->
@@ -128,14 +172,14 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
         var scenario: ActivityScenario<MainActivity>? = ActivityScenario.launch(MainActivity::class.java)
         try {
             await("Sales"); click("Sales"); click("Draft ${cart.number}")
-            await("$title reduced to 1 pieces because stock changed")
+            await("$title reduced to 1 piece because stock changed")
             compose.onNodeWithContentDescription("Customer label (optional)").performScrollTo().performTextReplacement("Ravi at checkout")
             // Entry must flush this draft, even before the autosave debounce fires.
             click("Checkout"); await("Cash received (₹)")
             assertEquals("Ravi at checkout", snapshot().carts.single { it.id == cart.id }.customer)
             click("Complete cash sale"); await("Cash received must be a nonnegative whole number")
             compose.onNodeWithContentDescription("Cash received (₹)").performTextReplacement("79")
-            val shortCash = "Cash received must cover the whole cart total"
+            val shortCash = "Cash received must cover the whole draft total"
             // The field explains the problem before the cashier attempts to finish.
             await(shortCash)
             compose.onNodeWithText(shortCash).performScrollTo().assertIsDisplayed()
@@ -154,7 +198,8 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
             await("More"); click("More"); click("Sales history"); click("Open receipt · Sale ${cart.number}")
             await("Receipt saved on this phone")
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Historical detail").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Historical detail", substring = true).performScrollTo().assertIsDisplayed()
+            assertEquals("Historical detail", sale.lines.single().description)
             assertEquals(sale, requireNotNull(receipt(cart.id)))
         } finally {
             scenario?.close()
@@ -192,10 +237,17 @@ class CheckoutWorkflowTest : VerifiedActivityTest() {
                 capture("checkout-total-${mode.name}-$scale")
                 compose.onNodeWithContentDescription("Cash received (₹)").performScrollTo().performClick().performTextReplacement("0")
                 click("Complete cash sale"); await("Cash received must cover the whole draft total")
+                compose.onNodeWithText("Cash received must cover the whole draft total").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("shop-error-snackbar").assertDoesNotExist()
                 capture("checkout-error-${mode.name}-$scale")
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
-                compose.onNodeWithText("Exact amount").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
-                await("Change: ₹0"); capture("checkout-exact-${mode.name}-$scale")
+                val exactAmount = compose.onNodeWithText("Exact amount")
+                compose.waitUntil(15_000) { compose.onAllNodes(hasText("Exact amount") and isEnabled()).fetchSemanticsNodes().size == 1 }
+                exactAmount.performScrollTo().assertHeightIsAtLeast(48.dp).assertIsDisplayed().assertIsEnabled()
+                    .performTouchInput { click() }
+                await("Change: ₹0")
+                compose.onNodeWithContentDescription("Cash received (₹)").assertTextContains(Long.MAX_VALUE.toString())
+                capture("checkout-exact-${mode.name}-$scale")
                 click("Back"); click("Back")
             }
             click("Draft ${cart.number}"); click("Checkout"); click("Exact amount"); click("Complete cash sale"); await("Receipt saved on this phone")

@@ -53,23 +53,86 @@ once. Ask Admin to review authorization or existing unsynced work. Never clear
 a phone containing unsynced records before review. See the
 [primary checkout guide](primary-checkout.md) and [restore preview](../restore-preview.md).
 
+## Connected Staging: if Retry setup keeps failing
+
+A successful Google sign-in, verified app identity and working Wi-Fi do **not**
+prove the app can download the shop. Check these in order on the intended test
+phone before considering any reset:
+
+1. **Correct app:** for strict checkout acceptance, install with **Install
+   Primary Connected Staging**, not the ordinary Connected Staging shortcut.
+   The shortcut enables both connected Staging and primary checkout. The older
+   shortcut can sign in but has no primary setup downloader. See the
+   [installer guide](connected-staging.md#windows-shortcuts). An update is not
+   a reset; preserve the current phone data.
+2. **Matching server:** a signed-in Admin may still be blocked if the Staging
+   rules, ordinary Functions or separate primary checkout package are missing
+   or mismatched. With authorized Staging credentials, use this read-only list:
+
+   ```powershell
+   firebase functions:list --project bikepart-staging-97
+   ```
+
+   The expected primary package includes `primaryCheckoutAuthorityStatus`,
+   `primaryCheckoutStockSnapshotPage`, `primaryCheckoutProjectionPage` and
+   `primaryCheckoutHistoryPage` (among others). Compare the full list with
+   [the package exports](../../functions/src/primary-checkout-staging-entry.mjs)
+   and the exact reviewed source. The list does not prove that the Functions
+   are enabled, callable, correctly permissioned, or that matching rules are
+   deployed. See the [rollout gates](live-rollout.md) before requesting any
+   separate deployment approval. Never deploy as part of troubleshooting.
+3. **Compatible data:** when no primary has yet been selected (or the first
+   primary is preparing), setup requires an empty, verified baseline. Existing
+   products, stock or sales from the retired allocation architecture are not
+   silently imported as a new primary baseline. Stop if this is confirmed.
+   Only an explicitly authorized, disposable Staging test shop may be reset
+   and [bootstrapped](staging-bootstrap.md) again, after checking that no
+   needed unsynced records exist. Clearing the phone alone cannot repair an
+   incompatible server baseline. Never reset Production, delete member
+   records, or clear an active primary as a shortcut.
+4. **Retry and confirm:** after the actual blocker is resolved, tap **Retry
+   setup** once. A successful download reopens the verified shop. The primary
+   phone must still be separately designated by Admin and activated before
+   checkout is allowed. Proceed to the [two-phone acceptance drills](primary-connected-staging-drills.md)
+   rather than inferring checkout acceptance from the home screen.
+
 ## If you are testing a setup fix
 
-Use [Debug with local Firebase emulators](../../SETUP.md#clean-checkout-and-pull-request-checks) and synthetic data. Debug never uses the hosted shop. Offline Staging cannot download; Release omits these Timber diagnostics.
+Use the [primary-runtime Debug build and local Firebase emulators](live-rollout.md#local-debug) with synthetic data. The ordinary Debug build does not enable primary setup; the local opt-in and all three loopback services are required for a strict setup test. Debug never uses the hosted shop. Offline Staging cannot download; Release omits these Timber diagnostics.
 
-Choose the test serial from `adb devices`, start the filter, then reproduce once:
+For a separately authorized Connected Staging test phone, use the same safe
+filter. Choose its test serial from `adb devices`, start the filter, then tap
+**Retry setup** once. Substitute the actual serial for `TEST_SERIAL`, and press
+Ctrl+C to stop after the attempt. These commands output the fixed diagnostic
+fields only, not whole log lines.
 
 ```sh
-adb -s emulator-5554 logcat -T 1 -v brief | grep -F 'step=public_heads outcome=failed'
+adb -s TEST_SERIAL logcat -T 1 -v brief | grep -oE 'step=(staging_firebase|access|download|unknown|verification|baseline|private_revision|public_heads|private_heads|public_commits|private_commits|stock_balances|sales|operations|staging|public_apply|private_apply|history|staged_validation|recheck|activation|reopen) outcome=(verified|ready|failed|blocked|started|retry)( reason=(not_ready|offline|identity_changed|dataset_mismatch|read_(denied|transient|session_changed|invalid_key|invalid_wire|wrong_audience|unverified|missing|malformed|unknown)|denied|transient|session_changed|invalid_key|invalid_wire|wrong_audience|unverified|missing|malformed|unknown))?'
 ```
 ```powershell
-adb -s emulator-5554 logcat -T 1 -v brief | Select-String -SimpleMatch 'step=public_heads outcome=failed'
+$pattern = 'step=(staging_firebase|access|download|unknown|verification|baseline|private_revision|public_heads|private_heads|public_commits|private_commits|stock_balances|sales|operations|staging|public_apply|private_apply|history|staged_validation|recheck|activation|reopen) outcome=(verified|ready|failed|blocked|started|retry)( reason=(not_ready|offline|identity_changed|dataset_mismatch|read_(denied|transient|session_changed|invalid_key|invalid_wire|wrong_audience|unverified|missing|malformed|unknown)|denied|transient|session_changed|invalid_key|invalid_wire|wrong_audience|unverified|missing|malformed|unknown))?'
+adb -s TEST_SERIAL logcat -T 1 -v brief | Select-String -Pattern $pattern | ForEach-Object { $_.Matches.Value }
 ```
 
-| Reason | What to check |
+| Sanitized result | What to check next |
 | --- | --- |
-| `read_denied` | Approved test member, exact project and rules. Never loosen access just to pass a test. |
-| `read_transient` | Emulator processes, network and documented port forwards. |
-| `read_invalid_wire` | A synthetic record failed the expected wire format; reproduce with a safe fixture. |
+| `step=staging_firebase outcome=verified` | The app identity guard passed. This is not proof of server access, download or checkout. |
+| `step=access outcome=failed` / `outcome=blocked reason=denied` or `unverified` | Network and approved membership in the exact test project. |
+| `step=access outcome=blocked reason=offline` | Fresh download needs a connection; reconnect before retry. `outcome=ready reason=offline` means a previously verified copy can open, not that fresh setup succeeded. |
+| `step=access outcome=blocked reason=identity_changed` or `dataset_mismatch` | Stop and preserve the local copy; Admin must review the different identity or unsynced work. |
+| `step=download outcome=failed reason=not_ready` | In Connected Staging, verify the primary-runtime build shortcut first. The setup downloader was not available. |
+| `step=private_revision outcome=failed reason=read_denied` | The Admin's private catalog revision read was denied. Check membership and matching reviewed rules; never loosen them to pass a test. |
+| `step=private_revision outcome=failed reason=read_unknown` | The read failed for an unclassified reason. Check the backend/configuration and access separately; the log is not a diagnosis. |
+| `step=public_heads` or `step=private_heads` with `reason=read_denied` / `read_transient` / `read_invalid_wire` | Check approved membership and rules, the test connection (and emulator ports in Debug), or reproduce the invalid record with a synthetic fixture. |
+| `step=stock_balances outcome=failed` | Catalog staging reached verified stock/history projection. Check primary package, authority status and baseline compatibility. This stage alone does not establish a nonempty baseline. |
+| `step=staged_validation`, `step=recheck` or `step=activation` with `outcome=failed` | Setup could not fully prove or activate the staged copy. Preserve the phone's data and review the failed stage; never bypass validation. |
+| `step=reopen outcome=ready` | The verified local copy reopened; confirm shop screens. Primary selection and checkout remain separate checks. |
 
-Other stages have different fixed reason codes. This filter alone is not proof of successful setup. Share only `step=`, `outcome=`, `reason=`; never the full log or account/shop data.
+The fixed codes are defined in [SetupStage.kt](../../app/src/main/java/com/nadim/bikepart/sync/SetupStage.kt);
+access and download-start outcomes are in [PhoneSetup.kt](../../app/src/main/java/com/nadim/bikepart/sync/PhoneSetup.kt);
+missing downloader and successful reopen are logged by
+[ShopViewModel.kt](../../app/src/main/java/com/nadim/bikepart/ShopViewModel.kt).
+The [primary setup projection](../../app/src/main/java/com/nadim/bikepart/sync/PrimaryFreshSetupProjection.kt)
+checks empty initial baselines and verified stock/history for existing authority.
+For other failures, share only the sanitized `step=`, `outcome=`, `reason=` result,
+never the raw Logcat output or account/shop data.

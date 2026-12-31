@@ -107,7 +107,7 @@ test shop. These controls are not normal sync controls:
    syncing a new copy or promote a phone by itself.
 4. Admin uses **Replace primary phone** only for a planned handoff, keeps the
    old phone online and waits for **Old primary phone closed**. If the phone is
-   lost, follow the [lost-phone recovery precautions](primary-checkout.md#phone-replacement-and-loss).
+   lost, follow the [step-by-step lost-phone recovery](primary-checkout.md#permanent-loss-or-wipe-admin).
    A disconnected device cannot be disabled remotely: physically retire it and
    reconcile all stock before selecting a new primary. Never clear app data,
    invent receipts or restore a backup to skip these checks.
