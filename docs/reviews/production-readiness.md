@@ -8,7 +8,7 @@ Use synthetic data, Debug and isolated Firebase emulators for engineering checks
 
 | Parameter | Required evidence | Baseline finding / status |
 | --- | --- | --- |
-| Release and configuration | Correct package, non-debug variant, separate Firebase project and signing; signed exact commit; reject a wrong or disabled runtime; matching backend readiness | **Blocking:** generated release BuildConfig has PRIMARY_CHECKOUT_RUNTIME=false; production callable entry is intentionally Staging-only. Publication gate added by this PR; production activation remains blocked. |
+| Release and configuration | Correct package, non-debug variant, separate Firebase project and signing; signed exact commit; reject a wrong or disabled runtime; matching backend readiness | **Blocking:** generated release BuildConfig has PRIMARY_CHECKOUT_RUNTIME=false; production callable entry is intentionally Staging-only. Publication and Production Firebase identity guards added (R-01, R-04); production activation remains blocked. |
 | Authentication and authorization | Rules emulator and callable tests: wrong role, device, epoch, dataset, malformed input, stale membership, retry, private prices and contacts | 110 backend integration + 33 Firestore tests pass after R-03 onboarding admission fix; signed callable transport passes. Remaining security review pending. |
 | Privacy and abuse | Least privilege, safe logs, backup/device transfer isolation, dependencies, explicit App Check rollout plan, no customer data in fixtures or snapshots | Raw Room DB excluded from backup/transfer; production Node dependency audit reported zero advisories on Dec 31. Android dependency/manifest and App Check review pending. |
 | Stock and checkout | Competing last-unit requests, primary offline, no independent secondary writer; atomic receipt and deduction; repeat response/retry; zero and max quantities; verified state and permission | Local signed callable transport and Android primary E2E pass; 47 focused regressions per variant. Real two-phone acceptance pending. |
@@ -57,6 +57,14 @@ Verification on local Firebase only:
 - Existing permission tests continue to cover denied self-granted role, foreign UID, inactive access, private prices and legacy stock writers. No claim that the whole rules set is exhaustively secure; no hosted rules were deployed.
 
 References: [Firebase Security checklist](https://firebase.google.com/support/guides/security-checklist), [Authentication emulator](https://firebase.google.com/docs/emulator-suite/connect_auth), [local verification-code REST API](https://firebase.google.com/docs/reference/rest/auth/).
+
+## Finding R-04: Release Firebase project and source-set identity
+
+Actual Gradle resource generation previously accepted a synthetic Debug project's JSON when its package was changed to the Release package. It also accepted a module-root fallback when the Release source-set file was absent (forced task rerun). This could package a Release variant with the wrong Firebase project, even with the correct application ID.
+
+The Release Google Services task now consumes only `app/src/release/google-services.json`, after validating the declared Production project `bikepart-e0528`, numeric project number, unique matching Android package, consistent Android app ID, nonempty key and exactly one matching web OAuth client. Debug and Staging remain isolated. Validation errors are generic, not raw JSON or credentials. This checks local configuration consistency; it cannot prove actual hosted identity, key ownership, registered signing certificate or live access.
+
+Verification: `bash tools/ci/test-release-firebase.sh --offline` in an isolated checkout rejected missing configuration, module-root fallback, wrong project, wrong package, inconsistent app ID, duplicate matching client, wrong/missing OAuth, missing key and malformed JSON. The correctly shaped synthetic fixture generated the expected project and Google sign-in resources. All cases also passed with configuration cache enabled. Debug and Offline Staging resource generation and Release BuildConfig generation passed with the Release configuration absent. The test is now part of PR CI; no real release configuration, signing, build installation or hosted service was used.
 
 ## References
 

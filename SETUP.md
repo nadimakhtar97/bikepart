@@ -32,8 +32,11 @@ An older Debug installation may share the Release ID. Leave it in place on
 shop devices. The new package starts with separate storage.
 
 Only Release uses the real Firebase configuration for `com.nadim.bikepart`
-at `app/google-services.json` or `app/src/release/google-services.json`.
-Keep the existing Release signing certificate and Firebase registration.
+in project `bikepart-e0528` at `app/src/release/google-services.json`.
+Gradle rejects the module-root fallback, the wrong project or app, and missing
+or inconsistent Google sign-in configuration before generating resources.
+Keep the existing Release signing certificate and Firebase registration; this
+local check does not establish hosted registration or release readiness.
 
 ## Clean checkout and pull request checks
 

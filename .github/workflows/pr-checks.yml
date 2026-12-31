@@ -50,6 +50,9 @@ jobs:
         with:
           cache-read-only: true
 
+      - name: Verify explicit Production Firebase identity
+        run: bash tools/ci/test-release-firebase.sh
+
       - name: Reject missing, wrong-package and hosted Debug configurations
         shell: bash
         run: |
