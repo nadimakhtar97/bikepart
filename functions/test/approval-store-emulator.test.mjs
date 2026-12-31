@@ -220,3 +220,191 @@ test('competing different enrolled phones cannot both be selected',async()=>{
   assert.equal(current.primaryInstallationId,both.find(r=>r.effect.state==='COMPLETED').target.installationId)
   assert.equal(current.state,'preparing')
 })
+
+async function deliveryDevice(x,person,token,overrides={}){
+  const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+  const publicKeySpki=keys.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  const {installationId}=readDeviceKey(publicKeySpki)
+  const {datasetId,liveEpoch}=x.input.scope
+  const binding={schemaVersion:1,installationId,publicKeySpki,uid:person.localId,token,bindingId:randomUUID(),
+    datasetId,liveEpoch,updatedAt:1000,expiresAt:1000+86400000,...overrides}
+  const ref=x.shop.collection('approvalNotificationDevices').doc(installationId)
+  await ref.set(binding)
+  return {ref,binding}
+}
+const deliveryRef=(x,revision=1)=>x.shop.collection('approvalNotificationOutbox').doc(x.input.requestId+'-'+revision)
+const deliveryOptions=(x,messaging)=>({...x.opts(x.admin),messaging})
+const success=messages=>({responses:messages.map(()=>({success:true}))})
+
+test('delivery selects current eligible reviewers only and emits opaque data-only signals',async()=>{
+  const {dispatchApprovalNotificationPage}=await import('../src/approval-notification-outbox.mjs')
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  const valid=await deliveryDevice(x,x.admin,'synthetic-current-admin')
+  await deliveryDevice(x,x.second,'synthetic-revoked-admin')
+  await deliveryDevice(x,x.owner,'synthetic-requester')
+  await deliveryDevice(x,x.staff,'synthetic-staff')
+  await deliveryDevice(x,x.admin,'synthetic-expired-token',{expiresAt:999})
+  await x.shop.collection('members').doc(x.second.localId).update({active:false})
+  const sent=[]
+  const messaging={sendEach:async messages=>{sent.push(...messages);return success(messages)}}
+  await dispatchApprovalNotificationPage(deliveryOptions(x,messaging),deliveryRef(x).id)
+  assert.deepEqual(sent,[{token:valid.binding.token,data:{type:'APPROVAL_HUB_CHANGED',eventId:deliveryRef(x).id,
+    bindingId:valid.binding.bindingId},android:{priority:'high',ttl:300000}}])
+  assert.equal((await deliveryRef(x).get()).data().deliveryState,'DISPATCHED')
+  await dispatchApprovalNotificationPage(deliveryOptions(x,messaging),deliveryRef(x).id)
+  assert.equal(sent.length,1)
+})
+
+test('no eligible registered device keeps a retryable hint; newly eligible reviewer can be reached',async()=>{
+  const {dispatchApprovalNotificationPage}=await import('../src/approval-notification-outbox.mjs')
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  const sent=[]
+  const messaging={sendEach:async messages=>{sent.push(...messages);return success(messages)}}
+  await dispatchApprovalNotificationPage(deliveryOptions(x,messaging),deliveryRef(x).id)
+  const wait=(await deliveryRef(x).get()).data()
+  assert.equal(wait.deliveryState,'PENDING')
+  assert.ok(wait.nextAttemptAt>1000)
+  await deliveryDevice(x,x.admin,'synthetic-new-admin')
+  await dispatchApprovalNotificationPage(deliveryOptions(x,messaging),deliveryRef(x).id)
+  assert.equal(sent.length,0)
+  x.setTime(wait.nextAttemptAt)
+  await dispatchApprovalNotificationPage(deliveryOptions(x,messaging),deliveryRef(x).id)
+  assert.equal(sent.length,1)
+  assert.equal((await deliveryRef(x).get()).data().deliveryState,'DISPATCHED')
+})
+
+test('obsolete pending hint is suppressed; terminal result reaches requester only',async()=>{
+  const {dispatchApprovalNotificationPage}=await import('../src/approval-notification-outbox.mjs')
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  await deliveryDevice(x,x.admin,'synthetic-admin')
+  const owner=await deliveryDevice(x,x.owner,'synthetic-owner')
+  await reviewApproval(x.opts(x.admin),decision(x.input,'REJECTED'))
+  const sent=[]
+  const messaging={sendEach:async messages=>{sent.push(...messages);return success(messages)}}
+  await dispatchApprovalNotificationPage(deliveryOptions(x,messaging),deliveryRef(x).id)
+  assert.equal((await deliveryRef(x).get()).data().deliveryState,'SUPERSEDED')
+  await dispatchApprovalNotificationPage(deliveryOptions(x,messaging),deliveryRef(x,2).id)
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].token,owner.binding.token)
+  assert.equal(sent[0].data.eventId,deliveryRef(x,2).id)
+})
+
+test('leases prevent concurrent send; transient error retries and pruning cannot delete a rotated binding',async()=>{
+  const {dispatchApprovalNotificationPage}=await import('../src/approval-notification-outbox.mjs')
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  const device=await deliveryDevice(x,x.admin,'synthetic-old-token')
+  let calls=0
+  let release,entered
+  const started=new Promise(resolve=>{entered=resolve})
+  const pause=new Promise(resolve=>{release=resolve})
+  const opts=deliveryOptions(x,{sendEach:async messages=>{
+    calls++
+    entered()
+    await pause
+    return {responses:messages.map(()=>({success:false,error:{code:'messaging/server-unavailable'}}))}
+  }})
+  const running=dispatchApprovalNotificationPage(opts,deliveryRef(x).id)
+  await started
+  const {listDueApprovalNotificationIds}=await import('../src/approval-notification-outbox.mjs')
+  assert.deepEqual(await listDueApprovalNotificationIds(opts),[])
+  await dispatchApprovalNotificationPage(opts,deliveryRef(x).id)
+  assert.equal(calls,1)
+  release()
+  await running
+  const retry=(await deliveryRef(x).get()).data()
+  assert.equal(retry.deliveryState,'PENDING')
+  assert.ok(retry.nextAttemptAt>1000)
+  x.setTime(retry.nextAttemptAt)
+  const replacement={...device.binding,token:'synthetic-new-token',bindingId:randomUUID()}
+  await dispatchApprovalNotificationPage(deliveryOptions(x,{sendEach:async messages=>{
+    await device.ref.set(replacement)
+    return {responses:messages.map(()=>({success:false,error:{code:'messaging/registration-token-not-registered'}}))}
+  }}),deliveryRef(x).id)
+  assert.deepEqual((await device.ref.get()).data(),replacement)
+})
+
+test('ready query and cursor process a bounded page; a busy lease is not due',async()=>{
+  const {dispatchApprovalNotificationPage,listDueApprovalNotificationIds}=await import('../src/approval-notification-outbox.mjs')
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  const batch=db.batch()
+  for(let i=0;i<25;i++)batch.set(x.shop.collection('approvalNotificationDevices').doc(i.toString(16).padStart(64,'0')),{schemaVersion:0})
+  await batch.commit()
+  await deliveryDevice(x,x.admin,'synthetic-page-admin')
+  const sent=[]
+  const opts=deliveryOptions(x,{sendEach:async messages=>{sent.push(...messages);return success(messages)}})
+  assert.deepEqual(await listDueApprovalNotificationIds(opts),[deliveryRef(x).id])
+  await dispatchApprovalNotificationPage(opts,deliveryRef(x).id)
+  const page=(await deliveryRef(x).get()).data()
+  assert.equal(page.deliveryState,'PENDING')
+  assert.ok(page.cursor)
+  assert.equal(sent.length,0)
+  await dispatchApprovalNotificationPage(opts,deliveryRef(x).id)
+  assert.equal(sent.length,1)
+  assert.deepEqual(await listDueApprovalNotificationIds(opts),[])
+})
+
+test('expired delivery and changed shop scope cannot send stale hints',async()=>{
+  const {dispatchApprovalNotificationPage}=await import('../src/approval-notification-outbox.mjs')
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  await deliveryDevice(x,x.admin,'synthetic-expiring-admin')
+  x.setTime(1000+86400000)
+  const messaging={sendEach:async()=>assert.fail('expired hint must not send')}
+  await dispatchApprovalNotificationPage(deliveryOptions(x,messaging),deliveryRef(x).id)
+  assert.equal((await deliveryRef(x).get()).data().deliveryState,'EXPIRED')
+  const y=await setup()
+  await submitApproval(y.opts(y.owner),y.signed())
+  await deliveryDevice(y,y.admin,'synthetic-stale-scope')
+  await y.shop.collection('sync').doc('live').update({checkoutFence:1})
+  await dispatchApprovalNotificationPage(deliveryOptions(y,messaging),deliveryRef(y).id)
+  assert.equal((await deliveryRef(y).get()).data().deliveryState,'SUPERSEDED')
+})
+
+test('retry is bounded; the durable approval remains available despite delivery failure',async()=>{
+  const {dispatchApprovalNotificationPage,listDueApprovalNotificationIds}=await import('../src/approval-notification-outbox.mjs')
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  await deliveryDevice(x,x.admin,'synthetic-retry-admin')
+  let calls=0
+  const opts=deliveryOptions(x,{sendEach:async()=>{calls++;throw Error('synthetic network failure')}})
+  for(let i=0;i<5;i++){
+    await dispatchApprovalNotificationPage(opts,deliveryRef(x).id)
+    x.setTime((await deliveryRef(x).get()).data().nextAttemptAt)
+  }
+  assert.equal(calls,5)
+  assert.equal((await deliveryRef(x).get()).data().deliveryState,'FAILED')
+  await dispatchApprovalNotificationPage(opts,deliveryRef(x).id)
+  assert.equal(calls,5)
+  assert.deepEqual(await listDueApprovalNotificationIds(opts),[])
+  assert.equal((await getApproval(x.opts(x.admin),{requestId:x.input.requestId})).status,'PENDING')
+})
+
+test('abandoned delivery lease can be recovered without overwriting its newer outcome',async()=>{
+  const {dispatchApprovalNotificationPage,listDueApprovalNotificationIds}=await import('../src/approval-notification-outbox.mjs')
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  await deliveryDevice(x,x.admin,'synthetic-lease-admin')
+  let entered,release
+  const started=new Promise(resolve=>{entered=resolve})
+  const paused=new Promise(resolve=>{release=resolve})
+  const first=dispatchApprovalNotificationPage(deliveryOptions(x,{sendEach:async messages=>{
+    entered();await paused
+    return {responses:messages.map(()=>({success:false,error:{code:'messaging/server-unavailable'}}))}
+  }}),deliveryRef(x).id)
+  await started
+  const lease=(await deliveryRef(x).get()).data()
+  assert.deepEqual(await listDueApprovalNotificationIds(x.opts(x.admin)),[])
+  x.setTime(lease.leaseUntil)
+  assert.deepEqual(await listDueApprovalNotificationIds(x.opts(x.admin)),[deliveryRef(x).id])
+  await dispatchApprovalNotificationPage(deliveryOptions(x,{sendEach:async messages=>success(messages)}),deliveryRef(x).id)
+  const result=(await deliveryRef(x).get()).data()
+  assert.equal(result.deliveryState,'DISPATCHED')
+  assert.equal(result.acceptedCount,1)
+  release();await first
+  assert.deepEqual((await deliveryRef(x).get()).data(),result)
+})

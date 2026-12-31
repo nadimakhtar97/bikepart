@@ -34,7 +34,8 @@ function writeEvent(tx,shop,record,actorUid){
   tx.create(eventRef(shop,'approvalNotificationOutbox',record),{
     schemaVersion:1,requestId:record.requestId,revision:record.revision,type:record.type,
     status:record.status,requesterUid:record.requesterUid,audience:record.status==='PENDING'?'reviewers':'requester',
-    createdAt:record.updatedAt,deliveryState:'PENDING'
+    createdAt:record.updatedAt,deliveryState:'PENDING',nextAttemptAt:record.updatedAt,
+    pageAttempts:0,cursor:null,acceptedCount:0,leaseId:null,leaseUntil:0
   })
 }
 function writeTransition(tx,shop,ref,lock,next,actorUid){

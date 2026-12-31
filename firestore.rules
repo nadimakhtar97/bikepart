@@ -75,6 +75,7 @@ service cloud.firestore {
       match /approvalConflictKeys/{key} { allow read, write: if false; }
       match /approvalEvents/{eventId} { allow read, write: if false; }
       match /approvalNotificationOutbox/{eventId} { allow read, write: if false; }
+      match /approvalNotificationDevices/{installationId} { allow read, write: if false; }
 
       match /checkoutAuthority/{record} {
         allow read, write: if false;

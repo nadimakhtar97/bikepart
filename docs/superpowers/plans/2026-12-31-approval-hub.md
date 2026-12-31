@@ -55,7 +55,8 @@
 
 **Files:** Android `ui/approval/ApprovalCenter.kt`, `ApprovalRequestDetail.kt`, shared router/repository + existing navigation/notification entry; server `approval-notification-outbox.mjs`, token registration and scoped hints; tests.
 - [ ] Share and obtain mockup approval before visual implementation. Received and My requests, status/date/reason, pending badge, reject reason; localized strings and accessibility.
-- [ ] Reusable generic FCM event routing, no PII; current eligible recipient resolution, account/installation binding, expiry, bounded retries and duplicate events. In-app authoritative fetch survives FCM disabled. Fake local messaging and actual emulator tests for foreground/background, account switch, notification denial, process restart, 320dp/200%, predictive Back.
+- [x] Phase 4A: server-only leased notification outbox with bounded due query and fan-out, live eligible-recipient checks, opaque event/binding hints, retry/expiry and conditional token prune. Synthetic bound-device tests only; no hosted trigger.
+- [ ] Complete reusable generic FCM event routing, no PII; current eligible recipient resolution, account/installation binding, expiry, bounded retries and duplicate events. In-app authoritative fetch survives FCM disabled. Fake local messaging and actual emulator tests for foreground/background, account switch, notification denial, process restart, 320dp/200%, predictive Back.
 - [ ] Keep Offline Staging disconnected; Connected Staging notification integration only explicit variant; real hosted push separate approval.
 
 ### Task 5: Expand types
