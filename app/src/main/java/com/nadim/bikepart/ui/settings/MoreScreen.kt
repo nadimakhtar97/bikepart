@@ -28,6 +28,7 @@ internal fun MoreScreen(
     onTemplates: () -> Unit,
     onBackups: () -> Unit,
     updates: @Composable () -> Unit,
+    onOpenPrinter: () -> Unit = {},
     showDeveloper: Boolean = com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release",
     onVersionTap: (() -> Unit)? = null,
     primaryCheckoutEnabled: Boolean = com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME,
@@ -35,7 +36,9 @@ internal fun MoreScreen(
     val access = LocalShopMembership.current
     val showSync = access.allows(Screen.SyncStatus, primaryCheckoutEnabled)
     ShopSectionHeader(stringResource(R.string.settings_app_sync))
-    val accountRowCount = if (showSync) 3 else 2
+    val showPrinter = access.allows(Screen.PrinterSettings)
+    val accountIndex = if (showPrinter) 2 else 1
+    val accountRowCount = accountIndex + if (showSync) 2 else 1
     ShopListGroup {
         ShopListRow(
             title = stringResource(R.string.more_appearance),
@@ -48,9 +51,19 @@ internal fun MoreScreen(
             wrapText = true,
         )
 
+        if (showPrinter) ShopListRow(
+            title = stringResource(R.string.printer_settings),
+            supporting = stringResource(R.string.printer_summary),
+            position = ShopListPosition(1, accountRowCount),
+            icon = R.drawable.ic_settings,
+            enabled = !busy,
+            onClick = onOpenPrinter,
+            showChevron = true,
+            wrapText = true,
+        )
         ShopListRow(
             title = stringResource(R.string.google_account),
-            position = ShopListPosition(1, accountRowCount),
+            position = ShopListPosition(accountIndex, accountRowCount),
             icon = R.drawable.ic_settings,
             enabled = !busy,
             onClick = onGoogleAccount,
@@ -60,7 +73,7 @@ internal fun MoreScreen(
         if (showSync) ShopListRow(
             title = stringResource(R.string.sync_status),
             supporting = stringResource(R.string.more_sync_status_supporting),
-            position = ShopListPosition(2, accountRowCount),
+            position = ShopListPosition(accountIndex + 1, accountRowCount),
             icon = R.drawable.ic_cloud,
             enabled = !busy,
             onClick = onSyncStatus,

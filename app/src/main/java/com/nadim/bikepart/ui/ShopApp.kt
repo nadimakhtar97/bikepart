@@ -996,6 +996,7 @@ private fun AuthorizedShopApp(
                                                     shop = shop,
                                                     busy = busy,
                                                     onOpenAppearance = { navigateTo(Screen.AppearanceSettings) },
+                                                    onOpenPrinter = { navigateTo(Screen.PrinterSettings) },
                                                     onGoogleAccount = { navigateTo(Screen.GoogleAccount) },
                                                     onSyncStatus = { navigateTo(Screen.SyncStatus) },
                                                     primaryCheckoutEnabled = primaryCheckoutEnabled,
@@ -1047,6 +1048,9 @@ private fun AuthorizedShopApp(
                                                         // Retain completed file in ready state, keeping it accessible in More
                                                     }) })
                                             }
+                                        }
+                                        Screen.PrinterSettings -> {
+                                            com.nadim.bikepart.ui.labels.PrinterSettingsRoute(shop, model, busy)
                                         }
                                         is Screen.AppearanceSettings -> {
                                             AppearanceRoute(
@@ -1585,7 +1589,9 @@ private fun AuthorizedShopApp(
                                             }
                                         }
                                         is Screen.Labels -> {
-                                            LabelsRoute(shop, product, busy, error, labelUsb, model)
+                                            LabelsRoute(shop, product, busy, error, labelUsb, model) {
+                                                navigateTo(Screen.PrinterSettings)
+                                            }
                                         }
                                         is Screen.ProductHistory -> ProductHistoryRoute(shop, key, salesSession, model.stockHistory)
                                         is Screen.Detail -> {

@@ -30,12 +30,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Composable
 internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, artwork: android.graphics.Bitmap,
     usbAccess: (Context, () -> Boolean) -> LabelUsbAccess, createPrinter: () -> LabelPrinter,
+    session: PrinterSession?, onOpenPrinter: () -> Unit,
     preview: @Composable () -> Unit, edit: () -> Unit, inspected: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val printer = remember { createPrinter() }
     val scope = rememberCoroutineScope()
     val cancelled = remember { AtomicBoolean(false) }
-    val usb = remember { usbAccess(context) { cancelled.get() } }
+    val usb = remember { usbAccess(context) { cancelled.get() || session?.current?.invoke() != true } }
+    var selected by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session) {
+        selected = withContext(Dispatchers.IO) { runCatching { session?.read() == SelectionState.Selected }.getOrDefault(false) }
+    }
     var sending by remember { mutableStateOf(false) }
     var confirmed by remember(media, copies) { mutableStateOf(false) }
     var pending by remember { mutableStateOf(printer.pending()) }
@@ -59,21 +64,24 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, 
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         onDispose { cancelled.set(true); context.unregisterReceiver(receiver) }
     }
-    LabelPage(busy = false, action = {
+    LabelPage(busy = false, title = R.string.label_review, action = {
         if (sending) ShopSecondaryButton(onClick = { cancelled.set(true); feedback = context.getString(R.string.cancelling_unsent_copies_output_already_sent) },
             modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.label_cancel_unsent)) }
-        else ShopPrimaryButton(stringResource(R.string.label_print_confirmed), enabled = !sending && pending == null && confirmed) {
+        else ShopPrimaryButton(stringResource(R.string.label_print_confirmed), enabled = selected && !sending && pending == null && confirmed) {
             sending = true
             cancelled.set(false)
             confirmed = false
             scope.launch {
                 try {
                     feedback = withContext(Dispatchers.IO) {
+                        if (cancelled.get() || session == null || session.read() != SelectionState.Selected) {
+                            return@withContext context.getString(R.string.printer_check)
+                        }
                         val connection = usb.connect()
                         if (connection == null) {
                             context.getString(R.string.usb_permission_requested_nothing_has_been)
                         } else connection.use { transport ->
-                            val result = printer.send(context.getString(R.string.copies_2, title, context.getString(media.label), copies.toString()), copies, TsplLabel.encode(media, artwork), transport) { cancelled.get() }
+                            val result = printer.send(context.getString(R.string.copies_2, title, context.getString(media.label), copies.toString()), copies, TsplLabel.encode(media, artwork), transport) { cancelled.get() || !session.current() }
                             context.getString(result.messageRes, result.copiesSent)
                         }
                     }
@@ -91,20 +99,28 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, 
             Text(message, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
+        if (!selected && pending == null) {
+            Text(stringResource(R.string.printer_required))
+            TextButton(onClick = { edit(); onOpenPrinter() }) { Text(stringResource(R.string.printer_settings)) }
+        }
         Text(stringResource(R.string.label_print_section), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.label_print_hardware), style = MaterialTheme.typography.bodyMedium)
         pending?.let { description ->
-            Text(stringResource(R.string.inspect_previous_output, description), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            Text(stringResource(R.string.check_the_physical_labels_after_interrupted_output))
-            ShopSecondaryButton(enabled = !sending, onClick = {
-                try { printer.inspected(); pending = null; confirmed = false; inspected() }
-                catch (_: Exception) { feedback = context.getString(R.string.could_not_save_inspection_printing_remains) }
-            }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.label_inspected_btn)) }
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer) {
+                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
+                    Text(stringResource(R.string.inspect_previous_output, description), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Text(stringResource(R.string.check_the_physical_labels_after_interrupted_output))
+                    ShopSecondaryButton(enabled = !sending, onClick = {
+                        try { printer.inspected(); pending = null; confirmed = false; inspected() }
+                        catch (_: Exception) { feedback = context.getString(R.string.could_not_save_inspection_printing_remains) }
+                    }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.label_inspected_btn)) }
+                }
+            }
         }
         Row(Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget).toggleable(
-            value = confirmed, enabled = !sending && pending == null, role = Role.Checkbox, onValueChange = { confirmed = it }),
+            value = confirmed, enabled = selected && !sending && pending == null, role = Role.Checkbox, onValueChange = { confirmed = it }),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Checkbox(checked = confirmed, enabled = !sending && pending == null, onCheckedChange = null)
+            Checkbox(checked = confirmed, enabled = selected && !sending && pending == null, onCheckedChange = null)
             Text(stringResource(R.string.i_confirm_the_loaded_mm_roll_calibrated, media.widthMm, media.heightMm, copies))
         }
         Text(stringResource(R.string.label_cancel_note), style = MaterialTheme.typography.bodyMedium)

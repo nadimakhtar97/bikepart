@@ -61,12 +61,25 @@ class LabelWorkflowTest : VerifiedActivityTest() {
             }
             compose.waitUntil(10_000) { !visible() }
         }
+        await(text)
         val node = compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
         if (text == "Save product") node.scrollProductSaveIntoView()
-        else if (text !in setOf("Stock", "Review labels", "Print confirmed labels")) node.performScrollTo()
+        else if (text !in setOf("Stock", "Review labels", "Print confirmed labels", "Use on this phone")) node.performScrollTo()
         node.performClick()
     }
     private fun open(title: String) {
+        await("Stock")
+        compose.onNodeWithText("More").performClick()
+        click("Printer and labels")
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithText("Use on this phone").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("Selected on this phone").fetchSemanticsNodes().isNotEmpty()
+        }
+        if (compose.onAllNodesWithText("Use on this phone").fetchSemanticsNodes().isNotEmpty()) {
+            click("Use on this phone")
+        }
+        await("Selected on this phone")
+        androidx.test.espresso.Espresso.pressBack()
         await("Stock"); click("Stock")
         compose.onNodeWithContentDescription("Search products").performTextReplacement(title)
         click(title); click("Preview labels"); await("Label copies")
@@ -179,7 +192,7 @@ class LabelWorkflowTest : VerifiedActivityTest() {
         val initial = snapshot()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             open(title)
-            for (invalid in listOf("0", "-1", "1.5", "", "9223372036854775808")) {
+            for (invalid in listOf("0", "101", "-1", "1.5", "", "9223372036854775808")) {
                 compose.onNodeWithText("Label copies").performScrollTo().performTextReplacement(invalid)
                 click("Review labels")
                 compose.onNodeWithText("Print confirmed labels").assertDoesNotExist()

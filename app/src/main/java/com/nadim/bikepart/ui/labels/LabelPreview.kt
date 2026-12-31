@@ -8,7 +8,9 @@ import android.graphics.Typeface
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
-import androidx.compose.foundation.BorderStroke
+import com.nadim.bikepart.printing.PrinterSession
+import com.nadim.bikepart.ui.components.ShopGroup
+import com.nadim.bikepart.ui.components.ShopListRow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -124,11 +126,14 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
     onChange: () -> Unit,
     usbAccess: (android.content.Context, () -> Boolean) -> com.nadim.bikepart.printing.LabelUsbAccess,
     createPrinter: () -> com.nadim.bikepart.printing.LabelPrinter,
-    save: (LabelMedia, String) -> Unit) {
+    save: (LabelMedia, String) -> Unit,
+    session: PrinterSession? = null,
+    onOpenPrinter: () -> Unit = {},
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var mediaName by rememberSaveable(product.id) { mutableStateOf(shop.labelPreferences.media.name) }
-    var copies by rememberSaveable(product.id) { mutableStateOf(shop.labelPreferences.copies.toString()) }
-    var reviewing by rememberSaveable(product.id) { mutableStateOf(false) }
+    var mediaName by rememberSaveable(shop.datasetId, product.id) { mutableStateOf(shop.labelPreferences.media.name) }
+    var copies by rememberSaveable(shop.datasetId, product.id) { mutableStateOf(shop.labelPreferences.copies.toString()) }
+    var reviewing by rememberSaveable(shop.datasetId, product.id) { mutableStateOf(false) }
     var validation by remember { mutableStateOf<String?>(null) }
     val media = LabelMedia.valueOf(mediaName)
     val payload = ItemQr.product(shop.datasetId, product.id)
@@ -136,24 +141,22 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
     val fits = content.fitment?.let { stringResource(R.string.label_fits, it) }
     val bitmap = remember(content, payload, media, fits) { renderProductLabel(content, payload, media, fits) }
     val preview: @Composable () -> Unit = {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-                Text(stringResource(if (reviewing) R.string.label_review else R.string.label_preview_section),
-                    style = MaterialTheme.typography.titleMedium)
-                Image(remember(bitmap) { bitmap.asImageBitmap() },
-                    contentDescription = stringResource(R.string.product_label_qr, product.title),
-                    filterQuality = FilterQuality.None,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(media.widthMm.toFloat() / media.heightMm)
-                        .clip(MaterialTheme.shapes.small))
-                Text(if (reviewing) stringResource(R.string.copies, stringResource(media.label), copies.toLong())
-                    else product.title, style = MaterialTheme.typography.bodyMedium)
-            }
+        ShopGroup {
+            Text(stringResource(R.string.label_preview_section),
+                style = MaterialTheme.typography.titleMedium)
+            Image(remember(bitmap) { bitmap.asImageBitmap() },
+                contentDescription = stringResource(R.string.product_label_qr, product.title),
+                filterQuality = FilterQuality.None,
+                modifier = Modifier.fillMaxWidth().aspectRatio(media.widthMm.toFloat() / media.heightMm)
+                    .clip(MaterialTheme.shapes.small))
+            Text(if (reviewing) stringResource(R.string.copies, stringResource(media.label), copies.toLong())
+                else product.title, style = MaterialTheme.typography.bodyMedium)
         }
     }
     fun changed() { reviewing = false; validation = null; onChange() }
     if (reviewing) {
         key(bitmap, copies, media) {
-            LabelPrintControls(media, copies.toLong(), product.title, bitmap, usbAccess, createPrinter,
+            LabelPrintControls(media, copies.toLong(), product.title, bitmap, usbAccess, createPrinter, session, onOpenPrinter,
                 preview, edit = { changed() }, inspected = { copies = ""; changed() })
         }
         return
@@ -170,64 +173,60 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
             } catch (e: ShopValidation) { validation = e.message }
         }
     }) {
-        preview()
-        Text(stringResource(R.string.label_media_copies), style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-            LabelMedia.entries.forEach { option ->
-                val selected = media == option
-                val colors = MaterialTheme.colorScheme
-                Surface(selected = selected, enabled = !busy, onClick = { mediaName = option.name; changed() },
-                    modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = ShopSpacing.touchTarget)
-                        .semantics { role = Role.RadioButton },
-                    shape = MaterialTheme.shapes.large,
-                    color = if (selected) colors.primaryContainer else colors.surface,
-                    border = BorderStroke(1.dp, if (selected) colors.primary else colors.outline)) {
-                    Row(Modifier.padding(ShopSpacing.small), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected, onClick = null, enabled = !busy)
-                        Text(stringResource(option.label), Modifier.padding(start = ShopSpacing.tiny),
-                            style = MaterialTheme.typography.labelLarge)
+        ShopGroup(stringResource(R.string.label_media_copies)) {
+            Column(Modifier.selectableGroup()) {
+                LabelMedia.entries.forEach { option ->
+                    val selected = media == option
+                    ShopListRow(
+                        title = stringResource(option.label),
+                        selected = selected,
+                        enabled = !busy,
+                        role = Role.RadioButton,
+                        onClick = { mediaName = option.name; changed() },
+                        leading = { RadioButton(selected, onClick = null, enabled = !busy) },
+                        wrapText = true,
+                        minHeight = ShopSpacing.touchTarget,
+                    )
+                }
+            }
+            val count = copies.trim().toLongOrNull()
+            val copiesError = validation ?: error?.takeIf { it.field == ProductField.LabelCopies }?.message
+            Row(Modifier.fillMaxWidth().bringIntoViewRequester(requester), verticalAlignment = Alignment.CenterVertically) {
+                CopyStep("−", R.string.label_decrease, !busy && count != null && count > 1) {
+                    copies = (count!! - 1).toString(); changed()
+                }
+                ShopTextField(copies, { copies = it; changed() }, stringResource(R.string.label_copies_label),
+                    modifier = Modifier.weight(1f), enabled = !busy,
+                    error = copiesError, supporting = copiesError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                CopyStep("+", R.string.label_increase, !busy && count != null && count in 0L until com.nadim.bikepart.printing.MAX_LABEL_COPIES) {
+                    copies = (count!! + 1).toString(); changed()
+                }
+            }
+            val saved = shop.labelPreferences
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.saved_default_copies, stringResource(saved.media.label), saved.copies),
+                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyMedium)
+                if (saved.media != media || saved.copies != count) {
+                    TextButton(enabled = !busy, onClick = { save(media, copies) }, modifier = Modifier.weight(0.8f)) {
+                        Text(stringResource(R.string.label_save_preferences))
                     }
                 }
             }
         }
-        val count = copies.trim().toLongOrNull()
-        val copiesError = validation ?: error?.takeIf { it.field == ProductField.LabelCopies }?.message
-        Row(Modifier.fillMaxWidth().bringIntoViewRequester(requester), verticalAlignment = Alignment.CenterVertically) {
-            CopyStep("−", R.string.label_decrease, !busy && count != null && count > 1) {
-                copies = (count!! - 1).toString(); changed()
-            }
-            ShopTextField(copies, { copies = it; changed() }, stringResource(R.string.label_copies_label),
-                modifier = Modifier.weight(1f), enabled = !busy,
-                error = copiesError, supporting = copiesError,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            CopyStep("+", R.string.label_increase, !busy && count != null && count in 0L until com.nadim.bikepart.printing.MAX_LABEL_COPIES) {
-                copies = (count!! + 1).toString(); changed()
-            }
-        }
-        val saved = shop.labelPreferences
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.saved_default_copies, stringResource(saved.media.label), saved.copies),
-                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodyMedium)
-            if (saved.media != media || saved.copies != count) {
-                TextButton(enabled = !busy, onClick = { save(media, copies) }, modifier = Modifier.weight(0.8f)) {
-                    Text(stringResource(R.string.label_save_preferences))
-                }
-            }
-        }
-        var expanded by rememberSaveable { mutableStateOf(false) }
-        OutlinedCard(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(ShopSpacing.medium), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                Text(stringResource(if (expanded) R.string.label_hide_setup else R.string.label_show_setup),
-                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                if (expanded) {
-                    Text(stringResource(R.string.load_the_mm_roll_changing_profile_requires, media.widthMm, media.heightMm))
-                    Text(stringResource(R.string.label_print_hardware))
-                    Text(stringResource(R.string.label_identify_note))
-                }
-            }
-        }
+        preview()
+        ShopListRow(
+            title = stringResource(R.string.printer_settings),
+            supporting = stringResource(R.string.printer_summary),
+            onClick = onOpenPrinter,
+            enabled = !busy,
+            showChevron = true,
+            wrapText = true,
+        )
+        Text(stringResource(R.string.printer_roll, media.widthMm, media.heightMm))
+        Text(stringResource(R.string.label_identify_note), style = MaterialTheme.typography.bodyMedium)
+
     }
 }
 
