@@ -91,4 +91,19 @@
     <string name="shop_access_refresh_access">Refresh access</string>
     <string name="shop_access_check_status">Check status</string>
     <string name="shop_access_rejection_reason">Rejection reason</string>
+    <string name="shop_access_checkout">Checkout</string>
+    <string name="shop_access_read_sales">Read sales</string>
+    <string name="shop_access_checkout_included">Checkout included</string>
+    <string name="shop_access_explicit_access">Explicit access</string>
+    <string name="shop_access_assign_role">Assign role</string>
+    <string name="shop_access_choose_permissions">Choose permissions</string>
+    <string name="shop_access_inherited_checkout">Included with Owner role</string>
+    <string name="shop_access_only_explanation">Shop access only. No primary phone activation.</string>
+    <string name="shop_access_approve">Approve access</string>
+    <string name="shop_access_confirm_approval">Confirm approval</string>
+    <string name="shop_access_reject_title">Reject access request?</string>
+    <string name="shop_access_reject_explanation">Applicant will remain without access.</string>
+    <string name="shop_access_no_permissions">No explicit permissions</string>
+    <string name="shop_access_existing_request">Your existing request</string>
+    <string name="shop_access_other_pending">Another request is already pending. Check or cancel it before retrying this request.</string>
 </resources>

@@ -31,6 +31,25 @@ class ShopAccessApprovalPresentationTest {
         compose.runOnIdle { assertEquals(listOf("Original reason"), clicks) }
     }
 
+    @Test fun aDifferentPendingRequestCanBeCancelledWhileExactLocalIntentRemainsRetained() {
+        val intent = PendingShopAccessIntent(UUID.randomUUID().toString(), "Unconfirmed attempt")
+        val other = PendingShopAccessApprovalStatus(UUID.randomUUID().toString(), "Existing request", "PENDING", 1,
+            1, 1, 3, null, null, "NOT_STARTED")
+        val cancelled = mutableListOf<PendingShopAccessApprovalStatus>()
+        compose.setContent {
+            BikepartTheme {
+                ShopAccessApplicantContent("Ravi Kumar", ShopAccessApplicantView(record = other, retained = intent),
+                    false, {}, {}, { cancelled += it }, {})
+            }
+        }
+        compose.onNodeWithText("Existing request").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Unconfirmed attempt").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Retry request").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Cancel request").performScrollTo().performClick()
+        compose.onAllNodesWithText("Cancel request").filter(hasClickAction()).onLast().performClick()
+        compose.runOnIdle { assertEquals(listOf(other), cancelled) }
+    }
+
     @Test fun approvedButUnverifiedAccessCannotEnterShopOrCreateAnotherRequest() {
         val record = PendingShopAccessApprovalStatus(UUID.randomUUID().toString(), "Need access", "APPROVED", 2,
             1, 2, 3, 2, "", "COMPLETED")

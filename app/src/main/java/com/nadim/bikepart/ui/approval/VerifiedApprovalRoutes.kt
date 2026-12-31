@@ -50,6 +50,36 @@ private fun ApprovalRecord.presentation(member: ShopMembership): ApprovalUiItem 
         request.deviceLabel, request.reason, DateFormat.getDateTimeInstance().format(Date(createdAt)), uiStatus(), description)
 }
 
+private fun ShopAccessReviewRecord.uiStatus(): ApprovalUiStatus = when (status) {
+    "PENDING" -> ApprovalUiStatus.Pending
+    "APPROVED" -> ApprovalUiStatus.Approved
+    "REJECTED" -> ApprovalUiStatus.Rejected
+    "CANCELLED" -> ApprovalUiStatus.Cancelled
+    "EXPIRED" -> ApprovalUiStatus.Expired
+    else -> ApprovalUiStatus.Invalidated
+}
+
+private val TypedApprovalEntry.status: String
+    get() = when (this) {
+        is TypedApprovalEntry.PrimarySelection -> record.status
+        is TypedApprovalEntry.ShopAccess -> record.status
+    }
+
+@Composable
+private fun TypedApprovalEntry.presentation(member: ShopMembership): ApprovalUiItem = when (this) {
+    is TypedApprovalEntry.PrimarySelection -> record.presentation(member)
+    is TypedApprovalEntry.ShopAccess -> record.presentation(member)
+}
+
+@Composable
+private fun ShopAccessReviewRecord.presentation(member: ShopMembership): ApprovalUiItem {
+    val requester = if (requesterUid == member.uid) stringResource(R.string.approval_requester_you)
+        else requesterDisplay?.name ?: stringResource(R.string.approval_requester_member)
+    return ApprovalUiItem(requestId, revision, stringResource(R.string.shop_access_title), requester,
+        "", reason, DateFormat.getDateTimeInstance().format(Date(createdAt)), uiStatus(),
+        icon = R.drawable.ic_person)
+}
+
 /** Records are never saveable navigation state. A disconnected or changed
  * account drops the active content; each page uses current verified access. */
 @Composable
@@ -65,7 +95,7 @@ internal fun VerifiedApprovalCenterRoute(model: ShopViewModel, member: ShopMembe
         // Capability is a server policy result, not a hardcoded Android role.
         var canReview by remember { mutableStateOf(false) }
         var filter by rememberSaveable { mutableStateOf(ApprovalFilter.Pending) }
-        var records by remember { mutableStateOf(emptyList<ApprovalRecord>()) }
+        var records by remember { mutableStateOf(emptyList<TypedApprovalEntry>()) }
         var after by remember { mutableStateOf<ApprovalCursor?>(null) }
         var next by remember { mutableStateOf<ApprovalCursor?>(null) }
         var refresh by remember { mutableIntStateOf(0) }
@@ -83,14 +113,14 @@ internal fun VerifiedApprovalCenterRoute(model: ShopViewModel, member: ShopMembe
             if (after == null) records = emptyList()
             try {
                 val cursor = after
-                val page = model.approvalHub { it.list(if (tab == ApprovalTab.Review) "review" else "my", cursor, 25) }
+                val page = model.approvalHub { it.listTyped(if (tab == ApprovalTab.Review) "review" else "my", cursor, 25) }
                 canReview = page.reviewAllowed
                 if (tab == ApprovalTab.Review && !canReview) {
                     tab = ApprovalTab.Mine
                     resetPage()
                     return@LaunchedEffect
                 }
-                records = (records + page.items).distinctBy { it.request.requestId }
+                records = (records + page.items).distinctBy { it.requestId }
                 next = page.next
                 Timber.d("step=approval_inbox outcome=verified")
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -109,7 +139,7 @@ internal fun VerifiedApprovalCenterRoute(model: ShopViewModel, member: ShopMembe
     }
 }
 
-private data class ApprovalDetailView(val record: ApprovalRecord, val currentScope: PrimaryCheckoutScope)
+private data class ApprovalDetailView(val entry: TypedApprovalEntry, val currentScope: PrimaryCheckoutScope)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,7 +185,7 @@ internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMemb
         LaunchedEffect(refresh) {
             detail = null; failed = false
             try {
-                detail = model.approvalHub { ApprovalDetailView(it.detail(requestId), it.scope) }
+                detail = model.approvalHub { ApprovalDetailView(it.detailTyped(requestId), it.scope) }
                 Timber.d("step=approval_detail outcome=verified")
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
@@ -167,48 +197,75 @@ internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMemb
         if (view == null) {
             ApprovalDetailUnavailable(admin, if (failed) stringResource(R.string.approval_load_failed) else null) { refresh++ }
         } else {
-            val record = view.record
-            val own = record.requesterUid == member.uid
-            val scopeCurrent = record.request.scope == view.currentScope
-            // A non-requester received this detail only after policy authorization.
-            val mayReview = !own && scopeCurrent
-            val mayCancel = own && record.status == "PENDING"
-            LaunchedEffect(record.revision, record.effect.state, own, scopeCurrent) {
-                if (own && scopeCurrent && record.effect.state == "COMPLETED") model.refreshPrimaryDeviceSetup()
-            }
-            val selectedHere = own && scopeCurrent && record.effect.state == "COMPLETED" &&
-                setup?.scope == record.request.scope && setup?.deviceCode == record.request.installationId &&
-                setup?.remote?.authorityEpoch == record.effect.authorityEpoch
-            val mayActivate = selectedHere && setup?.mayActivate == true
-            val activated = selectedHere && setup?.localReady == true
-            fun mutate(block: suspend (ApprovalHubClient) -> ApprovalRecord) {
-                if (mutationBusy || shopBusy) return
-                coroutine.launch {
-                    uncertain = false
-                    try { model.approvalHub(mutating = true, action = block) }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) {
-                        uncertain = true
-                        Timber.w("step=approval_decision outcome=failed reason=remote")
-                    } finally {
-                        detail = null
-                        refresh++
+            val entry = view.entry
+            if (entry is TypedApprovalEntry.ShopAccess) {
+                val record = entry.record
+                val mayReview = admin && record.requesterUid != member.uid && record.scope == view.currentScope
+                ShopAccessReviewContent(record.presentation(member), record.grant, mayReview,
+                    mutationBusy || shopBusy, if (uncertain) stringResource(R.string.approval_action_uncertain) else null,
+                    onDecision = { accepted, reason, grant ->
+                        if (mayReview && record.status == "PENDING" && !mutationBusy && !shopBusy) coroutine.launch {
+                            uncertain = false
+                            try {
+                                model.approvalHub(mutating = true) { client ->
+                                    check(client.scope == record.scope)
+                                    client.reviewShopAccess(requestId, record.revision, accepted, reason, grant)
+                                }
+                                Timber.d("step=shop_access_review outcome=verified")
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) {
+                                uncertain = true
+                                Timber.w("step=shop_access_review outcome=failed reason=remote")
+                            } finally {
+                                detail = null
+                                refresh++
+                            }
+                        }
+                    }, onRefresh = { refresh++ })
+            } else {
+                val record = (entry as TypedApprovalEntry.PrimarySelection).record
+                val own = record.requesterUid == member.uid
+                val scopeCurrent = record.request.scope == view.currentScope
+                // A non-requester received this detail only after policy authorization.
+                val mayReview = !own && scopeCurrent
+                val mayCancel = own && record.status == "PENDING"
+                LaunchedEffect(record.revision, record.effect.state, own, scopeCurrent) {
+                    if (own && scopeCurrent && record.effect.state == "COMPLETED") model.refreshPrimaryDeviceSetup()
+                }
+                val selectedHere = own && scopeCurrent && record.effect.state == "COMPLETED" &&
+                    setup?.scope == record.request.scope && setup?.deviceCode == record.request.installationId &&
+                    setup?.remote?.authorityEpoch == record.effect.authorityEpoch
+                val mayActivate = selectedHere && setup?.mayActivate == true
+                val activated = selectedHere && setup?.localReady == true
+                fun mutate(block: suspend (ApprovalHubClient) -> ApprovalRecord) {
+                    if (mutationBusy || shopBusy) return
+                    coroutine.launch {
+                        uncertain = false
+                        try { model.approvalHub(mutating = true, action = block) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) {
+                            uncertain = true
+                            Timber.w("step=approval_decision outcome=failed reason=remote")
+                        } finally {
+                            detail = null
+                            refresh++
+                        }
                     }
                 }
+                ApprovalRequestContent(record.presentation(member), mayReview, mayCancel, mayActivate,
+                    mutationBusy || shopBusy, setupError.takeIf { own && record.effect.state == "COMPLETED" } ?: if (uncertain) stringResource(R.string.approval_action_uncertain) else null,
+                    onDecision = { accepted, reason ->
+                        if (mayReview && record.status == "PENDING") mutate { client ->
+                            check(client.scope == record.request.scope)
+                            client.review(requestId, record.revision, if (accepted) "APPROVED" else "REJECTED", reason)
+                        }
+                    },
+                    onCancel = { if (mayCancel) mutate { it.cancel(requestId, record.revision) } },
+                    onActivate = { if (mayActivate) model.changePrimaryDeviceSetup(PrimaryDeviceSetupAction.Activate) },
+                    activationComplete = activated,
+                    onRefresh = { refresh++ },
+                )
             }
-            ApprovalRequestContent(record.presentation(member), mayReview, mayCancel, mayActivate,
-                mutationBusy || shopBusy, setupError.takeIf { own && record.effect.state == "COMPLETED" } ?: if (uncertain) stringResource(R.string.approval_action_uncertain) else null,
-                onDecision = { accepted, reason ->
-                    if (mayReview && record.status == "PENDING") mutate { client ->
-                        check(client.scope == record.request.scope)
-                        client.review(requestId, record.revision, if (accepted) "APPROVED" else "REJECTED", reason)
-                    }
-                },
-                onCancel = { if (mayCancel) mutate { it.cancel(requestId, record.revision) } },
-                onActivate = { if (mayActivate) model.changePrimaryDeviceSetup(PrimaryDeviceSetupAction.Activate) },
-                activationComplete = activated,
-                onRefresh = { refresh++ },
-            )
         }
     }
 }

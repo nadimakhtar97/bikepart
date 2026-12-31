@@ -430,8 +430,8 @@ class ShopViewModel @Inject internal constructor(
             approvalHub { client ->
                 com.nadim.bikepart.notifications.ApprovalNotificationTap.resolve(hint, store, member.uid,
                     signer.publicIdentity.installationId, client.scope, System::currentTimeMillis, ::current) { id ->
-                    val record = client.detail(id)
-                    com.nadim.bikepart.notifications.VerifiedApprovalNotificationTarget(record.request.scope, record.request.requestId, record.revision)
+                    val record = client.detailTyped(id)
+                    com.nadim.bikepart.notifications.VerifiedApprovalNotificationTarget(record.scope, record.requestId, record.revision)
                 }
             }
         }

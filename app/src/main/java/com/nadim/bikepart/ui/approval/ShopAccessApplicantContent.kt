@@ -62,7 +62,8 @@ internal fun ShopAccessApplicantContent(
     val retained = view.retained
     var reason by remember(record?.requestId, retained?.requestId) { mutableStateOf("") }
     var cancelDialog by remember(record?.requestId, record?.revision) { mutableStateOf(false) }
-    val confirmed = record != null && retained == null
+    val confirmed = record != null
+    val otherPending = retained != null && record?.status in setOf("PENDING", "APPROVED")
     val mayRequest = view.checked && !view.failed && retained == null &&
         (record == null || record.status in setOf("REJECTED", "CANCELLED", "EXPIRED", "INVALIDATED"))
     val canCancel = confirmed && record?.status == "PENDING" && view.checked && !view.failed
@@ -84,7 +85,7 @@ internal fun ShopAccessApplicantContent(
             if (confirmed && record != null) {
                 ApprovalStatusChip(record.uiStatus())
                 ShopAccessCard {
-                    Text(stringResource(R.string.shop_access_your_request), style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(if (retained != null) R.string.shop_access_existing_request else R.string.shop_access_your_request), style = MaterialTheme.typography.labelLarge)
                     Text(stringResource(R.string.shop_access_title), style = MaterialTheme.typography.titleMedium)
                     Text(record.reason.ifBlank { stringResource(R.string.approval_no_reason) })
                     if (record.status == "REJECTED" && !record.decisionReason.isNullOrBlank()) {
@@ -117,7 +118,10 @@ internal fun ShopAccessApplicantContent(
                     Text(retained.reason.ifBlank { stringResource(R.string.approval_no_reason) })
                     Text(stringResource(R.string.shop_access_retry_explanation))
                 }
-                ShopPrimaryButton(stringResource(R.string.approval_retry_request), enabled = !busy) { onSubmit(retained.reason) }
+                if (otherPending) Text(stringResource(R.string.shop_access_other_pending))
+                ShopPrimaryButton(stringResource(R.string.approval_retry_request), enabled = !busy && !otherPending) {
+                    onSubmit(retained.reason)
+                }
                 ShopSecondaryButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
                     Text(stringResource(R.string.shop_access_check_status))
                 }

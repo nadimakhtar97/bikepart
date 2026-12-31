@@ -75,7 +75,7 @@ internal fun PendingShopAccessRoute(model: ShopViewModel) {
                     val result = model.pendingShopAccessApproval(mutating = true, expectedUid = account.uid) {
                         it.cancel(record.requestId, record.revision)
                     }
-                    view = ShopAccessApplicantView(record = result)
+                    view = ShopAccessApplicantView(record = result, retained = view.retained)
                     Timber.d("step=shop_access_cancel outcome=verified")
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) {
@@ -89,8 +89,8 @@ internal fun PendingShopAccessRoute(model: ShopViewModel) {
             view, localBusy || modelBusy || signingOut,
             onSubmit = ::submit,
             onRefresh = {
-                if (!verified || view.record?.effectState == "COMPLETED") model.refreshAccess()
-                else refresh++
+                model.refreshAccess()
+                if (verified) refresh++
             },
             onCancel = ::cancel,
             onSignOut = {
