@@ -45,7 +45,13 @@
 - [x] Ship generated Node copy inside Functions source and have generator --check fail on missing/stale copy. Use narrowly named `legacyKnownRoleAllowsPermission` behind the existing active-field/scope checks in `validate.mjs` and `customer-contacts.mjs`. No primary authority or Approval Hub file changed.
 - [x] Run all IAM focused tests and existing Node Functions unit suite. See [Phase 2A evidence](../../reviews/iam-node-adoption.md). Firestore runtime/emulator and Android/JVM remain future combined integration checks.
 
-### Phase 2B — remaining Kotlin and primary capability consumers
+### Phase 2B — isolated typed Kotlin membership
+
+- [x] Add exhaustive JVM coverage of typed membership, active/pending projection, known role/wire IDs and strict raw eligibility. Preserve existing normalized enum semantics.
+- [x] Generate byte-identical Kotlin runtime copy and drift check; delegate `ShopMembership.allows` to generated typed helper without rebuilding grant wire lists. Leave wire parsing, `ShopMember.membership`, UI, Rules, Approval Hub and primary authority unchanged.
+- [x] Run actual JVM and app checks: 171/171 JVM (4 new), Debug and Android test APK compilation, lintDebug, 14/14 Node contract tests. See [Phase 2B review](../../reviews/iam-kotlin-adoption.md); no emulator or physical-device claim.
+
+### Phase 2C — remaining primary capability consumers
 
 Before replacing primary-domain predicates, reconcile the integrated Approval Hub branch and test exact device/stock scope and malformed membership behavior. Use the existing runtime semantics until a reviewed migration allows stricter shape/active validation.
 
