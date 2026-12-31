@@ -1,5 +1,9 @@
 # Consistent local shop captures
 
+These steps apply when the classic Local backup controls are available.
+[Choose the right backup or recovery path](backup-and-recovery.md) if you see
+Portable backup instead, or need to replace a primary checkout phone.
+
 ## Make a local copy you can find again
 
 1. Save the cart or product you were editing first. BikePart captures saved shop
