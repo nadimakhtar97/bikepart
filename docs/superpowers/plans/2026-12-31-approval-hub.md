@@ -1,0 +1,75 @@
+# BikePart Approval Hub Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax for tracking.
+
+**Goal:** Replace phone-code sharing with reusable, permission-aware approval requests, an authenticated inbox, and notification result routing.
+
+**Architecture:** Server-owned typed policy registry plus transaction-backed request lifecycle. Domain adapters invoke existing authoritative operations; notifications cannot grant privileges.
+
+**Tech Stack:** Node 22 ESM/Firebase Functions and Firestore; Kotlin/Compose Material 3, Firebase Auth, WorkManager and FCM for the approved Android variants.
+
+**Spec:** [Approved design](../specs/2026-12-31-approval-hub-design.md).
+
+## Global constraints
+
+- Strict primary writer, verified stock setup and drain/retirement remain unchanged. No independent secondary writer, no client self-granted privileges. Pending access recheck is not offline authority.
+- Registry explicitly enumerates supported types; versioned contracts and exact shapes; current authoritative roles, no self approval; direct authorized Admin operations remain.
+- Stable request ID, immutable target, current resource scope/epoch, one decision per request revision, server time, bounded payloads, no PII in notifications/logs.
+- One eligible approver; no quorum workflow yet. Proposed primary-selection expiry 24h enforced against trusted server clock; expiry/retention policy reviewed before hosted rollout.
+- Approval is not execution nor device activation. Notification is a hint only; no FCM exactly-once claim.
+- Room v1 pre-release. Isolated local synthetic tests. No data resets, hosted services/IAM, Production activation, main merge or release publication. Use focused reviewable PRs, no merge without explicit approval. Broad UI mockup approval before implementation.
+
+## Review focus
+- Client adds role, UID, recipient, effect or arbitrary type to payload: strict rejection.
+- Same UID on another phone: certificate/proof binding, never a public ID alone (phase 3).
+- Two reviewers, cancel, retry or expiry race: one current revision and domain effect (phase 2/3).
+- Permission revoked between notification and decision: list/detail/decision revalidate current member (phase 2/4).
+- Push denied, stale deep link/account switch, duplicate delivery or app restart: inbox remains correct, no grant from notification (phase 4).
+
+### Task 1: Pure policy and lifecycle foundation (PR 1, no runtime export)
+
+**Files:** Create `functions/src/approval-policy.mjs`, `functions/src/approval-state.mjs`, `functions/test/approval-foundation.test.mjs`, this plan and approved design; modify `functions/package.json` to include test.
+**Interfaces:** policyFor(type,version) returns the server-owned policy; parseApprovalCreate(input) returns normalized immutable canonical shape; mayReviewApproval(record, actorUid, member) checks current eligible approver. createApproval(input, trustedContext) returns a plain pending record; assertSameApprovalRequest(existing,input,uid) validates duplicate identity; approvalConflictKey(record) gives stable subject+scope key. decideApproval(record,command,context), cancelApproval(record,expectedRevision,context), expireApproval(record,now), invalidateApproval(record,expectedRevision,now) return new records with monotonic revision, separate effect. Context is trusted server-fetched identity/role/time, not client JSON, and create/approve validates primary request enrollment and authority scope. Only primary selection v1 supported here.
+
+- [x] Write tests: unsupported/malformed/oversized/forged fields, duplicate canonical ID and conflict key, active owner/staff checkout, admin-only review and self denial, stale authority context and revoked requester/approver, exact revision, expiry, cancel/reject, approved effect pending and no mutation of original fields.
+- [x] Run `node --test functions/test/approval-foundation.test.mjs`; expected RED missing new module.
+- [x] Implement pure typed policy/lifecycle with no Firebase runtime export and no direct writes. Use existing requireAuthorityScope/requireCheckoutMember to avoid role drift; enrollment and proof must be verified server-side in later task.
+- [x] Run focused suite and full pinned Functions unit suite; expected all pass, no skipped tests.
+- [ ] Commit phase-one source, documentation and regression tests; request CI.
+
+### Task 2: Durable storage/callables
+
+**Files:** new `functions/src/approval-store.mjs`, `approval-callable.mjs`, `approval-inbox.mjs`, corresponding unit and local emulator tests; Firestore rules explicit deny for internal approvals/events/outbox/conflict keys.
+**Consumes:** Task 1 policy/transition contracts. **Produces:** create, detail, list, decision, cancel, expiry, durable event+outbox transitions; stable revision and exact payload. Typed operations only, no production export.
+- [ ] Red→green transaction tests: duplicate ID same/changed payload, concurrent approval/cancel, duplicate pending subject, exact revision, expired state, role revocation, cross-user read, scope change, no direct client access.
+- [ ] Implement transaction service; fetch authenticated actor/current membership and resource snapshots in the transaction. Persist request/active-key/event/outbox atomically. Cursor-bounded authorized inbox; no global client listener for sensitive data. Return exact same result on identical retry; conflicting retry denied.
+- [ ] Emulator verify actual Firestore transactions/rules plus unit suite; open stacked focused PR.
+
+### Task 3: Primary selection adapter and local E2E
+
+**Files:** `primary-checkout-authority.mjs` validated preparation helper; new `approval-primary-device.mjs` proof/adapter; callable local harness; Android `sync/ApprovalClient.kt`, `ApprovalRepository.kt`, `sync/PrimaryDeviceSetup.kt` and tests.
+- [ ] Add P-256 signed request purpose domain separator binding authenticated requester, exact canonical request, installation and live scope. Verify key and enrollment in server transaction. Wrong same-account phone, replay, revoked grant, stale epoch and active old primary must fail.
+- [ ] Reuse primary preparation validator in same transaction as decision; no worker impersonation or stock activation. Preserve original direct Admin path. Result selected/preparing and local separate Activate this phone. Add emulator owner→admin→owner proof/result; ensure receipt/stock unchanged by approval. Open focused PR.
+
+### Task 4: Approval Center and notifications
+
+**Files:** Android `ui/approval/ApprovalCenter.kt`, `ApprovalRequestDetail.kt`, shared router/repository + existing navigation/notification entry; server `approval-notification-outbox.mjs`, token registration and scoped hints; tests.
+- [ ] Share and obtain mockup approval before visual implementation. Received and My requests, status/date/reason, pending badge, reject reason; localized strings and accessibility.
+- [ ] Reusable generic FCM event routing, no PII; current eligible recipient resolution, account/installation binding, expiry, bounded retries and duplicate events. In-app authoritative fetch survives FCM disabled. Fake local messaging and actual emulator tests for foreground/background, account switch, notification denial, process restart, 320dp/200%, predictive Back.
+- [ ] Keep Offline Staging disconnected; Connected Staging notification integration only explicit variant; real hosted push separate approval.
+
+### Task 5: Expand types
+
+**Files:** type policy and adapter modules, existing member signup/admin review, permissions, primary replacement flow. Add types independently in dependency order.
+- [ ] SHOP_ACCESS pending applicant exception only own request, exact approved grants, active Admin approval; migrate previous notification presentation only after parity.
+- [ ] PERMISSION_CHANGE existing grant enum only; never auto-create Admin, never self grant. Current Admin and scope checks.
+- [ ] PRIMARY_DEVICE_REPLACEMENT authorizes normal drain with explicit review; lost recovery remains physical. No new writer or automatic replacement.
+- [ ] Run full authority, permission and live-sync suites plus actual Android scenarios.
+
+### Task 6: Readiness, review and gated rollout
+
+- [ ] Document how to add types, failure/status meanings, retention and bounded cost, operations/rollback; security review and local App Check feasibility.
+- [ ] Re-run unit, backend, actual Android and both fresh CI jobs per exact PR head. Preserve verified one-writer and recovery invariants.
+- [ ] Report exact PR sequence, outstanding physical two-device and authorized hosted notification/activation checks. Never imply deployment, merge or Production-ready before separate approvals.
+
+Each phase revalidates exact current develop and relevant earlier PR heads before work; stacked PRs may be reviewed separately, never merge a child before its parent.

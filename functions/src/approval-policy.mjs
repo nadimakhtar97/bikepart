@@ -1,0 +1,90 @@
+// Pure server-owned policies. No Firebase entrypoint or client-supplied routing.
+// New types need an explicit versioned validator, reviewer and domain adapter.
+import { uuid } from './validate.mjs'
+import { readDeviceKey,requireAuthorityScope,requireCheckoutMember } from './primary-checkout-authority.mjs'
+
+export const approvalId=value=>typeof value==='string'&&uuid(value)
+const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)
+const hashHex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)
+const nonnegative=value=>Number.isSafeInteger(value)&&value>=0
+export function exactApprovalShape(value,keys){
+  return value!==null&&typeof value==='object'&&!Array.isArray(value)&&
+    Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key))
+}
+export function approvalError(code){throw new Error('approval-'+code)}
+export function approvalText(value,max,{required=false}={}){
+  if(typeof value!=='string'||value.length>max||/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)||
+    (required&&!value.trim()))approvalError('invalid')
+  return value.trim()
+}
+export function activeApprovalMember(member){
+  return member?.active===true&&['admin','owner','staff'].includes(member.role)&&Array.isArray(member.permissions)
+}
+function parseScope(scope){
+  if(!exactApprovalShape(scope,['projectId','shopId','datasetId','liveEpoch','checkoutFence'])||
+    !identifier(scope.projectId)||!identifier(scope.shopId)||!approvalId(scope.datasetId)||!approvalId(scope.liveEpoch)||
+    !nonnegative(scope.checkoutFence))approvalError('invalid')
+  return {projectId:scope.projectId,shopId:scope.shopId,datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,checkoutFence:scope.checkoutFence}
+}
+function parsePrimaryTarget(target){
+  if(!exactApprovalShape(target,['installationId','deviceLabel','prior'])||!hashHex(target.installationId)||
+    !exactApprovalShape(target.prior,['state','authorityEpoch','installationId']))approvalError('invalid')
+  const prior=target.prior
+  if(prior.state==='unconfigured'){
+    if(prior.authorityEpoch!==null||prior.installationId!==null)approvalError('invalid')
+  }else if(prior.state==='retired'){
+    if(!nonnegative(prior.authorityEpoch)||prior.authorityEpoch===0||!hashHex(prior.installationId)||
+      prior.installationId===target.installationId)approvalError('invalid')
+  }else approvalError('invalid')
+  return {installationId:target.installationId,deviceLabel:approvalText(target.deviceLabel,80,{required:true}),
+    prior:{state:prior.state,authorityEpoch:prior.authorityEpoch,installationId:prior.installationId}}
+}
+
+/** Only a verified own enrolled Checkout installation may request selection.
+ * These inputs are trusted transaction reads/proof results, never request JSON.
+ * The domain preparation adapter must still enforce baseline and drain evidence.
+ */
+function requirePrimaryContext(request,context,requesterUid,requesterMember,{requireProof}){
+  try{requireAuthorityScope(context.config,context.live,request.scope)}
+  catch(error){approvalError(error?.message==='authority-session-changed'?'stale':'denied')}
+  try{requireCheckoutMember(requesterMember)}catch{approvalError('denied')}
+  if(!identifier(requesterUid)||(requireProof&&context.deviceProofVerified!==true))approvalError('denied')
+  const enrollment=context.enrollment,scope=request.scope,target=request.target
+  if(enrollment?.schemaVersion!==1||enrollment.installationId!==target.installationId||
+    enrollment.enrolledUid!==requesterUid||enrollment.datasetId!==scope.datasetId||enrollment.liveEpoch!==scope.liveEpoch)
+    approvalError('denied')
+  try{if(readDeviceKey(enrollment.publicKeySpki).installationId!==target.installationId)approvalError('denied')}
+  catch{approvalError('denied')}
+  const current=context.authority,prior=target.prior
+  if(prior.state==='unconfigured'){
+    if(current!=null)approvalError('stale')
+  }else if(current?.state!=='retired'||current.authorityEpoch!==prior.authorityEpoch||
+    current.primaryInstallationId!==prior.installationId||current.datasetId!==scope.datasetId||
+    current.liveEpoch!==scope.liveEpoch)approvalError('stale')
+}
+
+const registry=Object.freeze({
+  PRIMARY_DEVICE_SELECTION:Object.freeze({
+    version:1,expiresAfterMs:86400000,
+    parseTarget:parsePrimaryTarget,
+    subject:target=>target.installationId,
+    mayReview:member=>activeApprovalMember(member)&&member.role==='admin',
+    requireCurrent:requirePrimaryContext,
+  }),
+})
+export function policyFor(type,version){
+  if(typeof type!=='string'||!Object.hasOwn(registry,type)||registry[type].version!==version)approvalError('invalid')
+  return registry[type]
+}
+export function parseApprovalCreate(input){
+  if(!exactApprovalShape(input,['requestId','type','policyVersion','scope','target','reason'])||
+    !approvalId(input.requestId))approvalError('invalid')
+  const policy=policyFor(input.type,input.policyVersion)
+  return {requestId:input.requestId,type:input.type,policyVersion:input.policyVersion,
+    scope:parseScope(input.scope),target:policy.parseTarget(input.target),reason:approvalText(input.reason,500)}
+}
+export function mayReviewApproval(record,actorUid,member){
+  if(record?.schemaVersion!==1||!identifier(record.requesterUid)||!identifier(actorUid)||actorUid===record.requesterUid)return false
+  try{return policyFor(record?.type,record?.policyVersion).mayReview(member)}
+  catch{return false}
+}
