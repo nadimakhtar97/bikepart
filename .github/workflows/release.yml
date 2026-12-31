@@ -85,6 +85,12 @@ jobs:
           install -D -m 600 tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
           bash ./gradlew --no-daemon --no-configuration-cache :app:test :app:lintRelease :app:assembleRelease :app:bundleRelease
 
+      - name: Refuse public publication without primary checkout runtime
+        if: github.event_name == 'push'
+        run: |
+          python3 -m unittest discover -s tools/release -p test_primary_runtime_gate.py -v
+          python3 tools/release/check_primary_runtime.py app/build/generated/source/buildConfig/release/com/nadim/bikepart/BuildConfig.java
+
       - name: Require checked-in Room exports to match KSP output
         env:
           GITHUB_TOKEN: ${{ github.token }}
