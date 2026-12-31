@@ -1124,7 +1124,7 @@
     <string name="cart_quantity_must_be_a_positive">Item quantity must be a positive whole number within the supported limit</string>
     <string name="must_be_a_nonnegative_whole_number">%1$s must be a nonnegative whole number</string>
     <string name="exceeds_the_supported_whole_number_limit">%1$s exceeds the supported whole-number limit</string>
-    <string name="label_copies_must_be_a_positive">Label copies must be a positive whole number</string>
+    <string name="label_copies_must_be_a_positive">Enter a whole number from 1 to 100</string>
 
     <string name="copy_2">Copy %1$s</string>
     <string name="actions_for_2">Actions for %1$s</string>

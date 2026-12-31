@@ -17,10 +17,10 @@ enum class LabelMedia(@param:androidx.annotation.StringRes val label: Int) {
     val heightMm get() = PrintProfiles.label(this).heightMm
 }
 
-data class LabelPreferences(val media: LabelMedia = LabelMedia.Package, val copies: Long = 1)
+data class LabelPreferences(val media: LabelMedia = LabelMedia.Package, val copies: Long = PrintProfiles.label(media).defaultCopies)
 
 fun parseLabelCopies(context: android.content.Context, text: String): Long = parseWhole(context, text, ProductField.LabelCopies).also {
-    if (it == 0L) throw ShopValidation(ProductField.LabelCopies, context.getString(R.string.label_copies_must_be_a_positive))
+    if (!com.nadim.bikepart.printing.validLabelCopies(it)) throw ShopValidation(ProductField.LabelCopies, context.getString(R.string.label_copies_must_be_a_positive))
 }
 
 object LabelQr {

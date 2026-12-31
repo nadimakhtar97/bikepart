@@ -46,3 +46,6 @@ internal object PrintProfiles {
         return if (luminance < 128000) 0xff000000.toInt() else -1
     }
 }
+
+internal const val MAX_LABEL_COPIES = 100L
+internal fun validLabelCopies(count: Long) = count in 1..MAX_LABEL_COPIES
