@@ -1,0 +1,47 @@
+// Source-only Production entry. Not imported by the normal deployed index.
+// Discovery must not initialize the Admin SDK or access credentials.
+import { defineBoolean } from 'firebase-functions/params'
+import { makePrimaryCheckoutCallables } from './primary-checkout-callable.mjs'
+import { makePrimaryCheckoutProductionOptions,PRODUCTION_PRIMARY_ACCOUNT } from './primary-checkout-production-runtime.mjs'
+
+const enabled=defineBoolean('BIKEPART_PRIMARY_CHECKOUT_PRODUCTION_ENABLED',{default:false})
+const handlers=makePrimaryCheckoutCallables(
+  ()=>makePrimaryCheckoutProductionOptions({env:{...process.env,BIKEPART_PRIMARY_CHECKOUT_PRODUCTION_ENABLED:String(enabled.value())},
+    serviceAccount:PRODUCTION_PRIMARY_ACCOUNT}),{serviceAccount:PRODUCTION_PRIMARY_ACCOUNT})
+export const primaryCheckoutBeginEnrollment=handlers.primaryCheckoutBeginEnrollment
+export const primaryCheckoutFinishEnrollment=handlers.primaryCheckoutFinishEnrollment
+export const primaryCheckoutPrepareAuthority=handlers.primaryCheckoutPrepareAuthority
+export const primaryCheckoutAuthorityStatus=handlers.primaryCheckoutAuthorityStatus
+export const primaryCheckoutBeginActivation=handlers.primaryCheckoutBeginActivation
+export const primaryCheckoutFinishActivation=handlers.primaryCheckoutFinishActivation
+export const primaryCheckoutPublishSale=handlers.primaryCheckoutPublishSale
+export const primaryCheckoutPublishMovement=handlers.primaryCheckoutPublishMovement
+export const primaryCheckoutPublishCatalog=handlers.primaryCheckoutPublishCatalog
+
+export const primaryCheckoutSecondaryRequest=handlers.primaryCheckoutSecondaryRequest
+
+export const primaryCheckoutProjectionPage=handlers.primaryCheckoutProjectionPage
+
+export const primaryCheckoutStockSnapshotPage=handlers.primaryCheckoutStockSnapshotPage
+
+export const primaryCheckoutHistoryPage=handlers.primaryCheckoutHistoryPage
+
+export const primaryCheckoutSecondaryStockRequest=handlers.primaryCheckoutSecondaryStockRequest
+
+export const primaryCheckoutRequestDrain=handlers.primaryCheckoutRequestDrain
+export const primaryCheckoutBeginSeal=handlers.primaryCheckoutBeginSeal
+export const primaryCheckoutFinishSeal=handlers.primaryCheckoutFinishSeal
+
+export const primaryCheckoutDeclareLost=handlers.primaryCheckoutDeclareLost
+
+export const primaryCheckoutLostRecoveryStatus=handlers.primaryCheckoutLostRecoveryStatus
+
+export const primaryCheckoutResolveLostRequests=handlers.primaryCheckoutResolveLostRequests
+
+export const primaryCheckoutRecordLostCounts=handlers.primaryCheckoutRecordLostCounts
+
+export const primaryCheckoutLostCountPage=handlers.primaryCheckoutLostCountPage
+
+export const primaryCheckoutBeginLostVerification=handlers.primaryCheckoutBeginLostVerification
+
+export const primaryCheckoutVerifyLostPage=handlers.primaryCheckoutVerifyLostPage

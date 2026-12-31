@@ -8,7 +8,7 @@ Use synthetic data, Debug and isolated Firebase emulators for engineering checks
 
 | Parameter | Required evidence | Baseline finding / status |
 | --- | --- | --- |
-| Release and configuration | Correct package, non-debug variant, separate Firebase project and signing; signed exact commit; reject a wrong or disabled runtime; matching backend readiness | **Blocking:** generated release BuildConfig has PRIMARY_CHECKOUT_RUNTIME=false; production callable entry is intentionally Staging-only. Publication and Production Firebase identity guards added (R-01, R-04); production activation remains blocked. |
+| Release and configuration | Correct package, non-debug variant, separate Firebase project and signing; signed exact commit; reject a wrong or disabled runtime; matching backend readiness | **Blocking:** generated release BuildConfig has PRIMARY_CHECKOUT_RUNTIME=false; Production callable source now prepared separately and inactive by default (R-05). Publication and Production Firebase identity guards added (R-01, R-04); hosted Production activation remains blocked. |
 | Authentication and authorization | Rules emulator and callable tests: wrong role, device, epoch, dataset, malformed input, stale membership, retry, private prices and contacts | 110 backend integration + 33 Firestore tests pass after R-03 onboarding admission fix; signed callable transport passes. Remaining security review pending. |
 | Privacy and abuse | Least privilege, safe logs, backup/device transfer isolation, dependencies, explicit App Check rollout plan, no customer data in fixtures or snapshots | Raw Room DB excluded from backup/transfer; production Node dependency audit reported zero advisories on Dec 31. Android dependency/manifest and App Check review pending. |
 | Stock and checkout | Competing last-unit requests, primary offline, no independent secondary writer; atomic receipt and deduction; repeat response/retry; zero and max quantities; verified state and permission | Local signed callable transport and Android primary E2E pass; 47 focused regressions per variant. Real two-phone acceptance pending. |
@@ -65,6 +65,30 @@ Actual Gradle resource generation previously accepted a synthetic Debug project'
 The Release Google Services task now consumes only `app/src/release/google-services.json`, after validating the declared Production project `bikepart-e0528`, numeric project number, unique matching Android package, consistent Android app ID, nonempty key and exactly one matching web OAuth client. Debug and Staging remain isolated. Validation errors are generic, not raw JSON or credentials. This checks local configuration consistency; it cannot prove actual hosted identity, key ownership, registered signing certificate or live access.
 
 Verification: `bash tools/ci/test-release-firebase.sh --offline` in an isolated checkout rejected missing configuration, module-root fallback, wrong project, wrong package, inconsistent app ID, duplicate matching client, wrong/missing OAuth, missing key and malformed JSON. The correctly shaped synthetic fixture generated the expected project and Google sign-in resources. All cases also passed with configuration cache enabled. Debug and Offline Staging resource generation and Release BuildConfig generation passed with the Release configuration absent. The test is now part of PR CI; no real release configuration, signing, build installation or hosted service was used.
+
+## Finding R-05: prepare an inactive, isolated Production callable source
+
+The original primary callables were packaged only for Staging. Release must
+not simply turn on its Android flag against a missing or mismatched server.
+A separate Production-only entry and local SHA-stamped builder make
+**no hosted changes**: both use the existing signed authority service with
+the same 24 callable names, distinct codebase/configuration and fixed Production
+identity. Runtime activation defaults false; the Staging flag, emulator hosts,
+wrong project, missing Cloud Run markers, key files or another account are
+rejected before initialization. Discovery itself is lazy. Existing Staging
+source and default metadata Functions entry remain unchanged.
+
+Local source tests validate invalid runtime environments and exact callable
+export parity without initializing a real SDK app. All 269 Functions unit
+tests, 110 backend integration tests and 33 Firestore rules tests passed
+against local synthetic emulators; no skipped tests. CI also builds the
+source-only artifact from the commit, compares all packaged file bytes to Git
+(except the intentional package entrypoint), and tests wrong-project rejection.
+This is not a deployed or usable Production backend. The planned dedicated
+account is not created or granted roles. [Rollout prerequisites](../sync/live-rollout.md#production-source-preparation-inactive-not-deployment)
+include real device drills, actual authorized IAM/project review, hosted
+rollout approval, photo/backup requirements and a signed candidate.
+Release runtime remains off and main untouched.
 
 ## References
 

@@ -48,3 +48,6 @@ printf '%s  %s\n' '732cdf18121b1642899da1f5e37e52cc7f48e3ec07fa737105d4603976781
 export ICU4J76_JAR="$jar"
 npm --prefix functions ci
 npm --prefix functions run test:unit
+
+# Verify source-only package isolation and provenance from the checked-out commit.
+node tools/ci/test-primary-checkout-production-source.mjs
