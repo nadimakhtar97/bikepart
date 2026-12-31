@@ -47,7 +47,10 @@ class ApprovalNotificationRegistrationTest {
             assertEquals(first, ensure("admin", "token-B", first)?.bindingId)
             assertFalse(store.matches(ApprovalNotificationHint(request, 3, first), "owner", install, now))
             assertTrue(store.matches(ApprovalNotificationHint(request, 3, first), "admin", install, now))
-            store.clear()
+            // ViewModel cleanup uses the actual current account evaluated under
+            // the store lock, not a stale sign-out event's captured UID.
+            assertFalse(store.clearForeign { "admin" })
+            assertTrue(store.clearForeign { null })
             assertFalse(ApprovalNotificationRegistrationStore(file).matches(ApprovalNotificationHint(request, 3, first), "admin", install, now))
             assertEquals(3, calls)
         } finally { file.delete() }

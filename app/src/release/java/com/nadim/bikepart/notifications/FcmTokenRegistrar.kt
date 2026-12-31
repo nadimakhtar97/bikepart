@@ -12,6 +12,18 @@ import timber.log.Timber
 
 internal object FcmTokenRegistrar {
     const val EXTRA_PENDING_UID = "pendingUid"
+    private val _approvalToken = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val approvalToken: kotlinx.coroutines.flow.StateFlow<String?> get() = _approvalToken
+
+    fun noteApprovalToken(token: String) { _approvalToken.value = token }
+
+    /** Called only from a verified, enabled Approval Hub workspace. */
+    fun refreshApprovalToken() {
+        if (com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release" || !com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME) return
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (task.isSuccessful) task.result?.let(::noteApprovalToken)
+        }
+    }
     const val CHANNEL_ID = "member_alerts"
     // Must match SharedShop.SHOP_ID; duplicated here because the FCM service
     // must work without holding the Hilt graph.

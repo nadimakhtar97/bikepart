@@ -366,6 +366,35 @@ class ShopViewModel @Inject internal constructor(
         }
     }
 
+    private val approvalNotificationStore by lazy { com.nadim.bikepart.notifications.ApprovalNotificationRegistrationStore.forPhone(context) }
+    private val approvalNotificationRegistration by lazy { com.nadim.bikepart.notifications.ApprovalNotificationRegistration(approvalNotificationStore) }
+
+    /** Device registration is notification-only and can run for any active
+     * verified member, including one without Checkout. The token is never
+     * retained as raw text in app metadata or used for authority. */
+    internal suspend fun registerApprovalNotificationToken(token: String): com.nadim.bikepart.notifications.ApprovalNotificationRegistrationRecord? {
+        val opened = readyShop.value ?: return null
+        val account = access.value
+        val member = account.membership ?: return null
+        val revision = accessRevision
+        fun current() = approvalHubEnabled && workspaceServerVerified.value && phoneSetup.value == PhoneSetup.Ready &&
+            account.status == ShopAccess.Status.Verified && accessRevision == revision && readyShop.value === opened &&
+            access.value == account && auth.currentUser?.uid == member.uid
+        if (!current()) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val signer = com.nadim.bikepart.sync.PrimaryCheckoutDeviceKeyStore(
+                com.nadim.bikepart.notifications.APPROVAL_NOTIFICATION_KEY_ALIAS).createForEnrollment()
+            val previous = approvalNotificationStore.read()
+            approvalHub { client ->
+                approvalNotificationRegistration.ensure(member.uid, client.scope, signer.publicIdentity.installationId,
+                    token, ::current) { client.notificationBindingClient().bind(token, signer) }
+            }.also { updated ->
+                if (previous != null && previous.bindingId != updated?.bindingId)
+                    com.nadim.bikepart.notifications.ApprovalSystemNotifications.cancelAll(context)
+            }
+        }
+    }
+
     internal val primaryCheckoutStatus get() = syncCoordinator.primaryCheckoutStatus
     private val _primaryDeviceSetup = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryDeviceSetupState?>(null)
     internal val primaryDeviceSetup = _primaryDeviceSetup.asStateFlow()
@@ -1025,6 +1054,10 @@ class ShopViewModel @Inject internal constructor(
     private fun updateAccess(next: ShopAccess) {
         val previous = _access.value
         val changedGrant = previous.uid != next.uid || previous.membership != next.membership
+        if (approvalHubEnabled && previous.uid != next.uid) viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (approvalNotificationStore.clearForeign { auth.currentUser?.uid })
+                com.nadim.bikepart.notifications.ApprovalSystemNotifications.cancelAll(context)
+        }
         if (previous != next) workspaceServerVerified.value = false
         if (changedGrant) {
             accessRevision++

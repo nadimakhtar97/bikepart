@@ -155,6 +155,7 @@ import com.nadim.bikepart.updates.UpdateState
 import com.nadim.bikepart.updates.UpdateViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 
@@ -397,6 +398,17 @@ private fun AuthorizedShopApp(
     val primaryCheckoutStatus by model.primaryCheckoutStatus.collectAsStateWithLifecycle()
     val checkoutAccess by model.access.collectAsStateWithLifecycle()
     val remoteAccessVerified by model.verifiedWorkspaceAccess.collectAsStateWithLifecycle()
+    LaunchedEffect(approvalHubEnabled, remoteAccessVerified, checkoutAccess.status, membership.uid, lifecycle) {
+        if (!approvalHubEnabled || !remoteAccessVerified || checkoutAccess.status != com.nadim.bikepart.sync.ShopAccess.Status.Verified) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            FcmTokenRegistrar.refreshApprovalToken()
+            FcmTokenRegistrar.approvalToken.collectLatest { token ->
+                if (token != null) try { model.registerApprovalNotificationToken(token) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { /* The authoritative in-app inbox remains available. */ }
+            }
+        }
+    }
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
     val salesSession = readSession?.takeIf { it.member == membership }
     fun mayOpen(screen: Screen): Boolean = if (screen == Screen.DeveloperOption) diagnosticAvailable

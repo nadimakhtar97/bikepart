@@ -12,6 +12,7 @@ import com.nadim.bikepart.R
 
 class BikePartMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
+        if (com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME) FcmTokenRegistrar.noteApprovalToken(token)
         val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
         FcmTokenRegistrar.registerToken(uid, token)
     }

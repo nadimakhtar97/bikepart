@@ -47,6 +47,11 @@ internal object ApprovalSystemNotifications {
     const val CHANNEL_ID = "approval_hub"
     const val ID = 1
 
+    fun cancelAll(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.activeNotifications.filter { it.notification.channelId == CHANNEL_ID }.forEach { manager.cancel(it.tag, it.id) }
+    }
+
     fun allowed(context: Context): Boolean = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED &&
         NotificationManagerCompat.from(context).areNotificationsEnabled()
 

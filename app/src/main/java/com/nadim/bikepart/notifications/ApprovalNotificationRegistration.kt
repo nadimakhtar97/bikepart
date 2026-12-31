@@ -76,6 +76,13 @@ internal class ApprovalNotificationRegistrationStore(private val path: File) {
 
     fun clear() = synchronized(lock) { atomic.delete() }
 
+    /** Account switch/sign-out cannot remove a newly retained current actor. */
+    fun clearForeign(currentActor: () -> String?): Boolean = synchronized(lock) {
+        val saved = read() ?: return@synchronized false
+        if (saved.actorUid == currentActor()) return@synchronized false
+        atomic.delete(); true
+    }
+
     /** A tap may open an already displayed event, but the route must independently
      * re-fetch authorized current detail. This method never consumes the event. */
     fun matches(hint: ApprovalNotificationHint, actor: String?, installation: String?, now: Long): Boolean =

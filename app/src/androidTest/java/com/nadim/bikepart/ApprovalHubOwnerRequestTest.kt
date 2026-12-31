@@ -101,15 +101,14 @@ class ApprovalHubOwnerRequestTest : VerifiedActivityTest() {
                 assertEquals("Set up counter", request.request.reason)
                 assertEquals(signer.publicIdentity.installationId, request.request.installationId)
                 runBlocking { assertFalse(repository.currentShop().hasLocalPrimaryAuthority()) }
-                val registered = runBlocking {
-                    val token = "synthetic-route-token-${UUID.randomUUID()}"
-                    val client = ApprovalNotificationBindingClient(request.request.scope, ownerUid,
-                        PrimaryCheckoutHttpTransport(auth, ownerUid, project, 5001, SignedCallableFamily.ApprovalHub))
-                    ApprovalNotificationRegistration(notificationStore).ensure(ownerUid, request.request.scope,
-                        notificationSigner.publicIdentity.installationId, token, { auth.currentUser?.uid == ownerUid }) {
-                        client.bind(token, notificationSigner)
-                    }
-                } ?: error("Local notification binding failed")
+                lateinit var model: ShopViewModel
+                scenario.onActivity { model = androidx.lifecycle.ViewModelProvider(it)[ShopViewModel::class.java] }
+                val token = "synthetic-route-token-${UUID.randomUUID()}"
+                val registered = runBlocking { model.registerApprovalNotificationToken(token) }
+                    ?: error("Local verified notification registration failed")
+                assertEquals(notificationSigner.publicIdentity.installationId, registered.installationId)
+                assertEquals(ownerUid, registered.actorUid)
+                assertEquals(registered.bindingId, runBlocking { model.registerApprovalNotificationToken(token) }?.bindingId)
                 // Leave the detail first. A synthetic notification intent must
                 // return to the verified result via MainActivity's actual entry.
                 compose.onNodeWithContentDescription("Back").performClick()

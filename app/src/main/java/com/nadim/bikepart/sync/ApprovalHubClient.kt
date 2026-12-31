@@ -176,6 +176,7 @@ internal class ApprovalHubClient(
     private val transport: PrimaryCheckoutTransport,
 ) {
     init { scope.validate(); require(approvalUid.matches(actorUid)) }
+    fun notificationBindingClient() = ApprovalNotificationBindingClient(scope, actorUid, transport)
     private fun record(value: JSONObject): ApprovalRecord = value.approvalRecord().also {
         require(it.request.scope.projectId == scope.projectId && it.request.scope.shopId == scope.shopId)
     }
