@@ -6,8 +6,10 @@
     <!-- The verified BikePart archive excludes authority proof and pending operations.
          A raw Room snapshot is not a portable shop backup. -->
     <exclude domain="database" path="." />
+    <!-- Activated Room generations, WAL/SHM, journal and recovery copies live in filesDir. -->
+    <exclude domain="file" path="shop-activations/" />
     <exclude domain="file" path="app-updates/" />
     <exclude domain="file" path="product-camera-drafts/" />
-        <exclude domain="sharedpref" path="bikepart_update_reminders.xml" />
-        <exclude domain="sharedpref" path="bikepart_verified_memberships.xml" />
+    <exclude domain="sharedpref" path="bikepart_update_reminders.xml" />
+    <exclude domain="sharedpref" path="bikepart_verified_memberships.xml" />
 </full-backup-content>
