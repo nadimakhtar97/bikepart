@@ -7,6 +7,24 @@ import org.junit.Test
 import org.w3c.dom.Element
 
 class PrimaryDeviceBackupRulesTest {
+    @Test fun allSystemBackupModesExcludePrivateLocalArchivesAndProductBlobs() {
+        val factory = DocumentBuilderFactory.newInstance()
+        fun checkDirectories(root: Element, mode: String) {
+            val entries = root.getElementsByTagName("exclude")
+            for (directory in listOf("local-backups/", "product-photos/")) {
+                assertTrue("$mode must exclude private $directory", (0 until entries.length).any { i ->
+                    val entry = entries.item(i) as Element
+                    entry.getAttribute("domain") == "file" && entry.getAttribute("path") == directory
+                })
+            }
+        }
+        checkDirectories(factory.newDocumentBuilder().parse(File("src/main/res/xml/backup_rules.xml")).documentElement, "legacy")
+        val current = factory.newDocumentBuilder().parse(File("src/main/res/xml/data_extraction_rules.xml"))
+        for (mode in listOf("cloud-backup", "device-transfer")) {
+            checkDirectories(current.getElementsByTagName(mode).item(0) as Element, mode)
+        }
+    }
+
     @Test fun allSystemBackupModesExcludeRawRoomAuthorityAndJournal() {
         val factory = DocumentBuilderFactory.newInstance()
         fun hasExclusion(root: Element, domain: String, path: String): Boolean {

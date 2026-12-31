@@ -8,6 +8,9 @@
     <exclude domain="database" path="." />
     <!-- Activated Room generations, WAL/SHM, journal and recovery copies live in filesDir. -->
     <exclude domain="file" path="shop-activations/" />
+    <!-- Private archives and initial-generation photos use separate filesDir trees. -->
+    <exclude domain="file" path="local-backups/" />
+    <exclude domain="file" path="product-photos/" />
     <exclude domain="file" path="app-updates/" />
     <exclude domain="file" path="product-camera-drafts/" />
     <exclude domain="sharedpref" path="bikepart_update_reminders.xml" />

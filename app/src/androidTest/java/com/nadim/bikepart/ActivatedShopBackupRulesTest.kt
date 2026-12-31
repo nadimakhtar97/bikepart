@@ -19,6 +19,23 @@ class ActivatedShopBackupRulesTest {
         val journal = database.parentFile!!.parentFile!!.resolve("active.json")
             .relativeTo(context.filesDir).invariantSeparatorsPath
         val targets = listOf(relative, relative + "-wal", relative + "-shm", journal)
+        assertExcluded(context, targets)
+    }
+
+    @Test fun actualPrivateArchiveAndInitialBlobPathsFallUnderExcludedFileTree() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = ShopStorage(context, "synthetic-backup-rule-check")
+        val targets = listOf(
+            storage.backups(null).resolve("synthetic.zip"),
+            storage.backups("synthetic-generation").resolve("synthetic.zip"),
+            storage.backups(null).resolve("synthetic.partial"),
+            storage.backups(null).resolve("synthetic.pins.json"),
+            storage.photos(null).resolve("synthetic-blob"),
+        ).map { it.relativeTo(context.filesDir).invariantSeparatorsPath }
+        assertExcluded(context, targets)
+    }
+
+    private fun assertExcluded(context: Context, targets: List<String>) {
         fun excludes(resource: Int, mode: String?, path: String): Boolean {
             context.resources.getXml(resource).use { parser ->
                 var inMode = mode == null
