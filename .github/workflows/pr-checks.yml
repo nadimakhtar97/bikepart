@@ -113,6 +113,21 @@ jobs:
         run: |
           config=app/src/connectedStaging/google-services.json
           test ! -e "$config"
+          reject_approval() {
+            if bash ./gradlew --no-configuration-cache -PapprovalHubStaging=true "$@" :app:processStagingGoogleServices > approval-guard.log 2>&1; then
+              echo "Unexpectedly accepted incomplete Approval Hub/IAM Staging opt-in"
+              exit 1
+            fi
+            grep -F 'Approval Hub/IAM require explicit Primary Connected Staging opt-in' approval-guard.log
+          }
+          reject_approval
+          reject_approval -PconnectedStaging=true
+          reject_approval -PprimaryCheckoutStaging=true
+          if bash ./gradlew --no-configuration-cache -PapprovalHubStaging=true -PconnectedStaging=true -PprimaryCheckoutStaging=true :app:processStagingGoogleServices > approval-guard.log 2>&1; then
+            echo "Approval Staging unexpectedly accepted missing signed configuration"
+            exit 1
+          fi
+          grep -F 'Connected Staging requires its own google-services.json' approval-guard.log
           reject_connected() {
             if bash ./gradlew --no-configuration-cache -PconnectedStaging=true :app:processStagingGoogleServices > connected-guard.log 2>&1; then
               echo "Unexpectedly accepted connected Staging configuration"
@@ -162,6 +177,11 @@ jobs:
             echo "Unexpected network or updater install permission in offline staging"
             exit 1
           fi
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > staging-manifest.txt
+          if grep -E 'FirebaseMessaging(Ktx)?Registrar|FirebaseMessagingService|BikePartMessagingService|firebase_messaging_auto_init_enabled' staging-manifest.txt; then
+            echo "Unexpected messaging component in offline Staging"
+            exit 1
+          fi
 
       - name: Require checked-in Room exports to match KSP output
         env:
@@ -205,6 +225,9 @@ jobs:
           path: app/build/outputs/apk/staging/app-staging.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Compile approval messaging adapter against isolated synthetic Debug without packaging
+        run: bash ./gradlew --no-daemon --no-configuration-cache -PapprovalMessagingSourceCheck=true :app:compileDebugKotlin
 
   backend:
     if: (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/develop') && (github.event.action != 'labeled' || (github.event.label.name == 'pr-test-rebuild' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'))

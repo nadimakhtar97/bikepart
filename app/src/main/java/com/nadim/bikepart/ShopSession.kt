@@ -114,45 +114,44 @@ internal class DefaultShopSession @Inject constructor(
     // A disabled gate is not permission to return to legacy stock writes.
     override val primaryCheckoutEnabled get() = BuildConfig.PRIMARY_CHECKOUT_RUNTIME
 
-    // These UI routes are deliberate local-only development surfaces until
-    // the separately reviewed hosted approval protocol exists.
-    override val approvalHubEnabled get() = BuildConfig.BUILD_TYPE == "debug" && primaryCheckoutEnabled
+    // The exact signed Connected Staging initializer checks the APK before
+    // Firebase can initialize. Debug uses only the explicit demo harness.
+    private fun approvalRuntime() = com.nadim.bikepart.sync.approvalRuntimeConfiguration(auth.app)
+    override val approvalHubEnabled get() = approvalRuntime().sessionEnabled
     override fun approvalHubClient(datasetId: String, marker: LiveMarker, member: ShopMembership,
         current: () -> Boolean): ApprovalHubClient? {
-        if (!approvalHubEnabled || !current() || auth.currentUser?.uid != member.uid) return null
-        val project = FirebaseApp.getInstance().options.projectId ?: return null
-        if (project != "demo-bikepart-ci") return null
+        val runtime = approvalRuntime()
+        if (!runtime.sessionEnabled || !current() || auth.currentUser?.uid != member.uid) return null
+        val project = runtime.authProject ?: return null
         val scope = PrimaryCheckoutScope(project, sharedShop.shop().id, datasetId, marker.epoch, marker.checkoutRevision)
-        return ApprovalHubClient(scope, member.uid, PrimaryCheckoutHttpTransport(auth, member.uid, project, 5001,
-            SignedCallableFamily.ApprovalHub))
+        return ApprovalHubClient(scope, member.uid, PrimaryCheckoutHttpTransport(auth, member.uid, project,
+            runtime.sessionEmulatorPort, SignedCallableFamily.ApprovalHub))
     }
 
     override fun pendingShopAccessApprovalClient(uid: String, current: () -> Boolean): com.nadim.bikepart.sync.PendingShopAccessApprovalClient? {
-        // Pending users do not have a Room workspace, a private live marker,
-        // or a checkout grant. The server derives the scope for this API.
-        if (!approvalHubEnabled || !current() || auth.currentUser?.uid != uid) return null
-        val project = FirebaseApp.getInstance().options.projectId ?: return null
-        if (project != "demo-bikepart-ci") return null
+        // Pending users have no Room workspace or private marker; the server
+        // derives the verified scope for the fixed pending-only API.
+        val runtime = approvalRuntime()
+        if (!runtime.sessionEnabled || !current() || auth.currentUser?.uid != uid) return null
+        val project = runtime.authProject ?: return null
         return com.nadim.bikepart.sync.PendingShopAccessApprovalClient(PrimaryCheckoutHttpTransport(auth, uid, project,
-            5001, SignedCallableFamily.ApprovalHub))
+            runtime.sessionEmulatorPort, SignedCallableFamily.ApprovalHub))
     }
 
-    // The complete mediated writer is deliberately local-only until matching
-    // Rules are deployed first, then the separately approved hosted protocol.
     override val adminGrantEnabled get() = approvalHubEnabled
 
     override fun adminGrantBinding(datasetId: String, marker: LiveMarker, member: ShopMembership,
         current: () -> Boolean): com.nadim.bikepart.sync.AdminGrantSessionBinding? {
-        if(!adminGrantEnabled || !current() || member.role!=com.nadim.bikepart.sync.ShopRole.Admin ||
+        val runtime = approvalRuntime()
+        if(!runtime.sessionEnabled || !current() || member.role!=com.nadim.bikepart.sync.ShopRole.Admin ||
             auth.currentUser?.uid!=member.uid)return null
-        val project=FirebaseApp.getInstance().options.projectId ?: return null
-        if(project!="demo-bikepart-ci")return null
-        // The synthetic local integration harness explicitly allows initial
-        // revisionless fixture members. Hosted transition is a separate gate.
+        val project=runtime.authProject ?: return null
+        // Only the explicit synthetic harness supports revisionless fixture
+        // members. Hosted active members require an audited positive revision.
         val context=com.nadim.bikepart.sync.AdminGrantContext(project,sharedShop.shop().id,member.uid,
-            datasetId,marker.epoch,revisionlessTransitionVerified=true)
+            datasetId,marker.epoch,revisionlessTransitionVerified=runtime.revisionlessTransitionVerified)
         val client=com.nadim.bikepart.sync.AdminGrantClient(context,
-            com.nadim.bikepart.sync.AdminGrantHttpTransport(auth,context,current,5001))
+            com.nadim.bikepart.sync.AdminGrantHttpTransport(auth,context,current,runtime.sessionEmulatorPort))
         return com.nadim.bikepart.sync.AdminGrantSessionBinding(context,client,
             listMembers={
                 check(current())

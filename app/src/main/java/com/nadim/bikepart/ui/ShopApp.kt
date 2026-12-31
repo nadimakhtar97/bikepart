@@ -68,6 +68,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopViewModel
 import com.nadim.bikepart.notifications.FcmTokenRegistrar
+import com.nadim.bikepart.notifications.nextApprovalNotificationPromptHistory
 import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.CatalogDraft
@@ -195,6 +196,23 @@ fun ShopApp(model: ShopViewModel = viewModel(), camera: ScanCameraContent = { re
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    // Keep the legacy Release/Admin prompt unchanged. An opted-in Staging
+    // member receives at most one prompt per account during this UI session;
+    // denial or repeated access rechecks do not restart the prompt.
+    var approvalPromptedUids by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    LaunchedEffect(membership?.uid, access.status) {
+        val member = membership
+        if (BuildConfig.APPROVAL_HUB_STAGING && model.approvalHubEnabled && member != null &&
+            access.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && member.role in
+                setOf(ShopRole.Admin, ShopRole.Owner, ShopRole.Staff) &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            nextApprovalNotificationPromptHistory(approvalPromptedUids, member.uid)?.let { updated ->
+                approvalPromptedUids = updated
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
     val gate = onboardingGate(access, ownRole)
@@ -398,12 +416,16 @@ private fun AuthorizedShopApp(
     val primaryCheckoutStatus by model.primaryCheckoutStatus.collectAsStateWithLifecycle()
     val checkoutAccess by model.access.collectAsStateWithLifecycle()
     val remoteAccessVerified by model.verifiedWorkspaceAccess.collectAsStateWithLifecycle()
+    val approvalNotificationContext = LocalContext.current
     LaunchedEffect(approvalHubEnabled, remoteAccessVerified, checkoutAccess.status, membership.uid, lifecycle) {
         if (!approvalHubEnabled || !remoteAccessVerified || checkoutAccess.status != com.nadim.bikepart.sync.ShopAccess.Status.Verified) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (BuildConfig.APPROVAL_HUB_STAGING &&
+                !com.nadim.bikepart.notifications.ApprovalSystemNotifications.allowed(approvalNotificationContext)) return@repeatOnLifecycle
             FcmTokenRegistrar.refreshApprovalToken()
             FcmTokenRegistrar.approvalToken.collectLatest { token ->
-                if (token != null) try { model.registerApprovalNotificationToken(token) }
+                if (token != null && (!BuildConfig.APPROVAL_HUB_STAGING ||
+                    com.nadim.bikepart.notifications.ApprovalSystemNotifications.allowed(approvalNotificationContext))) try { model.registerApprovalNotificationToken(token) }
                 catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (_: Exception) { /* The authoritative in-app inbox remains available. */ }
             }
