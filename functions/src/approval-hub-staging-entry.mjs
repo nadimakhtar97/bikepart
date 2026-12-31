@@ -43,7 +43,7 @@ export const approvalNotificationCreated=onDocumentCreated({region:'asia-south2'
   if(!options)return
   await dispatchApprovalNotificationPage(options,event.params.eventId)
 })
-export const approvalNotificationRetry=onSchedule({region:'asia-south2',schedule:'every 1 minutes',timeZone:'UTC',
+export const approvalNotificationRetry=onSchedule({region:'asia-south2',schedule:'every 5 minutes',timeZone:'UTC',
   memory:'256MiB',timeoutSeconds:120,maxInstances:1,concurrency:1,serviceAccount:APPROVAL_NOTIFY_STAGING_ACCOUNT},async()=>{
   const options=notificationRuntime()
   if(!options)return

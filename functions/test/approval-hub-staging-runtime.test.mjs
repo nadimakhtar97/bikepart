@@ -41,6 +41,13 @@ test('separate Staging entry discovers nine Approval callables, one IAM callable
   assert.deepEqual(Object.keys(entry).sort(),[...actions,...triggers].sort())
   for(const name of actions)assert.equal(entry[name].__endpoint.serviceAccountEmail,APPROVAL_HUB_STAGING_ACCOUNT)
   for(const name of triggers)assert.equal(entry[name].__endpoint.serviceAccountEmail,APPROVAL_NOTIFY_STAGING_ACCOUNT)
+  // This pins the actual scheduler metadata, not a comment or a mock string.
+  assert.equal(entry.approvalNotificationRetry.__endpoint.scheduleTrigger.schedule,'every 5 minutes')
+  assert.equal(entry.approvalNotificationRetry.__endpoint.scheduleTrigger.timeZone,'UTC')
+  // New outbox events are still handled by their immediate creation trigger.
+  assert.equal(entry.approvalNotificationCreated.__endpoint.eventTrigger.eventType,'google.cloud.firestore.document.v1.created')
+  assert.equal(entry.approvalNotificationCreated.__endpoint.eventTrigger.eventFilterPathPatterns.document,
+    'shops/bikepart-shop/approvalNotificationOutbox/{eventId}')
   for(const name of ['BIKEPART_APPROVAL_HUB_ENABLED','BIKEPART_APPROVAL_NOTIFICATIONS_ENABLED'])
     assert.equal(declaredParams.find(p=>p.name===name).options.default,'false')
   assert.equal(getApps().length,before)
