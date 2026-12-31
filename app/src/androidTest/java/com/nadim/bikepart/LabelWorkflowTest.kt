@@ -17,16 +17,50 @@ import com.nadim.bikepart.ui.ShopApp
 import com.nadim.bikepart.ui.labels.renderProductLabel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class LabelWorkflowTest : HiltShopTest() {
+class LabelWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
+    @Before fun grantUnrelatedNotificationPermission() = grantNotificationPermission()
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
-    private fun await(text: String) { compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
+    private fun await(text: String) {
+        // The real activity can briefly detach its root during configuration recreation.
+        compose.waitUntil(15_000) {
+            try { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+            catch (e: IllegalStateException) {
+                if (e.message?.startsWith("No compose hierarchies found") == true) false else throw e
+            }
+        }
+    }
     private fun click(text: String) {
+        // Copy editing opens the IME; dismiss it before tapping the fixed review action.
+        if (text == "Review labels") {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val ime = androidx.core.view.WindowInsetsCompat.Type.ime()
+            fun visible(): Boolean {
+                var shown = false
+                instrumentation.runOnMainSync {
+                    val activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                        .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).singleOrNull()
+                    shown = activity?.window?.decorView?.let {
+                        androidx.core.view.ViewCompat.getRootWindowInsets(it)?.isVisible(ime)
+                    } == true
+                }
+                return shown
+            }
+            instrumentation.runOnMainSync {
+                val activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).singleOrNull()
+                activity?.window?.let { window ->
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).hide(ime)
+                }
+            }
+            compose.waitUntil(10_000) { !visible() }
+        }
         val node = compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
         if (text == "Save product") node.scrollProductSaveIntoView()
         else if (text !in setOf("Stock", "Review labels", "Print confirmed labels")) node.performScrollTo()
@@ -63,7 +97,7 @@ class LabelWorkflowTest : HiltShopTest() {
                 override fun close() { }
             }
         }
-        fun confirm() { compose.onNode(isToggleable()).performScrollTo().performClick(); click("Print confirmed labels") }
+        fun confirm() { await("Print confirmed labels"); compose.onNode(isToggleable()).performScrollTo().performClick(); click("Print confirmed labels") }
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity -> activity.setContent { ShopApp(labelUsb = { _, _ -> usb }) } }
@@ -80,7 +114,11 @@ class LabelWorkflowTest : HiltShopTest() {
                 assertEquals(0, attempts.get())
                 compose.onNodeWithText("Print confirmed labels").assertIsNotEnabled()
                 confirm()
-                await("USB transport failed after 0 copies sent. Output may be partial. Inspect labels and power-cycle the printer before selecting remaining copies.")
+                try {
+                    await("USB transport failed after 0 copies sent. Output may be partial. Inspect labels and power-cycle the printer before selecting remaining copies.")
+                } catch (e: Throwable) {
+                    throw AssertionError("attempts=${attempts.get()}, pending=${journal.pending()}, tree=\n${compose.onRoot().printToString()}", e)
+                }
                 assertEquals(1, attempts.get())
                 compose.onNodeWithText("Print confirmed labels").assertIsNotEnabled()
                 context.sendBroadcast(Intent(usb.permissionAction).setPackage(context.packageName).putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, true))
@@ -119,7 +157,7 @@ class LabelWorkflowTest : HiltShopTest() {
                 click("Review labels")
                 compose.onNodeWithText("Print confirmed labels").assertDoesNotExist()
                 compose.onNodeWithText("Label copies").performScrollTo().performTextReplacement("2")
-                click("Review labels")
+                click("Review labels"); await("Print confirmed labels")
                 compose.onNodeWithText("Print confirmed labels").assertIsNotEnabled()
                 compose.onNode(isToggleable()).performScrollTo().performClick()
                 click("Print confirmed labels")
@@ -175,7 +213,7 @@ class LabelWorkflowTest : HiltShopTest() {
             compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
             compose.clickProductDetailAction("Edit details")
             compose.onNodeWithText("Title (required)").performScrollTo().performTextReplacement(renamed)
-            click("Save product"); await(renamed)
+            click("Save product"); await("Preview labels"); await(renamed)
             click("Preview labels"); click("Review labels")
             compose.onNodeWithContentDescription("Product label for $renamed").performScrollTo().assertIsDisplayed()
             assertEquals(12L, snapshot().products.single { it.id == id }.quantity)
@@ -202,6 +240,14 @@ class LabelWorkflowTest : HiltShopTest() {
                 runBlocking { Shop.open(context).use { it.setAppearance(mode) } }
                 ActivityScenario.launch(MainActivity::class.java).use {
                     open(title)
+                    compose.waitForIdle()
+                    val settingsName = "label-settings-${mode.name}-$scale"
+                    val settingsFile = java.io.File(context.getExternalFilesDir(null), "$settingsName.png")
+                    instrumentation.uiAutomation.takeScreenshot().let { bitmap ->
+                        settingsFile.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                        bitmap.recycle()
+                    }
+                    shell("cp ${settingsFile.absolutePath} /data/local/tmp/$settingsName.png")
                     for (media in LabelMedia.entries) {
                         click(context.getString(media.label)); click("Review labels")
                         compose.onNodeWithContentDescription("Product label for $title").performScrollTo().assertIsDisplayed()

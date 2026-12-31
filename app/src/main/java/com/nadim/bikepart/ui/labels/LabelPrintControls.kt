@@ -20,7 +20,6 @@ import androidx.core.content.ContextCompat
 import com.nadim.bikepart.printing.*
 import com.nadim.bikepart.shop.LabelMedia
 import com.nadim.bikepart.ui.theme.ShopSpacing
-import com.nadim.bikepart.ui.components.ErrorSnackbar
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +85,12 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, 
     }) {
         preview()
         TextButton(enabled = !sending, onClick = edit) { Text(stringResource(R.string.label_edit)) }
-        ErrorSnackbar(feedback)
+        // Keep USB status in the review content: a snackbar can cover the fixed Print button,
+        // and uncertain output must stay readable until the user inspects it.
+        feedback?.let { message ->
+            Text(message, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         Text(stringResource(R.string.label_print_section), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.label_print_hardware), style = MaterialTheme.typography.bodyMedium)
         pending?.let { description ->
