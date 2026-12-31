@@ -10,8 +10,8 @@ evidence and current identity are checked again; retries do not create receipts.
 A raw Android system backup or device transfer must not copy Room authority,
 pending journal or activation proof. The app uses its own verified portable
 shop backup for business data; a fresh phone obtains a new device-bound grant
-only through supported setup/recovery. All XML backup modes exclude database
-files, including device-to-device transfers. This does not erase any existing
+only through supported setup/recovery. All supported Android XML backup modes exclude ordinary database
+files and the activated-generation file tree, including device-to-device transfers. See the [activated shop follow-up](activated-shop-system-backup.md). This does not erase any existing
 data or change the independent BikePart backup archive format.
 
 Contact regressions now exercise primary signed checkout and verified secondary

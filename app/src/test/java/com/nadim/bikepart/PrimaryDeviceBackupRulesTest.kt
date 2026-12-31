@@ -9,19 +9,21 @@ import org.w3c.dom.Element
 class PrimaryDeviceBackupRulesTest {
     @Test fun allSystemBackupModesExcludeRawRoomAuthorityAndJournal() {
         val factory = DocumentBuilderFactory.newInstance()
-        fun hasDatabaseExclusion(root: Element): Boolean {
+        fun hasExclusion(root: Element, domain: String, path: String): Boolean {
             val entries = root.getElementsByTagName("exclude")
             return (0 until entries.length).any { i ->
                 val element = entries.item(i) as Element
-                element.getAttribute("domain") == "database" && element.getAttribute("path") == "."
+                element.getAttribute("domain") == domain && element.getAttribute("path") == path
             }
         }
         val legacy = factory.newDocumentBuilder().parse(File("src/main/res/xml/backup_rules.xml"))
-        assertTrue("Legacy Android backup must exclude the raw database", hasDatabaseExclusion(legacy.documentElement))
+        assertTrue("Legacy Android backup must exclude the raw database", hasExclusion(legacy.documentElement, "database", "."))
+        assertTrue("Legacy Android backup must exclude activated shop files", hasExclusion(legacy.documentElement, "file", "shop-activations/"))
         val current = factory.newDocumentBuilder().parse(File("src/main/res/xml/data_extraction_rules.xml"))
         for (mode in listOf("cloud-backup", "device-transfer")) {
             val element = current.getElementsByTagName(mode).item(0) as Element
-            assertTrue("$mode must exclude raw Room authority and journal", hasDatabaseExclusion(element))
+            assertTrue("$mode must exclude raw Room authority and journal", hasExclusion(element, "database", "."))
+            assertTrue("$mode must exclude restored-generation DB, journal and recovery tree", hasExclusion(element, "file", "shop-activations/"))
         }
     }
 }
