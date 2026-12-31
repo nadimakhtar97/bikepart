@@ -1,6 +1,6 @@
 # BikePart IAM — centralized permission contract
 
-**Status:** proposed specification for Nadim's review. Centralized registry approach approved in discussion on 31 Dec 2026; this detailed specification is not yet approved for implementation. No runtime or hosted change.
+**Status:** approved 31 Dec 2026. Nadim approved the plan and specification, explicitly requesting parallel implementation with isolated boundaries: “specs approved है implementation बिना conflict के... boundary के साथ start कर दो”. This authorizes source implementation, not a merge, release or hosted change.
 
 ## 1. What we want
 
@@ -68,7 +68,7 @@ The app derives visible actions from its effective verified capability set, not 
 - Preserve previously approved offline behavior: previously verified permissions may permit existing offline-capable local operations under current strict primary protocol, never establish a new grant. Pending access recheck is not a confirmed offline transition. Secondary can only queue permitted drafts/requests; no independent stock writer. Online revocation takes effect at current authoritative check; while disconnected a phone cannot know new revocation immediately. On reconnect refresh verified identity/grants and fence stale work per existing authority contract, with audit/reconciliation for legitimate already-recorded offline events (never silently delete a receipt or double-deduct). Any policy for offline grant expiry or emergency revocation requires separate decision, not surprise behavior change. Account switch/sign-out cancels stale effects and clears foreign sensitive UI; no cached authority across installation or OS backup.
 - Membership revision is not checkout authority epoch. Keep dataset, liveEpoch, checkoutFence, Keystore device proof, ordered stock ledger, atomic receipt, drain/seal, lost-device reconciliation intact. New grant does not designate or activate primary. Operational secondary checkout remains auto-processed, not manually approved.
 
-## 7. Reviewable implementation phases (proposed, not authorization)
+## 7. Approved implementation phases
 
 1. Inventory current action-to-capability checks, explicit Admin-only operations and private read scopes; pin behavioral truth table and existing authorization tests. Add reviewed contract schema, deterministic generator/check (no runtime change).
 2. Generate Kotlin and Node adapters; refactor duplicated capability predicates incrementally without widening behavior. Keep action-specific policies separate; test all role/grant combinations, invalid IDs and stale identity.
@@ -85,6 +85,6 @@ The app derives visible actions from its effective verified capability set, not 
 - Test permission missing/approved/rejected/expired, no push, offline, pending access recheck, account change, mixed app/server versions, primary and secondary stock invariants and no data loss. No physical-device or hosted evidence can be replaced by synthetic tests.
 - Future developer guide: add a stable capability ID, define grantability/defaults and exact domain action, regenerate, add explicit denial/allow tests before exposure, review policy version/rollout; update UI metadata and Approval Hub eligibility, no new standalone approval engine.
 
-## 9. Decisions requested
+## 9. Approved decisions and execution boundary
 
-Approve the architecture above, especially initial backward-equivalent roles/grants, code-reviewed rather than runtime custom roles, monotonic grant revision/audit, existing offline policy and coordinated Approval Hub integration. Future capability semantics are individually reviewed. After approval, write the concrete file-level implementation plan and execute in isolated PRs; no runtime change until design is approved.
+The user approved this architecture and requested implementation in parallel with Approval Hub, while keeping the two workstreams isolated. The initial release preserves existing role/grant semantics, uses a code-reviewed registry, and leaves future capability semantics subject to individual review. Complete the independent registry foundation first; only integrate live grant writers after both workstreams are stable and reconciled in dependency order. Implementation uses the [file-level plan](../plans/2026-12-31-iam-permission-registry.md). No implicit merge, hosted activation or release permission.
