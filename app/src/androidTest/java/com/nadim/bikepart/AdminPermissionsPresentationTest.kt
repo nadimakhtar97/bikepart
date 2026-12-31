@@ -76,6 +76,7 @@ class AdminPermissionsPresentationTest {
             }
         }
         compose.onNodeWithText("1 pending access request").assertExists()
+        capture("iam-admin-list-light")
         compose.onNode(hasText("Approval Hub") and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals(1, hub) }
         compose.onNode(hasText("Ravi Kumar") and hasClickAction()).performClick()
@@ -83,7 +84,6 @@ class AdminPermissionsPresentationTest {
         compose.onNodeWithText("Protected accounts").performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("You") and hasClickAction()).assertDoesNotExist()
         compose.onNodeWithText("Pending").assertDoesNotExist()
-        capture("iam-admin-list-light")
     }
 
     @Test fun ownerDefaultLockedExplicitGrantChangesAndSavedOnlyFromHost() {
@@ -91,7 +91,9 @@ class AdminPermissionsPresentationTest {
         compose.onNodeWithTag("iam_permission_checkout").performScrollTo().assertIsOn().assertIsNotEnabled()
         compose.onNodeWithText("Save changes").assertIsNotEnabled()
         compose.onNodeWithTag("iam_permission_receiveStock").performScrollTo().assertIsOff().performClick()
-        compose.onNodeWithText("Save changes").assertIsEnabled().performClick()
+        compose.onNodeWithText("Save changes").assertIsEnabled()
+        capture("iam-admin-editor-light")
+        compose.onNodeWithText("Save changes").performClick()
         compose.runOnIdle {
             assertEquals(1,saves); assertEquals(0,reviews)
             assertEquals(setOf(ShopPermission.EditProducts,ShopPermission.ReceiveStock),returnedDraft!!.permissions)
@@ -99,7 +101,7 @@ class AdminPermissionsPresentationTest {
         compose.onNodeWithText("Changes verified").assertDoesNotExist()
         compose.runOnIdle { state.value = AdminPermissionSaveState.Saved }
         compose.onNodeWithText("Changes verified").assertIsDisplayed()
-        capture("iam-admin-editor-light")
+        capture("iam-admin-editor-saved-light")
     }
 
     @Test fun revocationRequiresReviewAndUnconfirmedRetryDoesNotEdit() {
@@ -129,6 +131,9 @@ class AdminPermissionsPresentationTest {
 
     @Test fun narrowDarkLargeTextKeepsScrollAndSaveReachable() {
         renderEditor(320,2f,Appearance.Dark)
+        compose.onNodeWithText("User permissions").assertDoesNotExist()
+        assertTrue(compose.onAllNodesWithText("Permissions").fetchSemanticsNodes().isNotEmpty())
+        capture("iam-admin-editor-dark-large-top")
         compose.onNodeWithTag("iam_permission_readSales").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Save changes").assertIsDisplayed().assertIsEnabled()
         capture("iam-admin-editor-dark-large")

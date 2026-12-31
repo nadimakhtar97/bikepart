@@ -2,6 +2,8 @@
 <resources>
     <string name="iam_users_permissions">Users &amp; permissions</string>
     <string name="iam_user_permissions">User permissions</string>
+    <string name="iam_users_compact">Users</string>
+    <string name="iam_review_compact">Review</string>
     <string name="iam_manage_access">Manage access</string>
     <string name="iam_manage_help">Choose a member to review their access.</string>
     <string name="iam_approval_hub">Approval Hub</string>

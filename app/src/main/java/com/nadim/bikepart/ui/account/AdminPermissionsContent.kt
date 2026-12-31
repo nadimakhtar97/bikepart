@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -23,6 +24,7 @@ import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.components.*
 import com.nadim.bikepart.ui.theme.ShopSpacing
+import com.nadim.bikepart.ui.theme.shopSuccessColors
 
 private fun ShopRole.iamLabel(): Int = when (this) {
     ShopRole.Admin -> R.string.shop_membership_admin
@@ -69,6 +71,27 @@ private fun AdminAvatar(name: String) {
     }
 }
 
+/** Keep the full role-specific title at normal size, but avoid a clipped
+ * one-line app-bar title at a narrow width or increased system text scale. */
+@Composable
+private fun AdminPermissionsAppBar(title: Int, compactTitle: Int, enabled: Boolean = true) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.5f
+        ShopRouteAppBar(stringResource(if (compact) compactTitle else title), showBack = true, enabled = enabled)
+    }
+}
+
+@Composable
+private fun AdminPermissionStatusChip(label: String, success: Boolean = false) {
+    if (success) {
+        val colors = shopSuccessColors()
+        Surface(shape = MaterialTheme.shapes.extraSmall, color = colors.container, contentColor = colors.content) {
+            Text(label, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = ShopSpacing.small, vertical = ShopSpacing.tiny))
+        }
+    } else ShopStatusChip(label)
+}
+
 @Composable
 private fun AdminGate(onRefresh: () -> Unit) {
     Text(stringResource(R.string.iam_access_unavailable), style = MaterialTheme.typography.bodyLarge,
@@ -95,7 +118,7 @@ internal fun AdminPermissionsListContent(
     revisionlessTransitionVerified: Boolean = false,
 ) {
     val allowed = access.isVerifiedAdmin()
-    Scaffold(topBar = { ShopRouteAppBar(stringResource(R.string.iam_users_permissions), showBack = true) }) { padding ->
+    Scaffold(topBar = { AdminPermissionsAppBar(R.string.iam_users_permissions, R.string.iam_users_compact) }) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             if (!allowed) {
                 AdminGate(onRefresh)
@@ -135,8 +158,7 @@ internal fun AdminPermissionsListContent(
                         val canOpen = revisionVerified && !busy && !failed
                         ShopListRow(title = name, supporting = stringResource(subject.member.role.iamLabel()),
                             leading = { AdminAvatar(name) }, wrapText = true,
-                            status = { ShopStatusChip(stringResource(if (subject.member.active) R.string.iam_active else R.string.iam_inactive),
-                                if (subject.member.active) ShopStatusTone.Success else ShopStatusTone.Neutral)
+                            status = { AdminPermissionStatusChip(stringResource(if (subject.member.active) R.string.iam_active else R.string.iam_inactive), subject.member.active)
                                 if (!revisionVerified) ShopStatusChip(stringResource(R.string.iam_refresh_required), ShopStatusTone.Warning)
                             },
                             onClick = if (canOpen) ({ onOpen(subject) }) else null,
@@ -180,9 +202,8 @@ private fun MemberIdentity(subject: AdminPermissionSubject) {
     ShopListRow(title = name, supporting = stringResource(subject.member.role.iamLabel()),
         leading = { AdminAvatar(name) }, wrapText = true,
         status = {
-            ShopStatusChip(stringResource(if (subject.member.active) R.string.iam_active else R.string.iam_inactive),
-                if (subject.member.active) ShopStatusTone.Success else ShopStatusTone.Neutral)
-            ShopStatusChip(stringResource(R.string.iam_verified), ShopStatusTone.Success)
+            AdminPermissionStatusChip(stringResource(if (subject.member.active) R.string.iam_active else R.string.iam_inactive), subject.member.active)
+            AdminPermissionStatusChip(stringResource(R.string.iam_verified), success = true)
         })
 }
 
@@ -204,7 +225,7 @@ internal fun AdminPermissionsEditorContent(
     val allowed = access.isVerifiedAdmin() && access.uid == draft.actorUid
     val editing = draft.canEdit(access, state)
     val submit = draft.canSubmit(access, state)
-    Scaffold(topBar = { ShopRouteAppBar(stringResource(R.string.iam_user_permissions), showBack = true,
+    Scaffold(topBar = { AdminPermissionsAppBar(R.string.iam_user_permissions, R.string.iam_permissions,
         enabled = state != AdminPermissionSaveState.Saving) },
         bottomBar = {
             if (allowed) Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -280,7 +301,7 @@ internal fun AdminPermissionRevocationContent(access: ShopAccess, draft: AdminPe
     val allowed = draft.canSubmit(access, AdminPermissionSaveState.Editing) && draft.requiresRevocationConfirmation
     val checkoutRemoved = ShopPermission.Checkout in draft.subject.member.permissions &&
         ShopPermission.Checkout !in draft.permissions && !draft.inherited(ShopPermission.Checkout)
-    Scaffold(topBar = { ShopRouteAppBar(stringResource(R.string.iam_review_change), showBack = true) }) { padding ->
+    Scaffold(topBar = { AdminPermissionsAppBar(R.string.iam_review_change, R.string.iam_review_compact) }) { padding ->
         ShopRouteColumn(contentPadding = padding) {
             if (allowed) {
                 MemberIdentity(draft.subject)
