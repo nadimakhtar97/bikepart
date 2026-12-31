@@ -39,6 +39,16 @@
 
 ## Phase 2 — adopt Kotlin and Node capability adapters only
 
+### Phase 2A — isolated catalog and customer-contact Node predicates
+
+- [x] Preserve current runtime policy behavior for every valid role/grant combination and malformed/mixed membership cases; record divergence from strict candidate explicitly. Test actual `canWrite` and `processCustomerContactRequest` entry points.
+- [x] Ship generated Node copy inside Functions source and have generator --check fail on missing/stale copy. Use narrowly named `legacyKnownRoleAllowsPermission` behind the existing active-field/scope checks in `validate.mjs` and `customer-contacts.mjs`. No primary authority or Approval Hub file changed.
+- [x] Run all IAM focused tests and existing Node Functions unit suite. See [Phase 2A evidence](../../reviews/iam-node-adoption.md). Firestore runtime/emulator and Android/JVM remain future combined integration checks.
+
+### Phase 2B — remaining Kotlin and primary capability consumers
+
+Before replacing primary-domain predicates, reconcile the integrated Approval Hub branch and test exact device/stock scope and malformed membership behavior. Use the existing runtime semantics until a reviewed migration allows stricter shape/active validation.
+
 **Files:** `app/src/main/java/com/nadim/bikepart/sync/FirebaseShopAccess.kt`, new generated `sync/PermissionRegistry.kt`, `ui/account/MemberGrants.kt` label binding, `app/src/test/java/com/nadim/bikepart/ShopPermissionsTest.kt`; generated `functions/src/permission-registry.mjs`, `functions/src/validate.mjs`, `functions/src/primary-checkout-authority.mjs`, focused `functions/test/primary-checkout-authority.test.mjs` and `validation.test.mjs`. Inventory any other duplicated role check from baseline before adopting, never refactor unrelated domain conditions.
 
 **Interfaces:** existing `ShopMembership.allows(ShopPermission): Boolean` delegates to generated known capability model; `ShopPermission.wireName` and enum entries remain compatible; Node `allowsPermission(member, id): boolean` handles known eligibility only. Existing role/active/UID and device-specific callable checks remain at their original boundaries.

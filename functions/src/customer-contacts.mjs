@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { legacyKnownRoleAllowsPermission } from './permission-registry.mjs'
 
 // Match Kotlin's Char.isWhitespace trim, including Unicode space separators.
 const trimContact=value=>value.replace(/^[\x09-\x0d\x1c-\x20\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\x09-\x0d\x1c-\x20\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g,'')
@@ -20,8 +21,9 @@ const uuid=value=>typeof value==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{
 const safeLine=(value,limit)=>typeof value==='string' && value.length<=limit && value.isWellFormed() && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value)
 const exactKeys=(value,keys)=>value && typeof value==='object' && !Array.isArray(value) &&
   Object.keys(value).length===keys.length && keys.every(k=>Object.hasOwn(value,k))
+// Contact authorization retains its strict boolean active-membership and receipt evidence checks.
 const canCheckout=member=>member?.active===true &&
-  (member.role==='admin' || member.role==='owner' || (member.role==='staff' && Array.isArray(member.permissions) && member.permissions.includes('checkout')))
+  legacyKnownRoleAllowsPermission(member.role, member.permissions, 'checkout')
 const CONTACT_KEYS=['datasetId','phone','name','address','nameAt','nameSaleId','addressAt','addressSaleId']
 const REQUEST_KEYS=['datasetId','epoch','actorUid','saleId','phone','address']
 export const customerContactId=phone=>createHash('sha256').update(phone).digest('hex')

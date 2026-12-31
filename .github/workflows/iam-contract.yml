@@ -24,4 +24,4 @@ jobs:
       - name: Refuse generated candidate drift and check capability parity
         run: |
           node tools/iam/generate-permission-registry.mjs --check
-          node --test tools/iam/permission-registry.test.mjs
+          node --test tools/iam/*.test.mjs
