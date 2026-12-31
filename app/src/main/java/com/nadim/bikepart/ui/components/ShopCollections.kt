@@ -127,6 +127,7 @@ internal fun ShopListRow(
     emphasizeMeta: Boolean = false,
     wrapText: Boolean = false,
     accessibilityState: String? = null,
+    clickActionLabel: String? = null,
 ) {
     val metaStyle = if (emphasizeMeta) {
         MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
@@ -201,6 +202,10 @@ internal fun ShopListRow(
                 actionLabel?.let {
                     // Counter rows need the merged price, quantity and location read aloud.
                     if (!counterRow) contentDescription = it
+                }
+                // A selectable row can label its action without replacing the
+                // readable date, revision and count with a generic description.
+                (clickActionLabel ?: actionLabel)?.let {
                     if (onClick != null) onClick(label = it, action = null)
                 }
                 longClickLabel?.let { onLongClick(label = it, action = null) }

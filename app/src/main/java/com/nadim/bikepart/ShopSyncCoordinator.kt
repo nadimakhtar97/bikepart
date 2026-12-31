@@ -84,43 +84,50 @@ internal class ShopSyncCoordinator @Inject constructor(
                 access.value == account && accessRevision() == revision && serverProof.value == proof
             val member = account.membership
             val verified = account.status == ShopAccess.Status.Verified && proof
-            coroutineScope {
-                shop.confirmLegacyPhotoMode(false)
-                _managedPhotoMode.value = null
-                if (verified && member != null) {
-                    if (session.managedPhotosEnabled) launch { observeManagedPhotos(shop, member, ::active) }
-                    else if (member.role == ShopRole.Admin && shop.managedPhotoState() == null)
-                        launch { observePhotos(shop, member, ::active) }
-                }
-                if (member != null && verified && session.primaryCheckoutEnabled) launch {
-                    observePrimaryCheckout(shop, member, ::active)
-                }
-                if (verified && member != null) launch {
-                    val receiver = liveReceiver ?: return@launch
-                    observeSync("live_records") {
-                        repository.withRemoteSubmissions(shop, ::active) {
-                            receiver.listen(shop, shop.snapshot().datasetId, member, ::active)
+            try {
+                coroutineScope {
+                    shop.confirmLegacyPhotoMode(false)
+                    _managedPhotoMode.value = null
+                    if (verified && member != null) {
+                        if (session.managedPhotosEnabled) launch { observeManagedPhotos(shop, member, ::active) }
+                        else if (member.role == ShopRole.Admin && shop.managedPhotoState() == null)
+                            launch { observePhotos(shop, member, ::active) }
+                    }
+                    if (member != null && verified && session.primaryCheckoutEnabled) launch {
+                        observePrimaryCheckout(shop, member, ::active)
+                    }
+                    if (verified && member != null) launch {
+                        val receiver = liveReceiver ?: return@launch
+                        observeSync("live_records") {
+                            repository.withRemoteSubmissions(shop, ::active) {
+                                receiver.listen(shop, shop.snapshot().datasetId, member, ::active)
+                            }
                         }
                     }
-                }
-                if (verified && member != null) launch {
-                    val receiver = session.customerContactSync() ?: return@launch
-                    observeSync("customer_contacts") {
-                        repository.withRemoteSubmissions(shop, ::active) { receiver.listen(shop, shop.datasetId(), member, ::active) }
+                    if (verified && member != null) launch {
+                        val receiver = session.customerContactSync() ?: return@launch
+                        observeSync("customer_contacts") {
+                            repository.withRemoteSubmissions(shop, ::active) { receiver.listen(shop, shop.datasetId(), member, ::active) }
+                        }
                     }
-                }
-                if (account.uid != null && verified) launch {
-                    observeSync("outbox") {
-                        combine(shop.observePrimaryDrainWork().distinctUntilChanged(),
-                            shop.observePublicCatalogProgress().distinctUntilChanged(),
-                            shop.observeLiveProductOutbox(), shop.observeCustomerContactOutbox()) { _, _, _, _ -> Unit }
-                            .combine(shop.observeManagedPhotoPending()) { _, _ -> Unit }
-                            .conflate().collect {
-                                if (active()) outbox.drain(shop) { active() && session.outboxActor()?.uid == account.uid }
-                            }
+                    if (account.uid != null && verified) launch {
+                        observeSync("outbox") {
+                            combine(shop.observePrimaryDrainWork().distinctUntilChanged(),
+                                shop.observePublicCatalogProgress().distinctUntilChanged(),
+                                shop.observeLiveProductOutbox(), shop.observeCustomerContactOutbox()) { _, _, _, _ -> Unit }
+                                .combine(shop.observeManagedPhotoPending()) { _, _ -> Unit }
+                                .conflate().collect {
+                                    if (active()) outbox.drain(shop) { active() && session.outboxActor()?.uid == account.uid }
+                                }
+                        }
                     }
+                    if (account.uid != null) launch { observeLiveOverview(shop, account.uid, verified, ::active) }
                 }
-                if (account.uid != null) launch { observeLiveOverview(shop, account.uid, verified, ::active) }
+            } catch (replaced: ShopReplaced) {
+                // The journal may commit before readyShop publishes the new
+                // handle. End only this generation's listeners, not the
+                // outer observer that must attach to the replacement.
+                Timber.d("step=sync_generation outcome=retired")
             }
         }
     }

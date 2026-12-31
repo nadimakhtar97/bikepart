@@ -174,7 +174,7 @@ private fun RestorePreviewControls(model: ShopViewModel, onRefresh: () -> Unit, 
                     val selectLabel = stringResource(R.string.restore_select_point)
                     ShopListRow(
                         title = capturedAt,
-                        modifier = Modifier.semantics { onClick(label = selectLabel, action = null) },
+                        clickActionLabel = selectLabel,
                         supporting = stringResource(R.string.restore_point_revision, point.point.revision),
                         status = {
                             Text(

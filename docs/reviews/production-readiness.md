@@ -119,9 +119,12 @@ No stored files moved or deleted, no backup format or stock contract change.
 JVM RED reproduced the missing exclusion. Actual packaged-resource test
 checks the real activated path plus WAL/SHM and journal; 24/24 emulator
 storage/restore validation tests passed. [Review note](activated-shop-system-backup.md)
-records separate RestoreWorkflowTest fixture timeouts (3/4 failed because
-the current setup gate could not complete with old test session); repair
-and retest separately. No physical/OEM backup transport or hosted change.
+records separate RestoreWorkflowTest fixture timeouts. Follow-up
+[restore verification](verified-restore-workflow.md) uses actual verified
+local Auth, isolates retired-generation sync and Drive completion cleanup,
+and preserves the restore row's accessible date/count text. The new
+generation may not write until setup re-verifies. No physical/OEM backup
+transport or hosted change.
 
 ## References
 
