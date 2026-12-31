@@ -554,7 +554,9 @@ class ShopViewModel @Inject internal constructor(
     /** Retain the exact signed request before submitting; retry a previous
      * intent only with its original payload. Never create or activate stock
      * authority here, and never return a stale account's submission result. */
-    internal fun requestPrimaryApproval(reason: String, onSubmitted: (String) -> Unit) {
+    internal fun requestPrimaryApproval(reason: String,
+        kind: com.nadim.bikepart.sync.PrimaryDeviceApprovalKind = com.nadim.bikepart.sync.PrimaryDeviceApprovalKind.Selection,
+        onSubmitted: (String) -> Unit) {
         val setup = _primaryDeviceSetup.value ?: return
         val scope = setup.scope ?: return
         val device = setup.deviceCode ?: return
@@ -571,16 +573,18 @@ class ShopViewModel @Inject internal constructor(
                     check(signer.publicIdentity.installationId == device)
                     val existing = primaryApprovalStore.read(member.uid, scope, device)
                     val request = if (existing != null) {
-                        check(existing.reason == reason) { "approval-intent-changed" }
+                        check(existing.reason == reason && existing.kind == kind) { "approval-intent-changed" }
                         existing
                     } else {
                         val remote = requireNotNull(setup.remote)
-                        check(remote.state in setOf("unconfigured", "retired") && remote.primaryInstallationId != device)
+                        val eligibleState = if (kind == com.nadim.bikepart.sync.PrimaryDeviceApprovalKind.Replacement)
+                            remote.state == "active" else remote.state in setOf("unconfigured", "retired")
+                        check(eligibleState && remote.primaryInstallationId != device)
                         val label = android.os.Build.MODEL.take(80).filter { it.code !in 0..31 && it.code !in 127..159 &&
                             it.code !in 0x202a..0x202e && it.code !in 0x2066..0x2069 }.trim().ifBlank { context.getString(R.string.approval_this_phone) }
                         com.nadim.bikepart.sync.PrimarySelectionApprovalRequest(java.util.UUID.randomUUID().toString(),
                             scope, device, label, com.nadim.bikepart.sync.PrimarySelectionPrior(remote.state,
-                                remote.authorityEpoch, remote.primaryInstallationId), reason).normalized()
+                                remote.authorityEpoch, remote.primaryInstallationId), reason, kind).normalized()
                     }
                     val retained = primaryApprovalStore.retain(member.uid, request)
                     client.create(retained, signer).also { primaryApprovalStore.confirm(member.uid, retained) }

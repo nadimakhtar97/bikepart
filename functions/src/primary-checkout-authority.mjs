@@ -317,24 +317,43 @@ export async function requestPrimaryDrain(options,request){
   if(!exactShape(request,['scope','authorityEpoch','installationId'])||!positive(request.authorityEpoch)||!hashHex(request.installationId))deny()
   const uid=await verifiedUid(options),scope=request.scope,shop=shopFor(options,scope)
   return options.db.runTransaction(async tx=>{
-    const ref=shop.collection('checkoutAuthority').doc('current'),transitionRef=shop.collection('checkoutAuthorityTransitions').doc(String(request.authorityEpoch))
-    const [live,admin,snap,transitionSnap]=await tx.getAll(shop.collection('sync').doc('live'),shop.collection('members').doc(uid),ref,transitionRef)
-    requireAuthorityScope(options.config,live.data(),scope)
-    if(admin.data()?.active!==true||admin.data().role!=='admin')deny()
-    const record=snap.data(),transition=transitionSnap.data()
-    requireDrainAuthority(record,scope,request.authorityEpoch,request.installationId)
-    if(record.state==='draining'){
-      requireDrainTransition(transition,record,scope,'draining')
-      return primaryAuthorityStatus(record)
-    }
-    if(record.state!=='active'||transitionSnap.exists)changed()
-    tx.create(transitionRef,{schemaVersion:1,mode:'normal',state:'draining',datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
-      checkoutFence:scope.checkoutFence,authorityEpoch:record.authorityEpoch,installationId:record.primaryInstallationId,
-      drainId:randomUUID(),requestedBy:uid,requestedAt:time(options)})
+    const prepared=await preparePrimaryDrainInTransaction(tx,shop,options.config,request,uid,()=>time(options))
+    prepared.commit()
+    return prepared.result
+  })
+}
+
+/** Shared direct/approval drain preflight. Read every guard before buffering
+ * writes; an approval effect may catch only preflight domain errors, then
+ * atomically commit its own terminal record together with this transition.
+ * No nested transaction, no seal, no selection or stock mutation. */
+export async function preparePrimaryDrainInTransaction(tx,shop,config,request,uid,now){
+  if(!exactShape(request,['scope','authorityEpoch','installationId'])||!positive(request.authorityEpoch)||!hashHex(request.installationId)||!userId(uid))deny()
+  const {scope}=request,ref=shop.collection('checkoutAuthority').doc('current'),transitionRef=shop.collection('checkoutAuthorityTransitions').doc(String(request.authorityEpoch))
+  const [live,admin,snap,transitionSnap]=await tx.getAll(shop.collection('sync').doc('live'),shop.collection('members').doc(uid),ref,transitionRef)
+  requireAuthorityScope(config,live.data(),scope)
+  if(admin.data()?.active!==true||admin.data().role!=='admin')deny()
+  const record=snap.data(),transition=transitionSnap.data()
+  requireDrainAuthority(record,scope,request.authorityEpoch,request.installationId)
+  if(record.state==='draining'){
+    requireDrainTransition(transition,record,scope,'draining')
+    return {result:primaryAuthorityStatus(record),replayed:true,commit:()=>{}}
+  }
+  if(record.state!=='active'||transitionSnap.exists)changed()
+  const requestedAt=now()
+  if(!nonnegative(requestedAt)||!Number.isSafeInteger(requestedAt+ENROLLMENT_TTL_MILLIS))deny()
+  const next={schemaVersion:1,mode:'normal',state:'draining',datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+    checkoutFence:scope.checkoutFence,authorityEpoch:record.authorityEpoch,installationId:record.primaryInstallationId,
+    drainId:randomUUID(),requestedBy:uid,requestedAt}
+  const result=primaryAuthorityStatus({...record,state:'draining'})
+  let committed=false
+  return {result,replayed:false,commit:()=>{
+    if(committed)changed()
+    committed=true
+    tx.create(transitionRef,next)
     tx.update(ref,{state:'draining'})
     writeCheckoutWake(tx,shop,scope,record.authorityEpoch)
-    return primaryAuthorityStatus({...record,state:'draining'})
-  })
+  }}
 }
 function requireDrainAuthority(record,scope,epoch,installation){
   if(record?.schemaVersion!==1||!['active','draining','retired'].includes(record.state)||record.datasetId!==scope.datasetId||

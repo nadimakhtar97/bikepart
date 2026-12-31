@@ -56,4 +56,27 @@ class MixedApprovalClientTest {
         assertTrue(runCatching { client.reviewShopAccess(id, 1, true, "", ShopAccessApprovalGrant(ShopRole.Admin, emptySet())) }.isFailure)
         assertTrue(runCatching { client.reviewShopAccess(id, 1, true, "", null) }.isFailure)
     }
+    @Test fun replacementUsesSignedDistinctTypeAndAcceptsOnlyDrainEffect() = runBlocking {
+        val request = PrimarySelectionApprovalRequest(primaryId, scope, "a".repeat(64), "Replacement phone",
+            PrimarySelectionPrior("active", 7, "b".repeat(64)), "Replace counter", PrimaryDeviceApprovalKind.Replacement)
+        assertEquals("PRIMARY_DEVICE_REPLACEMENT", request.json().getString("type"))
+        assertEquals(request, parsePrimarySelectionApprovalRequest(request.json()))
+        assertTrue(runCatching { request.copy(kind = PrimaryDeviceApprovalKind.Selection).normalized() }.isFailure)
+        assertTrue(runCatching { request.copy(prior = PrimarySelectionPrior("retired", 7, "b".repeat(64))).normalized() }.isFailure)
+        fun completed(kind: String, state: String, epoch: Long) = base(primaryId, "PRIMARY_DEVICE_REPLACEMENT", request.json().getJSONObject("target"))
+            .put("reason", request.reason).put("status", "APPROVED").put("revision", 2).put("updatedAt", 1001)
+            .put("decision", JSONObject().put("byUid", "admin").put("at", 1001).put("reason", ""))
+            .put("effect", JSONObject().put("state", "COMPLETED").put("result", JSONObject().put("kind", kind).put("state", state).put("authorityEpoch", epoch)))
+        val client = ApprovalHubClient(scope, "admin", PrimaryCheckoutTransport { action, data ->
+            assertEquals("Detail", action); assertEquals(primaryId, data.getString("requestId"))
+            completed("PRIMARY_DRAIN_REQUESTED", "draining", 7)
+        })
+        val entry = client.detailTyped(primaryId) as TypedApprovalEntry.PrimaryReplacement
+        assertEquals(PrimaryDeviceApprovalKind.Replacement, entry.record.request.kind)
+        assertEquals("draining", entry.record.effect.primaryState)
+        for (bad in listOf(completed("PRIMARY_SELECTED", "preparing", 7), completed("PRIMARY_DRAIN_REQUESTED", "draining", 8))) {
+            val malformed = ApprovalHubClient(scope, "admin", PrimaryCheckoutTransport { _, _ -> bad })
+            assertTrue(runCatching { malformed.detailTyped(primaryId) }.isFailure)
+        }
+    }
 }

@@ -2,6 +2,7 @@
 // New types need an explicit versioned validator, reviewer and domain adapter.
 import { uuid } from './validate.mjs'
 import { readDeviceKey,requireAuthorityScope,requireCheckoutMember } from './primary-checkout-authority.mjs'
+import {parseReplacementTarget,requireReplacementContext} from './approval-primary-replacement-policy.mjs'
 
 export const approvalId=value=>typeof value==='string'&&uuid(value)
 const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -102,6 +103,9 @@ export function applicantApprovalView(record){
     effect:{state:record.effect.state}}
 }
 const registry=Object.freeze({
+  PRIMARY_DEVICE_REPLACEMENT:Object.freeze({version:1,expiresAfterMs:86400000,
+    parseTarget:parseReplacementTarget,subject:target=>[target.prior.authorityEpoch,target.prior.installationId],
+    mayReview:member=>activeApprovalMember(member)&&member.role==='admin',requireCurrent:requireReplacementContext}),
   SHOP_ACCESS:Object.freeze({version:1,expiresAfterMs:86400000,parseTarget:parseShopTarget,subject:target=>target.applicantUid,
     mayReview:member=>activeApprovalMember(member)&&member.role==='admin',requireCurrent:requireShopContext}),
   PRIMARY_DEVICE_SELECTION:Object.freeze({

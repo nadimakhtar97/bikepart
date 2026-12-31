@@ -1,5 +1,5 @@
 import { approvalError,policyFor,parseShopGrant,pendingShopApplicant,activeApprovalMember } from './approval-policy.mjs'
-import { effectApprovedPrimarySelection } from './approval-primary-device.mjs'
+import { effectApprovedPrimarySelection, effectApprovedPrimaryReplacement } from './approval-primary-device.mjs'
 
 // An explicitly reviewed server adapter for each supported policy version.
 // No client-provided executable handler or arbitrary permission grant.
@@ -14,7 +14,7 @@ async function effectShopAccess(tx,shop,config,record,approverUid){
   tx.update(memberRef,{active:true,role:grant.role,permissions:grant.permissions})
   return {...record,effect:{state:'COMPLETED',result:{kind:'SHOP_ACCESS_GRANTED',role:grant.role,permissions:grant.permissions}}}
 }
-const adapters=Object.freeze({SHOP_ACCESS:Object.freeze({1:effectShopAccess}),PRIMARY_DEVICE_SELECTION:Object.freeze({1:effectApprovedPrimarySelection})})
+const adapters=Object.freeze({SHOP_ACCESS:Object.freeze({1:effectShopAccess}),PRIMARY_DEVICE_SELECTION:Object.freeze({1:effectApprovedPrimarySelection}),PRIMARY_DEVICE_REPLACEMENT:Object.freeze({1:effectApprovedPrimaryReplacement})})
 export async function applyApprovedEffect(tx,shop,config,record,approverUid){
   policyFor(record.type,record.policyVersion)
   if(!Object.hasOwn(adapters,record.type)||!Object.hasOwn(adapters[record.type],record.policyVersion))approvalError('invalid')

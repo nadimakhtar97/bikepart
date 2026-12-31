@@ -1,5 +1,5 @@
-// INACTIVE CANDIDATE ONLY: not registered, imported by runtime, or dispatched.
-// A replacement approval cannot select, activate or drain a primary on its own.
+// Version-one replacement policy: approval may request normal drain only.
+// It cannot select, activate, seal, retire or recover a primary on its own.
 import { approvalError, approvalId, approvalText, parseApprovalScope, exactApprovalShape, activeApprovalMember } from './approval-policy.mjs'
 import { readDeviceKey, requireAuthorityScope, requireCheckoutMember } from './primary-checkout-authority.mjs'
 
@@ -10,21 +10,22 @@ const nonnegative=value=>Number.isSafeInteger(value)&&value>=0
 
 /** Candidate request for normal replacement of a currently active installation.
  * A client cannot claim retirement, lost-device reconciliation or approval. */
-export function parseReplacementCandidate(input){
-  if(!exactApprovalShape(input,['requestId','type','policyVersion','scope','target','reason'])||
-    input.type!=='PRIMARY_DEVICE_REPLACEMENT'||input.policyVersion!==1||!approvalId(input.requestId))
-    approvalError('invalid')
-  const {target}=input,scope=parseApprovalScope(input.scope)
+export function parseReplacementTarget(target){
   if(!exactApprovalShape(target,['installationId','deviceLabel','prior'])||!hashHex(target.installationId)||
     !exactApprovalShape(target.prior,['state','authorityEpoch','installationId']))
     approvalError('invalid')
   const {prior}=target
   if(prior.state!=='active'||!positive(prior.authorityEpoch)||!hashHex(prior.installationId)||
     prior.installationId===target.installationId)approvalError('invalid')
-  return {requestId:input.requestId,type:input.type,policyVersion:1,scope,
-    target:{installationId:target.installationId,deviceLabel:approvalText(target.deviceLabel,80,{required:true}),
-      prior:{state:'active',authorityEpoch:prior.authorityEpoch,installationId:prior.installationId}},
-    reason:approvalText(input.reason,500)}
+  return {installationId:target.installationId,deviceLabel:approvalText(target.deviceLabel,80,{required:true}),
+    prior:{state:'active',authorityEpoch:prior.authorityEpoch,installationId:prior.installationId}}
+}
+export function parseReplacementCandidate(input){
+  if(!exactApprovalShape(input,['requestId','type','policyVersion','scope','target','reason'])||
+    input.type!=='PRIMARY_DEVICE_REPLACEMENT'||input.policyVersion!==1||!approvalId(input.requestId))
+    approvalError('invalid')
+  return {requestId:input.requestId,type:input.type,policyVersion:1,scope:parseApprovalScope(input.scope),
+    target:parseReplacementTarget(input.target),reason:approvalText(input.reason,500)}
 }
 
 /** Recheck trusted live marker, active member, own enrollment and the exact
