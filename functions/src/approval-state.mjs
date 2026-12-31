@@ -1,7 +1,7 @@
 // Pure transitions for transaction storage in the next phase. Returning a record
 // does not grant access or execute a domain operation. Callers persist via CAS.
 import { createHash } from 'node:crypto'
-import { activeApprovalMember,approvalError,approvalText,exactApprovalShape,mayReviewApproval,parseApprovalCreate,policyFor } from './approval-policy.mjs'
+import { activeApprovalMember,approvalError,approvalText,exactApprovalShape,mayReviewApproval,mayReadOwnApproval,parseApprovalCreate,parseShopGrant,policyFor } from './approval-policy.mjs'
 
 function checkedTime(now){
   if(!Number.isSafeInteger(now)||now<0)approvalError('invalid')
@@ -47,19 +47,21 @@ export function approvalConflictKey(record){
 }
 
 export function decideApproval(record,command,context){
-  if(!exactApprovalShape(command,['expectedRevision','decision','reason'])||
+  const grantRequired=record.type==='SHOP_ACCESS'&&command.decision==='APPROVED'
+  if(!exactApprovalShape(command,grantRequired?['expectedRevision','decision','reason','grant']:['expectedRevision','decision','reason'])||
     !['APPROVED','REJECTED'].includes(command.decision))approvalError('invalid')
+  const grant=grantRequired?parseShopGrant(command.grant):null
   const reason=approvalText(command.reason,500)
   pending(record,command.expectedRevision,context.now)
   if(!mayReviewApproval(record,context.actorUid,context.actorMember))approvalError('denied')
   const policy=policyFor(record.type,record.policyVersion)
   policy.requireCurrent(requestFrom(record),context,record.requesterUid,context.requesterMember,{requireProof:false})
-  return finish(record,command.decision,context.now,{byUid:context.actorUid,at:context.now,reason},
+  return finish(record,command.decision,context.now,{byUid:context.actorUid,at:context.now,reason,...(grant?{grant}:{})},
     {state:command.decision==='APPROVED'?'EXECUTION_PENDING':'NOT_STARTED'})
 }
 export function cancelApproval(record,expectedRevision,context){
   pending(record,expectedRevision,context.now)
-  if(record.requesterUid!==context.actorUid||!activeApprovalMember(context.actorMember))approvalError('denied')
+  if(!mayReadOwnApproval(record,context.actorUid,context.actorMember,context.actorEmail,context.actorEmailVerified))approvalError('denied')
   return finish(record,'CANCELLED',context.now)
 }
 /** Server clock determines expiry; the cleanup job must compare current revision. */

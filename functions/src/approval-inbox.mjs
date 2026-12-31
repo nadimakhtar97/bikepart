@@ -1,6 +1,6 @@
 import { FieldPath } from 'firebase-admin/firestore'
 import { approvalActor,approvalRef,requireApprovalMember,requireStoredApproval } from './approval-auth.mjs'
-import { approvalError,approvalText,mayReviewApproval,reviewableApprovalTypes } from './approval-policy.mjs'
+import { approvalError,approvalText,mayReviewApproval,mayReadOwnApproval,verifiedPendingApplicant,activeApprovalMember,applicantApprovalView,reviewableApprovalTypes } from './approval-policy.mjs'
 import { parseApprovalCommand } from './approval-command.mjs'
 
 // Display metadata is a bounded projection of the current requester member,
@@ -15,11 +15,12 @@ function withRequesterDisplay(record,member){
 
 export async function getApproval(options,command){
   command=parseApprovalCommand('detail',command)
-  const {uid,shop}=await approvalActor(options),ref=approvalRef(shop,command.requestId)
+  const identity=await approvalActor(options),{uid,shop}=identity,ref=approvalRef(shop,command.requestId)
   return options.db.runTransaction(async tx=>{
     const [snapshot,member]=await tx.getAll(ref,shop.collection('members').doc(uid))
-    const actor=requireApprovalMember(member.data()),record=requireStoredApproval(snapshot.data(),options.config,command.requestId)
-    if(record.requesterUid!==uid&&!mayReviewApproval(record,uid,actor))approvalError('denied')
+    const actor=member.data(),record=requireStoredApproval(snapshot.data(),options.config,command.requestId)
+    if(!mayReadOwnApproval(record,uid,actor,identity.email,identity.emailVerified)&&!mayReviewApproval(record,uid,actor))approvalError('denied')
+    if(!activeApprovalMember(actor))return applicantApprovalView(record)
     const requester=(await tx.get(shop.collection('members').doc(record.requesterUid))).data()
     return withRequesterDisplay(record,requester)
   })
@@ -31,9 +32,10 @@ export async function getApproval(options,command){
  */
 export async function listApprovals(options,command){
   command=parseApprovalCommand('list',command)
-  const {uid,shop}=await approvalActor(options)
+  const identity=await approvalActor(options),{uid,shop}=identity
   return options.db.runTransaction(async tx=>{
-    const member=requireApprovalMember((await tx.get(shop.collection('members').doc(uid))).data())
+    const member=(await tx.get(shop.collection('members').doc(uid))).data()
+    if(!activeApprovalMember(member)&&!verifiedPendingApplicant(member,identity.email,identity.emailVerified))approvalError('denied')
     const types=reviewableApprovalTypes(member)
     if(command.mode==='review'&&!types.length)return {items:[],next:null,reviewAllowed:false}
     const base=shop.collection('approvals')
@@ -43,12 +45,12 @@ export async function listApprovals(options,command){
     const page=await tx.get(query.limit(command.limit)),items=[]
     for(const snap of page.docs){
       const record=requireStoredApproval(snap.data(),options.config,snap.id)
-      if(command.mode==='my'?record.requesterUid===uid:mayReviewApproval(record,uid,member))items.push(record)
+      if(command.mode==='my'?mayReadOwnApproval(record,uid,member,identity.email,identity.emailVerified):mayReviewApproval(record,uid,member))items.push(record)
     }
     const uids=[...new Set(items.map(record=>record.requesterUid))]
     const requesters=uids.length?await tx.getAll(...uids.map(uid=>shop.collection('members').doc(uid))):[]
     const byUid=new Map(requesters.map(snapshot=>[snapshot.id,snapshot.data()]))
     const last=page.docs.at(-1)
-    return {items:items.map(record=>withRequesterDisplay(record,byUid.get(record.requesterUid))),reviewAllowed:types.length>0,next:page.size===command.limit?{createdAt:last.data().createdAt,requestId:last.id}:null}
+    return {items:items.map(record=>activeApprovalMember(member)?withRequesterDisplay(record,byUid.get(record.requesterUid)):applicantApprovalView(record)),reviewAllowed:types.length>0,next:page.size===command.limit?{createdAt:last.data().createdAt,requestId:last.id}:null}
   })
 }

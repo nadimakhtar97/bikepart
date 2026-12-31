@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { approvalActor,approvalNow,approvalRef,requireApprovalMember,requireStoredApproval } from './approval-auth.mjs'
-import { approvalError,mayReviewApproval } from './approval-policy.mjs'
+import { approvalError,mayReviewApproval,mayReadOwnApproval,verifiedPendingApplicant,parseApprovalScope,applicantApprovalView } from './approval-policy.mjs'
 import { parseApprovalCommand } from './approval-command.mjs'
 import { approvalConflictKey,assertSameApprovalRequest,cancelApproval,createApproval,decideApproval,expireApproval,invalidateApproval } from './approval-state.mjs'
 import { verifyApprovalCreateProof } from './approval-device-proof.mjs'
@@ -54,14 +54,13 @@ function requestScope(options,request){
   if(request.scope.projectId!==options.config.projectId||request.scope.shopId!==options.config.shopId)approvalError('denied')
 }
 function readContext(tx,shop,request,actor,requester){
-  return tx.getAll(shop.collection('members').doc(actor),shop.collection('members').doc(requester),
-    shop.collection('sync').doc('live'),shop.collection('checkoutInstallations').doc(request.target.installationId),
-    shop.collection('checkoutAuthority').doc('current'))
+  const base=[shop.collection('members').doc(actor),shop.collection('members').doc(requester),shop.collection('sync').doc('live')]
+  return tx.getAll(...base,...(request.type==='SHOP_ACCESS'?[]:[shop.collection('checkoutInstallations').doc(request.target.installationId),shop.collection('checkoutAuthority').doc('current')]))
 }
-function contextFrom(options,actor,reads){
+function contextFrom(options,actor,reads,identity={}){
   const [member,requester,live,enrollment,authority]=reads
   return {actorUid:actor,actorMember:member.data(),requesterMember:requester.data(),
-    live:live.data(),enrollment:enrollment.data(),authority:authority.data(),
+    live:live.data(),enrollment:enrollment?.data(),authority:authority?.data(),actorEmail:identity.email,actorEmailVerified:identity.emailVerified,
     config:options.config,now:approvalNow(options)}
 }
 
@@ -86,11 +85,18 @@ export async function submitApproval(options,command){
       catch{approvalError('denied')}
       return assertSameApprovalRequest(requireStoredApproval(existing,options.config,request.requestId),request,uid)
     }
+    return createPendingRecord(tx,shop,ref,request,context)
+  })
+}
+
+// Reuse the same exclusive pending key, expiry and audit/outbox semantics for
+// signed devices and pending onboarding. All reads precede writes.
+async function createPendingRecord(tx,shop,ref,request,context){
     const record=createApproval(request,context),lock=lockRef(shop,record),priorLock=(await tx.get(lock)).data()
     let priorRef,prior,expired
     if(priorLock){
       priorRef=approvalRef(shop,priorLock.requestId)
-      prior=requireStoredApproval((await tx.get(priorRef)).data(),options.config,priorLock.requestId)
+      prior=requireStoredApproval((await tx.get(priorRef)).data(),context.config,priorLock.requestId)
       exactLock(priorLock,prior)
       if(approvalConflictKey(prior)!==approvalConflictKey(record)||prior.status!=='PENDING'||context.now<prior.expiresAt)
         approvalError('conflict')
@@ -99,6 +105,30 @@ export async function submitApproval(options,command){
     if(expired){tx.set(priorRef,expired);writeEvent(tx,shop,expired,null)}
     writeCreate(tx,shop,ref,lock,record)
     return record
+}
+
+/** Pending applicant never supplies scope, actor, role or grant. The trusted
+ * shop/active marker and verified current identity are resolved in a single
+ * transaction; there is no read grant for private workspace data. */
+export async function submitShopAccessApproval(options,command){
+  command=parseApprovalCommand('createShopAccess',command)
+  const actor=await approvalActor(options),{uid,shop}=actor,ref=approvalRef(shop,command.requestId)
+  return options.db.runTransaction(async tx=>{
+    const [shopDoc,member,live,existing]=await tx.getAll(shop,shop.collection('members').doc(uid),shop.collection('sync').doc('live'),ref)
+    if(!shopDoc.exists)approvalError('denied')
+    if(existing.exists){
+      const record=requireStoredApproval(existing.data(),options.config,command.requestId)
+      if(!mayReadOwnApproval(record,uid,member.data(),actor.email,actor.emailVerified))approvalError('denied')
+      if(record.type!=='SHOP_ACCESS'||record.reason!==command.reason)approvalError('conflict')
+      return applicantApprovalView(record)
+    }
+    if(!verifiedPendingApplicant(member.data(),actor.email,actor.emailVerified))approvalError('denied')
+    const marker=live.data(),scope=parseApprovalScope({projectId:options.config.projectId,shopId:options.config.shopId,
+      datasetId:marker?.datasetId,liveEpoch:marker?.epoch,checkoutFence:marker?.checkoutFence??0})
+    const request={requestId:command.requestId,type:'SHOP_ACCESS',policyVersion:1,scope,target:{applicantUid:uid},reason:command.reason}
+    const context={actorUid:uid,actorMember:member.data(),requesterMember:member.data(),actorEmail:actor.email,actorEmailVerified:actor.emailVerified,
+      live:marker,config:options.config,now:approvalNow(options)}
+    return applicantApprovalView(await createPendingRecord(tx,shop,ref,request,context))
   })
 }
 
@@ -123,7 +153,17 @@ export async function reviewApproval(options,command){
     let next
     if(context.now>=record.expiresAt)next=expireApproval(record,context.now)
     else{
-      try{next=decideApproval(record,{expectedRevision:command.expectedRevision,decision:command.decision,reason},context)}
+      try{
+        if(record.type==='SHOP_ACCESS'){
+          // Recheck the actual applicant's current verified Auth record; no
+          // caller-supplied email or approval grant can impersonate them.
+          let applicant
+          try{applicant=await options.auth.getUser(record.requesterUid)}catch(error){if(error?.code==='auth/user-not-found')approvalError('denied');throw error}
+          if(!(await tx.get(shop)).exists)approvalError('denied')
+          if(applicant.disabled||!verifiedPendingApplicant(context.requesterMember,applicant.email,applicant.emailVerified))approvalError('denied')
+        }
+        next=decideApproval(record,{expectedRevision:command.expectedRevision,decision:command.decision,reason,...(Object.hasOwn(command,'grant')?{grant:command.grant}:{})},context)
+      }
       catch(error){
         if(!['approval-stale','approval-denied'].includes(error?.message))throw error
         // The approver was already checked; a changed requester/scope/authority
@@ -141,18 +181,18 @@ export async function reviewApproval(options,command){
 
 export async function withdrawApproval(options,command){
   command=parseApprovalCommand('cancel',command)
-  const {uid,shop}=await approvalActor(options),ref=approvalRef(shop,command.requestId),attempt=receipt('cancel',uid,command)
+  const actor=await approvalActor(options),{uid,shop}=actor,ref=approvalRef(shop,command.requestId),attempt=receipt('cancel',uid,command)
   return options.db.runTransaction(async tx=>{
     const [snapshot,member]=await tx.getAll(ref,shop.collection('members').doc(uid))
-    const record=requireStoredApproval(snapshot.data(),options.config,command.requestId),actorMember=requireApprovalMember(member.data()),now=approvalNow(options)
-    if(record.requesterUid!==uid)approvalError('denied')
-    if(record.status!=='PENDING'&&matchesReceipt(record,attempt))return record
+    const record=requireStoredApproval(snapshot.data(),options.config,command.requestId),actorMember=member.data(),now=approvalNow(options)
+    if(!mayReadOwnApproval(record,uid,actorMember,actor.email,actor.emailVerified))approvalError('denied')
+    if(record.status!=='PENDING'&&matchesReceipt(record,attempt))return actorMember.active===false?applicantApprovalView(record):record
     if(record.status!=='PENDING'||record.revision!==command.expectedRevision)approvalError('conflict')
     const lock=lockRef(shop,record)
     exactLock((await tx.get(lock)).data(),record)
-    const next={...(now>=record.expiresAt?expireApproval(record,now):cancelApproval(record,command.expectedRevision,{actorUid:uid,actorMember,now})),lastCommand:attempt}
+    const next={...(now>=record.expiresAt?expireApproval(record,now):cancelApproval(record,command.expectedRevision,{actorUid:uid,actorMember,actorEmail:actor.email,actorEmailVerified:actor.emailVerified,now})),lastCommand:attempt}
     writeTransition(tx,shop,ref,lock,next,uid)
-    return next
+    return actorMember.active===false?applicantApprovalView(next):next
   })
 }
 
@@ -160,17 +200,17 @@ export async function withdrawApproval(options,command){
  * server-owned, even if no scheduled expiry job has run. */
 export async function expirePendingApproval(options,command){
   command=parseApprovalCommand('cancel',command)
-  const {uid,shop}=await approvalActor(options),ref=approvalRef(shop,command.requestId)
+  const actor=await approvalActor(options),{uid,shop}=actor,ref=approvalRef(shop,command.requestId)
   return options.db.runTransaction(async tx=>{
     const [snapshot,member]=await tx.getAll(ref,shop.collection('members').doc(uid))
-    const record=requireStoredApproval(snapshot.data(),options.config,command.requestId),actorMember=requireApprovalMember(member.data())
-    if(record.requesterUid!==uid&&!mayReviewApproval(record,uid,actorMember))approvalError('denied')
-    if(record.status==='EXPIRED'&&record.revision===command.expectedRevision+1)return record
+    const record=requireStoredApproval(snapshot.data(),options.config,command.requestId),actorMember=member.data()
+    if(!mayReadOwnApproval(record,uid,actorMember,actor.email,actor.emailVerified)&&!mayReviewApproval(record,uid,actorMember))approvalError('denied')
+    if(record.status==='EXPIRED'&&record.revision===command.expectedRevision+1)return actorMember.active===false?applicantApprovalView(record):record
     if(record.status!=='PENDING'||record.revision!==command.expectedRevision)approvalError('conflict')
     const lock=lockRef(shop,record)
     exactLock((await tx.get(lock)).data(),record)
     const next=expireApproval(record,approvalNow(options))
     writeTransition(tx,shop,ref,lock,next,null)
-    return next
+    return actorMember.active===false?applicantApprovalView(next):next
   })
 }

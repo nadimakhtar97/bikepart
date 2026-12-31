@@ -63,7 +63,47 @@ function requirePrimaryContext(request,context,requesterUid,requesterMember,{req
     current.liveEpoch!==scope.liveEpoch)approvalError('stale')
 }
 
+// The pending applicant exception is deliberately separate from active member access.
+export function pendingShopApplicant(member){
+  return member?.active===false&&member.role==='pendingApproval'&&Array.isArray(member.permissions)&&member.permissions.length===0&&
+    typeof member.email==='string'&&member.email.length>0&&member.email.length<=254
+}
+export function verifiedPendingApplicant(member,email,emailVerified){
+  return pendingShopApplicant(member)&&emailVerified===true&&member.email===email
+}
+const SHOP_GRANTS=['editProducts','receiveStock','correctStock','checkout','readSales']
+export function parseShopGrant(grant){
+  if(!exactApprovalShape(grant,['role','permissions'])||!['owner','staff'].includes(grant.role)||
+    !Array.isArray(grant.permissions)||grant.permissions.length>SHOP_GRANTS.length||
+    !grant.permissions.every(p=>SHOP_GRANTS.includes(p))||new Set(grant.permissions).size!==grant.permissions.length)approvalError('invalid')
+  return {role:grant.role,permissions:[...grant.permissions].sort()}
+}
+function parseShopTarget(target){
+  if(!exactApprovalShape(target,['applicantUid'])||!identifier(target.applicantUid))approvalError('invalid')
+  return {applicantUid:target.applicantUid}
+}
+function requireShopContext(request,context,requesterUid,member,{requireProof}){
+  try{requireAuthorityScope(context.config,context.live,request.scope)}
+  catch(error){approvalError(error?.message==='authority-session-changed'?'stale':'denied')}
+  if(request.target.applicantUid!==requesterUid||!pendingShopApplicant(member)||
+    (requireProof&&!verifiedPendingApplicant(member,context.actorEmail,context.actorEmailVerified)))approvalError('denied')
+}
+export function mayReadOwnApproval(record,actorUid,member,email,emailVerified){
+  if(record.requesterUid!==actorUid)return false
+  return activeApprovalMember(member)||(record.type==='SHOP_ACCESS'&&record.target?.applicantUid===actorUid&&verifiedPendingApplicant(member,email,emailVerified))
+}
+/** Pending applicant responses omit private live scope, reviewer identity,
+ * internal command receipts and enrollment data. Even result is status-only
+ * until a verified active membership is fetched by the normal access flow. */
+export function applicantApprovalView(record){
+  return {schemaVersion:record.schemaVersion,requestId:record.requestId,type:record.type,policyVersion:record.policyVersion,
+    reason:record.reason,status:record.status,revision:record.revision,createdAt:record.createdAt,updatedAt:record.updatedAt,
+    expiresAt:record.expiresAt,decision:record.decision?{at:record.decision.at,reason:record.decision.reason}:null,
+    effect:{state:record.effect.state}}
+}
 const registry=Object.freeze({
+  SHOP_ACCESS:Object.freeze({version:1,expiresAfterMs:86400000,parseTarget:parseShopTarget,subject:target=>target.applicantUid,
+    mayReview:member=>activeApprovalMember(member)&&member.role==='admin',requireCurrent:requireShopContext}),
   PRIMARY_DEVICE_SELECTION:Object.freeze({
     version:1,expiresAfterMs:86400000,
     parseTarget:parsePrimaryTarget,

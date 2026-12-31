@@ -12,7 +12,7 @@ export async function approvalActor(options){
   try{decoded=await auth.verifyIdToken(idToken,true)}catch{approvalError('denied')}
   if(decoded?.aud!==config.projectId||!identifier(decoded.uid)||
     (options.expectedAuthenticatedUid!==undefined&&decoded.uid!==options.expectedAuthenticatedUid))approvalError('denied')
-  return {uid:decoded.uid,shop:options.db.doc('shops/'+config.shopId)}
+  return {uid:decoded.uid,email:decoded.email,emailVerified:decoded.email_verified===true,shop:options.db.doc('shops/'+config.shopId)}
 }
 export function approvalRef(shop,id){
   if(!approvalId(id))approvalError('invalid')

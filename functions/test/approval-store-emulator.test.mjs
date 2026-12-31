@@ -6,7 +6,7 @@ import { initializeApp } from 'firebase-admin/app'
 import { fixture,db,project } from './helpers.mjs'
 import { readDeviceKey } from '../src/primary-checkout-authority.mjs'
 import { approvalCreateProofBytes } from '../src/approval-device-proof.mjs'
-import { submitApproval,reviewApproval,withdrawApproval,expirePendingApproval } from '../src/approval-store.mjs'
+import { submitApproval,submitShopAccessApproval,reviewApproval,withdrawApproval,expirePendingApproval } from '../src/approval-store.mjs'
 import { getApproval,listApprovals } from '../src/approval-inbox.mjs'
 import { approvalCallableHandler } from '../src/approval-callable.mjs'
 
@@ -519,4 +519,64 @@ test('terminal invalid token pruning releases an exact notification token claim'
     ({responses:messages.map(()=>({success:false,error:{code:'messaging/registration-token-not-registered'}}))})}),deliveryRef(x).id)
   assert.equal((await x.shop.collection('approvalNotificationDevices').doc(key.installationId).get()).exists,false)
   assert.equal((await x.shop.collection('approvalNotificationTokenClaims').doc(notificationTokenHash(token)).get()).exists,false)
+})
+
+async function pendingApplicant(x,{verified=true}={}){
+  const p=await user()
+  if(verified){
+    await auth.updateUser(p.localId,{emailVerified:true})
+    const res=await fetch(`http://${host}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=synthetic-key`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:p.email,password:'synthetic-password-123',returnSecureToken:true})})
+    assert.equal(res.status,200);p.idToken=(await res.json()).idToken
+  }
+  await x.shop.set({name:'Synthetic shop'},{merge:true})
+  await x.shop.collection('members').doc(p.localId).set({active:false,role:'pendingApproval',permissions:[],email:p.email,displayName:'Applicant'})
+  return p
+}
+test('verified pending applicant creates only own shop-access request, Admin grants exact role atomically',async()=>{
+  const x=await setup(),p=await pendingApplicant(x),bad=await pendingApplicant(x,{verified:false}),request={requestId:randomUUID(),reason:'Join shop'}
+  await assert.rejects(()=>submitShopAccessApproval(x.opts(bad),request),getError('denied'))
+  await assert.rejects(()=>submitShopAccessApproval(x.opts(x.owner),request),getError('denied'))
+  await assert.rejects(()=>submitShopAccessApproval(x.opts(p),{...request,scope:x.input.scope}),getError('invalid'))
+  const record=await submitShopAccessApproval(x.opts(p),request)
+  assert.equal(record.type,'SHOP_ACCESS');assert.equal(record.scope,undefined);assert.equal(record.requesterUid,undefined)
+  const stored=(await x.shop.collection('approvals').doc(record.requestId).get()).data();assert.equal(stored.requesterUid,p.localId);assert.deepEqual(stored.scope,x.input.scope)
+  assert.deepEqual(await submitShopAccessApproval(x.opts(p),request),record)
+  await assert.rejects(()=>submitShopAccessApproval(x.opts(p),{...request,requestId:randomUUID()}),getError('conflict'))
+  await assert.rejects(()=>getApproval(x.opts(x.staff),{requestId:record.requestId}),getError('denied'))
+  await assert.rejects(()=>getApproval(x.opts(bad),{requestId:record.requestId}),getError('denied'))
+  await assert.rejects(()=>submitShopAccessApproval(x.opts(bad),request),getError('denied'))
+  const mine=(await listApprovals(x.opts(p),{mode:'my',after:null,limit:10})).items[0];assert.equal(mine.requestId,record.requestId);assert.equal(mine.scope,undefined)
+  assert.equal((await getApproval(x.opts(p),{requestId:record.requestId})).scope,undefined)
+  assert.equal((await listApprovals(x.opts(p),{mode:'review',after:null,limit:10})).reviewAllowed,false)
+  assert.equal((await listApprovals(x.opts(x.admin),{mode:'review',after:null,limit:10})).items[0].requestId,record.requestId)
+  const command={...decision(record),grant:{role:'staff',permissions:['receiveStock','checkout']}}
+  await assert.rejects(()=>reviewApproval(x.opts(x.staff),command),getError('denied'))
+  await assert.rejects(()=>reviewApproval(x.opts(x.admin),{...command,grant:{role:'admin',permissions:[]}}),getError('invalid'))
+  const [a,b]=await Promise.allSettled([reviewApproval(x.opts(x.admin),command),reviewApproval(x.opts(x.second),{...command,grant:{role:'owner',permissions:[]}})])
+  assert.equal([a,b].filter(r=>r.status==='fulfilled').length,1)
+  const winner=a.status==='fulfilled'?a.value:b.value,member=(await x.shop.collection('members').doc(p.localId).get()).data()
+  assert.equal(winner.effect.state,'COMPLETED');assert.equal(member.active,true);assert.equal(member.role,winner.decision.grant.role);assert.deepEqual(member.permissions,winner.decision.grant.permissions)
+  assert.equal(member.email,p.email);assert.equal(member.displayName,'Applicant')
+  assert.deepEqual(await reviewApproval(x.opts(a.status==='fulfilled'?x.admin:x.second),a.status==='fulfilled'?command:{...command,grant:{role:'owner',permissions:[]}}),winner)
+  assert.equal((await x.shop.collection('approvalEvents').get()).size,2);assert.equal((await x.shop.collection('approvalNotificationOutbox').get()).size,2)
+  assert.equal((await x.shop.collection('checkoutAuthority').doc('current').get()).exists,false)
+  assert.equal((await x.shop.collection('stockBalances').get()).size,0)
+})
+test('pending applicant can cancel, reject leaves membership pending and legacy approval invalidates stale request',async()=>{
+  const x=await setup(),p=await pendingApplicant(x)
+  const create=()=>submitShopAccessApproval(x.opts(p),{requestId:randomUUID(),reason:'Join'})
+  const first=await create(),cancelled=await withdrawApproval(x.opts(p),{requestId:first.requestId,expectedRevision:1})
+  assert.equal(cancelled.status,'CANCELLED')
+  const next=await create(),rejected=await reviewApproval(x.opts(x.admin),decision(next,'REJECTED','Not now'))
+  assert.equal(rejected.status,'REJECTED');assert.equal((await x.shop.collection('members').doc(p.localId).get()).data().active,false)
+  const last=await create();await x.shop.collection('members').doc(p.localId).update({active:true,role:'staff',permissions:['checkout']})
+  const stale=await reviewApproval(x.opts(x.admin),{...decision(last),grant:{role:'owner',permissions:['editProducts']}})
+  assert.equal(stale.status,'INVALIDATED');assert.deepEqual((await x.shop.collection('members').doc(p.localId).get()).data().permissions,['checkout'])
+})
+
+test('Shop access review after Auth verification is revoked cannot grant membership',async()=>{
+  const x=await setup(),p=await pendingApplicant(x),record=await submitShopAccessApproval(x.opts(p),{requestId:randomUUID(),reason:'Join'})
+  await auth.updateUser(p.localId,{emailVerified:false})
+  const outcome=await reviewApproval(x.opts(x.admin),{...decision(record),grant:{role:'owner',permissions:[]}})
+  assert.equal(outcome.status,'INVALIDATED');assert.equal((await x.shop.collection('members').doc(p.localId).get()).data().active,false)
 })

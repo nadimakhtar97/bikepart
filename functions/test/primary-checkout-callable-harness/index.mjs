@@ -53,6 +53,7 @@ export const primaryCheckoutVerifyLostPage=handlers.primaryCheckoutVerifyLostPag
 // The same local-only identity and project guard applies to Approval Hub.
 const approvals=makeApprovalCallables(options)
 export const approvalHubCreate=approvals.approvalHubCreate
+export const approvalHubCreateShopAccess=approvals.approvalHubCreateShopAccess
 export const approvalHubDecision=approvals.approvalHubDecision
 export const approvalHubCancel=approvals.approvalHubCancel
 export const approvalHubDetail=approvals.approvalHubDetail

@@ -1,4 +1,4 @@
-import { approvalError,approvalId,approvalText,exactApprovalShape,parseApprovalCreate } from './approval-policy.mjs'
+import { approvalError,approvalId,approvalText,exactApprovalShape,parseApprovalCreate,parseShopGrant } from './approval-policy.mjs'
 import { parseNotificationBindingCommand } from './approval-notification-contract.mjs'
 const revision=value=>Number.isSafeInteger(value)&&value>=1
 
@@ -10,12 +10,17 @@ export function parseApprovalCommand(action,input){
     case 'create':
       if(!exactApprovalShape(input,['request','signature'])||typeof input.signature!=='string'||
         !/^[A-Za-z0-9_-]{1,144}$/.test(input.signature))approvalError('invalid')
-      return {request:parseApprovalCreate(input.request),signature:input.signature}
+      const request=parseApprovalCreate(input.request)
+      if(request.type!=='PRIMARY_DEVICE_SELECTION')approvalError('invalid')
+      return {request,signature:input.signature}
+    case 'createShopAccess':
+      if(!exactApprovalShape(input,['requestId','reason'])||!approvalId(input.requestId))approvalError('invalid')
+      return {requestId:input.requestId,reason:approvalText(input.reason,500)}
     case 'decision':
-      if(!exactApprovalShape(input,['requestId','expectedRevision','decision','reason'])||
+      if((!exactApprovalShape(input,['requestId','expectedRevision','decision','reason'])&&!exactApprovalShape(input,['requestId','expectedRevision','decision','reason','grant']))||
         !approvalId(input.requestId)||!revision(input.expectedRevision)||!['APPROVED','REJECTED'].includes(input.decision))
         approvalError('invalid')
-      return {requestId:input.requestId,expectedRevision:input.expectedRevision,decision:input.decision,reason:approvalText(input.reason,500)}
+      return {requestId:input.requestId,expectedRevision:input.expectedRevision,decision:input.decision,reason:approvalText(input.reason,500),...(Object.hasOwn(input,'grant')?{grant:parseShopGrant(input.grant)}:{})}
     case 'cancel':
       if(!exactApprovalShape(input,['requestId','expectedRevision'])||!approvalId(input.requestId)||!revision(input.expectedRevision))
         approvalError('invalid')
