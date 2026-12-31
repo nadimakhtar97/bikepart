@@ -5,7 +5,16 @@
 <full-backup-content>
     <!-- The verified BikePart archive excludes authority proof and pending operations.
          A raw Room snapshot is not a portable shop backup. -->
+    <!-- No raw platform backup is supported; explicit BikePart backups are separate.
+         Whole-domain exclusions also protect new SDK files and device-local state. -->
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
     <exclude domain="database" path="." />
+    <exclude domain="external" path="." />
+    <exclude domain="device_root" path="." />
+    <exclude domain="device_file" path="." />
+    <exclude domain="device_database" path="." />
+    <exclude domain="device_sharedpref" path="." />
     <!-- Activated Room generations, WAL/SHM, journal and recovery copies live in filesDir. -->
     <exclude domain="file" path="shop-activations/" />
     <!-- Private archives and initial-generation photos use separate filesDir trees. -->
