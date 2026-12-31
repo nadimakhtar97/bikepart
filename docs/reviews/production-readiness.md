@@ -10,7 +10,7 @@ Use synthetic data, Debug and isolated Firebase emulators for engineering checks
 | --- | --- | --- |
 | Release and configuration | Correct package, non-debug variant, separate Firebase project and signing; signed exact commit; reject a wrong or disabled runtime; matching backend readiness | **Blocking:** generated release BuildConfig has PRIMARY_CHECKOUT_RUNTIME=false; Production callable source now prepared separately and inactive by default (R-05). Publication and Production Firebase identity guards added (R-01, R-04); hosted Production activation remains blocked. |
 | Authentication and authorization | Rules emulator and callable tests: wrong role, device, epoch, dataset, malformed input, stale membership, retry, private prices and contacts | 110 backend integration + 33 Firestore tests pass after R-03 onboarding admission fix; signed callable transport passes. Remaining security review pending. |
-| Privacy and abuse | Least privilege, safe logs, backup/device transfer isolation, dependencies, explicit App Check rollout plan, no customer data in fixtures or snapshots | Raw Room DB, activated-generation files, private local archives and initial photo blobs explicitly excluded (R-07/R-09); production Node dependency audit reported zero advisories on Dec 31. Android dependency/manifest and App Check review pending. |
+| Privacy and abuse | Least privilege, safe logs, backup/device transfer isolation, dependencies, explicit App Check rollout plan, no customer data in fixtures or snapshots | Raw Room DB, activated-generation files, private local archives, initial photo blobs and installation-local preferences explicitly excluded (R-07/R-09/R-10); production Node dependency audit reported zero advisories on Dec 31. Android dependency/manifest and App Check review pending. |
 | Stock and checkout | Competing last-unit requests, primary offline, no independent secondary writer; atomic receipt and deduction; repeat response/retry; zero and max quantities; verified state and permission | Local signed callable transport and Android primary E2E pass; 47 focused regressions per variant. Real two-phone acceptance pending. |
 | Offline/sync/recovery | Network loss, pending recheck, outbox, process death, reconnect, ordering, fresh setup, old primary retirement and lost-device physical counts | Re-run isolated integration tests, then physical staging drills. Unreplicated lost receipts cannot be magically restored. |
 | Stability | Full relevant JVM, rules/Functions integration and actual Android instrumentation; process recreation, interrupted camera and scanner, background and idle | 47/47 focused primary Android regressions pass in each Debug variant after fixture repair; real primary callable E2E passes. Broader device matrix pending; CI still compiles rather than executes instrumentation. |
@@ -148,6 +148,18 @@ backup remain unchanged; no local file is moved or deleted. The new exclusions
 cover legacy backup, modern cloud backup and device transfer. See
 [Android Auto Backup](https://developer.android.com/identity/data/autobackup)
 and [review note](private-shop-backup-exclusion.md).
+
+## Finding R-10: SDK authentication preferences were eligible for system transfer
+
+The app explicitly excluded two named BikePart preference files, but the
+Firebase Auth SDK generates its own SharedPreferences names at runtime. Android
+system backup includes shared preferences by default. Transferring an old SDK
+session can undermine the expected fresh-phone sign-in boundary even though
+server membership and primary authority still require separate verification.
+Exclude the shared-preference domain in legacy, cloud and device-transfer
+rules. Existing app-owned preferences are only installation-local update and
+verified membership metadata; business settings remain in Room and deliberate
+BikePart backup flow. See [review note](auth-session-system-backup.md).
 
 ## References
 
