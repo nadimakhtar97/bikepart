@@ -7,8 +7,8 @@ search test covers 5,000 products. A fast search over a small shop does not tell
 us whether preparing and searching a much larger catalog is affordable.
 
 The Stock screen already prepares and matches search results on a background
-dispatcher. The draft product picker and manual scanner picker currently
-prepare and match the same search inside composition. This source observation
+dispatcher. Before the follow-up [background picker fix](background-picker-search.md), the draft product picker and manual scanner picker
+prepared and matched the same search inside composition. This source observation
 makes those pickers worth profiling before optimizing them.
 
 ## What this change does
@@ -61,10 +61,7 @@ physical phone behavior. Debug/emulator timings are not customer-device latency.
 The five-thousand persisted-catalog baseline remains separate; don't compare
 the two tests' numbers as a before/after optimization.
 
-Next, measure entering the cart/manual picker, typing and scrolling on a
-representative device. If preparation or matching blocks input, evaluate
-background preparation and current-query-only results using the same workloads,
-without changing search matches or selected-product semantics. The Stock
+The [follow-up picker diagnostic and fix](background-picker-search.md) measured actual picker entry, query, selection and main-looper gaps on the same 50k fixture, then moved the computation off the UI thread without changing matches or selected-product semantics. Physical phone profiling is still pending. The Stock
 scrolling acceptance checklist in [issue #153](https://github.com/nadimakhtar97/bikepart/issues/153)
 is still open; this diagnostic covers only the search computation portion.
 
