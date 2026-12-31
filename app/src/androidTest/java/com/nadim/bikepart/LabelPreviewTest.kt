@@ -45,7 +45,7 @@ class LabelPreviewTest {
                     bitmap.recycle()
                 }
                 assertEquals(before, shop.snapshot())
-                for (invalid in listOf("", "0", "-1", "1.5", "１", "9223372036854775808")) {
+                for (invalid in listOf("", "0", "-1", "1.5", "１", "101", "9223372036854775808")) {
                     try { shop.setLabelPreferences(LabelMedia.SharedBin, invalid); fail("Invalid copies: $invalid") } catch (_: ShopValidation) { }
                     assertEquals(before, shop.snapshot())
                 }

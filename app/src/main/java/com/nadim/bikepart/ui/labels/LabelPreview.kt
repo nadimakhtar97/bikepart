@@ -201,7 +201,7 @@ internal fun LabelPreview(shop: ShopSnapshot, product: Product, busy: Boolean, e
                 modifier = Modifier.weight(1f), enabled = !busy,
                 error = copiesError, supporting = copiesError,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            CopyStep("+", R.string.label_increase, !busy && count != null && count in 0L until Long.MAX_VALUE) {
+            CopyStep("+", R.string.label_increase, !busy && count != null && count in 0L until com.nadim.bikepart.printing.MAX_LABEL_COPIES) {
                 copies = (count!! + 1).toString(); changed()
             }
         }

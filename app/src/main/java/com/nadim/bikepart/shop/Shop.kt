@@ -95,6 +95,11 @@ class Shop private constructor(private val database: ShopDatabase, private val p
     val snapshots = kotlinx.coroutines.flow.merge(dao.revisions().map { Unit },
         storageChanges.map { Unit }).map { snapshot() }
 
+    /** A restore selects a new generation even when it retains the same product dataset. */
+    internal fun printerSelection(datasetId: String) = com.nadim.bikepart.printing.PrinterSelection(
+        context.noBackupFilesDir, "${storage?.name}|${generation}|$datasetId",
+    )
+
     internal fun checkActive() { storage?.checkActive(generation) }
     internal fun restoreOrigin(): RestoreOrigin? = storage?.origin()
     internal suspend fun <T> withCartActor(actorUid: String?, action: suspend Shop.() -> T): T {

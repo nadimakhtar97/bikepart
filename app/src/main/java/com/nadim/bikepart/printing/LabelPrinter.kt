@@ -28,7 +28,7 @@ class LabelPrinter @Inject constructor(private val journal: PrintJournal) {
 
     @Synchronized fun send(description: String, copies: Long, artwork: ByteArray,
         transport: CopyTransport, cancelled: () -> Boolean): PrintResult {
-        require(copies > 0)
+        require(validLabelCopies(copies))
         if (!active.compareAndSet(false, true)) return PrintResult(R.string.another_label_send_is_stopping_wait)
         try {
             if (journal.pending() != null) return PrintResult(R.string.inspect_previous_output_before_printing_again)
