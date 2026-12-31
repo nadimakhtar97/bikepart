@@ -76,6 +76,9 @@ internal fun BarcodeLinker(shop: ShopSnapshot, code: String, busy: Boolean,
                 }
                 ShopListRow(
                     title = label,
+                    // Similar part names can differ only at the end; never hide
+                    // the distinguishing text before a barcode is reassigned.
+                    wrapText = true,
                     supporting = supporting,
                     meta = meta,
                     icon = icon,

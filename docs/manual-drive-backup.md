@@ -1,5 +1,10 @@
 # Manual Google Drive backup
 
+This is the classic Drive workflow, hidden in Staging builds. A managed-photo
+shop with managed sync enabled uses a different Portable backup screen. See
+[choosing a backup or recovery path](backup-and-recovery.md) before using these
+instructions. Neither workflow grants primary checkout authority.
+
 Ticket 18: **Connect Drive and publish a manual restore point**.
 
 Under More, **Connect or repair Drive** opens Android's Google account chooser,
