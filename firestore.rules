@@ -46,15 +46,20 @@ service cloud.firestore {
         && (!('email' in member) || (member.email is string && member.email.size() <= 254));
     }
 
-    function validPendingSignup(uid) {
+    // A self-request belongs to an existing shop and a verified email identity.
+    // It is still pending and grants no membership or permissions.
+    function validPendingSignup(shopId, uid) {
       let m = request.resource.data;
       return request.auth != null && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/shops/$(shopId))
         && m.keys().hasOnly(['active', 'role', 'permissions', 'displayName', 'phone', 'email', 'createdAt'])
         && m.active == false
         && m.role == 'pendingApproval'
         && m.permissions == []
         && m.displayName is string && m.displayName.size() >= 2 && m.displayName.size() <= 80
         && m.phone is string && m.phone.matches('^[+]?[0-9]{7,15}$')
+        && m.email is string && m.email.size() > 0 && m.email.size() <= 254
         && m.email == request.auth.token.email
         && m.createdAt == request.time;
     }
@@ -122,7 +127,7 @@ service cloud.firestore {
         // Bootstrap the first Admin through Firebase IAM. Protect the acting
         // membership from accidental self-demotion or self-revocation.
         allow create: if (admin(shopId) && request.auth.uid != uid && validMembership())
-          || validPendingSignup(uid);
+          || validPendingSignup(shopId, uid);
         // Role may change only out of pendingApproval (approval); an approved
         // member's role is immutable through this API.
         allow update: if admin(shopId)

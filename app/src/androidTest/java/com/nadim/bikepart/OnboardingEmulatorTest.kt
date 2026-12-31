@@ -7,6 +7,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.nadim.bikepart.sync.SharedShop
 import com.nadim.bikepart.sync.ShopAccess
@@ -67,7 +68,27 @@ class OnboardingEmulatorTest {
                         .awaitResult().user
                 ).uid
                 uidRef = uid
+                ensureLocalShopExists(root)
                 val sharedShop = SharedShop(authInstance, store)
+                val user = requireNotNull(authInstance.currentUser)
+                assertFalse(user.isEmailVerified)
+                val unverified = runCatching {
+                    sharedShop.submitPendingProfile(uid, displayName, phone, email)
+                }.exceptionOrNull()
+                assertTrue("Unverified email must be denied by Firestore", unverified is FirebaseFirestoreException)
+                assertEquals(FirebaseFirestoreException.Code.PERMISSION_DENIED,
+                    (unverified as FirebaseFirestoreException).code)
+                assertFalse(sharedShop.membershipDocument(uid).get(Source.SERVER).awaitResult().exists())
+
+                // Email/password is synthetic test authentication only. Complete an actual
+                // local Auth-emulator email action before requesting shop membership.
+                user.sendEmailVerification().awaitResult()
+                val code = localEmailVerificationCode("http://$host:$authPort/emulator/v1/projects/$project/oobCodes", email)
+                authInstance.applyActionCode(code).awaitResult()
+                user.reload().awaitResult()
+                user.getIdToken(true).awaitResult()
+                assertTrue(requireNotNull(authInstance.currentUser).isEmailVerified)
+
                 observer = ShopAccessObserver(context, authInstance, sharedShop) { access ->
                     emissions.add(access)
                 }
@@ -155,6 +176,47 @@ class OnboardingEmulatorTest {
             throw failure
         }
     }
+
+    // Only called with the isolated test shop URL; create it if the emulator has no root.
+    private suspend fun ensureLocalShopExists(url: String) = withContext(Dispatchers.IO) {
+        val read = URI(url).toURL().openConnection() as HttpURLConnection
+        val status = try {
+            read.requestMethod = "GET"
+            read.setRequestProperty("Authorization", "Bearer owner")
+            read.connectTimeout = 5_000
+            read.readTimeout = 5_000
+            read.responseCode
+        } finally { read.disconnect() }
+        if (status == 200) return@withContext
+        assertEquals(404, status)
+        val create = URI("$url?currentDocument.exists=false").toURL().openConnection() as HttpURLConnection
+        try {
+            create.requestMethod = "PATCH"
+            create.setRequestProperty("Authorization", "Bearer owner")
+            create.setRequestProperty("Content-Type", "application/json")
+            create.connectTimeout = 5_000
+            create.readTimeout = 5_000
+            create.doOutput = true
+            create.outputStream.use { it.write("{\"fields\":{}}".toByteArray(Charsets.UTF_8)) }
+            assertEquals("Synthetic shop bootstrap failed", 200, create.responseCode)
+        } finally { create.disconnect() }
+    }
+
+    // Auth emulator exposes locally generated codes; never sends or reads real email.
+    private suspend fun localEmailVerificationCode(url: String, email: String): String =
+        withContext(Dispatchers.IO) {
+            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 5_000
+                connection.readTimeout = 5_000
+                assertEquals(200, connection.responseCode)
+                val codes = JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }).getJSONArray("oobCodes")
+                (0 until codes.length()).map { codes.getJSONObject(it) }
+                    .single { it.getString("email") == email && it.getString("requestType") == "VERIFY_EMAIL" }
+                    .getString("oobCode")
+            } finally { connection.disconnect() }
+        }
 
     private suspend fun restCreatedAtTimestampValue(url: String): String =
         withContext(Dispatchers.IO) {
