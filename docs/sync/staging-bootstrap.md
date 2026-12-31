@@ -15,6 +15,10 @@ documents under `shops/bikepart-shop` together.
   its migration-derived epoch and activation ID, six zero counts and SHA-256
   evidence for an empty revision-zero seed and matching inventory.
 
+After the shop root exists, new self-requested member profiles require a verified
+email identity and remain inactive pending Admin approval. A self-request cannot
+create an orphaned shop or bootstrap the first Admin.
+
 No generation records, checkout fence or revision counters are needed.
 The first edit starts from zero. Android interprets absent public and private
 heads as revision zero and rejects explicit zero counters. The public baseline

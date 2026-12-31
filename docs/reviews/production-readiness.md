@@ -9,8 +9,8 @@ Use synthetic data, Debug and isolated Firebase emulators for engineering checks
 | Parameter | Required evidence | Baseline finding / status |
 | --- | --- | --- |
 | Release and configuration | Correct package, non-debug variant, separate Firebase project and signing; signed exact commit; reject a wrong or disabled runtime; matching backend readiness | **Blocking:** generated release BuildConfig has PRIMARY_CHECKOUT_RUNTIME=false; production callable entry is intentionally Staging-only. Publication gate added by this PR; production activation remains blocked. |
-| Authentication and authorization | Rules emulator and callable tests: wrong role, device, epoch, dataset, malformed input, stale membership, retry, private prices and contacts | Baseline 110 backend integration + 30 Firestore tests pass; signed callable transport passes. Further negative-input/role audit pending. |
-| Privacy and abuse | Least privilege, safe logs, backup/device transfer isolation, dependencies, explicit App Check rollout plan, no customer data in fixtures or snapshots | Audit pending. Raw Room DB already excluded from Android backup/transfer. |
+| Authentication and authorization | Rules emulator and callable tests: wrong role, device, epoch, dataset, malformed input, stale membership, retry, private prices and contacts | 110 backend integration + 33 Firestore tests pass after R-03 onboarding admission fix; signed callable transport passes. Remaining security review pending. |
+| Privacy and abuse | Least privilege, safe logs, backup/device transfer isolation, dependencies, explicit App Check rollout plan, no customer data in fixtures or snapshots | Raw Room DB excluded from backup/transfer; production Node dependency audit reported zero advisories on Dec 31. Android dependency/manifest and App Check review pending. |
 | Stock and checkout | Competing last-unit requests, primary offline, no independent secondary writer; atomic receipt and deduction; repeat response/retry; zero and max quantities; verified state and permission | Local signed callable transport and Android primary E2E pass; 47 focused regressions per variant. Real two-phone acceptance pending. |
 | Offline/sync/recovery | Network loss, pending recheck, outbox, process death, reconnect, ordering, fresh setup, old primary retirement and lost-device physical counts | Re-run isolated integration tests, then physical staging drills. Unreplicated lost receipts cannot be magically restored. |
 | Stability | Full relevant JVM, rules/Functions integration and actual Android instrumentation; process recreation, interrupted camera and scanner, background and idle | 47/47 focused primary Android regressions pass in each Debug variant after fixture repair; real primary callable E2E passes. Broader device matrix pending; CI still compiles rather than executes instrumentation. |
@@ -42,6 +42,21 @@ Actual API37 disposable emulator with local Auth/Firestore/Functions:
 To reproduce the focused matrix, prepare the checked-in Debug Firebase fixture and local `firebase.primary-checkout-dev.json` emulators per [the rollout guide](../sync/live-rollout.md), using project `demo-bikepart-ci`. Build/install Debug and its test APK with and without `-PprimaryCheckoutEmulator=true`, only on an isolated emulator, then run the same classes with `adb shell am instrument -w -r -e class CLASS_LIST com.nadim.bikepart.debug.test/com.nadim.bikepart.ShopTestRunner`. The class list is all `Primary*Test` classes in the Android test source except `PrimaryCheckoutCallableEmulatorTest`, which requires the separate callable test configuration and three explicit emulator ports. Verify the instrumentation output says `OK (47 tests)`, not merely the shell exit status. For the signed callable integration use [the local Firestore guide](../../tools/firestore/README.md).
 
 No real Samsung phone, hosted shop, published release or Production backend was tested.
+
+## Finding R-03: fence self-requested access to a real shop and verified email
+
+Local RED reproduced three previously admitted pending writes: a matching but unverified email, a membership descendant under a nonexistent shop, and an oversized matching email claim. Each returned HTTP 200 in the local Firestore test. None granted checkout or Admin access by itself, but they allowed untrusted identity in the Admin approval queue or orphaned documents (including a potential notification/storage abuse path).
+
+The pending self-signup validator now requires the shop root to exist, the authenticated token's verified-email claim to be true, and a matching nonempty email of at most 254 characters. UID, inactive pending role, empty permissions, exact field types and server timestamp rules remain; the existing Admin approval and immutable approved role rules are unchanged. This does not enforce a new live authentication provider or revoke any existing membership. Real Google sign-in supplies the verified identity; the Android emulator test uses local email/password only as a controlled fixture.
+
+Verification on local Firebase only:
+
+- All 3 new rules tests failed as expected on the previous rules, then passed; full combined rules suite 33/33 and backend integration 110/110, no skips.
+- Actual API37 Android onboarding 1/1: unverified pending request denied, no pending record created; real Auth emulator verification code applied, fresh token obtained; verified self request saved as pending, then Admin approval unlocked membership.
+- Node `npm --prefix functions audit --omit=dev --json` reported zero known vulnerabilities (Dec 31, 2026; registry result, not a security guarantee). 165 JVM, app/test APK, lint checked.
+- Existing permission tests continue to cover denied self-granted role, foreign UID, inactive access, private prices and legacy stock writers. No claim that the whole rules set is exhaustively secure; no hosted rules were deployed.
+
+References: [Firebase Security checklist](https://firebase.google.com/support/guides/security-checklist), [Authentication emulator](https://firebase.google.com/docs/emulator-suite/connect_auth), [local verification-code REST API](https://firebase.google.com/docs/reference/rest/auth/).
 
 ## References
 

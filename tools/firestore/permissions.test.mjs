@@ -12,11 +12,11 @@ const base64Json = (value) => Buffer.from(JSON.stringify(value)).toString('base6
 const membership = (role, permissions = [], active = true) => ({ active, role, permissions })
 const member = (uid) => `members/${uid}`
 
-function emulatorUser(uid, email = `${uid}@example.com`) {
+function emulatorUser(uid, email = `${uid}@example.com`, emailVerified = true) {
   const now = Math.floor(Date.now() / 1000)
   return `${base64Json({ alg: 'none', typ: 'JWT' })}.${base64Json({
     aud: project, iss: `https://securetoken.google.com/${project}`, sub: uid, user_id: uid,
-    iat: now, exp: now + 3600, auth_time: now, email, email_verified: true,
+    iat: now, exp: now + 3600, auth_time: now, email, email_verified: emailVerified,
     firebase: { sign_in_provider: 'custom', email },
   })}.`
 }
@@ -262,11 +262,11 @@ test('retired stock writes and raw financial reads are denied in every authority
 // createdAt, so the confirming write must carry a REQUEST_TIME transform for
 // the rules' createdAt == request.time check (same mechanism commitCatalog
 // uses for startedAt). The transformed field is omitted from fields.
-async function signupRequest(uid, path, data, expected = 200) {
-  const name = new URL(`${database}/${shop}/${path}`).pathname.slice(4)
+async function signupRequest(uid, path, data, expected = 200, { shopPath = shop, email = `${uid}@example.com`, emailVerified = true } = {}) {
+  const name = new URL(`${database}/${shopPath}/${path}`).pathname.slice(4)
   const response = await fetch(`${database}:commit`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${emulatorUser(uid)}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${emulatorUser(uid, email, emailVerified)}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ writes: [{
       update: { name, fields: firestoreFields(data) },
       updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
@@ -292,6 +292,22 @@ test('pendingSignupAllowsExactSelfCreate', async () => {
   assert.equal(doc.fields.active.booleanValue, false)
   assert.deepEqual(doc.fields.permissions.arrayValue.values ?? [], [])
   assert.ok(doc.fields.createdAt.timestampValue)
+})
+
+test('pendingSignupDeniesUnverifiedEmail', async () => {
+  const uid = 'unverified-user'
+  await signupRequest(uid, member(uid), pendingSignup(uid), 403, { emailVerified: false })
+})
+
+test('pendingSignupDeniesOrphanedShop', async () => {
+  const uid = 'orphaned-shop-user'
+  await signupRequest(uid, member(uid), pendingSignup(uid), 403, { shopPath: 'shops/absent-' + randomUUID() })
+})
+
+test('pendingSignupDeniesOversizedEmailEvenWhenClaimMatches', async () => {
+  const uid = 'oversize-email-user'
+  const email = 'x'.repeat(255) + '@example.com'
+  await signupRequest(uid, member(uid), pendingSignup(uid, email), 403, { email })
 })
 
 test('pendingSignupDeniesEscalation', async () => {
