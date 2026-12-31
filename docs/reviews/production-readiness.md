@@ -179,8 +179,17 @@ search and visible-row formatting improved field reachability from 2,362 ms
 to 447–511 ms across three after runs. Initial/query timing varied; physical
 performance remains unverified. Seven actual Android tests, two separate
 template-enabled tests, 167 JVM tests, APK and lint passed. A scanner workflow
-fixture failure reproduced on untouched develop and remains a separate check.
+fixture failure reproduced on untouched develop; resolved by R-13 below.
 See [measurement and review](barcode-target-search-responsive.md).
+
+## Finding R-13: restore scanner acceptance coverage
+
+The legacy scanner instrumented test depended on obsolete form navigation,
+an old inline stock history label, and an unverified phone fixture. Updated
+the tests for the current Home scanner and separate product/history routes,
+without changing app runtime. On develop 51094c34, 13 actual Android
+scanner/catalog tests passed with two template-only assumptions skipped.
+See [scanner test review](scanner-current-workflow-tests.md) for evidence and limits.
 
 ## References
 
