@@ -33,3 +33,7 @@ Only existing Owner or Staff grants may be edited; the member's existing role is
 ## Source-only verification scope
 
 The test port exercises project/database and current Auth checks, exact payload, revoked/mismatched identity, delegated grant and canonical receipt, role restrictions and explicit legacy-transition flag. It does not prove active onCall wiring, real token transport, legacy Rules denial, Android UI, mixed clients, or hosted cutover. Those remain gated.
+
+### Actual local adapter verification
+
+The inactive adapter's explicit project/default database binding passed with a fresh pinned Admin SDK instance before any reads, real loopback Firebase Auth sign-ins for verified synthetic accounts, and actual Firestore transactions. Competing Admin edits produced exactly one revision, event and operation receipt; exact retry returned the same result. Caller-supplied actor/shop scope, Staff access and mismatched authenticated UID were rejected. Updating an actual synthetic Auth account to disabled, and revoking a second real emulator token with a later `tokensValidAfterTime`, both caused fresh Auth verification and adapter rejection. No revocation-gap diagnostic occurred. Two integration tests passed without skips. The adapter was invoked directly from the test harness, not an exported callable; framework Bearer transport, mixed clients, Rules cutover and hosted activation remain unverified. The pinned Firestore SDK exposes its project getter internally; explicitly configured project binding worked in this test and must be retested on SDK upgrades.
