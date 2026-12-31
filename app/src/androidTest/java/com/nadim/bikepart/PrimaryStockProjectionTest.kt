@@ -13,6 +13,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// Synthetic local-only ledger fixtures deliberately seed state before binding authority.
+// Keep fixture mode explicit; real shared activation is verified in PrimaryCheckoutCallableEmulatorTest.
 class PrimaryStockProjectionTest {
     private fun page(scope: PrimaryCheckoutScope, after: Long, last: Long, op: String, product: String,
         headSequence: Long, stock: Long, headOp: String = op): PrimaryProjectionPage {
@@ -30,7 +32,7 @@ class PrimaryStockProjectionTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "primary-projection-" + UUID.randomUUID() + ".db"
         try {
-            Shop.open(context, name).use { shop ->
+            Shop.open(context, name, primarySharedRuntime = false).use { shop ->
                 val category = shop.snapshot().categories.first().id
                 val product = shop.createProduct("Synthetic part", category, "", "10", "25")
                 val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(),
@@ -62,7 +64,7 @@ class PrimaryStockProjectionTest {
                 try { val dao = db.dao(); dao.updateProduct(requireNotNull(dao.product(product)).copy(deleted = true)) }
                 finally { db.close() }
                 assertEquals(4L, shop.applyPrimaryProjectionPage(page(scope, 3L, 4L, fourth, product, 4L, 4L)) { true })
-                Shop.open(context, name).use { reopened ->
+                Shop.open(context, name, primarySharedRuntime = false).use { reopened ->
                     assertEquals(4L, reopened.primaryProjectionSequence(scope, 1L))
                     assertEquals(4L, reopened.applyPrimaryProjectionPage(latest) { true })
                     val read = Shop.openDatabase(context, name)

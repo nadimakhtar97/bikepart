@@ -20,6 +20,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// Synthetic local-only ledger fixtures deliberately seed state before binding authority.
+// Keep fixture mode explicit; real shared activation is verified in PrimaryCheckoutCallableEmulatorTest.
 class PrimaryFreshSetupActivationTest {
     @Test fun onlyVerifiedIsolatedStageCanFlipAndPreserveFollowerCursors(): Unit = runBlocking {
         withTimeout(60_000) {
@@ -28,7 +30,7 @@ class PrimaryFreshSetupActivationTest {
         val stageName = "primary-setup-stage-${UUID.randomUUID()}.db"
         val member = ShopMembership("synthetic-reader", ShopRole.Staff, emptySet())
         try {
-            Shop.open(context, stageName).use { stage ->
+            Shop.open(context, stageName, primarySharedRuntime = false).use { stage ->
                 val id = stage.createProduct("Synthetic pad", stage.snapshot().categories.first().id, "", "0", "20")
                 val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", stage.datasetId(), UUID.randomUUID().toString(), 0L)
                 stage.applySetupCatalogBaseline("public", emptyList(), LiveSyncSession(scope.datasetId, scope.liveEpoch, member))
@@ -52,7 +54,7 @@ class PrimaryFreshSetupActivationTest {
                 val proof = setup.load(stage) { true }
                 val other = member.copy(uid = "other-reader")
                 assertTrue(runCatching { PrimaryFreshSetupProjection(client(other), other).load(stage) { true } }.isFailure)
-                Shop.open(context, targetName).use { target ->
+                Shop.open(context, targetName, primarySharedRuntime = false).use { target ->
                     assertTrue(target.isUnsetLocalSeed())
                     // A changed authority at the actual journal boundary must
                     // leave the old placeholder active, not a half-installed copy.
@@ -66,7 +68,7 @@ class PrimaryFreshSetupActivationTest {
                     target.activateTrustedPrimarySetup(stage, proof, member, 0L, 0L,
                         verifyImmediatelyBeforeFlip = { setup.recheck(stage, proof) { true } })
                 }
-                Shop.open(context, targetName).use { reopened ->
+                Shop.open(context, targetName, primarySharedRuntime = false).use { reopened ->
                     assertEquals(scope.datasetId, reopened.datasetId())
                     assertEquals(7L, reopened.snapshot().products.single().quantity)
                     assertEquals(1L, reopened.primaryProjectionSequence(scope, 1L))
