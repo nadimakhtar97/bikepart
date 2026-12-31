@@ -580,3 +580,56 @@ test('Shop access review after Auth verification is revoked cannot grant members
   const outcome=await reviewApproval(x.opts(x.admin),{...decision(record),grant:{role:'owner',permissions:[]}})
   assert.equal(outcome.status,'INVALIDATED');assert.equal((await x.shop.collection('members').doc(p.localId).get()).data().active,false)
 })
+
+async function replacementSetup(){
+  const x=await setup(),oldKeys=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+  const publicKeySpki=oldKeys.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  const {installationId}=readDeviceKey(publicKeySpki)
+  const old={schemaVersion:1,state:'active',datasetId:x.input.scope.datasetId,liveEpoch:x.input.scope.liveEpoch,
+    authorityEpoch:7,primaryInstallationId:installationId,publicKeySpki,lastConfirmedSequence:15}
+  const current=x.shop.collection('checkoutAuthority').doc('current')
+  await current.set(old)
+  const input={...x.input,type:'PRIMARY_DEVICE_REPLACEMENT',target:{...x.input.target,
+    prior:{state:'active',authorityEpoch:7,installationId}}}
+  const transition=x.shop.collection('checkoutAuthorityTransitions').doc('7')
+  return {...x,input,old,current,transition}
+}
+
+test('signed replacement approval requests normal drain of old primary only, atomically and exactly once',async()=>{
+  const x=await replacementSetup(),stock=x.shop.collection('stockBalances').doc('synthetic')
+  await stock.set({onHand:9})
+  const created=await submitApproval(x.opts(x.owner),x.signed(x.input))
+  assert.equal(created.status,'PENDING')
+  assert.deepEqual((await x.current.get()).data(),x.old)
+  assert.equal((await x.transition.get()).exists,false)
+  const cmd=decision(x.input),result=await reviewApproval(x.opts(x.admin),cmd)
+  assert.equal(result.status,'APPROVED')
+  assert.deepEqual(result.effect,{state:'COMPLETED',result:{kind:'PRIMARY_DRAIN_REQUESTED',state:'draining',authorityEpoch:7}})
+  assert.deepEqual((await x.current.get()).data(),{...x.old,state:'draining'})
+  const transition=(await x.transition.get()).data()
+  assert.equal(transition.mode,'normal');assert.equal(transition.state,'draining')
+  assert.equal(transition.requestedBy,x.admin.localId);assert.equal(transition.installationId,x.old.primaryInstallationId)
+  assert.equal((await stock.get()).data().onHand,9)
+  const signal=(await x.shop.collection('primaryCheckoutSignals').doc('current').get()).data()
+  assert.deepEqual(await reviewApproval(x.opts(x.admin),cmd),result)
+  assert.deepEqual((await x.transition.get()).data(),transition)
+  assert.deepEqual((await x.shop.collection('primaryCheckoutSignals').doc('current').get()).data(),signal)
+  assert.equal((await x.shop.collection('approvalEvents').get()).size,2)
+  assert.equal((await x.shop.collection('approvalConflictKeys').get()).size,0)
+})
+
+test('stale replacement authority invalidates; different target cannot hold a competing old authority lock',async()=>{
+  const x=await replacementSetup()
+  await submitApproval(x.opts(x.owner),x.signed(x.input))
+  const otherKeys=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),publicKeySpki=otherKeys.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  const {installationId}=readDeviceKey(publicKeySpki)
+  await x.shop.collection('checkoutInstallations').doc(installationId).set({schemaVersion:1,installationId,publicKeySpki,
+    enrolledUid:x.owner.localId,datasetId:x.input.scope.datasetId,liveEpoch:x.input.scope.liveEpoch})
+  const other={...x.input,requestId:randomUUID(),target:{...x.input.target,installationId}}
+  await assert.rejects(()=>submitApproval(x.opts(x.owner),x.signed(other,otherKeys.privateKey)),getError('conflict'))
+  await x.current.update({state:'recovery-required'})
+  const result=await reviewApproval(x.opts(x.admin),decision(x.input))
+  assert.equal(result.status,'INVALIDATED');assert.equal(result.effect.state,'NOT_STARTED')
+  assert.equal((await x.transition.get()).exists,false)
+  assert.equal((await x.current.get()).data().state,'recovery-required')
+})

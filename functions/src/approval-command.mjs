@@ -11,7 +11,7 @@ export function parseApprovalCommand(action,input){
       if(!exactApprovalShape(input,['request','signature'])||typeof input.signature!=='string'||
         !/^[A-Za-z0-9_-]{1,144}$/.test(input.signature))approvalError('invalid')
       const request=parseApprovalCreate(input.request)
-      if(request.type!=='PRIMARY_DEVICE_SELECTION')approvalError('invalid')
+      if(!['PRIMARY_DEVICE_SELECTION','PRIMARY_DEVICE_REPLACEMENT'].includes(request.type))approvalError('invalid')
       return {request,signature:input.signature}
     case 'createShopAccess':
       if(!exactApprovalShape(input,['requestId','reason'])||!approvalId(input.requestId))approvalError('invalid')

@@ -62,6 +62,7 @@ internal fun SyncStatusRoute(
     approvalIntentReady: Boolean = true,
     onRequestPrimaryApproval: ((String) -> Unit)? = null,
     onOpenApprovals: (() -> Unit)? = null,
+    onOpenReplacementRequest: (() -> Unit)? = null,
 ) {
     val member = LocalShopMembership.current
     val adminCards = member?.role == ShopRole.Admin
@@ -80,7 +81,7 @@ internal fun SyncStatusRoute(
             if (primaryCheckoutEnabled) {
                 PrimaryDeviceControls(primarySetup, primarySetupVerifiedAccess, busy || lostRecoveryBusy,
                     primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice, onDrainPrimaryDevice, primarySetupBlockedReason,
-                    approvalEnabled, pendingApproval, approvalIntentReady, onRequestPrimaryApproval, onOpenApprovals)
+                    approvalEnabled, pendingApproval, approvalIntentReady, onRequestPrimaryApproval, onOpenApprovals, onOpenReplacementRequest)
                 PrimaryLostRecoveryControls(primarySetup, primarySetupVerifiedAccess, busy || lostRecoveryBusy,
                     lostRecovery, lostRecoveryFailed, onLostRecovery)
                 PrimaryRequestsCard(requestDashboard?.takeIf { it.member == member && it.datasetId == shop.datasetId },

@@ -600,7 +600,7 @@ private fun AuthorizedShopApp(
     }
 
     fun back() {
-        if (approvalBusy && (route == Screen.Approvals || route is Screen.ApprovalRequest)) return
+        if (approvalBusy && (route == Screen.Approvals || route is Screen.ApprovalRequest || route == Screen.PrimaryReplacementRequest)) return
         if (route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) discardCameraDraft()
         if (route is Screen.Scan) {
             if (backStack.getOrNull(backStack.lastIndex - 1) == scanReturn) {
@@ -1093,6 +1093,11 @@ private fun AuthorizedShopApp(
                                         )
                                         is Screen.ApprovalRequest -> com.nadim.bikepart.ui.approval.VerifiedApprovalRequestRoute(
                                             model, membership, remoteAccessVerified && checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified, key.requestId,
+                                            onViewSync = { navigateTo(Screen.SyncStatus) },
+                                        )
+                                        Screen.PrimaryReplacementRequest -> com.nadim.bikepart.ui.approval.VerifiedPrimaryReplacementRequestRoute(
+                                            model, membership, remoteAccessVerified && checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified,
+                                            onSubmitted = { navigateTo(Screen.ApprovalRequest(it)) }, onCancel = ::back,
                                         )
                                         is Screen.CatalogSync, is Screen.SyncStatus -> {
                                             val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
@@ -1121,6 +1126,7 @@ private fun AuthorizedShopApp(
                                                     model.requestPrimaryApproval(reason) { navigateTo(Screen.ApprovalRequest(it)) }
                                                 } } else null,
                                                 onOpenApprovals = if (approvalHubEnabled) { { navigateTo(Screen.Approvals) } } else null,
+                                                onOpenReplacementRequest = if (approvalHubEnabled) { { navigateTo(Screen.PrimaryReplacementRequest) } } else null,
                                                 primarySetup = primarySetup,
                                                 primarySetupVerifiedAccess = checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified,
                                                 accessRechecking = accessRechecking,

@@ -43,10 +43,12 @@ private fun ApprovalRecord.presentation(member: ShopMembership): ApprovalUiItem 
     val label = if (requesterUid == member.uid) stringResource(R.string.approval_requester_you)
     else requesterDisplay?.name ?: stringResource(R.string.approval_requester_member)
     val requester = listOfNotNull(label, role).joinToString(" · ")
+    val replacement = request.kind == PrimaryDeviceApprovalKind.Replacement
     val description = if (uiStatus() == ApprovalUiStatus.Approved)
-        stringResource(if (requesterUid == member.uid) R.string.approval_result_selected else R.string.approval_result_selected_other)
+        stringResource(if (replacement) R.string.approval_drain_requested else if (requesterUid == member.uid)
+            R.string.approval_result_selected else R.string.approval_result_selected_other)
     else request.reason
-    return ApprovalUiItem(request.requestId, revision, stringResource(R.string.approval_primary_access), requester,
+    return ApprovalUiItem(request.requestId, revision, stringResource(if (replacement) R.string.approval_primary_replacement else R.string.approval_primary_access), requester,
         request.deviceLabel, request.reason, DateFormat.getDateTimeInstance().format(Date(createdAt)), uiStatus(), description)
 }
 
@@ -62,12 +64,14 @@ private fun ShopAccessReviewRecord.uiStatus(): ApprovalUiStatus = when (status) 
 private val TypedApprovalEntry.status: String
     get() = when (this) {
         is TypedApprovalEntry.PrimarySelection -> record.status
+        is TypedApprovalEntry.PrimaryReplacement -> record.status
         is TypedApprovalEntry.ShopAccess -> record.status
     }
 
 @Composable
 private fun TypedApprovalEntry.presentation(member: ShopMembership): ApprovalUiItem = when (this) {
     is TypedApprovalEntry.PrimarySelection -> record.presentation(member)
+    is TypedApprovalEntry.PrimaryReplacement -> record.presentation(member)
     is TypedApprovalEntry.ShopAccess -> record.presentation(member)
 }
 
@@ -161,7 +165,8 @@ private fun ApprovalDetailUnavailable(review: Boolean, error: String?, onRefresh
  * After any uncertain response, refetch before enabling another decision.
  * The actual PrimaryDeviceSetup controller alone can grant local authority. */
 @Composable
-internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMembership, verified: Boolean, requestId: String) {
+internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMembership, verified: Boolean, requestId: String,
+    onViewSync: () -> Unit = {}) {
     val admin = member.role == ShopRole.Admin
     if (!verified) {
         ApprovalDetailUnavailable(admin, stringResource(R.string.approval_unavailable)) { model.refreshAccess() }
@@ -198,7 +203,35 @@ internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMemb
             ApprovalDetailUnavailable(admin, if (failed) stringResource(R.string.approval_load_failed) else null) { refresh++ }
         } else {
             val entry = view.entry
-            if (entry is TypedApprovalEntry.ShopAccess) {
+            if (entry is TypedApprovalEntry.PrimaryReplacement) {
+                val record = entry.record
+                val own = record.requesterUid == member.uid
+                val scopeCurrent = record.request.scope == view.currentScope
+                val mayReview = admin && !own && scopeCurrent
+                val mayCancel = own && record.status == "PENDING"
+                LaunchedEffect(record.revision, scopeCurrent) { if (scopeCurrent) model.refreshPrimaryDeviceSetup() }
+                fun mutate(block: suspend (ApprovalHubClient) -> ApprovalRecord) {
+                    if (mutationBusy || shopBusy) return
+                    coroutine.launch {
+                        uncertain = false
+                        try { model.approvalHub(mutating = true, action = block) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { uncertain = true; Timber.w("step=approval_replacement_decision outcome=failed reason=remote") }
+                        finally { detail = null; refresh++ }
+                    }
+                }
+                PrimaryReplacementReviewContent(record.presentation(member), mayReview, mayCancel,
+                    mutationBusy || shopBusy, if (uncertain) stringResource(R.string.approval_action_uncertain) else null,
+                    setup?.remote?.state.takeIf { scopeCurrent && setup?.scope == record.request.scope },
+                    onDecision = { accepted, reason ->
+                        if (mayReview && record.status == "PENDING") mutate { client ->
+                            check(client.scope == record.request.scope)
+                            client.review(requestId, record.revision, if (accepted) "APPROVED" else "REJECTED", reason,
+                                PrimaryDeviceApprovalKind.Replacement)
+                        }
+                    }, onCancel = { if (mayCancel) mutate { it.cancel(requestId, record.revision, PrimaryDeviceApprovalKind.Replacement) } },
+                    onRefresh = { model.refreshPrimaryDeviceSetup(); refresh++ }, onViewSync = onViewSync)
+            } else if (entry is TypedApprovalEntry.ShopAccess) {
                 val record = entry.record
                 val mayReview = admin && record.requesterUid != member.uid && record.scope == view.currentScope
                 ShopAccessReviewContent(record.presentation(member), record.grant, mayReview,
@@ -267,5 +300,33 @@ internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMemb
                 )
             }
         }
+    }
+}
+
+/** Request route derives target exclusively from current verified phone setup. */
+@Composable
+internal fun VerifiedPrimaryReplacementRequestRoute(model: ShopViewModel, member: ShopMembership, verified: Boolean,
+    onSubmitted: (String) -> Unit, onCancel: () -> Unit) {
+    val setup by model.primaryDeviceSetup.collectAsStateWithLifecycle()
+    val intent by model.primaryApprovalIntent.collectAsStateWithLifecycle()
+    val intentReady by model.primaryApprovalIntentReady.collectAsStateWithLifecycle()
+    val approvalBusy by model.approvalBusy.collectAsStateWithLifecycle()
+    val shopBusy by model.busy.collectAsStateWithLifecycle()
+    val error by model.primaryDeviceSetupError.collectAsStateWithLifecycle()
+    val state = setup
+    val device = state?.deviceCode
+    val pending = intent?.takeIf { verified && it.actorUid == member.uid && it.request.scope == state?.scope &&
+        it.request.installationId == device }?.request
+    val retained = pending?.takeIf { it.kind == PrimaryDeviceApprovalKind.Replacement }
+    val current = state?.remote
+    val eligible = verified && model.approvalHubEnabled && member.role != ShopRole.Admin && member.allows(ShopPermission.Checkout) &&
+        device != null && state?.enrollmentVerified == true && state.localReady != true && intentReady &&
+        (retained != null || (pending == null && current?.state == "active" && current.primaryInstallationId != device))
+    val label = android.os.Build.MODEL.take(80).filter { it.code !in 0..31 && it.code !in 127..159 &&
+        it.code !in 0x202a..0x202e && it.code !in 0x2066..0x2069 }.trim().ifBlank { stringResource(R.string.approval_this_phone) }
+    key(member.uid, state?.scope, device, verified) {
+        PrimaryReplacementRequestContent(retained?.deviceLabel ?: label, retained?.reason, eligible, approvalBusy || shopBusy,
+            error, onSubmit = { reason -> if (eligible) model.requestPrimaryApproval(reason, PrimaryDeviceApprovalKind.Replacement, onSubmitted) },
+            onCancel = onCancel, currentPrimaryState = current?.state.takeIf { verified })
     }
 }

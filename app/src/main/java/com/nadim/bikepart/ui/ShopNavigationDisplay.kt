@@ -38,7 +38,7 @@ private val primaryScreens = setOf(Screen.Home, Screen.Stock, Screen.Carts, Scre
 private val immediateScreens = setOf(
     Screen.Scan, Screen.Create, Screen.Edit, Screen.TemplateForm,
     Screen.Cart, Screen.CartProducts, Screen.Checkout, Screen.Receipt,
-    Screen.Labels, Screen.Backups, Screen.GoogleAccount, Screen.DeveloperOption, Screen.Approvals,
+    Screen.Labels, Screen.Backups, Screen.GoogleAccount, Screen.DeveloperOption, Screen.Approvals, Screen.PrimaryReplacementRequest,
 )
 
 /** The navigation axis expresses hierarchy, not the order of primary tabs.

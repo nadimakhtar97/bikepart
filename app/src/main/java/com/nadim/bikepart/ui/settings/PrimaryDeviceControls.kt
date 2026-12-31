@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.nadim.bikepart.R
 import com.nadim.bikepart.sync.PrimaryAuthorityStatus
+import com.nadim.bikepart.sync.PrimaryDeviceApprovalKind
 import com.nadim.bikepart.sync.PrimaryDeviceSetupState
 import com.nadim.bikepart.sync.PrimarySelectionApprovalRequest
 import com.nadim.bikepart.sync.ShopPermission
@@ -41,7 +42,7 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
     onDrain: (PrimaryAuthorityStatus) -> Unit = {}, blockedReason: String? = null,
     approvalEnabled: Boolean = false, pendingApproval: PrimarySelectionApprovalRequest? = null,
     approvalIntentReady: Boolean = true, onRequestPrimaryApproval: ((String) -> Unit)? = null,
-    onOpenApprovals: (() -> Unit)? = null) {
+    onOpenApprovals: (() -> Unit)? = null, onOpenReplacementRequest: (() -> Unit)? = null) {
     val member = LocalShopMembership.current ?: return
     val context = LocalContext.current
     val code = state?.deviceCode
@@ -54,11 +55,16 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
     val selecting = admin && online && remote?.state in setOf("unconfigured", "retired")
     val mayDrain = admin && online && remote?.state == "active"
     val safeSelection = remote?.state in setOf("unconfigured", "retired") && code != remote?.primaryInstallationId
-    val requestVisible = approvalEnabled && !admin && seller && code != null &&
+    val selectionIntent = pendingApproval?.takeIf { it.kind == PrimaryDeviceApprovalKind.Selection }
+    val replacementIntent = pendingApproval?.takeIf { it.kind == PrimaryDeviceApprovalKind.Replacement }
+    val requestVisible = replacementIntent == null && approvalEnabled && !admin && seller && code != null &&
         (!online || state?.enrollmentVerified == true) &&
-        state?.localReady != true && (pendingApproval != null || safeSelection || remote == null)
+        state?.localReady != true && (selectionIntent != null || safeSelection || remote == null)
+    val replacementVisible = approvalEnabled && !admin && seller && code != null && selectionIntent == null &&
+        state?.localReady != true && (replacementIntent != null || (online && state?.enrollmentVerified == true &&
+            remote?.state == "active" && remote.primaryInstallationId != code))
     val canSendApproval = requestVisible && online && approvalIntentReady && state?.enrollmentVerified == true &&
-        (pendingApproval != null || safeSelection)
+        (selectionIntent != null || safeSelection)
     var requestDialog by rememberSaveable(member.uid, code) { mutableStateOf(false) }
     var requestReason by rememberSaveable(member.uid, code) { mutableStateOf("") }
     var confirmDrain by remember(member.uid, state?.scope, remote?.authorityEpoch, remote?.primaryInstallationId, remote?.state) { mutableStateOf(false) }
@@ -104,11 +110,14 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
                 enabled = !busy && online, onClick = onActivate)
         }
         if (requestVisible && onRequestPrimaryApproval != null) ShopPrimaryButton(
-            stringResource(if (pendingApproval != null) R.string.approval_retry_previous else R.string.approval_request_primary),
+            stringResource(if (selectionIntent != null) R.string.approval_retry_previous else R.string.approval_request_primary),
             enabled = !busy && (!online || approvalIntentReady), onClick = {
-                requestReason = pendingApproval?.reason ?: requestReason
+                requestReason = selectionIntent?.reason ?: requestReason
                 requestDialog = true
             })
+        if (replacementVisible && onOpenReplacementRequest != null) ShopPrimaryButton(
+            stringResource(if (replacementIntent != null) R.string.approval_retry_replacement else R.string.approval_request_replacement),
+            enabled = !busy && approvalIntentReady, onClick = onOpenReplacementRequest)
         if (approvalEnabled && onOpenApprovals != null) ShopSecondaryButton(onClick = onOpenApprovals, enabled = !busy) {
             Text(stringResource(R.string.approval_view_requests))
         }
@@ -141,12 +150,12 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
     }
     if (requestDialog && requestVisible && onRequestPrimaryApproval != null) AlertDialog(
         onDismissRequest = { requestDialog = false },
-        title = { Text(stringResource(if (pendingApproval != null) R.string.approval_retry_previous else R.string.approval_request_primary)) },
+        title = { Text(stringResource(if (selectionIntent != null) R.string.approval_retry_previous else R.string.approval_request_primary)) },
         text = {
             androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(com.nadim.bikepart.ui.theme.ShopSpacing.content)) {
                 Text(stringResource(R.string.approval_request_explanation))
                 if (!canSendApproval) Text(stringResource(R.string.approval_draft_not_sent), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (pendingApproval != null && verifiedAccess) Text(pendingApproval.reason.ifBlank { stringResource(R.string.approval_no_reason) })
+                if (selectionIntent != null && verifiedAccess) Text(selectionIntent.reason.ifBlank { stringResource(R.string.approval_no_reason) })
                 else OutlinedTextField(requestReason, { value ->
                     if (value.length <= 500) requestReason = value.map { if (it.code == 10 || it.code == 13) ' ' else it }.joinToString("")
                 }, label = { Text(stringResource(R.string.approval_reason_optional)) }, modifier = Modifier.fillMaxWidth(),
@@ -156,9 +165,9 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
         confirmButton = {
             TextButton(onClick = {
                 requestDialog = false
-                onRequestPrimaryApproval(pendingApproval?.reason ?: requestReason)
+                onRequestPrimaryApproval(selectionIntent?.reason ?: requestReason)
             }, enabled = canSendApproval && !busy) {
-                Text(stringResource(if (pendingApproval != null) R.string.approval_retry_request else R.string.approval_send_request))
+                Text(stringResource(if (selectionIntent != null) R.string.approval_retry_request else R.string.approval_send_request))
             }
         },
         dismissButton = { TextButton(onClick = { requestDialog = false }) { Text(stringResource(R.string.cancel)) } },

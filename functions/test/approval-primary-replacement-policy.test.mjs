@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {generateKeyPairSync,randomUUID} from 'node:crypto'
 import {readDeviceKey} from '../src/primary-checkout-authority.mjs'
-import {policyFor} from '../src/approval-policy.mjs'
+import {policyFor,parseApprovalCreate} from '../src/approval-policy.mjs'
+import {approvalConflictKey,createApproval,decideApproval} from '../src/approval-state.mjs'
+import {parseApprovalCommand} from '../src/approval-command.mjs'
 import {parseReplacementCandidate,requireReplacementContext,mayReviewReplacement} from '../src/approval-primary-replacement-policy.mjs'
 
 function fixture(){
@@ -21,10 +23,12 @@ function fixture(){
   return {scope,input,member,context}
 }
 
-test('replacement candidate is exact and not registered as an active approval type',()=>{
+test('replacement is registered with exact normal-drain-only policy and signed command',()=>{
   const f=fixture()
   assert.deepEqual(parseReplacementCandidate(f.input),f.input)
-  assert.throws(()=>policyFor(f.input.type,1),/approval-invalid/)
+  assert.equal(policyFor(f.input.type,1).version,1)
+  assert.deepEqual(parseApprovalCreate(f.input),f.input)
+  assert.deepEqual(parseApprovalCommand('create',{request:f.input,signature:'abc'}).request,f.input)
   for(const changed of [
     {...f.input,policyVersion:2},{...f.input,requesterUid:'forged'},{...f.input,reason:'x'.repeat(501)},
     {...f.input,target:{...f.input.target,lostPhoneRecovery:true}},
@@ -59,4 +63,19 @@ test('expected old primary and live fence must still match; draining/recovery ca
   assert.equal(mayReviewReplacement('owner','admin',{active:true,role:'admin',permissions:[]}),true)
   assert.equal(mayReviewReplacement('admin','admin',{active:true,role:'admin',permissions:[]}),false)
   assert.equal(mayReviewReplacement('owner','staff',{active:true,role:'staff',permissions:['checkout']}),false)
+})
+
+test('replacement pending conflict binds the current old authority, approval does not itself grant authority',()=>{
+  const f=fixture(),ctx={...f.context,actorUid:'owner',actorMember:f.member,requesterMember:f.member,now:1000}
+  const record=createApproval(f.input,ctx)
+  assert.equal(record.status,'PENDING')
+  const other={...record,requestId:randomUUID(),target:{...record.target,installationId:'c'.repeat(64)}}
+  assert.equal(approvalConflictKey(record),approvalConflictKey(other))
+  const command={expectedRevision:1,decision:'APPROVED',reason:''}
+  const review={...ctx,actorUid:'admin',actorMember:{active:true,role:'admin',permissions:[]},now:1001}
+  const next=decideApproval(record,command,review)
+  assert.equal(next.status,'APPROVED')
+  assert.equal(next.effect.state,'EXECUTION_PENDING')
+  assert.throws(()=>decideApproval(record,{...command,grant:{role:'staff',permissions:[]}},review),/approval-invalid/)
+  assert.throws(()=>decideApproval(record,command,ctx),/approval-denied/)
 })
