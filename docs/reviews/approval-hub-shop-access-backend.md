@@ -1,0 +1,15 @@
+# Approval Hub Phase 5A: typed shop-access backend
+
+The approved approval-engine registry now supports `SHOP_ACCESS` v1, alongside signed primary selection. A verified authenticated user with the existing inactive pending membership and no grants submits only a stable ID and reason. The server derives the configured shop/live scope and target UID, requires the shop to exist, and reuses the existing conflict lock, expiration, audit and delivery outbox. No caller-provided recipients, roles or private scope. Pending users may read their own shop-access status only; the status projection omits workspace scope, internal receipts, reviewer identity and enrollment data. No additional stock or catalog read/write rights.
+
+An active Admin must review the exact pending request, choose explicit Owner or Staff and the five existing allowlisted grants (no Admin, no arbitrary or duplicate grant), with the same transaction validating state, requester Auth email verification and membership, then applying the member update and terminal decision/audit/outbox. Unknown IDs and stale/foreign requests deny safely; concurrent Admin decisions yield one result; retry returns the exact reviewed result. Reject/cancel leave membership pending. A legacy direct Admin grant racing with the request invalidates the stale request rather than overwriting the newer membership. Owner Checkout default and existing primary proof/fences remain unchanged. The permission allowlist follows existing runtime; the parallel IAM registry will replace duplicated definitions at the coordinated integration boundary. No revision schema, shared grant writer cutover or hosted activation is implied here.
+
+## Verification (synthetic local emulators only)
+
+- New pure tests reproduced missing policy/command before implementation, then 17/17 focused tests passed.
+- Actual Auth/Firestore approval-store test demonstrated exact conflict handling, minimal pending requester visibility, concurrent decision/return, rejection/cancel and stale direct grant. Full final local Functions emulator integration suite: **136/136**; Firestore rules: **34/34**. Includes newly revoked Auth verification and denied foreign request identity. No skipped tests.
+- **286 Functions unit tests**, Unicode parity, inactive exact committed source artifact and package checks passed. Ordinary runtime export unchanged; isolated Staging and local harness include new typed callable. No hosted deploy, IAM changes, or Production activation.
+
+## Next boundary
+
+This is backend-only. Existing Android decoder understands primary selection, not the new shop-access record; do not activate or deploy this stack until typed client and mixed-list parsing, pending onboarding, explicit Admin grant UI, requester status refresh and real local Android tests are complete. Pending applicants have authoritative in-app status; notification binding for pending applicant results (no broad membership grant) remains a separate step. Existing legacy alert/direct path stays until parity and coordinated IAM mutation cutover. No notification-provider evidence or physical two-phone test in this PR.

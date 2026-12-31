@@ -31,6 +31,10 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun PendingApprovalRoute(model: ShopViewModel, pending: ShopMember?) {
+    if (model.approvalHubEnabled) {
+        PendingShopAccessRoute(model)
+        return
+    }
     val auth = model.auth
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

@@ -23,6 +23,8 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.PhoneSetupDownloader
 import com.nadim.bikepart.sync.VerifiedShop
 import com.nadim.bikepart.sync.VerifiedShopReader
+import com.nadim.bikepart.sync.ApprovalHubClient
+import com.nadim.bikepart.sync.SignedCallableFamily
 import com.nadim.bikepart.sync.PrimaryCheckoutClient
 import com.nadim.bikepart.sync.PrimaryCheckoutConnection
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
@@ -62,6 +64,10 @@ internal interface ShopSession {
      * flag is disabled. Only explicit local/test sessions may use local sale. */
     val sharedCheckoutShop: Boolean get() = false
     val primaryCheckoutEnabled: Boolean get() = false
+    val approvalHubEnabled: Boolean get() = false
+    fun approvalHubClient(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): ApprovalHubClient? = null
+    fun pendingShopAccessApprovalClient(uid: String, current: () -> Boolean): com.nadim.bikepart.sync.PendingShopAccessApprovalClient? = null
     fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> = emptyFlow()
     fun primaryCheckoutDevice(): PrimaryCheckoutDeviceSigner? = null
     fun createPrimaryCheckoutDevice(): PrimaryCheckoutDeviceSigner = error("Primary checkout is not available")
@@ -104,6 +110,29 @@ internal class DefaultShopSession @Inject constructor(
     // Explicitly gated until matching reviewed Functions/rules are activated.
     // A disabled gate is not permission to return to legacy stock writes.
     override val primaryCheckoutEnabled get() = BuildConfig.PRIMARY_CHECKOUT_RUNTIME
+
+    // These UI routes are deliberate local-only development surfaces until
+    // the separately reviewed hosted approval protocol exists.
+    override val approvalHubEnabled get() = BuildConfig.BUILD_TYPE == "debug" && primaryCheckoutEnabled
+    override fun approvalHubClient(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): ApprovalHubClient? {
+        if (!approvalHubEnabled || !current() || auth.currentUser?.uid != member.uid) return null
+        val project = FirebaseApp.getInstance().options.projectId ?: return null
+        if (project != "demo-bikepart-ci") return null
+        val scope = PrimaryCheckoutScope(project, sharedShop.shop().id, datasetId, marker.epoch, marker.checkoutRevision)
+        return ApprovalHubClient(scope, member.uid, PrimaryCheckoutHttpTransport(auth, member.uid, project, 5001,
+            SignedCallableFamily.ApprovalHub))
+    }
+
+    override fun pendingShopAccessApprovalClient(uid: String, current: () -> Boolean): com.nadim.bikepart.sync.PendingShopAccessApprovalClient? {
+        // Pending users do not have a Room workspace, a private live marker,
+        // or a checkout grant. The server derives the scope for this API.
+        if (!approvalHubEnabled || !current() || auth.currentUser?.uid != uid) return null
+        val project = FirebaseApp.getInstance().options.projectId ?: return null
+        if (project != "demo-bikepart-ci") return null
+        return com.nadim.bikepart.sync.PendingShopAccessApprovalClient(PrimaryCheckoutHttpTransport(auth, uid, project,
+            5001, SignedCallableFamily.ApprovalHub))
+    }
 
     override fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> =
         if (!primaryCheckoutEnabled) emptyFlow()

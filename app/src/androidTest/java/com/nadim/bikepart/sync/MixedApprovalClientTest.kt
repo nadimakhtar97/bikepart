@@ -1,0 +1,59 @@
+package com.nadim.bikepart.sync
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MixedApprovalClientTest {
+    private val id = "11111111-1111-4111-8111-111111111111"
+    private val primaryId = "22222222-2222-4222-8222-222222222222"
+    private val scope = PrimaryCheckoutScope("demo-bikepart-ci", "bikepart-shop", "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444", 0)
+    private fun base(id: String, type: String, target: JSONObject) = JSONObject()
+        .put("schemaVersion", 1).put("requestId", id).put("type", type).put("policyVersion", 1).put("scope", scope.json())
+        .put("target", target).put("reason", "Join shop").put("requesterUid", "applicant").put("status", "PENDING")
+        .put("revision", 1).put("createdAt", 1000).put("updatedAt", 1000).put("expiresAt", 2000)
+        .put("decision", JSONObject.NULL).put("effect", JSONObject().put("state", "NOT_STARTED"))
+    private fun access() = base(id, "SHOP_ACCESS", JSONObject().put("applicantUid", "applicant"))
+    private fun primary() = base(primaryId, "PRIMARY_DEVICE_SELECTION", JSONObject().put("installationId", "a".repeat(64))
+        .put("deviceLabel", "Synthetic phone").put("prior", JSONObject().put("state", "unconfigured").put("authorityEpoch", JSONObject.NULL).put("installationId", JSONObject.NULL)))
+
+    @Test fun adminCanReadMixedListAndUnknownTypesFailClosed() = runBlocking {
+        val client = ApprovalHubClient(scope, "admin", PrimaryCheckoutTransport { action, data ->
+            assertEquals("List", action); assertEquals("review", data.getString("mode"))
+            JSONObject().put("items", JSONArray().put(primary()).put(access())).put("next", JSONObject.NULL).put("reviewAllowed", true)
+        })
+        val page = client.listTyped("review", null, 10)
+        assertEquals(listOf(primaryId, id), page.items.map { it.requestId })
+        assertTrue(page.items[0] is TypedApprovalEntry.PrimarySelection)
+        assertTrue(page.items[1] is TypedApprovalEntry.ShopAccess)
+        val bad = ApprovalHubClient(scope, "admin", PrimaryCheckoutTransport { _, _ ->
+            JSONObject().put("items", JSONArray().put(access().put("type", "UNSUPPORTED"))).put("next", JSONObject.NULL).put("reviewAllowed", true)
+        })
+        assertTrue(runCatching { bad.listTyped("review", null, 10) }.isFailure)
+    }
+
+    @Test fun approvalSendsExactRoleGrantAndVerifiesEffect() = runBlocking {
+        val grant = ShopAccessApprovalGrant(ShopRole.Staff, setOf(ShopPermission.Checkout, ShopPermission.ReceiveStock))
+        fun completed(resultRole: String) = access().put("status", "APPROVED").put("revision", 2).put("updatedAt", 1001)
+            .put("decision", JSONObject().put("byUid", "admin").put("at", 1001).put("reason", "").put("grant", grant.json()))
+            .put("effect", JSONObject().put("state", "COMPLETED").put("result", JSONObject().put("kind", "SHOP_ACCESS_GRANTED")
+                .put("role", resultRole).put("permissions", JSONArray(listOf("checkout", "receiveStock")))))
+        val client = ApprovalHubClient(scope, "admin", PrimaryCheckoutTransport { action, data ->
+            assertEquals("Decision", action); assertEquals(id, data.getString("requestId"))
+            assertEquals("staff", data.getJSONObject("grant").getString("role"))
+            assertEquals(listOf("checkout", "receiveStock"), (0..1).map { data.getJSONObject("grant").getJSONArray("permissions").getString(it) })
+            completed("staff")
+        })
+        assertEquals(grant, client.reviewShopAccess(id, 1, true, "", grant).grant)
+        val bad = ApprovalHubClient(scope, "admin", PrimaryCheckoutTransport { _, _ -> completed("owner") })
+        assertTrue(runCatching { bad.reviewShopAccess(id, 1, true, "", grant) }.isFailure)
+        assertTrue(runCatching { client.reviewShopAccess(id, 1, true, "", ShopAccessApprovalGrant(ShopRole.Admin, emptySet())) }.isFailure)
+        assertTrue(runCatching { client.reviewShopAccess(id, 1, true, "", null) }.isFailure)
+    }
+}

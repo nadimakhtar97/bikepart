@@ -405,6 +405,12 @@ private const val PRIMARY_SALE_REQUEST_LIMIT_BYTES = 1_048_576
 private val checkoutActions = setOf("BeginEnrollment", "FinishEnrollment", "PrepareAuthority", "AuthorityStatus",
     "BeginActivation", "FinishActivation", "RequestDrain", "BeginSeal", "FinishSeal", "DeclareLost", "LostRecoveryStatus", "ResolveLostRequests", "RecordLostCounts", "LostCountPage", "BeginLostVerification", "VerifyLostPage", "PublishSale", "PublishMovement", "PublishCatalog", "SecondaryRequest", "SecondaryStockRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage")
 private val checkoutReasons = setOf("authority-denied", "authority-session-changed", "authority-baseline-not-empty", "authority-drain-pending", "invalid-authority-request", "authority-catalog-waiting", "retry")
+internal enum class SignedCallableFamily(val prefix: String) {
+    PrimaryCheckout("primaryCheckout"), ApprovalHub("approvalHub"),
+}
+private val approvalActions = setOf("Create", "CreateShopAccess", "Decision", "Cancel", "Detail", "List", "BindNotificationBegin", "BindNotificationFinish")
+private val approvalReasons = setOf("approval-invalid", "approval-denied", "approval-stale", "approval-conflict", "approval-expired", "retry")
+
 
 /** The endpoint is derived from trusted project configuration, not from a
  * request or response. Plain HTTP is only available to the exact debug demo project.
@@ -415,15 +421,22 @@ internal class PrimaryCheckoutHttpTransport(
     private val actorUid: String,
     projectId: String,
     emulatorPort: Int? = null,
+    private val family: SignedCallableFamily = SignedCallableFamily.PrimaryCheckout,
 ) : PrimaryCheckoutTransport {
     private val base: String
 
     init {
         require(projectId.matches(Regex("[a-z0-9-]{1,128}")) && identifier.matches(actorUid))
+        // Approval source remains inactive outside its explicitly guarded local harness.
+        if (family == SignedCallableFamily.ApprovalHub) require(
+            BuildConfig.BUILD_TYPE == "debug" &&
+                ((projectId == "demo-bikepart-permissions" && emulatorPort == 8387) ||
+                    (BuildConfig.PRIMARY_CHECKOUT_RUNTIME && projectId == "demo-bikepart-ci" && emulatorPort == 5001)),
+        )
         base = if (emulatorPort != null) {
             require(BuildConfig.BUILD_TYPE == "debug" && ((projectId == "demo-bikepart-permissions" && emulatorPort in 1..65535) ||
                 (projectId == "demo-bikepart-ci" && emulatorPort == 5001)))
-            "http://127.0.0.1:$emulatorPort/$projectId/asia-south2/primaryCheckout"
+            "http://127.0.0.1:$emulatorPort/$projectId/asia-south2/${family.prefix}"
         } else {
             require((BuildConfig.CONNECTED_STAGING && projectId == "bikepart-staging-97") ||
                 (BuildConfig.BUILD_TYPE == "release" && projectId == "bikepart-e0528"))
@@ -432,7 +445,7 @@ internal class PrimaryCheckoutHttpTransport(
     }
 
     override suspend fun call(action: String, data: JSONObject): JSONObject = withContext(Dispatchers.IO) {
-        require(action in checkoutActions)
+        require(action in if (family == SignedCallableFamily.ApprovalHub) approvalActions else checkoutActions)
         val actor = auth.currentUser?.takeIf { it.uid == actorUid } ?: throw PrimaryCheckoutFailure("authority-denied")
         val token = actor.getIdToken(false).awaitResult().token ?: throw PrimaryCheckoutFailure("authority-denied")
         if (auth.currentUser !== actor) throw PrimaryCheckoutFailure("authority-session-changed")
@@ -462,9 +475,10 @@ internal class PrimaryCheckoutHttpTransport(
                             val body = it.body ?: throw PrimaryCheckoutFailure("retry")
                             // A confirmed secondary result carries the original signed receipt
                             // (up to 480 KB, escaped inside JSON); all other replies stay small.
-                            val responseLimit = when (action) {
-                                "SecondaryRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage", "LostCountPage" -> 1_048_576
-                                "SecondaryStockRequest" -> 64_000
+                            val responseLimit = when {
+                                family == SignedCallableFamily.ApprovalHub && action == "List" -> 262_144
+                                action in setOf("SecondaryRequest", "ProjectionPage", "StockSnapshotPage", "HistoryPage", "LostCountPage") -> 1_048_576
+                                action == "SecondaryStockRequest" -> 64_000
                                 else -> PRIMARY_CALLABLE_LIMIT_BYTES
                             }
                             if (body.contentLength() > responseLimit) throw PrimaryCheckoutFailure("retry")
@@ -474,7 +488,7 @@ internal class PrimaryCheckoutHttpTransport(
                             val json = JSONObject(bytes.decodeToString())
                             if (!it.isSuccessful) {
                                 val reason = json.optJSONObject("error")?.optString("message")
-                                throw PrimaryCheckoutFailure(reason?.takeIf { reason -> reason in checkoutReasons } ?: "retry")
+                                throw PrimaryCheckoutFailure(reason?.takeIf { reason -> reason in if (family == SignedCallableFamily.ApprovalHub) approvalReasons else checkoutReasons } ?: "retry")
                             }
                             json.exact("result")
                             json.getJSONObject("result")

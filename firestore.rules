@@ -119,6 +119,17 @@ service cloud.firestore {
 
       // All stock writers are signed primary callables. Clients never obtain
       // stock write authority by deleting or omitting a configuration document.
+      // Approval Hub records and outbox are server-owned; reads are scoped by
+      // callable authorization, never by direct Firestore document access.
+      match /approvals/{requestId} { allow read, write: if false; }
+      match /approvalConflictKeys/{key} { allow read, write: if false; }
+      match /approvalEvents/{eventId} { allow read, write: if false; }
+      match /approvalNotificationOutbox/{eventId} { allow read, write: if false; }
+      match /approvalNotificationDevices/{installationId} { allow read, write: if false; }
+      match /approvalNotificationChallenges/{challengeId} { allow read, write: if false; }
+      match /approvalNotificationTokenClaims/{tokenHash} { allow read, write: if false; }
+      match /approvalNotificationRates/{uid} { allow read, write: if false; }
+
       match /checkoutAuthority/{record} {
         allow read, write: if false;
       }

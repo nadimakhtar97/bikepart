@@ -12,11 +12,25 @@ import com.nadim.bikepart.R
 
 class BikePartMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
+        if (com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME) FcmTokenRegistrar.noteApprovalToken(token)
         val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
         FcmTokenRegistrar.registerToken(uid, token)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
+        if (message.data["type"] == ApprovalNotificationHint.TYPE) {
+            // Source-only until the approved approval runtime is enabled. No
+            // provider payload can activate a disabled build or grant access.
+            if (!com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME) return
+            val auth = com.google.firebase.auth.FirebaseAuth.getInstance()
+            val actor = auth.currentUser?.uid ?: return
+            val install = runCatching { com.nadim.bikepart.sync.PrimaryCheckoutDeviceKeyStore(APPROVAL_NOTIFICATION_KEY_ALIAS)
+                .existing()?.publicIdentity?.installationId }.getOrNull() ?: return
+            ApprovalNotificationDelivery(ApprovalNotificationRegistrationStore.forPhone(this),
+                show = { ApprovalSystemNotifications.show(this, it) }).receive(message.data,
+                actor, install, ApprovalSystemNotifications.allowed(this), { auth.currentUser?.uid == actor })
+            return
+        }
         if (message.data["type"] != "PENDING_MEMBER_REVIEW") return
         FcmTokenRegistrar.ensureChannel(this)
         val pendingUid = message.data["pendingUid"].orEmpty()

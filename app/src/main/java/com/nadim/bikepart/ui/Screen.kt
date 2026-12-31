@@ -38,6 +38,10 @@ sealed class Screen : NavKey, java.io.Serializable {
     @Serializable
     data object SyncStatus : Screen()
     @Serializable
+    data object Approvals : Screen()
+    @Serializable
+    data class ApprovalRequest(val requestId: String) : Screen()
+    @Serializable
     data object AppearanceSettings : Screen()
     @Serializable
     data object DeveloperOption : Screen()
@@ -100,7 +104,8 @@ sealed class Screen : NavKey, java.io.Serializable {
 enum class ProductHistoryKind { Corrections, Arrivals, Sales }
 
 @Suppress("DEPRECATION")
-internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Boolean = BuildConfig.PRIMARY_CHECKOUT_RUNTIME): Boolean {
+internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Boolean = BuildConfig.PRIMARY_CHECKOUT_RUNTIME,
+    approvalHubEnabled: Boolean = BuildConfig.BUILD_TYPE == "debug" && primaryCheckoutEnabled): Boolean {
     if (screen == Screen.GoogleAccount) return true
     if (this == null) return false
     if (role == ShopRole.PendingApproval) return false
@@ -119,6 +124,7 @@ internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Bool
             BuildConfig.PRODUCT_TEMPLATES_ENABLED && allows(ShopPermission.EditProducts)
         Screen.Create, Screen.Edit, Screen.Fields, Screen.Categories, is Screen.CategoryDetail, Screen.FindingLookups ->
             allows(ShopPermission.EditProducts)
+        Screen.Approvals, is Screen.ApprovalRequest -> approvalHubEnabled
         Screen.CatalogSync, Screen.SyncStatus -> role == ShopRole.Admin ||
             (primaryCheckoutEnabled && mayRegisterPrimaryDevice())
         Screen.DeveloperOption, Screen.Backups, Screen.Labels -> role == ShopRole.Admin
