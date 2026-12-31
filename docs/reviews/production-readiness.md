@@ -14,7 +14,7 @@ Use synthetic data, Debug and isolated Firebase emulators for engineering checks
 | Stock and checkout | Competing last-unit requests, primary offline, no independent secondary writer; atomic receipt and deduction; repeat response/retry; zero and max quantities; verified state and permission | Local signed callable transport and Android primary E2E pass; 47 focused regressions per variant. Real two-phone acceptance pending. |
 | Offline/sync/recovery | Network loss, pending recheck, outbox, process death, reconnect, ordering, fresh setup, old primary retirement and lost-device physical counts | Re-run isolated integration tests, then physical staging drills. Unreplicated lost receipts cannot be magically restored. |
 | Stability | Full relevant JVM, rules/Functions integration and actual Android instrumentation; process recreation, interrupted camera and scanner, background and idle | 47/47 focused primary Android regressions pass in each Debug variant after fixture repair; real primary callable E2E passes. Broader device matrix pending; CI still compiles rather than executes instrumentation. |
-| Performance | Startup/interactions, memory and frame timing, 50k catalog/search/picker, bounded transfer, no main-thread stalls | Existing [50k measurement](large-catalog-search-measurement.md) is a micro-measurement, not a frame/ANR guarantee. Measure baseline and after any fix. |
+| Performance | Startup/interactions, memory and frame timing, 50k catalog/search/picker, bounded transfer, no main-thread stalls | [50k picker](background-picker-search.md) real Debug emulator diagnostic reproduced 8s main-loop gaps; background fix measured below 1.1s max in two after runs. Physical phone frame/ANR/memory pending. |
 | Visual/accessibility | Light and dark, 320dp and 200% font, readable labels/touch targets, keyboard and predictive Back, camera/USB hardware as relevant | Prior targeted tests and approved mockups; broader review pending. |
 | Distribution and operations | Current SDK/distribution policies, update authenticity/rollback, release signing, privacy declarations if Play is chosen, telemetry and support, recovery runbook | Existing [release guide](../releases.md); no physical USB/tested release candidate or Play pre-launch report yet. |
 
@@ -89,6 +89,23 @@ account is not created or granted roles. [Rollout prerequisites](../sync/live-ro
 include real device drills, actual authorized IAM/project review, hosted
 rollout approval, photo/backup requirements and a signed candidate.
 Release runtime remains off and main untouched.
+
+## Finding R-06: keep large-catalog picker input responsive
+
+The actual cart/manual picker diagnostic with a 50,000-item snapshot
+reproduced 7,982/8,413 ms maximum sampled main-looper gaps. Existing
+synchronous search preparation and filtering were on the UI thread. Both
+pickers now use a shared background preparation/filter helper and only
+current snapshot/query products. While pending, show a truthful search
+status; existing selection, availability and query semantics remain.
+
+Same API37 emulator and fixture: final gaps 855/627 ms, field reachability
+251/160 ms versus 9,806/4,394 ms, initial results 4,709/3,828 ms. A second
+after run showed similar direction. See [measurement and test details](background-picker-search.md).
+Actual 47 Android tests pass, including equal-but-distinct snapshot key,
+updated item selection and existing theme/large-font metadata. The key
+regression reproduced a timeout with structural equality, then passed.
+No physical device, release frame benchmark or zero-jank claim.
 
 ## References
 

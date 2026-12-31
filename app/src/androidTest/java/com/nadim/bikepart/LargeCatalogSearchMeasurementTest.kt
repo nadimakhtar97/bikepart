@@ -62,7 +62,7 @@ class LargeCatalogSearchMeasurementTest {
 
     private fun milliseconds(block: () -> Unit): Double = measureNanoTime(block) / 1_000_000.0
 
-    private fun snapshot(size: Int): ShopSnapshot {
+    internal fun snapshot(size: Int): ShopSnapshot {
         val categories = List(4) { Category("category-$it", "Workshop category $it") }
         val diameters = categories.map { CategoryAttribute("diameter-${it.id}", it.id, "Diameter", AttributeType.Decimal, false, "mm") }
         val finishes = categories.map { CategoryAttribute("finish-${it.id}", it.id, "Finish", AttributeType.SingleChoice, false, "") }

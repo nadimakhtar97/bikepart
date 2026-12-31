@@ -6,16 +6,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.nadim.bikepart.BuildConfig
 import com.nadim.bikepart.R
-import com.nadim.bikepart.shop.availableForSelection
-import com.nadim.bikepart.shop.CatalogSearch
-import com.nadim.bikepart.shop.ProductFilter
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.Screen
@@ -27,6 +26,7 @@ import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
 import com.nadim.bikepart.ui.components.ShopSearchField
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
+import com.nadim.bikepart.ui.components.rememberPickerProducts
 import com.nadim.bikepart.ui.stock.StockProductRow
 
 @Composable
@@ -34,13 +34,13 @@ internal fun ScanManualPicker(shop: ShopSnapshot, catalog: Boolean, busy: Boolea
     select: (String) -> Unit, template: (String) -> Unit = {}, onScan: () -> Unit = {}) {
     var query by rememberSaveable { mutableStateOf("") }
     var limit by rememberSaveable(query) { mutableIntStateOf(30) }
-    val search = remember(shop) { CatalogSearch(shop) }
-    val results = remember(search, query) { search.find(ProductFilter(query = query)).filter { it.availableForSelection } }
+    val results = rememberPickerProducts(shop, query)
     val canEdit = catalog && LocalShopMembership.current.allows(Screen.Create)
     val templates = if (BuildConfig.PRODUCT_TEMPLATES_ENABLED && canEdit) shop.templates.filter { !it.retired && it.catalog.title.contains(query, ignoreCase = true) } else emptyList()
     ShopSearchField(query, { query = it }, stringResource(R.string.manual_search_products), enabled = !busy,
         scanLabel = if (catalog) stringResource(R.string.btn_scan_catalog_details) else stringResource(R.string.manual_scan_receiving), onScan = onScan)
-    if (results.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.manual_no_matching_desc), com.nadim.bikepart.R.drawable.ic_stock)
+    if (results == null) Text(stringResource(R.string.search_searching), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    else if (results.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.manual_no_matching_desc), com.nadim.bikepart.R.drawable.ic_stock)
     else ShopListGroup {
         results.take(limit).forEachIndexed { index, product ->
             StockProductRow(shop, product, loadPhoto, enabled = !busy, compact = true,
@@ -61,5 +61,5 @@ internal fun ScanManualPicker(shop: ShopSnapshot, catalog: Boolean, busy: Boolea
             )
         }
     }
-    if (results.size > limit || templates.size > limit) ShopSecondaryButton(modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget), onClick = { limit += 30 }) { Text(stringResource(R.string.manual_show_more)) }
+    if ((results?.size ?: 0) > limit || templates.size > limit) ShopSecondaryButton(modifier = Modifier.heightIn(min = com.nadim.bikepart.ui.theme.ShopSpacing.touchTarget), onClick = { limit += 30 }) { Text(stringResource(R.string.manual_show_more)) }
 }

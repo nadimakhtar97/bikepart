@@ -20,18 +20,16 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.nadim.bikepart.shop.availableForDraftPicker
-import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.R
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.Cart
-import com.nadim.bikepart.shop.CatalogSearch
-import com.nadim.bikepart.shop.ProductFilter
 import com.nadim.bikepart.shop.ShopSnapshot
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopSearchField
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
+import com.nadim.bikepart.ui.components.rememberPickerProducts
 import com.nadim.bikepart.ui.components.ShopSectionHeader
 import com.nadim.bikepart.ui.stock.StockProductRow
 import com.nadim.bikepart.ui.theme.ShopSpacing
@@ -48,8 +46,7 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
     )
     var query by rememberSaveable { mutableStateOf("") }
     var limit by rememberSaveable(query) { mutableIntStateOf(30) }
-    val search = remember(shop) { CatalogSearch(shop) }
-    val results = remember(search, query) { search.find(ProductFilter(query = query)).filter { it.availableForSelection } }
+    val results = rememberPickerProducts(shop, query)
     // Show a failed write independently of a selected product. Returning to a
     // draft is owned by the existing successful write callback, never by a tap.
     if (error != null) {
@@ -61,7 +58,8 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
     }
     ShopSearchField(query, { query = it; onChange() }, stringResource(R.string.cart_product_picker_search), enabled = !busy,
         scanLabel = stringResource(R.string.scan_for_sale), onScan = onScan)
-    if (results.isEmpty()) Text(stringResource(R.string.manual_no_matching_title), style = MaterialTheme.typography.bodyMedium)
+    if (results == null) Text(stringResource(R.string.search_searching), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    else if (results.isEmpty()) Text(stringResource(R.string.manual_no_matching_title), style = MaterialTheme.typography.bodyMedium)
     else {
         ShopSectionHeader(stringResource(R.string.products), supporting = stringResource(R.string.matching_count, results.size))
         ShopListGroup {
@@ -74,7 +72,7 @@ internal fun CartProductPicker(shop: ShopSnapshot, cart: Cart, busy: Boolean, er
             }
         }
     }
-    if (results.size > limit) ShopSecondaryButton(onClick = { limit += 30 }, modifier = Modifier
+    if ((results?.size ?: 0) > limit) ShopSecondaryButton(onClick = { limit += 30 }, modifier = Modifier
         .fillMaxWidth()
         .heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.search_show_more)) }
 }
