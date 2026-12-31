@@ -14,7 +14,7 @@ Use synthetic data, Debug and isolated Firebase emulators for engineering checks
 | Stock and checkout | Competing last-unit requests, primary offline, no independent secondary writer; atomic receipt and deduction; repeat response/retry; zero and max quantities; verified state and permission | Local signed callable transport and Android primary E2E pass; 47 focused regressions per variant. Real two-phone acceptance pending. |
 | Offline/sync/recovery | Network loss, pending recheck, outbox, process death, reconnect, ordering, fresh setup, old primary retirement and lost-device physical counts | Re-run isolated integration tests, then physical staging drills. Unreplicated lost receipts cannot be magically restored. |
 | Stability | Full relevant JVM, rules/Functions integration and actual Android instrumentation; process recreation, interrupted camera and scanner, background and idle | 47/47 focused primary Android regressions pass in each Debug variant after fixture repair; real primary callable E2E passes. Broader device matrix pending; CI still compiles rather than executes instrumentation. |
-| Performance | Startup/interactions, memory and frame timing, 50k catalog/search/picker, bounded transfer, no main-thread stalls | [50k picker](background-picker-search.md) real Debug emulator diagnostic reproduced 8s main-loop gaps; background fix measured below 1.1s max in two after runs. Physical phone frame/ANR/memory pending. |
+| Performance | Startup/interactions, memory and frame timing, 50k catalog/search/picker, bounded transfer, no main-thread stalls | [50k picker](background-picker-search.md) real Debug emulator diagnostic reproduced 8s main-loop gaps; background fix measured below 1.1s max in two after runs. [Barcode target picker](barcode-target-search-responsive.md) also reviewed (R-12). Physical phone frame/ANR/memory pending. |
 | Visual/accessibility | Light and dark, 320dp and 200% font, readable labels/touch targets, keyboard and predictive Back, camera/USB hardware as relevant | Prior targeted tests and approved mockups; broader review pending. |
 | Distribution and operations | Current SDK/distribution policies, update authenticity/rollback, release signing, privacy declarations if Play is chosen, telemetry and support, recovery runbook | Existing [release guide](../releases.md); no physical USB/tested release candidate or Play pre-launch report yet. |
 
@@ -170,6 +170,17 @@ callable transports must explicitly attach its token before any enforcement.
 source evidence, first-release feature decisions, environment isolation, the
 recommended off-Play attestation policy and physical/hosted acceptance. No flag,
 SDK dependency, hosted setting, IAM, provider or app distribution was changed.
+
+## Finding R-12: keep barcode target lookup responsive
+
+A 50,000-product Android emulator diagnostic exposed main-thread filtering and
+label creation in barcode linking/reassignment. Background snapshot/query
+search and visible-row formatting improved field reachability from 2,362 ms
+to 447–511 ms across three after runs. Initial/query timing varied; physical
+performance remains unverified. Seven actual Android tests, two separate
+template-enabled tests, 167 JVM tests, APK and lint passed. A scanner workflow
+fixture failure reproduced on untouched develop and remains a separate check.
+See [measurement and review](barcode-target-search-responsive.md).
 
 ## References
 
