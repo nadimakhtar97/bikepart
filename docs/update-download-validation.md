@@ -51,6 +51,10 @@ backups are unchanged.
 
 ## Checks
 
+For current reruns of the activity-based `UpdateWorkflowTest`, first follow
+[the verified test fixture setup](reviews/verified-update-workflow-tests.md).
+The commands and results below record the original download validation.
+
 ```powershell
 ./gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:compileReleaseKotlin --console=plain
 ./gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.nadim.bikepart.UpdateApkInspectionTest" --console=plain
