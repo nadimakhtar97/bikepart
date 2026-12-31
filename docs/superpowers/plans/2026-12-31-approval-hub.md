@@ -35,15 +35,15 @@
 - [x] Run `node --test functions/test/approval-foundation.test.mjs`; expected RED missing new module.
 - [x] Implement pure typed policy/lifecycle with no Firebase runtime export and no direct writes. Use existing requireAuthorityScope/requireCheckoutMember to avoid role drift; enrollment and proof must be verified server-side in later task.
 - [x] Run focused suite and full pinned Functions unit suite; expected all pass, no skipped tests.
-- [ ] Commit phase-one source, documentation and regression tests; request CI.
+- [x] Commit phase-one source, documentation and regression tests; request CI (#426, both checks passed).
 
 ### Task 2: Durable storage/callables
 
-**Files:** new `functions/src/approval-store.mjs`, `approval-callable.mjs`, `approval-inbox.mjs`, corresponding unit and local emulator tests; Firestore rules explicit deny for internal approvals/events/outbox/conflict keys.
-**Consumes:** Task 1 policy/transition contracts. **Produces:** create, detail, list, decision, cancel, expiry, durable event+outbox transitions; stable revision and exact payload. Typed operations only, no production export.
-- [ ] Red→green transaction tests: duplicate ID same/changed payload, concurrent approval/cancel, duplicate pending subject, exact revision, expired state, role revocation, cross-user read, scope change, no direct client access.
-- [ ] Implement transaction service; fetch authenticated actor/current membership and resource snapshots in the transaction. Persist request/active-key/event/outbox atomically. Cursor-bounded authorized inbox; no global client listener for sensitive data. Return exact same result on identical retry; conflicting retry denied.
-- [ ] Emulator verify actual Firestore transactions/rules plus unit suite; open stacked focused PR.
+**Files:** new `functions/src/approval-store.mjs`, `approval-auth.mjs`, `approval-command.mjs`, `approval-device-proof.mjs`, `approval-callable.mjs`, `approval-inbox.mjs`, corresponding unit and local emulator tests; Firestore rules explicit deny for internal approvals/events/outbox/conflict keys and chronological inbox indexes.
+**Consumes:** Task 1 policy/transition contracts. **Produces:** create, detail, list, decision, cancel, expiry, durable event+outbox transitions; stable revision and exact payload. Typed operations only, no production export. Ruling: server proof verification moves into Phase 2, since a durable create endpoint must never accept an unverified proof flag. Phase 3 implements matching Android signer and the existing primary preparation domain transaction.
+- [x] Red→green transaction tests: duplicate ID same/changed payload, concurrent approval/cancel, duplicate pending subject, exact revision, expired state, role revocation, cross-user read, scope change, no direct client access.
+- [x] Implement transaction service; fetch authenticated actor/current membership and resource snapshots in the transaction. Persist request/active-key/event/outbox atomically. Cursor-bounded authorized inbox; no global client listener for sensitive data. Return exact same result on identical retry; conflicting retry denied.
+- [x] Emulator verify actual Firestore transactions/rules plus unit suite (280 unit, 117 integration, 34 rules); open stacked focused PR.
 
 ### Task 3: Primary selection adapter and local E2E
 

@@ -88,3 +88,9 @@ export function mayReviewApproval(record,actorUid,member){
   try{return policyFor(record?.type,record?.policyVersion).mayReview(member)}
   catch{return false}
 }
+
+// The inbox resolves eligible types from the same server-owned policies.
+// No requester can pick recipient IDs or widen reviewer eligibility.
+export function reviewableApprovalTypes(member){
+  return Object.entries(registry).filter(([,policy])=>policy.mayReview(member)).map(([type])=>type)
+}
