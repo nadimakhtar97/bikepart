@@ -1,4 +1,5 @@
 import { approvalError,approvalId,approvalText,exactApprovalShape,parseApprovalCreate,parseShopGrant } from './approval-policy.mjs'
+import {parsePermissionIds} from './approval-permission-change-policy.mjs'
 import { parseNotificationBindingCommand } from './approval-notification-contract.mjs'
 const revision=value=>Number.isSafeInteger(value)&&value>=1
 
@@ -13,6 +14,9 @@ export function parseApprovalCommand(action,input){
       const request=parseApprovalCreate(input.request)
       if(!['PRIMARY_DEVICE_SELECTION','PRIMARY_DEVICE_REPLACEMENT'].includes(request.type))approvalError('invalid')
       return {request,signature:input.signature}
+    case 'createPermissionChange':
+      if(!exactApprovalShape(input,['requestId','permissionIds','reason'])||!approvalId(input.requestId))approvalError('invalid')
+      return {requestId:input.requestId,permissionIds:parsePermissionIds(input.permissionIds,{requested:true}),reason:approvalText(input.reason,500)}
     case 'createShopAccess':
       if(!exactApprovalShape(input,['requestId','reason'])||!approvalId(input.requestId))approvalError('invalid')
       return {requestId:input.requestId,reason:approvalText(input.reason,500)}

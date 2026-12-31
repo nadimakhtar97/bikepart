@@ -52,9 +52,10 @@ export const primaryCheckoutVerifyLostPage=handlers.primaryCheckoutVerifyLostPag
 
 
 // Approval UI is exercised only in the same strictly local dev harness.
-const approvals=makeApprovalCallables({config:{projectId,shopId},db:getFirestore(app),auth:getAuth(app)})
+const approvals=makeApprovalCallables({config:{projectId,shopId},db:getFirestore(app),auth:getAuth(app),allowRevisionlessTransition:true})
 export const approvalHubCreate=approvals.approvalHubCreate
 export const approvalHubCreateShopAccess=approvals.approvalHubCreateShopAccess
+export const approvalHubCreatePermissionChange=approvals.approvalHubCreatePermissionChange
 export const approvalHubDecision=approvals.approvalHubDecision
 export const approvalHubCancel=approvals.approvalHubCancel
 export const approvalHubDetail=approvals.approvalHubDetail

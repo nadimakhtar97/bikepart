@@ -42,7 +42,7 @@ test('invalid transport input never invokes the lazy trusted runtime',async()=>{
   await assert.rejects(()=>approvalCallableHandler(options,'create')({data:{}}),error=>error.code==='permission-denied')
   assert.equal(calls,0)
   assert.deepEqual(Object.keys(makeApprovalCallables({})).sort(),
-    ['approvalHubBindNotificationBegin','approvalHubBindNotificationFinish','approvalHubCancel','approvalHubCreate','approvalHubCreateShopAccess','approvalHubDecision','approvalHubDetail','approvalHubList'])
+    ['approvalHubBindNotificationBegin','approvalHubBindNotificationFinish','approvalHubCancel','approvalHubCreate','approvalHubCreatePermissionChange','approvalHubCreateShopAccess','approvalHubDecision','approvalHubDetail','approvalHubList'])
 })
 
 test('notification transport rejects caller supplied account, malformed hash and token before runtime initialization',async()=>{

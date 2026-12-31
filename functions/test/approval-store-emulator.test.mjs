@@ -6,7 +6,7 @@ import { initializeApp } from 'firebase-admin/app'
 import { fixture,db,project } from './helpers.mjs'
 import { readDeviceKey } from '../src/primary-checkout-authority.mjs'
 import { approvalCreateProofBytes } from '../src/approval-device-proof.mjs'
-import { submitApproval,submitShopAccessApproval,reviewApproval,withdrawApproval,expirePendingApproval } from '../src/approval-store.mjs'
+import { submitApproval,submitShopAccessApproval,submitPermissionChangeApproval,reviewApproval,withdrawApproval,expirePendingApproval } from '../src/approval-store.mjs'
 import { getApproval,listApprovals } from '../src/approval-inbox.mjs'
 import { approvalCallableHandler } from '../src/approval-callable.mjs'
 
@@ -557,6 +557,9 @@ test('verified pending applicant creates only own shop-access request, Admin gra
   const winner=a.status==='fulfilled'?a.value:b.value,member=(await x.shop.collection('members').doc(p.localId).get()).data()
   assert.equal(winner.effect.state,'COMPLETED');assert.equal(member.active,true);assert.equal(member.role,winner.decision.grant.role);assert.deepEqual(member.permissions,winner.decision.grant.permissions)
   assert.equal(member.email,p.email);assert.equal(member.displayName,'Applicant')
+  assert.equal(member.grantRevision,1); const grantReceipt=(await x.shop.collection('memberGrantOperations').doc('approval-'+record.requestId).get()).data()
+  assert.deepEqual(grantReceipt.provenance,{source:'APPROVAL',requestId:record.requestId,decisionRevision:winner.revision})
+  assert.equal(grantReceipt.result.grantRevision,1)
   assert.deepEqual(await reviewApproval(x.opts(a.status==='fulfilled'?x.admin:x.second),a.status==='fulfilled'?command:{...command,grant:{role:'owner',permissions:[]}}),winner)
   assert.equal((await x.shop.collection('approvalEvents').get()).size,2);assert.equal((await x.shop.collection('approvalNotificationOutbox').get()).size,2)
   assert.equal((await x.shop.collection('checkoutAuthority').doc('current').get()).exists,false)
@@ -632,4 +635,54 @@ test('stale replacement authority invalidates; different target cannot hold a co
   assert.equal(result.status,'INVALIDATED');assert.equal(result.effect.state,'NOT_STARTED')
   assert.equal((await x.transition.get()).exists,false)
   assert.equal((await x.current.get()).data().state,'recovery-required')
+})
+
+test('permission change derives current exact grant snapshot and commits only missing requested permissions with IAM provenance',async()=>{
+  const x=await setup(),member=x.shop.collection('members').doc(x.owner.localId)
+  await member.update({grantRevision:4,permissions:['receiveStock']})
+  const cmd={requestId:randomUUID(),permissionIds:['readSales'],reason:'Need sales reports'}
+  await assert.rejects(()=>submitPermissionChangeApproval(x.opts(x.owner),{...cmd,permissionIds:['checkout']}),getError('invalid'))
+  await assert.rejects(()=>submitPermissionChangeApproval(x.opts(x.owner),{...cmd,subjectUid:x.staff.localId}),getError('invalid'))
+  await assert.rejects(()=>submitPermissionChangeApproval(x.opts(x.admin),cmd),getError('denied'))
+  const record=await submitPermissionChangeApproval(x.opts(x.owner),cmd)
+  assert.deepEqual(record.target,{subjectUid:x.owner.localId,role:'owner',priorPermissions:['receiveStock'],permissionIds:['readSales'],expectedGrantRevision:4})
+  assert.equal(record.status,'PENDING')
+  assert.deepEqual(await submitPermissionChangeApproval(x.opts(x.owner),cmd),record)
+  await assert.rejects(()=>submitPermissionChangeApproval(x.opts(x.owner),{...cmd,requestId:randomUUID(),permissionIds:['editProducts']}),getError('conflict'))
+  await assert.rejects(()=>reviewApproval(x.opts(x.owner),decision(record)),getError('denied'))
+  await assert.rejects(()=>getApproval(x.opts(x.staff),{requestId:record.requestId}),getError('denied'))
+  const approved=await reviewApproval(x.opts(x.admin),decision(record))
+  assert.equal(approved.status,'APPROVED')
+  assert.deepEqual(approved.effect,{state:'COMPLETED',result:{kind:'PERMISSION_GRANTED',role:'owner',active:true,permissions:['readSales','receiveStock'],grantRevision:5}})
+  assert.deepEqual((await member.get()).data(),{active:true,role:'owner',permissions:['readSales','receiveStock'],grantRevision:5})
+  const receipt=(await x.shop.collection('memberGrantOperations').doc('approval-'+record.requestId).get()).data()
+  const event=(await x.shop.collection('memberGrantEvents').doc('approval-'+record.requestId).get()).data()
+  assert.deepEqual(receipt.provenance,{source:'APPROVAL',requestId:record.requestId,decisionRevision:approved.revision})
+  assert.deepEqual(event.result,receipt.result)
+  assert.deepEqual(await reviewApproval(x.opts(x.admin),decision(record)),approved)
+  assert.equal((await x.shop.collection('memberGrantEvents').get()).size,1)
+  assert.equal((await x.shop.collection('approvalEvents').get()).size,2)
+  assert.equal((await x.shop.collection('checkoutAuthority').doc('current').get()).exists,false)
+})
+
+test('permission request stale after direct revision change invalidates without overwriting the direct grant',async()=>{
+  const x=await setup(),member=x.shop.collection('members').doc(x.staff.localId)
+  await member.update({grantRevision:2})
+  const record=await submitPermissionChangeApproval(x.opts(x.staff),{requestId:randomUUID(),permissionIds:['receiveStock'],reason:'Receive parts'})
+  const {applyGrantMutation}=await import('../src/permission-grants.mjs')
+  await db.runTransaction(tx=>applyGrantMutation(tx,x.shop,{actorUid:x.admin.localId,subjectUid:x.staff.localId,mutationId:randomUUID(),expectedGrantRevision:2,
+    intent:{kind:'DIRECT_EDIT',role:'staff',active:true,permissions:['checkout','readSales']}},{provenance:{source:'DIRECT'}}))
+  const stale=await reviewApproval(x.opts(x.admin),decision(record))
+  assert.equal(stale.status,'INVALIDATED');assert.equal(stale.effect.state,'NOT_STARTED')
+  assert.deepEqual((await member.get()).data(),{active:true,role:'staff',permissions:['checkout','readSales'],grantRevision:3})
+  assert.equal((await x.shop.collection('memberGrantOperations').doc('approval-'+record.requestId).get()).exists,false)
+})
+
+test('permission creation rejects revisionless active members unless trusted transition flag is explicit',async()=>{
+  const x=await setup(),cmd={requestId:randomUUID(),permissionIds:['receiveStock'],reason:''}
+  await assert.rejects(()=>submitPermissionChangeApproval(x.opts(x.staff),cmd),getError('denied'))
+  const record=await submitPermissionChangeApproval({...x.opts(x.staff),allowRevisionlessTransition:true},cmd)
+  assert.equal(record.target.expectedGrantRevision,0)
+  const approved=await reviewApproval({...x.opts(x.admin),allowRevisionlessTransition:true},decision(record))
+  assert.equal(approved.effect.result.grantRevision,1)
 })

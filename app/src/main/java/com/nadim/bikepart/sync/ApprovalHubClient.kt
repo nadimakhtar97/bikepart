@@ -19,6 +19,8 @@ private fun approvalText(value: String, max: Int, required: Boolean = false): St
     return trimmed
 }
 
+internal fun normalizePermissionChangeReason(value: String): String = approvalText(value, 500)
+
 internal enum class PrimaryDeviceApprovalKind(val wireName: String) {
     Selection("PRIMARY_DEVICE_SELECTION"), Replacement("PRIMARY_DEVICE_REPLACEMENT")
 }
@@ -219,7 +221,36 @@ internal class ApprovalHubClient(
         require(approvalUuid.matches(requestId))
         return record(transport.call("Detail", JSONObject().put("requestId", requestId))).also { require(it.request.requestId == requestId) }
     }
+    suspend fun createPermissionChange(requestId: String, permissionIds: Set<ShopPermission>, reason: String): PermissionChangeRecord {
+        require(approvalUuid.matches(requestId) && permissionIds.isNotEmpty() && permissionIds.all { permission ->
+            PermissionRegistry.permissions.any { it.id == permission.wireName && it.requestable && "admin" in it.grantedBy }
+        })
+        val normalized = approvalText(reason, 500)
+        val data = JSONObject().put("requestId", requestId).put("permissionIds", JSONArray(permissionIds.map { it.wireName }.sorted())).put("reason", normalized)
+        return permissionRecord(transport.call("CreatePermissionChange", data)).also {
+            require(it.requestId == requestId && it.requesterUid == actorUid && it.scope == scope && it.permissionIds == permissionIds && it.reason == normalized)
+        }
+    }
+    suspend fun reviewPermissionChange(requestId: String, expectedRevision: Long, approved: Boolean, reason: String): PermissionChangeRecord {
+        require(approvalUuid.matches(requestId) && expectedRevision in 1..APPROVAL_MAX_INTEGER)
+        return permissionRecord(transport.call("Decision", JSONObject().put("requestId", requestId).put("expectedRevision", expectedRevision)
+            .put("decision", if (approved) "APPROVED" else "REJECTED").put("reason", approvalText(reason, 500)))).also {
+            require(it.requestId == requestId && it.requesterUid != actorUid && it.revision > expectedRevision &&
+                (it.decision == null || it.decision.byUid == actorUid))
+            require(it.status in (if (approved) setOf("APPROVED", "INVALIDATED", "EXPIRED") else setOf("REJECTED", "INVALIDATED", "EXPIRED")))
+        }
+    }
+    suspend fun cancelPermissionChange(requestId: String, expectedRevision: Long): PermissionChangeRecord {
+        require(approvalUuid.matches(requestId) && expectedRevision in 1..APPROVAL_MAX_INTEGER)
+        return permissionRecord(transport.call("Cancel", JSONObject().put("requestId", requestId).put("expectedRevision", expectedRevision))).also {
+            require(it.requestId == requestId && it.requesterUid == actorUid && it.revision > expectedRevision && it.status in setOf("CANCELLED", "EXPIRED", "INVALIDATED"))
+        }
+    }
+    private fun permissionRecord(value: JSONObject): PermissionChangeRecord = value.permissionChangeRecord().also {
+        require(it.scope.projectId == scope.projectId && it.scope.shopId == scope.shopId)
+    }
     private fun typedRecord(value: JSONObject): TypedApprovalEntry = when (value.approvalString("type")) {
+        "PERMISSION_CHANGE" -> TypedApprovalEntry.PermissionChange(permissionRecord(value))
         "PRIMARY_DEVICE_SELECTION" -> TypedApprovalEntry.PrimarySelection(record(value))
         "PRIMARY_DEVICE_REPLACEMENT" -> TypedApprovalEntry.PrimaryReplacement(record(value))
         "SHOP_ACCESS" -> TypedApprovalEntry.ShopAccess(value.shopAccessApprovalRecord().also {
@@ -468,6 +499,62 @@ private fun JSONObject.shopAccessApprovalRecord(): ShopAccessReviewRecord {
     } else null
     return ShopAccessReviewRecord(id, requester, scope, reason, status, revision, created, updated, expires, decision, grant, state, invalidation, display)
 }
+internal data class PermissionChangeRecord(
+    val requestId: String, val requesterUid: String, val scope: PrimaryCheckoutScope,
+    val reason: String, val status: String, val revision: Long, val createdAt: Long, val updatedAt: Long, val expiresAt: Long,
+    val decision: ApprovalDecision?, val role: ShopRole, val priorPermissions: Set<ShopPermission>, val permissionIds: Set<ShopPermission>,
+    val expectedGrantRevision: Long, val resultGrantRevision: Long?, val effectState: String, val invalidatedReason: String?,
+    val requesterDisplay: ApprovalRequesterDisplay?,
+)
+private fun JSONObject.permissionChangeRecord(): PermissionChangeRecord {
+    val required = setOf("schemaVersion", "requestId", "type", "policyVersion", "scope", "target", "reason",
+        "requesterUid", "status", "revision", "createdAt", "updatedAt", "expiresAt", "decision", "effect")
+    val fields = keys().asSequence().toSet()
+    require(fields.containsAll(required) && fields.all { it in required || it in setOf("lastCommand", "invalidatedReason", "requesterDisplay") })
+    require(approvalLong("schemaVersion") == 1L && approvalLong("policyVersion") == 1L && approvalString("type") == "PERMISSION_CHANGE")
+    val id = approvalString("requestId").also { require(approvalUuid.matches(it)) }
+    val requester = approvalString("requesterUid").also { require(approvalUid.matches(it)) }
+    val target = getJSONObject("target").apply { approvalExact("subjectUid", "role", "priorPermissions", "permissionIds", "expectedGrantRevision"); require(approvalString("subjectUid") == requester) }
+    val prior = JSONObject().put("role", target.get("role")).put("permissions", target.get("priorPermissions")).shopAccessGrant()
+    val delta = JSONObject().put("role", target.get("role")).put("permissions", target.get("permissionIds")).shopAccessGrant().permissions
+    val expectedGrantRevision = target.approvalLong("expectedGrantRevision").also { require(it < APPROVAL_MAX_INTEGER) }
+    require(delta.isNotEmpty() && delta.all { permission -> PermissionRegistry.permissions.any { it.id == permission.wireName && it.requestable && "admin" in it.grantedBy } &&
+        !PermissionRegistry.allowsMembership(prior.role, prior.permissions, permission) })
+    val scope = getJSONObject("scope").approvalScope()
+    val reason = approvalText(approvalString("reason"), 500)
+    val status = approvalString("status").also { require(it in setOf("PENDING", "APPROVED", "REJECTED", "CANCELLED", "EXPIRED", "INVALIDATED")) }
+    val revision = approvalLong("revision").also { require(it >= 1) }
+    val created = approvalLong("createdAt"); val updated = approvalLong("updatedAt"); val expires = approvalLong("expiresAt")
+    require(updated >= created && expires > created)
+    var resultGrantRevision: Long? = null
+    val decision = if (isNull("decision")) null else getJSONObject("decision").let {
+        it.approvalExact("byUid", "at", "reason")
+        ApprovalDecision(it.approvalString("byUid").also { uid -> require(approvalUid.matches(uid) && uid != requester) },
+            it.approvalLong("at").also { at -> require(at in created..updated) }, approvalText(it.approvalString("reason"), 500))
+    }
+    require((decision != null) == (status in setOf("APPROVED", "REJECTED")))
+    val effect = getJSONObject("effect")
+    val state = effect.approvalString("state")
+    if (status == "APPROVED") {
+        // Membership change and decision are one transaction, not a queued grant.
+        effect.approvalExact("state", "result"); require(state == "COMPLETED")
+        val result = effect.getJSONObject("result")
+        result.approvalExact("kind", "role", "active", "permissions", "grantRevision")
+        require(result.approvalString("kind") == "PERMISSION_GRANTED" && result.get("active") == true)
+        resultGrantRevision = result.approvalLong("grantRevision").also { require(it == expectedGrantRevision + 1) }
+        require(JSONObject().put("role", result.get("role")).put("permissions", result.get("permissions")).shopAccessGrant() ==
+            ShopAccessApprovalGrant(prior.role, prior.permissions + delta))
+    } else { effect.approvalExact("state"); require(state == "NOT_STARTED") }
+    val invalidation = if (has("invalidatedReason")) approvalString("invalidatedReason").also {
+        require(status == "INVALIDATED" && it in setOf("scope-or-authority-changed", "requester-or-enrollment-revoked"))
+    } else null
+    val display = if (has("requesterDisplay")) getJSONObject("requesterDisplay").let {
+        it.approvalExact("name", "role")
+        ApprovalRequesterDisplay(if (it.isNull("name")) null else approvalText(it.approvalString("name"), 80, required = true),
+            if (it.isNull("role")) null else it.approvalString("role").also { role -> require(role in setOf("admin", "owner", "staff")) })
+    } else null
+    return PermissionChangeRecord(id, requester, scope, reason, status, revision, created, updated, expires, decision, prior.role, prior.permissions, delta, expectedGrantRevision, resultGrantRevision, state, invalidation, display)
+}
 internal sealed interface TypedApprovalEntry {
     val requestId: String
     val requesterUid: String
@@ -483,6 +570,12 @@ internal sealed interface TypedApprovalEntry {
         override val requestId get() = record.request.requestId
         override val requesterUid get() = record.requesterUid
         override val scope get() = record.request.scope
+        override val revision get() = record.revision
+    }
+    data class PermissionChange(val record: PermissionChangeRecord): TypedApprovalEntry {
+        override val requestId get() = record.requestId
+        override val requesterUid get() = record.requesterUid
+        override val scope get() = record.scope
         override val revision get() = record.revision
     }
     data class ShopAccess(val record: ShopAccessReviewRecord): TypedApprovalEntry {

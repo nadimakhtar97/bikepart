@@ -6,6 +6,7 @@ import { approvalConflictKey,assertSameApprovalRequest,cancelApproval,createAppr
 import { verifyApprovalCreateProof } from './approval-device-proof.mjs'
 import { requireAuthorityScope,requireCheckoutMember } from './primary-checkout-authority.mjs'
 import { applyApprovedEffect } from './approval-effect.mjs'
+import {permissionChangeTarget} from './approval-permission-change-policy.mjs'
 
 function lockRef(shop,record){return shop.collection('approvalConflictKeys').doc(approvalConflictKey(record))}
 function exactLock(lock,record){
@@ -55,13 +56,13 @@ function requestScope(options,request){
 }
 function readContext(tx,shop,request,actor,requester){
   const base=[shop.collection('members').doc(actor),shop.collection('members').doc(requester),shop.collection('sync').doc('live')]
-  return tx.getAll(...base,...(request.type==='SHOP_ACCESS'?[]:[shop.collection('checkoutInstallations').doc(request.target.installationId),shop.collection('checkoutAuthority').doc('current')]))
+  return tx.getAll(...base,...(['SHOP_ACCESS','PERMISSION_CHANGE'].includes(request.type)?[]:[shop.collection('checkoutInstallations').doc(request.target.installationId),shop.collection('checkoutAuthority').doc('current')]))
 }
 function contextFrom(options,actor,reads,identity={}){
   const [member,requester,live,enrollment,authority]=reads
   return {actorUid:actor,actorMember:member.data(),requesterMember:requester.data(),
     live:live.data(),enrollment:enrollment?.data(),authority:authority?.data(),actorEmail:identity.email,actorEmailVerified:identity.emailVerified,
-    config:options.config,now:approvalNow(options)}
+    config:options.config,now:approvalNow(options),allowRevisionlessTransition:options.allowRevisionlessTransition===true}
 }
 
 /** Submit only a real authenticated, signed enrollment request. Exact retry
@@ -132,6 +133,34 @@ export async function submitShopAccessApproval(options,command){
   })
 }
 
+/** Only the authenticated active member may request their own missing grants.
+ * Current role, grant revision and explicit permissions are read server-side.
+ * The requester cannot nominate an actor, subject, grant snapshot or scope. */
+export async function submitPermissionChangeApproval(options,command){
+  command=parseApprovalCommand('createPermissionChange',command)
+  const actor=await approvalActor(options),{uid,shop}=actor,ref=approvalRef(shop,command.requestId)
+  return options.db.runTransaction(async tx=>{
+    const [member,live,existing]=await tx.getAll(shop.collection('members').doc(uid),shop.collection('sync').doc('live'),ref)
+    const current=member.data(),marker=live.data()
+    if(existing.exists){
+      const record=requireStoredApproval(existing.data(),options.config,command.requestId)
+      if(!mayReadOwnApproval(record,uid,current,actor.email,actor.emailVerified))approvalError('denied')
+      if(record.type!=='PERMISSION_CHANGE'||record.reason!==command.reason||
+        JSON.stringify(record.target.permissionIds)!==JSON.stringify(command.permissionIds))approvalError('conflict')
+      try{requireAuthorityScope(options.config,marker,record.scope)}catch{approvalError('stale')}
+      return record
+    }
+    const allowRevisionlessTransition=options.allowRevisionlessTransition===true
+    const target=permissionChangeTarget(current,uid,command.permissionIds,allowRevisionlessTransition)
+    const scope=parseApprovalScope({projectId:options.config.projectId,shopId:options.config.shopId,
+      datasetId:marker?.datasetId,liveEpoch:marker?.epoch,checkoutFence:marker?.checkoutFence??0})
+    const request={requestId:command.requestId,type:'PERMISSION_CHANGE',policyVersion:1,scope,target,reason:command.reason}
+    const context={actorUid:uid,actorMember:current,requesterMember:current,live:marker,config:options.config,
+      now:approvalNow(options),allowRevisionlessTransition}
+    return createPendingRecord(tx,shop,ref,request,context)
+  })
+}
+
 /** One current authorized reviewer wins. Idempotent retry is only the same
  * decision, revision, reviewer and normalized reason. Primary selection is
  * prepared atomically while activation remains independently verified.
@@ -161,6 +190,7 @@ export async function reviewApproval(options,command){
           try{applicant=await options.auth.getUser(record.requesterUid)}catch(error){if(error?.code==='auth/user-not-found')approvalError('denied');throw error}
           if(!(await tx.get(shop)).exists)approvalError('denied')
           if(applicant.disabled||!verifiedPendingApplicant(context.requesterMember,applicant.email,applicant.emailVerified))approvalError('denied')
+          context.trustedApplicantEvidence={uid:record.requesterUid,email:applicant.email,emailVerified:applicant.emailVerified,disabled:applicant.disabled}
         }
         next=decideApproval(record,{expectedRevision:command.expectedRevision,decision:command.decision,reason,...(Object.hasOwn(command,'grant')?{grant:command.grant}:{})},context)
       }
@@ -172,7 +202,7 @@ export async function reviewApproval(options,command){
           invalidatedReason:error.message==='approval-stale'?'scope-or-authority-changed':'requester-or-enrollment-revoked'}
       }
     }
-    if(next.status==='APPROVED')next=await applyApprovedEffect(tx,shop,options.config,next,uid)
+    if(next.status==='APPROVED')next=await applyApprovedEffect(tx,shop,options.config,next,uid,context)
     next={...next,lastCommand:attempt}
     writeTransition(tx,shop,ref,lock,next,uid)
     return next

@@ -2,11 +2,11 @@
 // approved local harness supplies trusted runtime options; no direct writes.
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
-import { submitApproval,submitShopAccessApproval,reviewApproval,withdrawApproval } from './approval-store.mjs'
+import { submitApproval,submitShopAccessApproval,submitPermissionChangeApproval,reviewApproval,withdrawApproval } from './approval-store.mjs'
 import { getApproval,listApprovals } from './approval-inbox.mjs'
 import { parseApprovalCommand } from './approval-command.mjs'
 import { beginApprovalNotificationBinding,finishApprovalNotificationBinding } from './approval-notification-binding.mjs'
-const actions=Object.freeze({create:submitApproval,createShopAccess:submitShopAccessApproval,decision:reviewApproval,cancel:withdrawApproval,detail:getApproval,list:listApprovals,
+const actions=Object.freeze({create:submitApproval,createShopAccess:submitShopAccessApproval,createPermissionChange:submitPermissionChangeApproval,decision:reviewApproval,cancel:withdrawApproval,detail:getApproval,list:listApprovals,
   bindNotificationBegin:beginApprovalNotificationBinding,bindNotificationFinish:finishApprovalNotificationBinding})
 const errors={
   'approval-invalid':['invalid-argument','approval-invalid'],

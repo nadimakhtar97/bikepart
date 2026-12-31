@@ -44,6 +44,8 @@ sealed class Screen : NavKey, java.io.Serializable {
     @Serializable
     data object PrimaryReplacementRequest : Screen()
     @Serializable
+    data object PermissionChangeRequest : Screen()
+    @Serializable
     data object AppearanceSettings : Screen()
     @Serializable
     data object DeveloperOption : Screen()
@@ -127,6 +129,7 @@ internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Bool
         Screen.Create, Screen.Edit, Screen.Fields, Screen.Categories, is Screen.CategoryDetail, Screen.FindingLookups ->
             allows(ShopPermission.EditProducts)
         Screen.Approvals, is Screen.ApprovalRequest -> approvalHubEnabled
+        Screen.PermissionChangeRequest -> approvalHubEnabled && role in setOf(ShopRole.Owner, ShopRole.Staff)
         Screen.PrimaryReplacementRequest -> approvalHubEnabled && primaryCheckoutEnabled && role != ShopRole.Admin && allows(ShopPermission.Checkout)
         Screen.CatalogSync, Screen.SyncStatus -> role == ShopRole.Admin ||
             (primaryCheckoutEnabled && mayRegisterPrimaryDevice())

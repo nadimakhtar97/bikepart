@@ -32,11 +32,12 @@ internal fun MoreScreen(
     onVersionTap: (() -> Unit)? = null,
     primaryCheckoutEnabled: Boolean = com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME,
     onApprovals: (() -> Unit)? = null,
+    onPermissionChange: (() -> Unit)? = null,
 ) {
     val access = LocalShopMembership.current
     val showSync = access.allows(Screen.SyncStatus, primaryCheckoutEnabled)
     ShopSectionHeader(stringResource(R.string.settings_app_sync))
-    val accountRowCount = (if (showSync) 3 else 2) + if (onApprovals != null) 1 else 0
+    val accountRowCount = (if (showSync) 3 else 2) + (if (onApprovals != null) 1 else 0) + (if (onPermissionChange != null) 1 else 0)
     ShopListGroup {
         ShopListRow(
             title = stringResource(R.string.more_appearance),
@@ -71,12 +72,17 @@ internal fun MoreScreen(
         if (onApprovals != null) ShopListRow(
             title = stringResource(R.string.approval_notifications),
             supporting = stringResource(R.string.approval_more_supporting),
-            position = ShopListPosition(accountRowCount - 1, accountRowCount),
+            position = ShopListPosition(accountRowCount - 1 - if (onPermissionChange != null) 1 else 0, accountRowCount),
             icon = R.drawable.ic_notifications,
             enabled = !busy,
             onClick = onApprovals,
             showChevron = true,
             wrapText = true,
+        )
+        if (onPermissionChange != null) ShopListRow(
+            title = stringResource(R.string.permission_change_title), supporting = stringResource(R.string.permission_change_more_supporting),
+            position = ShopListPosition(accountRowCount - 1, accountRowCount),icon = R.drawable.ic_person,enabled = !busy,
+            onClick = onPermissionChange,showChevron = true,wrapText = true,
         )
     }
     updates()

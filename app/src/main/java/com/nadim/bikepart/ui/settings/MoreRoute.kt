@@ -29,6 +29,7 @@ internal fun MoreRoute(
     onVersionTap: (() -> Unit)? = null,
     primaryCheckoutEnabled: Boolean = com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME,
     onApprovals: (() -> Unit)? = null,
+    onPermissionChange: (() -> Unit)? = null,
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -54,6 +55,7 @@ internal fun MoreRoute(
                 onVersionTap = onVersionTap,
                 primaryCheckoutEnabled = primaryCheckoutEnabled,
                 onApprovals = onApprovals,
+                onPermissionChange = onPermissionChange,
             )
         }
     }

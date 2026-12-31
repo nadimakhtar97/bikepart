@@ -79,4 +79,31 @@ class MixedApprovalClientTest {
             assertTrue(runCatching { malformed.detailTyped(primaryId) }.isFailure)
         }
     }
+    @Test fun permissionChangeOnlySendsOwnDeltaAndVerifiesExactUnionEffect() = runBlocking {
+        fun pending() = base(id, "PERMISSION_CHANGE", JSONObject().put("subjectUid", "applicant").put("role", "owner")
+            .put("priorPermissions", JSONArray(listOf("receiveStock"))).put("permissionIds", JSONArray(listOf("readSales")))
+            .put("expectedGrantRevision", 4))
+        val requester = ApprovalHubClient(scope, "applicant", PrimaryCheckoutTransport { action, data ->
+            assertEquals("CreatePermissionChange", action)
+            assertEquals(setOf("requestId", "permissionIds", "reason"),data.keys().asSequence().toSet())
+            pending()
+        })
+        val request = requester.createPermissionChange(id, setOf(ShopPermission.ReadSales), "Join shop")
+        assertEquals(setOf(ShopPermission.ReceiveStock), request.priorPermissions)
+        assertEquals(setOf(ShopPermission.ReadSales), request.permissionIds)
+        fun completed(revision: Long, permissions: List<String>) = pending().put("status", "APPROVED").put("revision", 2).put("updatedAt", 1001)
+            .put("decision", JSONObject().put("byUid", "admin").put("at", 1001).put("reason", ""))
+            .put("effect", JSONObject().put("state", "COMPLETED").put("result", JSONObject().put("kind", "PERMISSION_GRANTED")
+                .put("role", "owner").put("active", true).put("grantRevision", revision).put("permissions", JSONArray(permissions))))
+        val admin = ApprovalHubClient(scope, "admin", PrimaryCheckoutTransport { _, data ->
+            assertTrue(!data.has("grant")); completed(5, listOf("readSales", "receiveStock"))
+        })
+        assertEquals(5L, admin.reviewPermissionChange(id, 1, true, "").resultGrantRevision)
+        for (bad in listOf(completed(6, listOf("readSales", "receiveStock")), completed(5,listOf("readSales")),
+            completed(5,listOf("checkout","readSales","receiveStock")))) {
+            val malformed = ApprovalHubClient(scope, "admin", PrimaryCheckoutTransport { _, _ -> bad })
+            assertTrue(runCatching { malformed.detailTyped(id) }.isFailure)
+        }
+    }
+
 }

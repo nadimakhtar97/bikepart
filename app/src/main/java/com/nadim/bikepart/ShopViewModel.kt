@@ -349,6 +349,31 @@ class ShopViewModel @Inject internal constructor(
         }
     }
 
+    private val permissionChangeStore by lazy {
+        com.nadim.bikepart.sync.PermissionChangeSubmissionStore(java.io.File(context.noBackupFilesDir, "approval-hub-permission-intents"))
+    }
+    internal suspend fun permissionChangeIntent(): com.nadim.bikepart.sync.PermissionChangeIntent? {
+        val member = requireNotNull(access.value.membership)
+        check(member.role == com.nadim.bikepart.sync.ShopRole.Owner || member.role == com.nadim.bikepart.sync.ShopRole.Staff)
+        return approvalHub { client -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            permissionChangeStore.read(member.uid, client.scope)
+        } }
+    }
+    internal suspend fun submitPermissionChange(permissionIds: Set<com.nadim.bikepart.sync.ShopPermission>, reason: String): String {
+        val member = requireNotNull(access.value.membership)
+        check(member.role == com.nadim.bikepart.sync.ShopRole.Owner || member.role == com.nadim.bikepart.sync.ShopRole.Staff)
+        return approvalHub(mutating = true) { client ->
+            val intent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val existing = permissionChangeStore.read(member.uid, client.scope)
+                if (existing == null) check(permissionIds.none { member.allows(it) })
+                permissionChangeStore.retain(member.uid,client.scope,com.nadim.bikepart.sync.PermissionChangeIntent(java.util.UUID.randomUUID().toString(),permissionIds,reason))
+            }
+            val result = client.createPermissionChange(intent.requestId,intent.permissionIds,intent.reason)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { permissionChangeStore.confirm(member.uid,client.scope,intent) }
+            result.requestId
+        }
+    }
+
     /** Pending onboarding is remote-only, without opening a private Room
      * workspace. A successful status response never installs membership. */
     internal suspend fun <T> pendingShopAccessApproval(mutating: Boolean = false,

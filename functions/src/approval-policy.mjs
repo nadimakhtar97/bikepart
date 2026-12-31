@@ -3,6 +3,8 @@
 import { uuid } from './validate.mjs'
 import { readDeviceKey,requireAuthorityScope,requireCheckoutMember } from './primary-checkout-authority.mjs'
 import {parseReplacementTarget,requireReplacementContext} from './approval-primary-replacement-policy.mjs'
+import {parsePermissionChangeTarget,requirePermissionChangeContext,parsePermissionIds} from './approval-permission-change-policy.mjs'
+import {mayGrantPermission} from './permission-registry.mjs'
 
 export const approvalId=value=>typeof value==='string'&&uuid(value)
 const identifier=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -72,12 +74,11 @@ export function pendingShopApplicant(member){
 export function verifiedPendingApplicant(member,email,emailVerified){
   return pendingShopApplicant(member)&&emailVerified===true&&member.email===email
 }
-const SHOP_GRANTS=['editProducts','receiveStock','correctStock','checkout','readSales']
 export function parseShopGrant(grant){
-  if(!exactApprovalShape(grant,['role','permissions'])||!['owner','staff'].includes(grant.role)||
-    !Array.isArray(grant.permissions)||grant.permissions.length>SHOP_GRANTS.length||
-    !grant.permissions.every(p=>SHOP_GRANTS.includes(p))||new Set(grant.permissions).size!==grant.permissions.length)approvalError('invalid')
-  return {role:grant.role,permissions:[...grant.permissions].sort()}
+  if(!exactApprovalShape(grant,['role','permissions'])||!['owner','staff'].includes(grant.role))approvalError('invalid')
+  const permissions=parsePermissionIds(grant.permissions)
+  if(!permissions.every(id=>mayGrantPermission('admin',id)))approvalError('invalid')
+  return {role:grant.role,permissions}
 }
 function parseShopTarget(target){
   if(!exactApprovalShape(target,['applicantUid'])||!identifier(target.applicantUid))approvalError('invalid')
@@ -103,6 +104,9 @@ export function applicantApprovalView(record){
     effect:{state:record.effect.state}}
 }
 const registry=Object.freeze({
+  PERMISSION_CHANGE:Object.freeze({version:1,expiresAfterMs:86400000,
+    parseTarget:parsePermissionChangeTarget,subject:target=>target.subjectUid,
+    mayReview:member=>activeApprovalMember(member)&&member.role==='admin',requireCurrent:requirePermissionChangeContext}),
   PRIMARY_DEVICE_REPLACEMENT:Object.freeze({version:1,expiresAfterMs:86400000,
     parseTarget:parseReplacementTarget,subject:target=>[target.prior.authorityEpoch,target.prior.installationId],
     mayReview:member=>activeApprovalMember(member)&&member.role==='admin',requireCurrent:requireReplacementContext}),

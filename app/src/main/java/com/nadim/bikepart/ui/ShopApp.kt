@@ -600,7 +600,7 @@ private fun AuthorizedShopApp(
     }
 
     fun back() {
-        if (approvalBusy && (route == Screen.Approvals || route is Screen.ApprovalRequest || route == Screen.PrimaryReplacementRequest)) return
+        if (approvalBusy && (route == Screen.Approvals || route is Screen.ApprovalRequest || route == Screen.PrimaryReplacementRequest || route == Screen.PermissionChangeRequest)) return
         if (route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) discardCameraDraft()
         if (route is Screen.Scan) {
             if (backStack.getOrNull(backStack.lastIndex - 1) == scanReturn) {
@@ -1030,6 +1030,7 @@ private fun AuthorizedShopApp(
                                                     onSyncStatus = { navigateTo(Screen.SyncStatus) },
                                                     primaryCheckoutEnabled = primaryCheckoutEnabled,
                                                     onApprovals = if (approvalHubEnabled) { { navigateTo(Screen.Approvals) } } else null,
+                                                    onPermissionChange = if (approvalHubEnabled && membership.role in setOf(com.nadim.bikepart.sync.ShopRole.Owner,com.nadim.bikepart.sync.ShopRole.Staff)) { { navigateTo(Screen.PermissionChangeRequest) } } else null,
                                                     onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
                                                     showDeveloper = diagnosticAvailable,
                                                     onVersionTap = if (BuildConfig.BUILD_TYPE == "release" && membership.role == ShopRole.Admin) {
@@ -1094,6 +1095,10 @@ private fun AuthorizedShopApp(
                                         is Screen.ApprovalRequest -> com.nadim.bikepart.ui.approval.VerifiedApprovalRequestRoute(
                                             model, membership, remoteAccessVerified && checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified, key.requestId,
                                             onViewSync = { navigateTo(Screen.SyncStatus) },
+                                        )
+                                        Screen.PermissionChangeRequest -> com.nadim.bikepart.ui.approval.VerifiedPermissionChangeRequestRoute(
+                                            model, membership, remoteAccessVerified && checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified,
+                                            onSubmitted = { navigateTo(Screen.ApprovalRequest(it)) }, onCancel = ::back,
                                         )
                                         Screen.PrimaryReplacementRequest -> com.nadim.bikepart.ui.approval.VerifiedPrimaryReplacementRequestRoute(
                                             model, membership, remoteAccessVerified && checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified,

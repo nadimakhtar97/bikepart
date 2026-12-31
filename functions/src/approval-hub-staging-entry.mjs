@@ -15,6 +15,7 @@ const handlers=makeApprovalCallables(()=>makeApprovalHubStagingOptions({
 }),{serviceAccount:APPROVAL_HUB_STAGING_ACCOUNT})
 export const approvalHubCreate=handlers.approvalHubCreate
 export const approvalHubCreateShopAccess=handlers.approvalHubCreateShopAccess
+export const approvalHubCreatePermissionChange=handlers.approvalHubCreatePermissionChange
 export const approvalHubDecision=handlers.approvalHubDecision
 export const approvalHubCancel=handlers.approvalHubCancel
 export const approvalHubDetail=handlers.approvalHubDetail

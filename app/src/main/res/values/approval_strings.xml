@@ -136,4 +136,24 @@
     <string name="approval_separate_selection">Separate request after verified retirement.</string>
     <string name="approval_replacement_verify_activate">Verify and activate the selected phone separately before offline checkout.</string>
     <string name="approval_replacement_no_effect">This request has not authorized a new primary phone or changed stock authority.</string>
+    <string name="permission_change_title">Request permissions</string>
+    <string name="permission_change_more_supporting">Request additional shop permissions</string>
+    <string name="permission_change_request_body">Select only the additional permissions you need.</string>
+    <string name="permission_change_role">Current role: %1$s</string>
+    <string name="permission_change_granted">Already granted</string>
+    <string name="permission_change_inherited">Included with your role</string>
+    <string name="permission_change_inherited_label">%1$s (included with role)</string>
+    <string name="permission_change_available">Available to request</string>
+    <string name="permission_change_admin_required">An Admin must approve this request. No access changes until approval and verification.</string>
+    <string name="permission_change_exact_retry">Retry the same request to recover its confirmed status.</string>
+    <string name="permission_change_no_explicit">No explicit grants</string>
+    <string name="permission_change_current">Current explicit grants</string>
+    <string name="permission_change_requested">Requested additions</string>
+    <string name="permission_change_result">Grants after approval</string>
+    <string name="permission_change_no_role_change">Only the requested permissions are added. Role and active status stay unchanged.</string>
+    <string name="permission_change_approve">Approve permissions</string>
+    <string name="permission_change_approve_confirm">Confirm permission approval</string>
+    <string name="permission_change_granted_title">Permissions approved</string>
+    <string name="permission_change_refresh">Refresh access</string>
+    <string name="permission_change_verify_body">Refresh your verified shop access before using the new permissions.</string>
 </resources>

@@ -28,10 +28,10 @@ test('approval source rejects disabled, wrong project, emulator, key-file and cr
   assert.equal(getApps().length,before)
 })
 
-test('separate Staging entry discovers seven callables and two gated notification triggers without SDK initialization',async()=>{
+test('separate Staging entry discovers nine callables and two gated notification triggers without SDK initialization',async()=>{
   const before=getApps().length
   const entry=await import('../src/approval-hub-staging-entry.mjs')
-  const actions=['Create','CreateShopAccess','Decision','Cancel','Detail','List','BindNotificationBegin','BindNotificationFinish'].map(x=>'approvalHub'+x)
+  const actions=['Create','CreatePermissionChange','CreateShopAccess','Decision','Cancel','Detail','List','BindNotificationBegin','BindNotificationFinish'].map(x=>'approvalHub'+x)
   const triggers=['approvalNotificationCreated','approvalNotificationRetry']
   assert.deepEqual(Object.keys(entry).sort(),[...actions,...triggers].sort())
   for(const name of actions)assert.equal(entry[name].__endpoint.serviceAccountEmail,APPROVAL_HUB_STAGING_ACCOUNT)

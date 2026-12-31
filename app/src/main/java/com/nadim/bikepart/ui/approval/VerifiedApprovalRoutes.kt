@@ -66,6 +66,7 @@ private val TypedApprovalEntry.status: String
         is TypedApprovalEntry.PrimarySelection -> record.status
         is TypedApprovalEntry.PrimaryReplacement -> record.status
         is TypedApprovalEntry.ShopAccess -> record.status
+        is TypedApprovalEntry.PermissionChange -> record.status
     }
 
 @Composable
@@ -73,6 +74,7 @@ private fun TypedApprovalEntry.presentation(member: ShopMembership): ApprovalUiI
     is TypedApprovalEntry.PrimarySelection -> record.presentation(member)
     is TypedApprovalEntry.PrimaryReplacement -> record.presentation(member)
     is TypedApprovalEntry.ShopAccess -> record.presentation(member)
+    is TypedApprovalEntry.PermissionChange -> record.presentation(member)
 }
 
 @Composable
@@ -82,6 +84,22 @@ private fun ShopAccessReviewRecord.presentation(member: ShopMembership): Approva
     return ApprovalUiItem(requestId, revision, stringResource(R.string.shop_access_title), requester,
         "", reason, DateFormat.getDateTimeInstance().format(Date(createdAt)), uiStatus(),
         icon = R.drawable.ic_person)
+}
+
+@Composable
+private fun PermissionChangeRecord.presentation(member: ShopMembership): ApprovalUiItem {
+    val requester = if(requesterUid == member.uid) stringResource(R.string.approval_requester_you)
+        else requesterDisplay?.name ?: stringResource(R.string.approval_requester_member)
+    val uiStatus = when(status) {
+        "PENDING" -> ApprovalUiStatus.Pending
+        "APPROVED" -> ApprovalUiStatus.Approved
+        "REJECTED" -> ApprovalUiStatus.Rejected
+        "CANCELLED" -> ApprovalUiStatus.Cancelled
+        "EXPIRED" -> ApprovalUiStatus.Expired
+        else -> ApprovalUiStatus.Invalidated
+    }
+    return ApprovalUiItem(requestId,revision,stringResource(R.string.permission_change_title),requester,"",reason,
+        DateFormat.getDateTimeInstance().format(Date(createdAt)),uiStatus,icon=R.drawable.ic_person)
 }
 
 /** Records are never saveable navigation state. A disconnected or changed
@@ -231,6 +249,26 @@ internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMemb
                         }
                     }, onCancel = { if (mayCancel) mutate { it.cancel(requestId, record.revision, PrimaryDeviceApprovalKind.Replacement) } },
                     onRefresh = { model.refreshPrimaryDeviceSetup(); refresh++ }, onViewSync = onViewSync)
+            } else if (entry is TypedApprovalEntry.PermissionChange) {
+                val record = entry.record
+                val own = record.requesterUid == member.uid
+                val scopeCurrent = record.scope == view.currentScope
+                val mayReview = admin && !own && scopeCurrent
+                fun mutate(block: suspend (ApprovalHubClient) -> PermissionChangeRecord) {
+                    if(mutationBusy || shopBusy || !scopeCurrent) return
+                    coroutine.launch {
+                        uncertain = false
+                        try { model.approvalHub(mutating=true) { client -> check(client.scope == record.scope); block(client) } }
+                        catch(cancelled: CancellationException) { throw cancelled }
+                        catch(_: Exception) { uncertain=true; Timber.w("step=permission_change_review outcome=failed reason=remote") }
+                        finally { detail=null; refresh++ }
+                    }
+                }
+                PermissionChangeReviewContent(record.presentation(member),record.role,record.priorPermissions,record.permissionIds,mayReview,own && scopeCurrent,
+                    mutationBusy || shopBusy,if(uncertain) stringResource(R.string.approval_action_uncertain) else null,
+                    onDecision={ approved,reason -> if(mayReview && record.status=="PENDING") mutate { it.reviewPermissionChange(requestId,record.revision,approved,reason) } },
+                    onCancel={ if(own && record.status=="PENDING") mutate { it.cancelPermissionChange(requestId,record.revision) } },
+                    onRefresh={ refresh++ },onRefreshAccess={ if(own && scopeCurrent && record.status=="APPROVED") model.refreshAccess() })
             } else if (entry is TypedApprovalEntry.ShopAccess) {
                 val record = entry.record
                 val mayReview = admin && record.requesterUid != member.uid && record.scope == view.currentScope
@@ -328,5 +366,34 @@ internal fun VerifiedPrimaryReplacementRequestRoute(model: ShopViewModel, member
         PrimaryReplacementRequestContent(retained?.deviceLabel ?: label, retained?.reason, eligible, approvalBusy || shopBusy,
             error, onSubmit = { reason -> if (eligible) model.requestPrimaryApproval(reason, PrimaryDeviceApprovalKind.Replacement, onSubmitted) },
             onCancel = onCancel, currentPrimaryState = current?.state.takeIf { verified })
+    }
+}
+
+@Composable
+internal fun VerifiedPermissionChangeRequestRoute(model: ShopViewModel, member: ShopMembership, verified: Boolean,
+    onSubmitted: (String)->Unit, onCancel: ()->Unit) {
+    val busy by model.approvalBusy.collectAsStateWithLifecycle()
+    val shopBusy by model.busy.collectAsStateWithLifecycle()
+    val eligible=verified && model.approvalHubEnabled && (member.role==ShopRole.Owner || member.role==ShopRole.Staff)
+    key(member.uid,verified) {
+        var retained by remember { mutableStateOf<PermissionChangeIntent?>(null) }
+        var ready by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        val coroutine=rememberCoroutineScope()
+        suspend fun loadIntent() {
+            ready=false
+            try { retained=model.permissionChangeIntent(); ready=true }
+            catch(cancelled: CancellationException) { throw cancelled }
+            catch(_: Exception) { failed=true }
+        }
+        LaunchedEffect(eligible) { if(eligible) loadIntent() }
+        PermissionChangeRequestContent(member,retained,ready && eligible,busy || shopBusy,
+            if(failed) stringResource(R.string.approval_action_uncertain) else if(!eligible) stringResource(R.string.approval_unavailable) else null,
+            onSubmit={ ids,reason -> if(eligible && ready && !busy && !shopBusy) coroutine.launch {
+                failed=false
+                try { onSubmitted(model.submitPermissionChange(ids,reason)) }
+                catch(cancelled: CancellationException) { throw cancelled }
+                catch(_: Exception) { failed=true; loadIntent() }
+            } },onCancel=onCancel)
     }
 }

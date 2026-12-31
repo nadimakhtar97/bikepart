@@ -408,7 +408,7 @@ private val checkoutReasons = setOf("authority-denied", "authority-session-chang
 internal enum class SignedCallableFamily(val prefix: String) {
     PrimaryCheckout("primaryCheckout"), ApprovalHub("approvalHub"),
 }
-private val approvalActions = setOf("Create", "CreateShopAccess", "Decision", "Cancel", "Detail", "List", "BindNotificationBegin", "BindNotificationFinish")
+private val approvalActions = setOf("Create", "CreateShopAccess", "CreatePermissionChange", "Decision", "Cancel", "Detail", "List", "BindNotificationBegin", "BindNotificationFinish")
 private val approvalReasons = setOf("approval-invalid", "approval-denied", "approval-stale", "approval-conflict", "approval-expired", "retry")
 
 
