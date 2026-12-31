@@ -2,7 +2,7 @@
 
 **No hosted activity is authorized by this document.** Use exact synthetic
 emulator projects for engineering tests. Do not invoke default Firebase deploy
-or target Production. Start from an empty disposable shop; pre-release test
+or deploy to Production. Start from an empty disposable shop; pre-release test
 data need not be migrated. Existing hosted data is not automatically deleted.
 
 ## Local Debug
@@ -35,6 +35,41 @@ Connected Staging requires the verified Staging config/signature and **both**
 `-PconnectedStaging=true -PprimaryCheckoutStaging=true`. The flag is not a hosted
 activation. Review matching strict Firestore rules, ordinary Functions, primary
 callables, Android build, dedicated IAM and project identity before seeking approval.
+
+## Production source preparation (inactive, not deployment)
+
+The separate local-only builder now prepares the exact reviewed Production
+commit without enabling the Android Release runtime:
+
+```sh
+node tools/ci/prepare-primary-checkout-production.mjs --project bikepart-e0528
+```
+
+Run from a clean reviewed commit, not a dirty working tree. The output contains
+only committed Functions source/lockfile, a separate
+`primary-checkout-production` codebase and provenance with
+`activationDefault:false` and `deployed:false`; it has no default project,
+credentials, or emulator configuration. The ordinary `live-sync` entry and
+Staging codebase do not import this Production entry. The builder only creates
+local files. Do not invoke a Firebase deployment from this artifact.
+
+The proposed runtime uses the fixed Production project and dedicated
+`bikepart-primary-checkout@bikepart-e0528.iam.gserviceaccount.com` identity
+(account **not provisioned by source preparation**). Its distinct activation
+parameter `BIKEPART_PRIMARY_CHECKOUT_PRODUCTION_ENABLED` defaults to false;
+the Staging flag cannot activate it. Before any Admin SDK access, the runtime
+requires matching Firebase project configuration, Cloud Run service/revision
+environment and the exact dedicated identity, and rejects emulator endpoints
+and key files. Those local checks are not cryptographic evidence of hosted IAM
+or service identity. See [Firebase environment configuration](https://firebase.google.com/docs/functions/config-env)
+and the [Cloud Run runtime contract](https://docs.cloud.google.com/run/docs/container-contract).
+
+Production remains blocked until the physical Staging drills, precise IAM
+review, matching hosted rules and Functions, explicit activation approval and
+a separately reviewed exact signed Release candidate pass. Keep
+PRIMARY_CHECKOUT_RUNTIME=false in Release until then. The public publication
+gate rejects disabled runtime. The managed photo/portable backup runtime also
+remains Staging-gated; review its Production requirements separately.
 
 ## Physical acceptance
 
