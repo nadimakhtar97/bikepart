@@ -67,6 +67,13 @@ class LabelWorkflowTest : VerifiedActivityTest() {
         else if (text !in setOf("Stock", "Review labels", "Print confirmed labels", "Use on this phone")) node.performScrollTo()
         node.performClick()
     }
+    private fun confirmPhysicalSetup() {
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(isToggleable() and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNode(isToggleable()).performScrollTo().performClick()
+    }
+
     private fun open(title: String) {
         await("Stock")
         compose.onNodeWithText("More").performClick()
@@ -110,7 +117,7 @@ class LabelWorkflowTest : VerifiedActivityTest() {
                 override fun close() { }
             }
         }
-        fun confirm() { await("Print confirmed labels"); compose.onNode(isToggleable()).performScrollTo().performClick(); click("Print confirmed labels") }
+        fun confirm() { await("Print confirmed labels"); confirmPhysicalSetup(); click("Print confirmed labels") }
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity -> activity.setContent { ShopApp(labelUsb = { _, _ -> usb }) } }
@@ -135,9 +142,11 @@ class LabelWorkflowTest : VerifiedActivityTest() {
                 assertEquals(1, attempts.get())
                 compose.onNodeWithText("Print confirmed labels").assertIsNotEnabled()
                 context.sendBroadcast(Intent(usb.permissionAction).setPackage(context.packageName).putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, true))
-                await("USB access granted. Confirm media and copies, then tap Print confirmed labels.")
+                compose.waitForIdle()
+                compose.onNodeWithText("Print confirmed labels").assertIsNotEnabled()
                 assertEquals(1, attempts.get())
                 click("I inspected output and reset the printer")
+                await("Label copies")
                 compose.onNodeWithText("Label copies").performScrollTo().performTextReplacement("2")
                 click("Review labels")
                 fail = false
@@ -159,10 +168,12 @@ class LabelWorkflowTest : VerifiedActivityTest() {
             LabelPrinter(journal).send("Previous SKU · 3 copies", 3, byteArrayOf(1), CopyTransport { throw java.io.IOException("Disconnected") }) { false }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 open(title); click("Review labels")
+                await("Inspect previous output: Previous SKU · 3 copies")
                 compose.onNodeWithText("Print confirmed labels").assertIsNotEnabled()
-                scenario.recreate(); await("Print confirmed labels")
+                scenario.recreate(); await("Inspect previous output: Previous SKU · 3 copies")
                 compose.onNodeWithText("Inspect previous output: Previous SKU · 3 copies").performScrollTo().assertIsDisplayed()
                 click("I inspected output and reset the printer")
+                await("Label copies")
                 compose.onNodeWithText("Print confirmed labels").assertDoesNotExist()
                 compose.onNodeWithText("Label copies").performScrollTo().assert(
                     SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText,
@@ -172,7 +183,7 @@ class LabelWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithText("Label copies").performScrollTo().performTextReplacement("2")
                 click("Review labels"); await("Print confirmed labels")
                 compose.onNodeWithText("Print confirmed labels").assertIsNotEnabled()
-                compose.onNode(isToggleable()).performScrollTo().performClick()
+                confirmPhysicalSetup()
                 click("Print confirmed labels")
                 compose.waitUntil(15_000) {
                     compose.onAllNodes(hasText("Connect exactly one TE244", substring = true) or
@@ -203,12 +214,12 @@ class LabelWorkflowTest : VerifiedActivityTest() {
             compose.onNodeWithContentDescription("Product label for $title").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("SKU: ${initial.products.single { it.id == id }.sku}").assertDoesNotExist()
             assertEquals(initial, snapshot())
-            compose.onNode(isToggleable()).performScrollTo().performClick()
+            confirmPhysicalSetup()
             click("Edit settings")
             compose.onNodeWithContentDescription("Increase label copies").performScrollTo().performClick()
             click("Review labels")
             compose.onNodeWithText("Print confirmed labels").assertIsNotEnabled()
-            compose.onNode(isToggleable()).performScrollTo().performClick()
+            confirmPhysicalSetup()
             click("Edit settings")
             compose.onNodeWithContentDescription("Decrease label copies").performScrollTo().performClick()
             click("Shared bin · 70 × 40 mm"); click("Review labels")

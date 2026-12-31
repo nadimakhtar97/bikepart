@@ -23,7 +23,11 @@ class DevicePrintJournal @Inject constructor(@ApplicationContext context: Contex
     private val file = AtomicFile(File(context.noBackupFilesDir, "label-output"))
     override fun pending(): String? = synchronized(lock) {
         try { file.openRead().use { it.readBytes().toString(Charsets.UTF_8) } }
-        catch (_: java.io.FileNotFoundException) { null }
+        catch (e: java.io.FileNotFoundException) {
+            // A denied or damaged journal must not be mistaken for a first run.
+            if (!java.nio.file.Files.notExists(file.baseFile.toPath())) throw e
+            null
+        }
     }
     override fun record(description: String) = synchronized(lock) {
         val stream = file.startWrite()

@@ -23,7 +23,10 @@ class LabelPrinter @Inject constructor(private val journal: PrintJournal) {
 
     @Synchronized fun inspected() {
         check(active.compareAndSet(false, true))
-        try { journal.clear() } finally { active.set(false) }
+        try {
+            journal.clear()
+            check(journal.pending() == null)
+        } finally { active.set(false) }
     }
 
     @Synchronized fun send(description: String, copies: Long, artwork: ByteArray,
@@ -35,6 +38,7 @@ class LabelPrinter @Inject constructor(private val journal: PrintJournal) {
             if (cancelled()) return PrintResult(R.string.cancelled_before_sending)
             // Persist before the first byte: process death must never imply safe automatic replay.
             journal.record(description)
+            check(journal.pending() == description)
             var sent = 0L
             try {
                 while (sent < copies && !cancelled()) {

@@ -544,6 +544,7 @@
     <string name="printer_newer">Update BikePart to read these printer settings.</string>
     <string name="printer_invalid">Select the printer again and check one sample before printing a batch.</string>
     <string name="printer_required">Choose a printer on this phone before printing.</string>
+    <string name="printer_journal_failed">Couldn’t read the previous print record. Printing is blocked. Check the output and reopen this screen.</string>
     <string name="printer_check">Check the printer settings and review again.</string>
     <string name="printer_roll">Load and calibrate the %1$d × %2$d mm roll.</string>
     <string name="label_copies_label">Label copies</string>
