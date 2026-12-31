@@ -204,6 +204,56 @@ internal class ApprovalHubClient(
         require(approvalUuid.matches(requestId))
         return record(transport.call("Detail", JSONObject().put("requestId", requestId))).also { require(it.request.requestId == requestId) }
     }
+    private fun typedRecord(value: JSONObject): TypedApprovalEntry = when (value.approvalString("type")) {
+        "PRIMARY_DEVICE_SELECTION" -> TypedApprovalEntry.PrimarySelection(record(value))
+        "SHOP_ACCESS" -> TypedApprovalEntry.ShopAccess(value.shopAccessApprovalRecord().also {
+            require(it.scope.projectId == scope.projectId && it.scope.shopId == scope.shopId)
+        })
+        else -> error("unknown approval type")
+    }
+    suspend fun detailTyped(requestId: String): TypedApprovalEntry {
+        require(approvalUuid.matches(requestId))
+        return typedRecord(transport.call("Detail", JSONObject().put("requestId", requestId))).also { require(it.requestId == requestId) }
+    }
+    suspend fun reviewShopAccess(requestId: String, expectedRevision: Long, approved: Boolean, reason: String,
+        grant: ShopAccessApprovalGrant?): ShopAccessReviewRecord {
+        require(approvalUuid.matches(requestId) && expectedRevision in 1..APPROVAL_MAX_INTEGER && approved == (grant != null))
+        val data = JSONObject().put("requestId", requestId).put("expectedRevision", expectedRevision)
+            .put("decision", if (approved) "APPROVED" else "REJECTED").put("reason", approvalText(reason, 500))
+        if (grant != null) data.put("grant", grant.json())
+        val result = (typedRecord(transport.call("Decision", data)) as? TypedApprovalEntry.ShopAccess)?.record
+            ?: error("wrong approval type")
+        require(result.requestId == requestId && result.requesterUid != actorUid && result.revision > expectedRevision &&
+            (result.decision == null || result.decision.byUid == actorUid))
+        require(result.status in (if (approved) setOf("APPROVED", "EXPIRED", "INVALIDATED") else setOf("REJECTED", "EXPIRED", "INVALIDATED")))
+        if (result.status == "APPROVED") require(result.grant == grant)
+        return result
+    }
+    suspend fun cancelTyped(requestId: String, expectedRevision: Long): TypedApprovalEntry {
+        require(approvalUuid.matches(requestId) && expectedRevision in 1..APPROVAL_MAX_INTEGER)
+        return typedRecord(transport.call("Cancel", JSONObject().put("requestId", requestId).put("expectedRevision", expectedRevision)))
+            .also { require(it.requestId == requestId && it.requesterUid == actorUid) }
+    }
+    suspend fun listTyped(mode: String, after: ApprovalCursor?, limit: Int): TypedApprovalPage {
+        require(mode in setOf("my", "review") && limit in 1..50)
+        val response = transport.call("List", JSONObject().put("mode", mode).put("after", after?.json() ?: JSONObject.NULL).put("limit", limit))
+        response.approvalExact("items", "next", "reviewAllowed")
+        val allowed = response.get("reviewAllowed") as? Boolean ?: error("invalid approval response")
+        val items = response.getJSONArray("items")
+        require(items.length() <= limit)
+        val records = List(items.length()) { typedRecord(items.getJSONObject(it)) }
+        require(records.map { it.requestId }.distinct().size == records.size && records.all {
+            if (mode == "my") it.requesterUid == actorUid else it.requesterUid != actorUid
+        })
+        val next = if (response.isNull("next")) null else response.getJSONObject("next").let {
+            it.approvalExact("createdAt", "requestId")
+            ApprovalCursor(it.approvalLong("createdAt"), it.approvalString("requestId").also { id -> require(approvalUuid.matches(id)) })
+        }
+        require(next == null || next != after)
+        require(mode != "review" || allowed || records.isEmpty())
+        return TypedApprovalPage(records, next, allowed)
+    }
+
     suspend fun list(mode: String, after: ApprovalCursor?, limit: Int): ApprovalPage {
         require(mode in setOf("my", "review") && limit in 1..50)
         val response = transport.call("List", JSONObject().put("mode", mode).put("after", after?.json() ?: JSONObject.NULL).put("limit", limit))
@@ -304,3 +354,103 @@ internal class PendingShopAccessApprovalClient(private val transport: PrimaryChe
         return PendingShopAccessApprovalPage(records, next)
     }
 }
+
+/** The reviewing Admin explicitly selects only the current grantable role and
+ * exact permissions. This is not an authority token or membership writer. */
+internal data class ShopAccessApprovalGrant(val role: ShopRole, val permissions: Set<ShopPermission>) {
+    fun json(): JSONObject {
+        require(role == ShopRole.Owner || role == ShopRole.Staff)
+        return JSONObject().put("role", role.wireName).put("permissions", JSONArray(permissions.map { it.wireName }.sorted()))
+    }
+}
+private fun JSONObject.shopAccessGrant(): ShopAccessApprovalGrant {
+    approvalExact("role", "permissions")
+    val role = ShopRole.entries.singleOrNull { it.wireName == approvalString("role") } ?: error("unknown role")
+    require(role == ShopRole.Owner || role == ShopRole.Staff)
+    val values = getJSONArray("permissions")
+    require(values.length() <= ShopPermission.entries.size)
+    val grants = List(values.length()) { index ->
+        val value = values.get(index) as? String ?: error("invalid permission")
+        ShopPermission.entries.singleOrNull { it.wireName == value } ?: error("unknown permission")
+    }
+    require(grants.distinct().size == grants.size)
+    return ShopAccessApprovalGrant(role, grants.toSet())
+}
+internal data class ShopAccessReviewRecord(
+    val requestId: String,
+    val requesterUid: String,
+    val scope: PrimaryCheckoutScope,
+    val reason: String,
+    val status: String,
+    val revision: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val expiresAt: Long,
+    val decision: ApprovalDecision?,
+    val grant: ShopAccessApprovalGrant?,
+    val effectState: String,
+    val invalidatedReason: String?,
+    val requesterDisplay: ApprovalRequesterDisplay?,
+)
+private fun JSONObject.shopAccessApprovalRecord(): ShopAccessReviewRecord {
+    val required = setOf("schemaVersion", "requestId", "type", "policyVersion", "scope", "target", "reason",
+        "requesterUid", "status", "revision", "createdAt", "updatedAt", "expiresAt", "decision", "effect")
+    val fields = keys().asSequence().toSet()
+    require(fields.containsAll(required) && fields.all { it in required || it in setOf("lastCommand", "invalidatedReason", "requesterDisplay") })
+    require(approvalLong("schemaVersion") == 1L && approvalLong("policyVersion") == 1L && approvalString("type") == "SHOP_ACCESS")
+    val id = approvalString("requestId").also { require(approvalUuid.matches(it)) }
+    val requester = approvalString("requesterUid").also { require(approvalUid.matches(it)) }
+    getJSONObject("target").apply { approvalExact("applicantUid"); require(approvalString("applicantUid") == requester) }
+    val scope = getJSONObject("scope").approvalScope()
+    val reason = approvalText(approvalString("reason"), 500)
+    val status = approvalString("status").also { require(it in setOf("PENDING", "APPROVED", "REJECTED", "CANCELLED", "EXPIRED", "INVALIDATED")) }
+    val revision = approvalLong("revision").also { require(it >= 1) }
+    val created = approvalLong("createdAt"); val updated = approvalLong("updatedAt"); val expires = approvalLong("expiresAt")
+    require(updated >= created && expires > created)
+    var grant: ShopAccessApprovalGrant? = null
+    val decision = if (isNull("decision")) null else getJSONObject("decision").let {
+        if (status == "APPROVED") {
+            it.approvalExact("byUid", "at", "reason", "grant"); grant = it.getJSONObject("grant").shopAccessGrant()
+        } else it.approvalExact("byUid", "at", "reason")
+        ApprovalDecision(it.approvalString("byUid").also { uid -> require(approvalUid.matches(uid) && uid != requester) },
+            it.approvalLong("at").also { at -> require(at in created..updated) }, approvalText(it.approvalString("reason"), 500))
+    }
+    require((decision != null) == (status in setOf("APPROVED", "REJECTED")))
+    val effect = getJSONObject("effect")
+    val state = effect.approvalString("state")
+    if (status == "APPROVED") {
+        // Membership change and decision are one transaction, not a queued grant.
+        effect.approvalExact("state", "result"); require(state == "COMPLETED")
+        val result = effect.getJSONObject("result")
+        result.approvalExact("kind", "role", "permissions"); require(result.approvalString("kind") == "SHOP_ACCESS_GRANTED")
+        require(JSONObject().put("role", result.get("role")).put("permissions", result.get("permissions")).shopAccessGrant() == grant)
+    } else { effect.approvalExact("state"); require(state == "NOT_STARTED") }
+    val invalidation = if (has("invalidatedReason")) approvalString("invalidatedReason").also {
+        require(status == "INVALIDATED" && it in setOf("scope-or-authority-changed", "requester-or-enrollment-revoked"))
+    } else null
+    val display = if (has("requesterDisplay")) getJSONObject("requesterDisplay").let {
+        it.approvalExact("name", "role")
+        ApprovalRequesterDisplay(if (it.isNull("name")) null else approvalText(it.approvalString("name"), 80, required = true),
+            if (it.isNull("role")) null else it.approvalString("role").also { role -> require(role in setOf("admin", "owner", "staff")) })
+    } else null
+    return ShopAccessReviewRecord(id, requester, scope, reason, status, revision, created, updated, expires, decision, grant, state, invalidation, display)
+}
+internal sealed interface TypedApprovalEntry {
+    val requestId: String
+    val requesterUid: String
+    val scope: PrimaryCheckoutScope
+    val revision: Long
+    data class PrimarySelection(val record: ApprovalRecord): TypedApprovalEntry {
+        override val requestId get() = record.request.requestId
+        override val requesterUid get() = record.requesterUid
+        override val scope get() = record.request.scope
+        override val revision get() = record.revision
+    }
+    data class ShopAccess(val record: ShopAccessReviewRecord): TypedApprovalEntry {
+        override val requestId get() = record.requestId
+        override val requesterUid get() = record.requesterUid
+        override val scope get() = record.scope
+        override val revision get() = record.revision
+    }
+}
+internal data class TypedApprovalPage(val items: List<TypedApprovalEntry>, val next: ApprovalCursor?, val reviewAllowed: Boolean)

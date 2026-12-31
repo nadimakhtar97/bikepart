@@ -6,6 +6,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
@@ -32,6 +34,7 @@ class PendingShopAccessCallableEmulatorTest {
         val options = FirebaseOptions.Builder().setApiKey("local-emulator-api-key").setProjectId(project)
             .setApplicationId("1:123456789:android:123456789").build()
         val app = FirebaseApp.initializeApp(context, options, "pending-applicant-$id")
+        val adminApp = FirebaseApp.initializeApp(context, options, "pending-reviewer-$id")
         try {
             withTimeout(60_000) {
                 val auth = FirebaseAuth.getInstance(app).apply { useEmulator("127.0.0.1", 9099) }
@@ -40,9 +43,10 @@ class PendingShopAccessCallableEmulatorTest {
                 val root = "http://127.0.0.1:8080/v1/projects/$project/databases/(default)/documents/shops/bikepart-shop"
                 // Only the emulator admin test fixture can seed the pending member and live marker.
                 postJson("PATCH", root, firestoreFields("name" to text("Synthetic shop")))
+                val scope = PrimaryCheckoutScope(project, "bikepart-shop", UUID.randomUUID().toString(), UUID.randomUUID().toString(), 0)
                 postJson("PATCH", "$root/sync/live", firestoreFields("schemaVersion" to number(2),
-                    "minimumClientProtocol" to number(2), "datasetId" to text(UUID.randomUUID().toString()),
-                    "epoch" to text(UUID.randomUUID().toString()), "state" to text("active")))
+                    "minimumClientProtocol" to number(2), "datasetId" to text(scope.datasetId),
+                    "epoch" to text(scope.liveEpoch), "state" to text("active")))
                 postJson("PATCH", "$root/members/$uid", firestoreFields("active" to JSONObject().put("booleanValue", false),
                     "role" to text("pendingApproval"), "permissions" to JSONObject().put("arrayValue", JSONObject().put("values", JSONArray())),
                     "email" to text(email), "displayName" to text("Synthetic applicant")))
@@ -61,8 +65,26 @@ class PendingShopAccessCallableEmulatorTest {
                 assertEquals(record, client.list(null, 10).items.single())
                 assertEquals("CANCELLED", client.cancel(id, record.revision).status)
                 assertEquals("CANCELLED", client.detail(id).status)
+                val next = client.create(UUID.randomUUID().toString(), "Try again")
+                val adminAuth = FirebaseAuth.getInstance(adminApp).apply { useEmulator("127.0.0.1", 9099) }
+                val admin = requireNotNull(adminAuth.signInAnonymously().awaitResult().user).uid
+                postJson("PATCH", "$root/members/$admin", firestoreFields("active" to JSONObject().put("booleanValue", true),
+                    "role" to text("admin"), "permissions" to JSONObject().put("arrayValue", JSONObject().put("values", JSONArray()))))
+                val adminClient = ApprovalHubClient(scope, admin, PrimaryCheckoutHttpTransport(adminAuth, admin, project, 5001, SignedCallableFamily.ApprovalHub))
+                val review = adminClient.listTyped("review", null, 10).items.single { it.requestId == next.requestId } as TypedApprovalEntry.ShopAccess
+                assertEquals(uid, review.requesterUid)
+                val grant = ShopAccessApprovalGrant(ShopRole.Staff, setOf(ShopPermission.Checkout))
+                val approved = adminClient.reviewShopAccess(next.requestId, next.revision, true, "", grant)
+                assertEquals("APPROVED", approved.status); assertEquals(grant, approved.grant)
+                assertEquals("COMPLETED", approved.effectState)
+                val membership = FirebaseFirestore.getInstance(app).apply { useEmulator("127.0.0.1", 8080) }
+                    .collection("shops").document("bikepart-shop").collection("members").document(uid).get(Source.SERVER).awaitResult()
+                assertEquals(true, membership.getBoolean("active")); assertEquals("staff", membership.getString("role"))
+                assertEquals(listOf("checkout"), membership.get("permissions"))
+                // The pending-only decoder refuses a full active-workspace record. Normal fresh membership opens the app.
+                assertTrue(runCatching { client.detail(next.requestId) }.isFailure)
             }
-        } finally { FirebaseAuth.getInstance(app).signOut(); app.delete() }
+        } finally { FirebaseAuth.getInstance(app).signOut(); FirebaseAuth.getInstance(adminApp).signOut(); app.delete(); adminApp.delete() }
     }
     private fun text(value: String) = JSONObject().put("stringValue", value)
     private fun number(value: Int) = JSONObject().put("integerValue", value.toString())
