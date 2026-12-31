@@ -47,6 +47,7 @@ import com.nadim.bikepart.ui.components.ShopRouteAppBar
 import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
+import com.nadim.bikepart.ui.components.ShopSection
 import com.nadim.bikepart.ui.components.ShopGroup
 import com.nadim.bikepart.ui.components.ShopStatusChip
 import com.nadim.bikepart.ui.components.ShopStatusTone
@@ -60,6 +61,7 @@ internal fun GoogleAccountRoute(
     access: ShopAccess,
     model: ShopViewModel,
     showBack: Boolean = true,
+    onAdminPermissions: (() -> Unit)? = null,
 ) {
     val auth = model.auth
     val context = LocalContext.current
@@ -87,7 +89,7 @@ internal fun GoogleAccountRoute(
                 }
             } else {
                 AccountIdentityCard(identity = account.email ?: account.displayName ?: account.uid, signedIn = true)
-                ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, model)
+                ShopMembershipStatus(access.takeIf { it.uid == account.uid } ?: ShopAccess(), shop, busy, model, onAdminPermissions)
                 val email = account.email
                 val managedMode by model.managedPhotoMode.collectAsStateWithLifecycle()
                 val verifiedAdmin = access.uid == account.uid && access.status == ShopAccess.Status.Verified && access.membership?.role == ShopRole.Admin
@@ -172,10 +174,17 @@ internal fun AccountIdentityCard(identity: String?, signedIn: Boolean, action: @
 }
 
 @Composable
-private fun ShopMembershipStatus(access: ShopAccess, shop: ShopSnapshot?, accountBusy: Boolean, model: ShopViewModel) {
+private fun ShopMembershipStatus(access: ShopAccess, shop: ShopSnapshot?, accountBusy: Boolean, model: ShopViewModel, onAdminPermissions: (() -> Unit)?) {
     ShopAccessCard(access, accountBusy, model::refreshAccess)
     if (access.membership?.role == ShopRole.Admin && shop != null) {
-        MemberGrants(access.membership.uid, accountBusy, model)
+        ShopSection(stringResource(R.string.iam_users_permissions)) {
+            Text(stringResource(if (onAdminPermissions != null) R.string.iam_manage_help else R.string.iam_unavailable),
+                style = MaterialTheme.typography.bodyMedium)
+            if (onAdminPermissions != null) ShopSecondaryButton(enabled = !accountBusy,
+                onClick = onAdminPermissions, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.iam_manage_access))
+            }
+        }
     }
 }
 

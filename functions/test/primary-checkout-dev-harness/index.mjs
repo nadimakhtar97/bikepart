@@ -3,6 +3,7 @@ import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
 import { makePrimaryCheckoutCallables } from '../../src/primary-checkout-callable.mjs'
+import { makeAdminGrantCallable } from '../../src/admin-grant-callable.mjs'
 import { makeApprovalCallables } from '../../src/approval-callable.mjs'
 
 const projectId='demo-bikepart-ci',shopId='bikepart-shop'
@@ -63,3 +64,6 @@ export const approvalHubList=approvals.approvalHubList
 
 export const approvalHubBindNotificationBegin=approvals.approvalHubBindNotificationBegin
 export const approvalHubBindNotificationFinish=approvals.approvalHubBindNotificationFinish
+
+// Local synthetic grant writer only; no hosted deployment entrypoint.
+export const iamUpdateGrant=makeAdminGrantCallable({config:{projectId,shopId,grantWriterProtocol:1,allowRevisionlessTransition:true},db:getFirestore(app),auth:getAuth(app)})

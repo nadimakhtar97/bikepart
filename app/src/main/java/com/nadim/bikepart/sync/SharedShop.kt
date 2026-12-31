@@ -26,22 +26,6 @@ internal class SharedShop @Inject constructor(
 
     fun memberships() = shop().collection("members").get(Source.SERVER)
 
-    suspend fun updateMembership(actorUid: String, current: ShopMember, updated: ShopMember) {
-        require(current.uid != actorUid && updated.uid == current.uid &&
-            (updated.role == current.role || current.role == ShopRole.PendingApproval))
-        check(auth.currentUser?.uid == actorUid)
-        val target = membershipDocument(current.uid)
-        firestore.runShopTransaction { transaction ->
-            check(auth.currentUser?.uid == actorUid)
-            check(member(transaction.get(target)) == current)
-            transaction.update(target, mapOf(
-                "active" to updated.active,
-                "role" to updated.role.wireName,
-                "permissions" to updated.permissions.map { it.wireName },
-            ))
-        }.awaitResult()
-    }
-
     suspend fun submitPendingProfile(uid: String, displayName: String, phone: String, email: String) {
         require(uid.isNotBlank() && displayName.isNotBlank() && phone.isNotBlank() && email.isNotBlank())
         check(auth.currentUser?.uid == uid)

@@ -318,6 +318,32 @@ class ShopViewModel @Inject internal constructor(
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
     internal val primaryCheckoutEnabled get() = shopSession.primaryCheckoutEnabled
     internal val approvalHubEnabled get() = shopSession.approvalHubEnabled
+    internal val adminGrantEnabled get() = shopSession.adminGrantEnabled
+    private val adminGrantMutationMutex = kotlinx.coroutines.sync.Mutex()
+    private val adminGrantIntents by lazy {
+        com.nadim.bikepart.sync.AdminGrantIntentStore(java.io.File(context.noBackupFilesDir, "iam-grant-intents"))
+    }
+    private suspend fun <T> adminGrant(mutating: Boolean = false,
+        action: suspend (com.nadim.bikepart.sync.AdminGrantWorkspace) -> T): T {
+        val opened = requireNotNull(readyShop.value)
+        val account = access.value
+        val member = requireNotNull(account.membership)
+        val revision = accessRevision
+        fun current() = adminGrantEnabled && workspaceServerVerified.value && phoneSetup.value == PhoneSetup.Ready &&
+            account.status == ShopAccess.Status.Verified && member.role == ShopRole.Admin && accessRevision == revision &&
+            readyShop.value === opened && access.value == account && auth.currentUser?.uid == member.uid
+        check(current())
+        if (mutating) check(adminGrantMutationMutex.tryLock())
+        return try {
+            shopRepository.withAdminGrantWorkspace(opened, member, account.status, ::current, adminGrantIntents, action).also {
+                if (!current()) throw CancellationException("IAM grant session changed")
+            }
+        } finally { if (mutating) adminGrantMutationMutex.unlock() }
+    }
+    internal suspend fun adminGrantSnapshot() = adminGrant { it.snapshot() }
+    internal suspend fun submitAdminGrant(command: com.nadim.bikepart.sync.AdminGrantCommand) =
+        adminGrant(mutating = true) { it.submit(command) }
+
     private val approvalMutationMutex = kotlinx.coroutines.sync.Mutex()
     private val _approvalBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
     internal val approvalBusy = _approvalBusy.asStateFlow()
@@ -1140,19 +1166,6 @@ class ShopViewModel @Inject internal constructor(
     }
 
     private val isAdmin get() = _access.value.membership?.role == ShopRole.Admin
-
-    internal suspend fun updateMembership(uid: String, original: ShopMember, updated: ShopMember) =
-        submitAdminChange(uid) { sharedShop.updateMembership(uid, original, updated) }
-
-    private suspend fun submitAdminChange(uid: String, action: suspend (() -> Boolean) -> Unit) {
-        val current = checkNotNull(readyShop.value)
-        val revision = accessRevision
-        fun active() = isAdmin && access.value.uid == uid && accessRevision == revision &&
-            auth.currentUser?.uid == uid && readyShop.value === current && shopRepository.isCurrent(current)
-        check(active())
-        shopRepository.withRemoteSubmissions(current, ::active) { action(::active) }
-        check(active())
-    }
 
     internal fun can(permission: ShopPermission): Boolean =
         _access.value.membership?.allows(permission) == true
