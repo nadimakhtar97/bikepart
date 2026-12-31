@@ -318,14 +318,31 @@ private fun JSONObject.pendingShopAccessApprovalStatus(): PendingShopAccessAppro
         decision?.first, decision?.second, effect)
 }
 
+/** A bounded local create intent. No shop scope, requester identity or grant. */
+internal data class PendingShopAccessIntent(val requestId: String, val reason: String) {
+    fun normalized(): PendingShopAccessIntent {
+        require(approvalUuid.matches(requestId))
+        return copy(reason = approvalText(reason, 500))
+    }
+}
+
 /** The pending-user API takes no scope or requester UID. The server derives
  * both from its own authenticated actor and active marker. It cannot review. */
 internal class PendingShopAccessApprovalClient(private val transport: PrimaryCheckoutTransport) {
+    /** Called only under the verified pending account guard. actorUid is the
+     * local file owner, never sent to the server or used as authorization. */
+    suspend fun submitRetained(actorUid: String, store: PendingShopAccessSubmissionStore,
+        candidate: PendingShopAccessIntent): PendingShopAccessApprovalStatus {
+        val retained = store.retain(actorUid, candidate)
+        val result = create(retained.requestId, retained.reason)
+        store.confirm(actorUid, PendingShopAccessIntent(result.requestId, result.reason))
+        return result
+    }
+
     suspend fun create(requestId: String, reason: String): PendingShopAccessApprovalStatus {
-        require(approvalUuid.matches(requestId))
-        val normalized = approvalText(reason, 500)
-        return transport.call("CreateShopAccess", JSONObject().put("requestId", requestId).put("reason", normalized))
-            .pendingShopAccessApprovalStatus().also { require(it.requestId == requestId && it.reason == normalized) }
+        val intent = PendingShopAccessIntent(requestId, reason).normalized()
+        return transport.call("CreateShopAccess", JSONObject().put("requestId", intent.requestId).put("reason", intent.reason))
+            .pendingShopAccessApprovalStatus().also { require(it.requestId == intent.requestId && it.reason == intent.reason) }
     }
     suspend fun detail(requestId: String): PendingShopAccessApprovalStatus {
         require(approvalUuid.matches(requestId))

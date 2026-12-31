@@ -38,6 +38,38 @@ class PendingShopAccessApprovalClientTest {
         assertEquals(2, calls)
     }
 
+    @Test fun uncertainCreateResponseRetriesTheRetainedExactRequest() = runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val root = java.io.File(context.noBackupFilesDir, "pending-approval-client-${java.util.UUID.randomUUID()}")
+        val first = PendingShopAccessIntent(id, "Join shop")
+        val attempts = mutableListOf<String>()
+        try {
+            val store = PendingShopAccessSubmissionStore(root)
+            val lostResponse = PendingShopAccessApprovalClient(PrimaryCheckoutTransport { action, data ->
+                assertEquals("CreateShopAccess", action)
+                attempts += data.toString()
+                throw java.io.IOException("Synthetic lost acknowledgement")
+            })
+            assertTrue(runCatching { lostResponse.submitRetained("applicant", store, first) }.isFailure)
+            assertEquals(first, store.read("applicant"))
+            val changedResponse = PendingShopAccessApprovalClient(PrimaryCheckoutTransport { _, data ->
+                attempts += data.toString()
+                result().put("reason", "Other request")
+            })
+            assertTrue(runCatching { changedResponse.submitRetained("applicant", store, first) }.isFailure)
+            assertEquals(first, store.read("applicant"))
+            val verified = PendingShopAccessApprovalClient(PrimaryCheckoutTransport { _, data ->
+                attempts += data.toString()
+                result()
+            })
+            assertEquals(id, verified.submitRetained("applicant", PendingShopAccessSubmissionStore(root),
+                first.copy(requestId = "22222222-2222-4222-8222-222222222222")).requestId)
+            assertEquals(1, attempts.distinct().size)
+            assertEquals(3, attempts.size)
+            assertEquals(null, store.read("applicant"))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun pendingOwnListAndCancelAreBoundedAndRejectForeignResult() = runBlocking {
         val client = PendingShopAccessApprovalClient(PrimaryCheckoutTransport { action, data ->
             when (action) {

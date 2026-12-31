@@ -344,9 +344,11 @@ class ShopViewModel @Inject internal constructor(
     /** Pending onboarding is remote-only, without opening a private Room
      * workspace. A successful status response never installs membership. */
     internal suspend fun <T> pendingShopAccessApproval(mutating: Boolean = false,
+        expectedUid: String? = null,
         action: suspend (com.nadim.bikepart.sync.PendingShopAccessApprovalClient) -> T): T {
         val account = access.value
         val pending = requireNotNull(account.pendingMember)
+        check(expectedUid == null || pending.uid == expectedUid)
         val revision = accessRevision
         val user = requireNotNull(auth.currentUser)
         fun current() = approvalHubEnabled && accessRevision == revision && access.value == account &&
@@ -370,6 +372,26 @@ class ShopViewModel @Inject internal constructor(
                 _approvalBusy.value = false
                 approvalMutationMutex.unlock()
             }
+        }
+    }
+
+    private val pendingShopAccessStore by lazy {
+        com.nadim.bikepart.sync.PendingShopAccessSubmissionStore(
+            java.io.File(context.noBackupFilesDir, "approval-hub-shop-access-intents"))
+    }
+
+    /** Pending users may reopen only their own retained create, even though
+     * they do not have a private Room workspace or trusted checkout scope. */
+    internal suspend fun readPendingShopAccessIntent(): com.nadim.bikepart.sync.PendingShopAccessIntent? {
+        val pending = requireNotNull(access.value.pendingMember)
+        return pendingShopAccessApproval(expectedUid = pending.uid) { pendingShopAccessStore.read(pending.uid) }
+    }
+
+    internal suspend fun requestShopAccessApproval(reason: String): com.nadim.bikepart.sync.PendingShopAccessApprovalStatus {
+        val pending = requireNotNull(access.value.pendingMember)
+        return pendingShopAccessApproval(mutating = true, expectedUid = pending.uid) { client ->
+            client.submitRetained(pending.uid, pendingShopAccessStore,
+                com.nadim.bikepart.sync.PendingShopAccessIntent(java.util.UUID.randomUUID().toString(), reason))
         }
     }
 
