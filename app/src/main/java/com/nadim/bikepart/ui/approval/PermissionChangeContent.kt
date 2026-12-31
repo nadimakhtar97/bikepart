@@ -98,9 +98,9 @@ internal fun PermissionChangeReviewContent(item: ApprovalUiItem, role: ShopRole,
     onDecision: (Boolean,String) -> Unit, onCancel: () -> Unit, onRefresh: () -> Unit, onRefreshAccess: () -> Unit) {
     val pending = item.status == ApprovalUiStatus.Pending
     val approved = item.status == ApprovalUiStatus.Approved
-    var confirmation by remember(item.requestId,item.revision) { mutableStateOf<Boolean?>(null) }
-    var cancel by remember(item.requestId,item.revision) { mutableStateOf(false) }
-    var reason by remember(item.requestId,item.revision) { mutableStateOf("") }
+    var confirmation by remember(item.id,item.revision) { mutableStateOf<Boolean?>(null) }
+    var cancel by remember(item.id,item.revision) { mutableStateOf(false) }
+    var reason by remember(item.id,item.revision) { mutableStateOf("") }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val stack = maxWidth < 360.dp || fontScale >= 1.5f
