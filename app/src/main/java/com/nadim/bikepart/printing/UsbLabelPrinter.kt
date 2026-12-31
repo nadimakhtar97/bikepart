@@ -36,24 +36,25 @@ class DevicePrintJournal @Inject constructor(@ApplicationContext context: Contex
 /** TSPL BITMAP uses MSB first, with 1 = white, 0 = ink. Never interpolate product text. */
 object TsplLabel {
     fun encode(media: LabelMedia, pixels: IntArray): ByteArray {
-        val width = media.widthMm * 8
-        val height = media.heightMm * 8
+        val layout = PrintProfiles.geometry(media)
+        val (width, height) = layout
+        val printer = PrintProfiles.te244
         require(pixels.size == width * height)
-        val raster = ByteArray(width / 8 * height) { 0xff.toByte() }
+        val raster = ByteArray(layout.rowBytes * height) { 0xff.toByte() }
         pixels.forEachIndexed { index, color ->
-            val luminance = (color shr 16 and 255) * 299 + (color shr 8 and 255) * 587 + (color and 255) * 114
-            if (luminance < 128000) {
+            if (PrintProfiles.monochrome(color) != -1) {
                 val byte = index / 8
                 raster[byte] = (raster[byte].toInt() and (0x80 shr (index % 8)).inv()).toByte()
             }
         }
         // Preserve calibrated sensor/gap/ribbon settings. Each copy is a complete independent label.
-        val header = "SIZE ${media.widthMm} mm,${media.heightMm} mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP 0,0,${width / 8},$height,0,"
+        val header = "SIZE ${media.widthMm} mm,${media.heightMm} mm\r\nDIRECTION ${printer.direction}\r\nREFERENCE ${printer.referenceX},${printer.referenceY}\r\nCLS\r\nBITMAP 0,0,${layout.rowBytes},$height,0,"
         return header.toByteArray(Charsets.US_ASCII) + raster + "\r\nPRINT 1,1\r\n".toByteArray(Charsets.US_ASCII)
     }
 
     fun encode(media: LabelMedia, bitmap: Bitmap): ByteArray {
-        require(bitmap.width == media.widthMm * 8 && bitmap.height == media.heightMm * 8)
+        val layout = PrintProfiles.geometry(media)
+        require(bitmap.width == layout.width && bitmap.height == layout.height)
         val pixels = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         return encode(media, pixels)

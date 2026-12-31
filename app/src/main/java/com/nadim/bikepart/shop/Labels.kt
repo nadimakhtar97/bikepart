@@ -2,15 +2,19 @@ package com.nadim.bikepart.shop
 
 
 import com.nadim.bikepart.R
+import com.nadim.bikepart.printing.PrintProfiles
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
-enum class LabelMedia(@param:androidx.annotation.StringRes val label: Int, val widthMm: Int, val heightMm: Int) {
-    Package(R.string.package_50_30_mm, 50, 30),
-    SharedBin(R.string.shared_bin_70_40_mm, 70, 40),
+enum class LabelMedia(@param:androidx.annotation.StringRes val label: Int) {
+    Package(R.string.package_50_30_mm),
+    SharedBin(R.string.shared_bin_70_40_mm);
+
+    val widthMm get() = PrintProfiles.label(this).widthMm
+    val heightMm get() = PrintProfiles.label(this).heightMm
 }
 
 data class LabelPreferences(val media: LabelMedia = LabelMedia.Package, val copies: Long = 1)

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import com.nadim.bikepart.R
+import com.nadim.bikepart.printing.PrintProfiles
 import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.ItemQr
 import com.nadim.bikepart.shop.LabelContent
@@ -59,13 +60,13 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 
 /** The preview and USB encoder share this monochrome raster at eight dots per mm. */
 internal fun renderProductLabel(content: LabelContent, payload: String, media: LabelMedia, fits: String?): Bitmap {
-    val width = media.widthMm * 8
-    val height = media.heightMm * 8
+    val (width, height) = PrintProfiles.geometry(media)
     val bitmap = createBitmap(width, height)
     val canvas = Canvas(bitmap)
     canvas.drawColor(Color.WHITE)
     val qr = LabelQr.modules(payload)
     val module = (height - 16) / qr.height
+    require(module >= 4 && qr.width == qr.height)
     val qrSize = qr.width * module
     val top = (height - qrSize) / 2
     val qrLeft = width - 8 - qrSize
@@ -110,6 +111,11 @@ internal fun renderProductLabel(content: LabelContent, payload: String, media: L
             translate(0f, line.height + 4f)
         }
     }
+    // Freeze the same black and white pixels reviewed on screen and sent to USB.
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+    for (i in pixels.indices) pixels[i] = PrintProfiles.monochrome(pixels[i])
+    bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
     return bitmap
 }
 
