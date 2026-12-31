@@ -40,7 +40,7 @@ internal data class NotificationBindingChallenge(
 
 internal data class NotificationBindingResult(val installationId: String, val bindingId: String?, val expiresAt: Long?)
 
-private fun notificationTokenHash(token: String): String {
+internal fun notificationTokenHash(token: String): String {
     require(notificationTokenPattern.matches(token))
     return MessageDigest.getInstance("SHA-256").digest(token.encodeToByteArray()).joinToString("") { "%02x".format(it) }
 }
