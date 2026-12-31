@@ -76,15 +76,16 @@ Phase 5A backend: [typed shop-access policy and minimal pending status](../../re
 Phase 5A Android: [pending-only status transport](../../reviews/approval-hub-pending-android-client.md). Existing active Approval Center requires a typed mixed-record adapter before onboarding is exposed. [Mixed typed read/review transport](../../reviews/approval-hub-mixed-android-client.md) verified; UI presentation and pending request submission remain.
 
 **Files:** type policy and adapter modules, existing member signup/admin review, permissions, primary replacement flow. Add types independently in dependency order.
-- [ ] SHOP_ACCESS pending applicant exception only own request, exact approved grants, active Admin approval; migrate previous notification presentation only after parity.
-- [ ] PERMISSION_CHANGE existing grant enum only; never auto-create Admin, never self grant. Current Admin and scope checks.
-- [ ] PRIMARY_DEVICE_REPLACEMENT authorizes normal drain with explicit review; lost recovery remains physical. No new writer or automatic replacement.
-- [ ] Run full authority, permission and live-sync suites plus actual Android scenarios.
+- [x] SHOP_ACCESS own verified pending applicant, exact Admin review/grants, shared audited IAM admission and authoritative access refresh locally verified. Legacy notification retirement remains separately gated on hosted delivery parity.
+- [x] PERMISSION_CHANGE exact missing known grant delta, immutable server-derived prior revision, no self-grant/role change, current verified Admin/scope, durable retry and actual local UI proof.
+- [x] PRIMARY_DEVICE_REPLACEMENT authorizes normal drain only with explicit review; separate retirement, selection and activation stay constrained; lost recovery remains physical.
+- [x] Full local authority, permission and live-sync suites plus actual Android scenarios; [exact combined evidence and visual review](../../reviews/approval-hub-permission-change.md).
 
 ### Task 6: Readiness, review and gated rollout
 
-- [ ] Document how to add types, failure/status meanings, retention and bounded cost, operations/rollback; security review and local App Check feasibility.
-- [ ] Re-run unit, backend, actual Android and both fresh CI jobs per exact PR head. Preserve verified one-writer and recovery invariants.
+- [x] Document local security review, type extension, failure/status, bounded cost/retention proposal, operations/rollback and App Check feasibility/physical limitations: [readiness review](../../reviews/approval-hub-readiness-review.md). Real attestation/retention activation require separate approval.
+- [x] Re-run full local Node/IAM, backend, Rules, Android JVM/build/lint and actual Android integrated scenarios, preserving one-writer and recovery invariants.
+- [ ] Fresh Android, Functions and IAM CI per exact PR head before ordered develop merges.
 - [ ] Report exact PR sequence, outstanding physical two-device and authorized hosted notification/activation checks. Never imply deployment, merge or Production-ready before separate approvals.
 
 Each phase revalidates exact current develop and relevant earlier PR heads before work; stacked PRs may be reviewed separately, never merge a child before its parent.
