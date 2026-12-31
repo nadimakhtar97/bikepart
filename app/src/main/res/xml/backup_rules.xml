@@ -13,6 +13,6 @@
     <exclude domain="file" path="product-photos/" />
     <exclude domain="file" path="app-updates/" />
     <exclude domain="file" path="product-camera-drafts/" />
-    <exclude domain="sharedpref" path="bikepart_update_reminders.xml" />
-    <exclude domain="sharedpref" path="bikepart_verified_memberships.xml" />
+    <!-- Local settings and SDK auth/FCM session prefs (dynamic names) must not transfer. -->
+    <exclude domain="sharedpref" path="." />
 </full-backup-content>
