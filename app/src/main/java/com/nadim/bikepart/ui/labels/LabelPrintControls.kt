@@ -46,7 +46,7 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, 
     }
     var sending by remember { mutableStateOf(false) }
     var confirmed by remember(media, copies) { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<PendingPrint?>(null) }
     var journalReady by remember { mutableStateOf(false) }
     var journalFailed by remember { mutableStateOf(false) }
     var inspecting by remember { mutableStateOf(false) }
@@ -167,10 +167,10 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, 
             Text(stringResource(R.string.label_print_section), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.label_print_hardware), style = MaterialTheme.typography.bodyMedium)
         }
-        pending?.let { description ->
+        pending?.let { reviewed ->
             Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer) {
                 Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-                    Text(stringResource(R.string.inspect_previous_output, description), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Text(stringResource(R.string.inspect_previous_output, reviewed.description), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     Text(stringResource(R.string.check_the_physical_labels_after_interrupted_output))
                     ShopSecondaryButton(enabled = !sending && journalReady && !inspecting, onClick = {
                         if (inspecting) return@ShopSecondaryButton
@@ -179,7 +179,7 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, 
                             try {
                                 withContext(Dispatchers.IO) {
                                     check(session?.current?.invoke() == true)
-                                    printer.inspected()
+                                    printer.inspected(reviewed)
                                 }
                                 confirmed = false
                                 inspected()
@@ -187,6 +187,7 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, 
                                 throw e
                             } catch (_: Exception) {
                                 feedback = context.getString(R.string.could_not_save_inspection_printing_remains)
+                                refreshJournal()
                             } finally {
                                 inspecting = false
                             }
