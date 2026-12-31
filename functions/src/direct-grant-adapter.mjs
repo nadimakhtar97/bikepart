@@ -1,6 +1,5 @@
-// INACTIVE SOURCE ONLY. No Firebase onCall or runtime export. This injectable
-// adapter is not a cutover switch: legacy Rules writers must first be denied
-// and both stacks' activation reviewed before any live entrypoint imports it.
+// Shared direct Admin callable adapter. The local synthetic runtime exercises
+// it; hosted activation requires verified Rules denial and matching source.
 import {applyGrantMutation,parseGrantMutation} from './permission-grants.mjs'
 
 const identifier = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
@@ -18,7 +17,7 @@ export function parseDirectGrantCommand(data,actorUid){
 }
 
 /**
- * Future direct Admin grant transport, with dependencies supplied only by the
+ * Direct Admin grant transport, with dependencies supplied only by the
  * reviewed server runtime. Never pass caller input as options. The protocol
  * gate is necessary but not sufficient for safe activation: the Rules cutover
  * and current server project/shop bindings must independently be verified.

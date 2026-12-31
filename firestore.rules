@@ -82,20 +82,6 @@ service cloud.firestore {
         && iamLegacyKnownRoleAllowsPermission(get(memberPath(shopId, request.auth.uid)).data, permission);
     }
 
-    function validMembership() {
-      let member = request.resource.data;
-      return member.keys().hasAll(['active', 'role', 'permissions'])
-        && member.keys().hasOnly(['active', 'role', 'permissions', 'displayName', 'phone', 'email', 'createdAt', 'alertSentAt'])
-        && member.active is bool
-        && iamKnownRole(member.role)
-        && iamCompatibleGrantIds(member.permissions)
-        && (!('displayName' in member)
-          || (member.displayName is string && member.displayName.size() >= 2 && member.displayName.size() <= 80))
-        && (!('phone' in member)
-          || (member.phone is string && member.phone.matches('^[+]?[0-9]{7,15}$')))
-        && (!('email' in member) || (member.email is string && member.email.size() <= 254));
-    }
-
     // A self-request belongs to an existing shop and a verified email identity.
     // It is still pending and grants no membership or permissions.
     function validPendingSignup(shopId, uid) {
@@ -185,17 +171,11 @@ service cloud.firestore {
       match /members/{uid} {
         allow get: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
         allow list: if admin(shopId);
-        // Bootstrap the first Admin through Firebase IAM. Protect the acting
-        // membership from accidental self-demotion or self-revocation.
-        allow create: if (admin(shopId) && request.auth.uid != uid && validMembership())
-          || validPendingSignup(shopId, uid);
-        // Role may change only out of pendingApproval (approval); an approved
-        // member's role is immutable through this API.
-        allow update: if admin(shopId)
-          && request.auth.uid != uid
-          && validMembership()
-          && (resource.data.role == request.resource.data.role
-            || resource.data.role == 'pendingApproval');
+        // The only direct member write is a verified self-signup with no
+        // grants. Bootstrap and all later role/grant mutations are mediated
+        // by the server-owned grant writer, never a deletable client gate.
+        allow create: if validPendingSignup(shopId, uid);
+        allow update, delete: if false;
 
         match /devices/{token} {
           allow get, list: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
@@ -205,6 +185,12 @@ service cloud.firestore {
           allow delete: if admin(shopId) || (request.auth != null && request.auth.uid == uid);
         }
       }
+
+      // The revisioned operation receipt and audit are written atomically by
+      // the shared server grant mutation, not readable/writable by clients.
+      match /memberGrantOperations/{operationId} { allow read, write: if false; }
+      match /memberGrantEvents/{eventId} { allow read, write: if false; }
+      match /memberGrantRevisionInitializations/{uid} { allow read, write: if false; }
 
       match /locations/{locationId} {
         allow read: if activeMember(shopId);

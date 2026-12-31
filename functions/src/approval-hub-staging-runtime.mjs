@@ -30,6 +30,17 @@ export function makeApprovalHubStagingOptions({env=process.env,serviceAccount}){
   const app=sdk('bikepart-approval-hub-staging-v1')
   return {...checked,db:getFirestore(app),auth:getAuth(app)}
 }
+/** Same fixed staged activation as the Approval Hub; existing revisionless
+ * records require a separately reviewed preparation, never silent fallback. */
+export function checkedIamGrantStagingRuntime(env,serviceAccount){
+  const checked=checkedApprovalHubStagingRuntime(env,serviceAccount)
+  return {config:{...checked.config,grantWriterProtocol:1,allowRevisionlessTransition:false}}
+}
+export function makeIamGrantStagingOptions({env=process.env,serviceAccount}){
+  const checked=checkedIamGrantStagingRuntime(env,serviceAccount)
+  const app=sdk('bikepart-approval-hub-staging-v1')
+  return {...checked,db:getFirestore(app),auth:getAuth(app)}
+}
 export function makeApprovalNotificationStagingOptions({env=process.env,serviceAccount}){
   const checked=checkedApprovalHubStagingRuntime(env,serviceAccount,true)
   const app=sdk('bikepart-approval-notify-staging-v1')

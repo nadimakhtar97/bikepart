@@ -51,6 +51,12 @@ async function request(uid, path, data, expected = 200) {
 const read = (uid, path) => request(uid, path)
 const denied = (uid, path, data) => request(uid, path, data, 403)
 const write = (uid, path, data) => request(uid, path, data)
+// The test-only privileged seed models a server-authorized final membership.
+// Every such fixture first proves the obsolete client writer is now denied.
+async function serverGrantFixture(uid, data) {
+  await denied('admin', member(uid), data)
+  await write(null, member(uid), data)
+}
 const operation = (actorUid, kind) => ({ actorUid, kind, deviceId: 'check-phone', payload: {} })
 
 // DELETE helper for the devices subcollection (self/admin cleanup).
@@ -122,9 +128,9 @@ test('IAM registry preserves actual rule decisions for every valid role and gran
   // Bounded concurrent REST requests exercise actual compiled Rules, not a model.
   for (let start = 0; start < cases.length; start += 8) {
     await Promise.all(cases.slice(start, start + 8).map(async ({ uid, role, active, grants }) => {
-      // The pre-existing direct Admin membership rules accept these wire values.
-      // Even a directly created pending/active document grants no shop access.
-      await write('admin', member(uid), membership(role, grants, active))
+      // Every former Admin direct-write combination is denied. Persisted
+      // server-authorized/malformed historical fixtures retain read semantics.
+      await serverGrantFixture(uid, membership(role, grants, active))
       const canEnter = active && role !== 'pendingApproval'
       const canCheckout = canEnter && (role === 'admin' || role === 'owner' || grants.includes('checkout'))
       const canEdit = canEnter && (role === 'admin' || grants.includes('editProducts'))
@@ -145,7 +151,7 @@ test('IAM registry preserves actual rule decisions for every valid role and gran
   }
 })
 
-test('IAM registry preserves direct grant shape checks, duplicate legacy grants and malformed stored default behavior', async () => {
+test('IAM registry denies legacy direct grants and preserves historical stored default behavior', async () => {
   const epoch = '00000000-0000-4000-8000-000000000001'
   const contact = `liveGenerations/${epoch}/customerContacts/iam-fixture`
   const absentRequest = `liveGenerations/${epoch}/requests/10000000-0000-4000-8000-000000000002`
@@ -162,17 +168,17 @@ test('IAM registry preserves direct grant shape checks, duplicate legacy grants 
   ]
   for (const input of malformed) await denied('admin', member(uid), input)
 
-  // Duplicates within the old five-item bound were valid stored grants; strict
-  // de-duplication is a later migration decision, not silently cut over here.
-  await write('admin', member(uid), membership('staff', ['checkout', 'checkout']))
+  // Historical duplicate grants retain old read behavior; neither a
+  // valid nor malformed grant can be written through the old Admin path.
+  await serverGrantFixture(uid, membership('staff', ['checkout', 'checkout']))
   await read(uid, contact)
   await denied(uid, absentRequest)
   await denied(uid, member(uid), membership('staff', ['editProducts']))
   await denied('admin', member(uid), membership('owner', ['checkout']))
-  await write('admin', member(uid), membership('staff', ['editProducts']))
+  await serverGrantFixture(uid, membership('staff', ['editProducts']))
   await denied(uid, contact)
   await request(uid, absentRequest, undefined, 404)
-  await write('admin', member(uid), membership('staff', ['editProducts'], false))
+  await serverGrantFixture(uid, membership('staff', ['editProducts'], false))
   await denied(uid, 'sync/live')
   await denied(uid, absentRequest)
 
@@ -251,24 +257,24 @@ test('legacy seed paths are gone; even an accepted v2 head cannot grant stock wr
   await denied('staff', `roomCatalogEdits/${epoch}/records/products-1`, { revision: 1, row: { id: '1' } })
 })
 
-test('Admin grants and revokes rights while server checks reject stale or impersonated writes', async () => {
+test('Server-authorized grants/revokes are reflected while legacy Admin and impersonated writes are denied', async () => {
   await denied('owner', 'operations/owner-checkout', operation('owner', 'checkout'))
   await denied('owner', 'operations/owner-edit', operation('owner', 'editProduct'))
   await denied('staff', 'operations/staff-before-grant', operation('staff', 'checkout'))
   await denied('staff', member('staff'), membership('staff', ['checkout']))
   await denied('admin', member('admin'), membership('admin', [], false))
 
-  await write('admin', member('staff'), membership('staff', ['checkout', 'readSales']))
+  await serverGrantFixture('staff', { ...membership('staff', ['checkout', 'readSales']), grantRevision: 1 })
   await denied('staff', 'operations/staff-permitted', operation('staff', 'checkout'))
   await denied('staff', 'sales/admin-receipt')
   await denied('staff', 'operations/staff-impersonation', operation('admin', 'checkout'))
 
-  await write('admin', member('staff'), membership('staff'))
+  await serverGrantFixture('staff', { ...membership('staff'), grantRevision: 2 })
   await denied('staff', 'sales/admin-receipt')
   await denied('staff', 'operations/staff-permitted')
   await denied('staff', 'operations/staff-stale-grant', operation('staff', 'checkout'))
 
-  await write('admin', member('owner'), membership('owner', [], false))
+  await serverGrantFixture('owner', { ...membership('owner', [], false), grantRevision: 1 })
   await denied('owner', 'operations/owner-stale-role', operation('owner', 'checkout'))
   await denied('owner', 'sales/owner-receipt')
 })
@@ -407,6 +413,7 @@ test('pendingSignupDeniesEscalation', async () => {
   await signupDenied('activeuser', member('activeuser'), { ...pendingSignup('activeuser'), active: true })
   await signupDenied('permuser', member('permuser'), { ...pendingSignup('permuser'), permissions: ['checkout'] })
   await signupDenied('extrauser', member('extrauser'), { ...pendingSignup('extrauser'), admin: true })
+  await signupDenied('revisionuser', member('revisionuser'), { ...pendingSignup('revisionuser'), grantRevision: 0 })
   const { phone, ...noPhone } = pendingSignup('phoneuser')
   await signupDenied('phoneuser', member('phoneuser'), noPhone)
   await signupDenied('badphone', member('badphone'), { ...pendingSignup('badphone'), phone: 'abc' })
@@ -430,11 +437,12 @@ test('staffApprovalAttemptDenied', async () => {
   })
 })
 
-test('adminApprovesPendingMember', async () => {
-  await write('admin', member('pending'), {
+test('legacy Admin admission is denied; only server-authorized admission yields access', async () => {
+  await denied('pending', 'sync/live')
+  await serverGrantFixture('pending', {
     active: true, role: 'staff', permissions: ['checkout'],
     displayName: 'Synthetic Pending', phone: '+919876543210',
-    email: 'pending@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
+    email: 'pending@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'), grantRevision: 1,
   })
   // catalog/part has no allow rule for any role (see the pre-existing
   // sensitive-documents test); roomCatalog/active was erased with the legacy
@@ -443,6 +451,17 @@ test('adminApprovesPendingMember', async () => {
   await read('pending', 'sync/live')
   await denied('admin', member('staff'), { active: true, role: 'owner', permissions: [] })
   await denied('admin', member('admin'), { active: false, role: 'admin', permissions: [] })
+})
+
+test('membership delete/recreate cannot bypass the shared grant revision or audit', async () => {
+  const target = member('staff')
+  for (const uid of ['admin', 'owner', 'staff', 'inactive', 'pending']) {
+    await remove(uid, target, 403)
+    await denied(uid, target, { ...membership('staff', ['checkout']), grantRevision: 99 })
+    await denied(uid, member(`unauthorized-${uid}`), membership('admin'))
+  }
+  await read('admin', target)
+  await read('staff', target)
 })
 
 test('deviceTokensAreSelfWriteAdminRead', async () => {
@@ -467,29 +486,30 @@ test('deviceTokensAreSelfWriteAdminRead', async () => {
   await remove('admin', 'members/admin/devices/adminTok')
 })
 
-test('adminApprovesPendingMemberWithAlertSentAt', async () => {
+test('server-authorized admission preserves existing profile alert metadata', async () => {
   await write(null, member('pendingAlert'), {
     active: false, role: 'pendingApproval', permissions: [],
     displayName: 'Synthetic Alerted', phone: '+919876543211',
     email: 'pendingAlert@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
     alertSentAt: new Date('2026-01-03T03:04:05.000Z'),
   })
-  // A masked client update leaves alertSentAt on the resulting document;
-  // the approval write therefore carries the server-set marker, and
-  // validMembership must allowlist it or the first approval is denied.
-  await write('admin', member('pendingAlert'), {
+  // The mediated writer preserves alert metadata on the resulting document.
+  // The old direct Admin update must remain denied even with valid metadata.
+  await serverGrantFixture('pendingAlert', {
     active: true, role: 'staff', permissions: ['checkout'],
     displayName: 'Synthetic Alerted', phone: '+919876543211',
     email: 'pendingAlert@example.com', createdAt: new Date('2026-01-02T03:04:05.000Z'),
-    alertSentAt: new Date('2026-01-03T03:04:05.000Z'),
+    alertSentAt: new Date('2026-01-03T03:04:05.000Z'), grantRevision: 1,
   })
   await read('pendingAlert', 'sync/live')
 })
 
-test('approval records, conflict locks, events and notification outbox are never direct client documents',async()=>{
+test('approval and IAM operation/event records and notification outbox are never direct client documents',async()=>{
   for(const path of ['approvals/synthetic-request','approvalConflictKeys/synthetic-key',
     'approvalEvents/synthetic-event','approvalNotificationOutbox/synthetic-outbox','approvalNotificationDevices/synthetic-device','approvalNotificationChallenges/synthetic-challenge',
-    'approvalNotificationTokenClaims/synthetic-claim','approvalNotificationRates/synthetic-rate']){
+    'approvalNotificationTokenClaims/synthetic-claim','approvalNotificationRates/synthetic-rate',
+    'memberGrantOperations/synthetic-operation','memberGrantEvents/synthetic-event',
+    'memberGrantRevisionInitializations/synthetic-member']){
     await write(null,path,{schemaVersion:1,status:'PENDING'})
     for(const uid of ['admin','owner','staff','inactive']){
       await denied(uid,path)

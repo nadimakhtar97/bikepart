@@ -66,8 +66,8 @@ internal fun parseAdminGrantCallableResponse(status: Int,json: JSONObject): JSON
 
 /** Fixed direct IAM endpoint, separate from stock or Approval Hub transport.
  * The verified host owns protocol/session/workspace readiness and passes a
- * current fence. This class is not instantiated by a live route until the
- * matching cutover source and backend activation are reviewed. */
+ * current fence. The paired local Debug route uses this transport; hosted
+ * activation needs the matching reviewed source and Rules cutover. */
 internal class AdminGrantHttpTransport(
     private val auth: FirebaseAuth,
     private val context: AdminGrantContext,

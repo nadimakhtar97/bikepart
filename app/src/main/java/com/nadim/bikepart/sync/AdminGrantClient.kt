@@ -97,8 +97,8 @@ internal fun parseAdminGrantCommand(data: JSONObject): AdminGrantCommand {
 
 internal data class AdminGrantConfirmation(val command: AdminGrantCommand,val grantRevision: Long)
 
-/** Future fixed server endpoint injected by the verified workspace host.
- * This candidate deliberately has no active callable or direct Firestore fallback. */
+/** Fixed server endpoint injected by the verified workspace host.
+ * No direct Firestore fallback; hosted enablement is separately gated. */
 internal fun interface AdminGrantTransport {
     suspend fun update(data: JSONObject): JSONObject
 }

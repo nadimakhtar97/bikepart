@@ -1,5 +1,5 @@
-// Endpoint factory for the reviewed combined IAM runtime. No deployed index
-// exports it until matching Rules and grant-writer cutover are verified.
+// Fixed endpoint factory for the reviewed combined IAM runtime. Local test
+// and default-disabled isolated Staging source only; ordinary index unchanged.
 import { HttpsError,onCall } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 import { parseDirectGrantCommand,runDirectGrantCommand } from './direct-grant-adapter.mjs'
