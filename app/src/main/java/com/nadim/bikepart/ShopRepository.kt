@@ -246,6 +246,45 @@ internal class ShopRepository @Inject constructor(
         }
     }
 
+    /** Approval details and decisions are remote-only, scoped to a current
+     * verified membership and borrowed Room generation. No cached permission
+     * or previous-account response can authorize a mutation. */
+    internal suspend fun <T> withApprovalHub(shop: Shop, member: ShopMembership,
+        access: com.nadim.bikepart.sync.ShopAccess.Status, actorCurrent: () -> Boolean,
+        action: suspend (com.nadim.bikepart.sync.ApprovalHubClient) -> T): T = withContext(Dispatchers.IO) {
+        fun current() = isCurrent(shop) && actorCurrent() && connectivity.isValidated()
+        check(session.approvalHubEnabled && access == com.nadim.bikepart.sync.ShopAccess.Status.Verified && current())
+        val dataset = shop.datasetId()
+        val marker = requireNotNull(session.liveMarker(dataset))
+        val client = requireNotNull(session.approvalHubClient(dataset, marker, member, ::current))
+        check(current() && client.scope.datasetId == dataset)
+        withRemoteSubmissions(shop, ::current) { action(client) }.also {
+            if (!current()) throw CancellationException("Approval session changed")
+        }
+    }
+
+    /** Verified direct IAM uses one fixed remote writer and a current server
+     * member reader. No cached/legacy membership write fallback. */
+    internal suspend fun <T> withAdminGrantWorkspace(shop: Shop,member: ShopMembership,
+        access: com.nadim.bikepart.sync.ShopAccess.Status,actorCurrent: () -> Boolean,
+        intents: com.nadim.bikepart.sync.AdminGrantIntentStore,
+        action: suspend (com.nadim.bikepart.sync.AdminGrantWorkspace) -> T): T = withContext(Dispatchers.IO) {
+        fun current()=isCurrent(shop)&&actorCurrent()&&connectivity.isValidated()
+        check(session.adminGrantEnabled && access==com.nadim.bikepart.sync.ShopAccess.Status.Verified &&
+            member.role==com.nadim.bikepart.sync.ShopRole.Admin && current())
+        val dataset=shop.datasetId()
+        val marker=requireNotNull(session.liveMarker(dataset))
+        val binding=requireNotNull(session.adminGrantBinding(dataset,marker,member,::current))
+        check(current() && binding.context.actorUid==member.uid && binding.context.datasetId==dataset &&
+            binding.context.liveEpoch==marker.epoch)
+        val workspace=com.nadim.bikepart.sync.AdminGrantWorkspace(binding.context,binding.client,intents,
+            ::current,binding.readMember,binding.listMembers)
+        withRemoteSubmissions(shop,::current){action(workspace)}.also {
+            if(!current() || session.liveMarker(dataset)?.epoch!=marker.epoch || !current())
+                throw CancellationException("IAM grant session changed")
+        }
+    }
+
     /** Setup uses the same verified scope and current Room generation as checkout. */
     internal suspend fun primaryDeviceSetup(shop: Shop, member: ShopMembership,
         access: com.nadim.bikepart.sync.ShopAccess.Status, action: com.nadim.bikepart.sync.PrimaryDeviceSetupAction,

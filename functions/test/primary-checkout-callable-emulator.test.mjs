@@ -4,6 +4,7 @@ import { randomUUID, generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
+import { approvalCreateProofBytes } from '../src/approval-device-proof.mjs'
 import { enrollmentProofBytes, activationProofBytes, authorityProofBytes, secondaryRequestProofBytes, secondaryStockRequestProofBytes } from '../src/primary-checkout-authority.mjs'
 
 const projectId='demo-bikepart-permissions',shopId='primary-checkout-callable-shop'
@@ -22,8 +23,8 @@ async function actor(role,permissions=[]){
   assert.equal(r.status,200)
   return {uid,token:(await r.json()).idToken}
 }
-async function call(action,actor,data){
-  const r=await fetch('http://'+process.env.PRIMARY_CHECKOUT_CALLABLE_EMULATOR+'/'+projectId+'/asia-south2/primaryCheckout'+action,{
+async function call(action,actor,data,family='primaryCheckout'){
+  const r=await fetch('http://'+process.env.PRIMARY_CHECKOUT_CALLABLE_EMULATOR+'/'+projectId+'/asia-south2/'+family+action,{
     method:'POST',headers:{'Content-Type':'application/json',...(actor?{Authorization:'Bearer '+actor.token}:{})},body:JSON.stringify({data})
   })
   return {status:r.status,payload:await r.json()}
@@ -66,7 +67,28 @@ test('real callable Auth: owner enrolls; admin selects preparation, activation a
   await legacy.set({onHand:1})
   assert.equal((await call('PrepareAuthority',admin,{scope,installationId:challenge.installationId})).status,400)
   assert.equal((await shop.collection('checkoutAuthority').doc('current').get()).exists,false)
+  const primaryRequest=()=>({requestId:randomUUID(),type:'PRIMARY_DEVICE_SELECTION',policyVersion:1,scope,
+    target:{installationId:challenge.installationId,deviceLabel:'Synthetic counter',prior:{state:'unconfigured',authorityEpoch:null,installationId:null}},reason:'Counter setup'})
+  const signedApproval=request=>({request,signature:sign('sha256',approvalCreateProofBytes(request,owner.uid),first.privateKey).toString('base64url')})
+  const review=request=>({requestId:request.requestId,expectedRevision:1,decision:'APPROVED',reason:''})
+  const blockedRequest=primaryRequest()
+  assert.equal((await call('Create',owner,signedApproval(blockedRequest),'approvalHub')).status,200)
+  const blocked=await call('Decision',admin,review(blockedRequest),'approvalHub')
+  assert.equal(blocked.status,200)
+  assert.deepEqual(blocked.payload.result.effect,{state:'BLOCKED',reason:'authority-baseline-not-empty'})
+  assert.equal((await shop.collection('checkoutAuthority').doc('current').get()).exists,false)
   await legacy.delete()
+  const approval=primaryRequest()
+  const submittedApproval=await call('Create',owner,signedApproval(approval),'approvalHub')
+  assert.equal(submittedApproval.status,200);assert.equal(submittedApproval.payload.result.status,'PENDING')
+  assert.equal((await call('Decision',owner,review(approval),'approvalHub')).status,403)
+  assert.equal((await call('List',admin,{mode:'review',after:null,limit:10},'approvalHub')).payload.result.items.some(item=>item.requestId===approval.requestId),true)
+  const approved=await call('Decision',admin,review(approval),'approvalHub')
+  assert.equal(approved.status,200)
+  assert.deepEqual(approved.payload.result.effect,{state:'COMPLETED',result:{kind:'PRIMARY_SELECTED',state:'preparing',authorityEpoch:1}})
+  assert.deepEqual((await call('Decision',admin,review(approval),'approvalHub')).payload.result,approved.payload.result)
+  assert.equal((await call('Detail',owner,{requestId:approval.requestId},'approvalHub')).payload.result.status,'APPROVED')
+  // Existing direct Admin selection remains an idempotent read of the same preparation.
   const prepared=await call('PrepareAuthority',admin,{scope,installationId:challenge.installationId})
   assert.equal(prepared.status,200);assert.equal(prepared.payload.result.state,'preparing')
   assert.equal(prepared.payload.result.primaryInstallationId,challenge.installationId)

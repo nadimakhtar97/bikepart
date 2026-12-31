@@ -14,6 +14,8 @@ plugins {
 val connectedStaging = providers.gradleProperty("connectedStaging").orNull?.toBooleanStrict() ?: false
 val primaryCheckoutStaging = providers.gradleProperty("primaryCheckoutStaging").orNull?.toBooleanStrict() ?: false
 val primaryCheckoutEmulator = providers.gradleProperty("primaryCheckoutEmulator").orNull?.toBooleanStrict() ?: false
+val approvalMessagingSourceCheck = providers.gradleProperty("approvalMessagingSourceCheck").orNull?.toBooleanStrict() ?: false
+check(!approvalMessagingSourceCheck || !connectedStaging) { "Messaging source check is local compile only" }
 check(!primaryCheckoutStaging || connectedStaging) { "Primary checkout requires explicit Connected Staging opt-in" }
 check(!primaryCheckoutEmulator || !connectedStaging) { "Primary checkout emulator cannot be combined with Connected Staging" }
 val managedPhotos = providers.gradleProperty("managedPhotos").orNull?.toBooleanStrict() ?: false
@@ -144,7 +146,9 @@ android {
         }
     }
     for (type in listOf("debug", "staging")) {
-        sourceSets.getByName(type).kotlin.directories.add("src/nonRelease/java")
+        val path = if (type == "debug" && approvalMessagingSourceCheck)
+            "src/release/java/com/nadim/bikepart/notifications" else "src/nonRelease/java"
+        sourceSets.getByName(type).kotlin.directories.add(path)
     }
     if (connectedStaging) {
         sourceSets.getByName("staging") {
@@ -277,6 +281,7 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.google.firebase:firebase-firestore")
     releaseImplementation("com.google.firebase:firebase-messaging")
+    if (approvalMessagingSourceCheck) debugImplementation("com.google.firebase:firebase-messaging")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation(libs.google.play.services.auth)
     implementation(libs.androidx.camera.camera2)
@@ -315,3 +320,11 @@ dependencies {
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
+// Compile the real Messaging adapter against a synthetic Debug classpath
+// without reading Production config. Never create/install a test APK with it.
+if (approvalMessagingSourceCheck) tasks.configureEach {
+    if (name in setOf("packageDebug", "packageDebugAndroidTest", "bundleDebug", "installDebug", "installDebugAndroidTest")) doFirst {
+        error("Approval messaging source check is compile-only; do not package or install")
+    }
+}

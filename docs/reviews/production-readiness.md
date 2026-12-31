@@ -207,3 +207,7 @@ backups. See [review note](system-backup-deny-raw-data.md).
 - [Primary Connected Staging drills](../sync/primary-connected-staging-drills.md) and [release candidate checks](../releases.md#check-the-exact-candidate-before-tagging).
 
 Update this matrix with exact commit/test results and separate source review, synthetic device tests, and actual hosted/physical evidence. Resolve real defects in focused PRs. Do not mark an untested requirement as passed.
+
+
+### IAM/Approval Hub release boundary
+The [source cutover and exact staged rollout guide](iam-final-cutover.md) is the current permission lifecycle reference. The reviewed registry, shared grant writer and Approval Hub are locally enabled candidates only; ordinary hosted activation and physical device acceptance remain separate. A current Admin must retain management access after verified Rules-first rollout and reviewed revision initialization. Require exact green IAM contract, Functions and Android PR checks, real local Rules/transaction/UI evidence, and then the approved [physical Staging drills](../sync/primary-connected-staging-drills.md). Synthetic results alone do not establish retail deployment readiness.

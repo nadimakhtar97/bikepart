@@ -51,3 +51,4 @@ npm --prefix functions run test:unit
 
 # Verify source-only package isolation and provenance from the checked-out commit.
 node tools/ci/test-primary-checkout-production-source.mjs
+node tools/ci/test-approval-hub-staging-source.mjs

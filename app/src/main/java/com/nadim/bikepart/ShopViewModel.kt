@@ -333,6 +333,214 @@ class ShopViewModel @Inject internal constructor(
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
     internal val primaryCheckoutEnabled get() = shopSession.primaryCheckoutEnabled
+    internal val approvalHubEnabled get() = shopSession.approvalHubEnabled
+    internal val adminGrantEnabled get() = shopSession.adminGrantEnabled
+    private val adminGrantMutationMutex = kotlinx.coroutines.sync.Mutex()
+    private val adminGrantIntents by lazy {
+        com.nadim.bikepart.sync.AdminGrantIntentStore(java.io.File(context.noBackupFilesDir, "iam-grant-intents"))
+    }
+    private suspend fun <T> adminGrant(mutating: Boolean = false,
+        action: suspend (com.nadim.bikepart.sync.AdminGrantWorkspace) -> T): T {
+        val opened = requireNotNull(readyShop.value)
+        val account = access.value
+        val member = requireNotNull(account.membership)
+        val revision = accessRevision
+        fun current() = adminGrantEnabled && workspaceServerVerified.value && phoneSetup.value == PhoneSetup.Ready &&
+            account.status == ShopAccess.Status.Verified && member.role == ShopRole.Admin && accessRevision == revision &&
+            readyShop.value === opened && access.value == account && auth.currentUser?.uid == member.uid
+        check(current())
+        if (mutating) check(adminGrantMutationMutex.tryLock())
+        return try {
+            shopRepository.withAdminGrantWorkspace(opened, member, account.status, ::current, adminGrantIntents, action).also {
+                if (!current()) throw CancellationException("IAM grant session changed")
+            }
+        } finally { if (mutating) adminGrantMutationMutex.unlock() }
+    }
+    internal suspend fun adminGrantSnapshot() = adminGrant { it.snapshot() }
+    internal suspend fun submitAdminGrant(command: com.nadim.bikepart.sync.AdminGrantCommand) =
+        adminGrant(mutating = true) { it.submit(command) }
+
+    private val approvalMutationMutex = kotlinx.coroutines.sync.Mutex()
+    private val _approvalBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val approvalBusy = _approvalBusy.asStateFlow()
+
+    /** Reverify the exact current account/generation before and after every
+     * approval operation. Mutations have one owner even on repeated taps. */
+    internal suspend fun <T> approvalHub(mutating: Boolean = false,
+        action: suspend (com.nadim.bikepart.sync.ApprovalHubClient) -> T): T {
+        val opened = requireNotNull(readyShop.value)
+        val account = access.value
+        val member = requireNotNull(account.membership)
+        val revision = accessRevision
+        fun current() = approvalHubEnabled && workspaceServerVerified.value && phoneSetup.value == PhoneSetup.Ready &&
+            accessRevision == revision && readyShop.value === opened && access.value == account && auth.currentUser?.uid == member.uid
+        check(current())
+        if (mutating) {
+            check(approvalMutationMutex.tryLock())
+            _approvalBusy.value = true
+        }
+        return try {
+            shopRepository.withApprovalHub(opened, member, account.status, ::current, action).also {
+                if (!current()) throw CancellationException("Approval session changed")
+            }
+        } finally {
+            if (mutating) {
+                _approvalBusy.value = false
+                approvalMutationMutex.unlock()
+            }
+        }
+    }
+
+    private val permissionChangeStore by lazy {
+        com.nadim.bikepart.sync.PermissionChangeSubmissionStore(java.io.File(context.noBackupFilesDir, "approval-hub-permission-intents"))
+    }
+    internal suspend fun permissionChangeIntent(): com.nadim.bikepart.sync.PermissionChangeIntent? {
+        val member = requireNotNull(access.value.membership)
+        check(member.role == com.nadim.bikepart.sync.ShopRole.Owner || member.role == com.nadim.bikepart.sync.ShopRole.Staff)
+        return approvalHub { client -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            permissionChangeStore.read(member.uid, client.scope)
+        } }
+    }
+    internal suspend fun submitPermissionChange(permissionIds: Set<com.nadim.bikepart.sync.ShopPermission>, reason: String): String {
+        val member = requireNotNull(access.value.membership)
+        check(member.role == com.nadim.bikepart.sync.ShopRole.Owner || member.role == com.nadim.bikepart.sync.ShopRole.Staff)
+        return approvalHub(mutating = true) { client ->
+            val intent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val existing = permissionChangeStore.read(member.uid, client.scope)
+                if (existing == null) check(permissionIds.none { member.allows(it) })
+                permissionChangeStore.retain(member.uid,client.scope,com.nadim.bikepart.sync.PermissionChangeIntent(java.util.UUID.randomUUID().toString(),permissionIds,reason))
+            }
+            val result = client.createPermissionChange(intent.requestId,intent.permissionIds,intent.reason)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { permissionChangeStore.confirm(member.uid,client.scope,intent) }
+            result.requestId
+        }
+    }
+
+    /** Pending onboarding is remote-only, without opening a private Room
+     * workspace. A successful status response never installs membership. */
+    internal suspend fun <T> pendingShopAccessApproval(mutating: Boolean = false,
+        expectedUid: String? = null,
+        action: suspend (com.nadim.bikepart.sync.PendingShopAccessApprovalClient) -> T): T {
+        val account = access.value
+        val pending = requireNotNull(account.pendingMember)
+        check(expectedUid == null || pending.uid == expectedUid)
+        val revision = accessRevision
+        val user = requireNotNull(auth.currentUser)
+        fun current() = approvalHubEnabled && accessRevision == revision && access.value == account &&
+            account.status == ShopAccess.Status.Verified && account.membership == null &&
+            account.uid == pending.uid && pending.role == ShopRole.PendingApproval && !pending.active &&
+            pending.permissions.isEmpty() && user.uid == pending.uid && user.isEmailVerified &&
+            pending.email != null && pending.email == user.email && auth.currentUser === user
+        check(current())
+        if (mutating) {
+            check(approvalMutationMutex.tryLock())
+            _approvalBusy.value = true
+        }
+        return try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val client = requireNotNull(shopSession.pendingShopAccessApprovalClient(pending.uid, ::current))
+                check(current())
+                action(client).also { if (!current()) throw CancellationException("Approval session changed") }
+            }
+        } finally {
+            if (mutating) {
+                _approvalBusy.value = false
+                approvalMutationMutex.unlock()
+            }
+        }
+    }
+
+    private val pendingShopAccessStore by lazy {
+        com.nadim.bikepart.sync.PendingShopAccessSubmissionStore(
+            java.io.File(context.noBackupFilesDir, "approval-hub-shop-access-intents"))
+    }
+
+    /** Pending users may reopen only their own retained create, even though
+     * they do not have a private Room workspace or trusted checkout scope. */
+    internal suspend fun readPendingShopAccessIntent(): com.nadim.bikepart.sync.PendingShopAccessIntent? {
+        val pending = requireNotNull(access.value.pendingMember)
+        return pendingShopAccessApproval(expectedUid = pending.uid) { pendingShopAccessStore.read(pending.uid) }
+    }
+
+    /** Confirm locally retained bytes only against an authenticated matching
+     * status. An unmatched intent stays retained even if the list is empty. */
+    internal suspend fun readPendingShopAccessStatus():
+        Pair<com.nadim.bikepart.sync.PendingShopAccessApprovalStatus?, com.nadim.bikepart.sync.PendingShopAccessIntent?> {
+        val pending = requireNotNull(access.value.pendingMember)
+        return pendingShopAccessApproval(expectedUid = pending.uid) { client ->
+            val intent = pendingShopAccessStore.read(pending.uid)
+            val records = client.list(null, 25).items
+            val matching = intent?.let { expected ->
+                records.firstOrNull { it.requestId == expected.requestId && it.reason == expected.reason }
+            }
+            if (matching != null) pendingShopAccessStore.confirm(pending.uid,
+                com.nadim.bikepart.sync.PendingShopAccessIntent(matching.requestId, matching.reason))
+            records.firstOrNull() to (if (matching != null) null else intent)
+        }
+    }
+
+    internal suspend fun requestShopAccessApproval(reason: String): com.nadim.bikepart.sync.PendingShopAccessApprovalStatus {
+        val pending = requireNotNull(access.value.pendingMember)
+        return pendingShopAccessApproval(mutating = true, expectedUid = pending.uid) { client ->
+            client.submitRetained(pending.uid, pendingShopAccessStore,
+                com.nadim.bikepart.sync.PendingShopAccessIntent(java.util.UUID.randomUUID().toString(), reason))
+        }
+    }
+
+    /** A notification only names a target. Re-fetch it with the current
+     * authenticated workspace, and ensure the binding survived the roundtrip. */
+    internal suspend fun resolveApprovalNotification(hint: com.nadim.bikepart.notifications.ApprovalNotificationHint): String? {
+        val opened = readyShop.value ?: return null
+        val account = access.value
+        val member = account.membership ?: return null
+        val revision = accessRevision
+        fun current() = approvalHubEnabled && workspaceServerVerified.value && phoneSetup.value == PhoneSetup.Ready &&
+            accessRevision == revision && readyShop.value === opened && access.value == account && auth.currentUser?.uid == member.uid
+        if (!current()) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val signer = com.nadim.bikepart.sync.PrimaryCheckoutDeviceKeyStore(
+                com.nadim.bikepart.notifications.APPROVAL_NOTIFICATION_KEY_ALIAS).existing() ?: return@withContext null
+            val store = com.nadim.bikepart.notifications.ApprovalNotificationRegistrationStore.forPhone(context)
+            if (!store.matches(hint, member.uid, signer.publicIdentity.installationId, System.currentTimeMillis())) return@withContext null
+            approvalHub { client ->
+                com.nadim.bikepart.notifications.ApprovalNotificationTap.resolve(hint, store, member.uid,
+                    signer.publicIdentity.installationId, client.scope, System::currentTimeMillis, ::current) { id ->
+                    val record = client.detailTyped(id)
+                    com.nadim.bikepart.notifications.VerifiedApprovalNotificationTarget(record.scope, record.requestId, record.revision)
+                }
+            }
+        }
+    }
+
+    private val approvalNotificationStore by lazy { com.nadim.bikepart.notifications.ApprovalNotificationRegistrationStore.forPhone(context) }
+    private val approvalNotificationRegistration by lazy { com.nadim.bikepart.notifications.ApprovalNotificationRegistration(approvalNotificationStore) }
+
+    /** Device registration is notification-only and can run for any active
+     * verified member, including one without Checkout. The token is never
+     * retained as raw text in app metadata or used for authority. */
+    internal suspend fun registerApprovalNotificationToken(token: String): com.nadim.bikepart.notifications.ApprovalNotificationRegistrationRecord? {
+        val opened = readyShop.value ?: return null
+        val account = access.value
+        val member = account.membership ?: return null
+        val revision = accessRevision
+        fun current() = approvalHubEnabled && workspaceServerVerified.value && phoneSetup.value == PhoneSetup.Ready &&
+            account.status == ShopAccess.Status.Verified && accessRevision == revision && readyShop.value === opened &&
+            access.value == account && auth.currentUser?.uid == member.uid
+        if (!current()) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val signer = com.nadim.bikepart.sync.PrimaryCheckoutDeviceKeyStore(
+                com.nadim.bikepart.notifications.APPROVAL_NOTIFICATION_KEY_ALIAS).createForEnrollment()
+            val previous = approvalNotificationStore.read()
+            approvalHub { client ->
+                approvalNotificationRegistration.ensure(member.uid, client.scope, signer.publicIdentity.installationId,
+                    token, ::current) { client.notificationBindingClient().bind(token, signer) }
+            }.also { updated ->
+                if (previous != null && previous.bindingId != updated?.bindingId)
+                    com.nadim.bikepart.notifications.ApprovalSystemNotifications.cancelAll(context)
+            }
+        }
+    }
+
     internal val primaryCheckoutStatus get() = syncCoordinator.primaryCheckoutStatus
     private val _primaryDeviceSetup = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryDeviceSetupState?>(null)
     internal val primaryDeviceSetup = _primaryDeviceSetup.asStateFlow()
@@ -380,6 +588,108 @@ class ShopViewModel @Inject internal constructor(
         }, { syncCoordinator.scheduleOutboxRecovery() }, { syncCoordinator.scheduleOutboxRecovery() })
     }
 
+    private val primaryApprovalStore by lazy {
+        com.nadim.bikepart.sync.PrimaryApprovalSubmissionStore(java.io.File(context.noBackupFilesDir, "approval-hub-primary-intents"))
+    }
+    private val _primaryApprovalIntent = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.OwnedPrimaryApprovalIntent?>(null)
+    internal val primaryApprovalIntent = _primaryApprovalIntent.asStateFlow()
+    private val _primaryApprovalIntentReady = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val primaryApprovalIntentReady = _primaryApprovalIntentReady.asStateFlow()
+    private var primaryApprovalIntentJob: Job? = null
+    private data class PrimaryApprovalIntentBinding(val actorUid: String, val scope: com.nadim.bikepart.sync.PrimaryCheckoutScope,
+        val device: String, val accessRevision: Long)
+    private var primaryApprovalIntentBinding: PrimaryApprovalIntentBinding? = null
+
+    private fun clearPrimaryApprovalIntent() {
+        primaryApprovalIntentJob?.cancel()
+        primaryApprovalIntentJob = null
+        primaryApprovalIntentBinding = null
+        _primaryApprovalIntent.value = null
+        _primaryApprovalIntentReady.value = false
+    }
+
+    private fun refreshPrimaryApprovalIntent(force: Boolean = false) {
+        val setup = _primaryDeviceSetup.value ?: return clearPrimaryApprovalIntent()
+        val scope = setup.scope ?: return clearPrimaryApprovalIntent()
+        val device = setup.deviceCode ?: return clearPrimaryApprovalIntent()
+        val member = access.value.membership ?: return clearPrimaryApprovalIntent()
+        val opened = readyShop.value ?: return clearPrimaryApprovalIntent()
+        val revision = accessRevision
+        if (!approvalHubEnabled || member.role == ShopRole.Admin || !member.allows(ShopPermission.Checkout) ||
+            !workspaceServerVerified.value || auth.currentUser?.uid != member.uid) return clearPrimaryApprovalIntent()
+        val binding = PrimaryApprovalIntentBinding(member.uid,scope,device,revision)
+        // A repeated authority status refresh for the exact same verified phone
+        // must not cancel its disk read or momentarily disable an enabled send.
+        // A different account/scope/revision invalidates the binding immediately.
+        if (!force && primaryApprovalIntentBinding == binding &&
+            (_primaryApprovalIntentReady.value || primaryApprovalIntentJob?.isActive == true)) return
+        clearPrimaryApprovalIntent()
+        primaryApprovalIntentBinding = binding
+        primaryApprovalIntentJob = viewModelScope.launch {
+            fun current() = primaryApprovalIntentBinding == binding && readyShop.value === opened && accessRevision == revision && access.value.membership == member &&
+                auth.currentUser?.uid == member.uid && workspaceServerVerified.value &&
+                _primaryDeviceSetup.value?.scope == scope && _primaryDeviceSetup.value?.deviceCode == device
+            try {
+                val pending = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { primaryApprovalStore.read(member.uid, scope, device) }
+                if (current()) {
+                    _primaryApprovalIntent.value = pending?.let { com.nadim.bikepart.sync.OwnedPrimaryApprovalIntent(member.uid, it) }
+                    _primaryApprovalIntentReady.value = true
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (current()) primaryDeviceSetupError.value = context.getString(R.string.approval_intent_unavailable)
+            }
+        }
+    }
+
+    /** Retain the exact signed request before submitting; retry a previous
+     * intent only with its original payload. Never create or activate stock
+     * authority here, and never return a stale account's submission result. */
+    internal fun requestPrimaryApproval(reason: String,
+        kind: com.nadim.bikepart.sync.PrimaryDeviceApprovalKind = com.nadim.bikepart.sync.PrimaryDeviceApprovalKind.Selection,
+        onSubmitted: (String) -> Unit) {
+        val setup = _primaryDeviceSetup.value ?: return
+        val scope = setup.scope ?: return
+        val device = setup.deviceCode ?: return
+        val member = access.value.membership ?: return
+        if (!approvalHubEnabled || !workspaceServerVerified.value || !_primaryApprovalIntentReady.value ||
+            !setup.enrollmentVerified || member.role == ShopRole.Admin || !member.allows(ShopPermission.Checkout) ||
+            busy.value || approvalBusy.value) return
+        primaryDeviceSetupError.value = null
+        viewModelScope.launch {
+            try {
+                val result = approvalHub(mutating = true) { client ->
+                    check(client.scope == scope)
+                    val signer = requireNotNull(shopSession.primaryCheckoutDevice())
+                    check(signer.publicIdentity.installationId == device)
+                    val existing = primaryApprovalStore.read(member.uid, scope, device)
+                    val request = if (existing != null) {
+                        check(existing.reason == reason && existing.kind == kind) { "approval-intent-changed" }
+                        existing
+                    } else {
+                        val remote = requireNotNull(setup.remote)
+                        val eligibleState = if (kind == com.nadim.bikepart.sync.PrimaryDeviceApprovalKind.Replacement)
+                            remote.state == "active" else remote.state in setOf("unconfigured", "retired")
+                        check(eligibleState && remote.primaryInstallationId != device)
+                        val label = android.os.Build.MODEL.take(80).filter { it.code !in 0..31 && it.code !in 127..159 &&
+                            it.code !in 0x202a..0x202e && it.code !in 0x2066..0x2069 }.trim().ifBlank { context.getString(R.string.approval_this_phone) }
+                        com.nadim.bikepart.sync.PrimarySelectionApprovalRequest(java.util.UUID.randomUUID().toString(),
+                            scope, device, label, com.nadim.bikepart.sync.PrimarySelectionPrior(remote.state,
+                                remote.authorityEpoch, remote.primaryInstallationId), reason, kind).normalized()
+                    }
+                    val retained = primaryApprovalStore.retain(member.uid, request)
+                    client.create(retained, signer).also { primaryApprovalStore.confirm(member.uid, retained) }
+                }
+                Timber.d("step=approval_submission outcome=verified")
+                onSubmitted(result.request.requestId)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (access.value.membership == member) primaryDeviceSetupError.value = context.getString(R.string.approval_request_unconfirmed)
+                Timber.w("step=approval_submission outcome=retry reason=remote")
+            } finally { refreshPrimaryApprovalIntent(force = true) }
+        }
+    }
+
     private var primaryDeviceSetupJob: Job? = null
 
     private fun publishPrimaryDeviceSetup(next: com.nadim.bikepart.sync.PrimaryDeviceSetupState) {
@@ -391,6 +701,7 @@ class ShopViewModel @Inject internal constructor(
             clearPrimaryLostRecovery()
         _primaryDeviceSetup.value = if (previous?.enrollmentVerified == true && previous.scope == next.scope &&
             previous.deviceCode == next.deviceCode) next.copy(enrollmentVerified = true) else next
+        refreshPrimaryApprovalIntent()
     }
 
     internal fun refreshPrimaryDeviceSetup(clearError: Boolean = false) {
@@ -648,6 +959,9 @@ class ShopViewModel @Inject internal constructor(
         primaryDeviceSetupJob?.cancel()
         clearPrimaryLostRecovery()
         _primaryDeviceSetup.value = null
+        primaryApprovalIntentJob?.cancel()
+        _primaryApprovalIntent.value = null
+        _primaryApprovalIntentReady.value = false
         primaryDeviceSetupError.value = null
         clearCustomerLookup()
         setupJob?.cancel()
@@ -885,19 +1199,6 @@ class ShopViewModel @Inject internal constructor(
 
     private val isAdmin get() = _access.value.membership?.role == ShopRole.Admin
 
-    internal suspend fun updateMembership(uid: String, original: ShopMember, updated: ShopMember) =
-        submitAdminChange(uid) { sharedShop.updateMembership(uid, original, updated) }
-
-    private suspend fun submitAdminChange(uid: String, action: suspend (() -> Boolean) -> Unit) {
-        val current = checkNotNull(readyShop.value)
-        val revision = accessRevision
-        fun active() = isAdmin && access.value.uid == uid && accessRevision == revision &&
-            auth.currentUser?.uid == uid && readyShop.value === current && shopRepository.isCurrent(current)
-        check(active())
-        shopRepository.withRemoteSubmissions(current, ::active) { action(::active) }
-        check(active())
-    }
-
     internal fun can(permission: ShopPermission): Boolean =
         _access.value.membership?.allows(permission) == true
 
@@ -906,6 +1207,10 @@ class ShopViewModel @Inject internal constructor(
     private fun updateAccess(next: ShopAccess) {
         val previous = _access.value
         val changedGrant = previous.uid != next.uid || previous.membership != next.membership
+        if (approvalHubEnabled && previous.uid != next.uid) viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (approvalNotificationStore.clearForeign { auth.currentUser?.uid })
+                com.nadim.bikepart.notifications.ApprovalSystemNotifications.cancelAll(context)
+        }
         if (previous != next) workspaceServerVerified.value = false
         if (changedGrant) {
             accessRevision++

@@ -25,6 +25,8 @@ sealed class Screen : NavKey, java.io.Serializable {
     data object More : Screen()
     @Serializable
     data object GoogleAccount : Screen()
+    @Serializable
+    data object AdminPermissions : Screen()
     /**
      * Serialized navigation compatibility key retained for one compatibility window.
      *
@@ -37,6 +39,14 @@ sealed class Screen : NavKey, java.io.Serializable {
     data object CatalogSync : Screen()
     @Serializable
     data object SyncStatus : Screen()
+    @Serializable
+    data object Approvals : Screen()
+    @Serializable
+    data class ApprovalRequest(val requestId: String) : Screen()
+    @Serializable
+    data object PrimaryReplacementRequest : Screen()
+    @Serializable
+    data object PermissionChangeRequest : Screen()
     @Serializable
     data object AppearanceSettings : Screen()
     @Serializable
@@ -102,7 +112,8 @@ sealed class Screen : NavKey, java.io.Serializable {
 enum class ProductHistoryKind { Corrections, Arrivals, Sales }
 
 @Suppress("DEPRECATION")
-internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Boolean = BuildConfig.PRIMARY_CHECKOUT_RUNTIME): Boolean {
+internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Boolean = BuildConfig.PRIMARY_CHECKOUT_RUNTIME,
+    approvalHubEnabled: Boolean = BuildConfig.BUILD_TYPE == "debug" && primaryCheckoutEnabled): Boolean {
     if (screen == Screen.GoogleAccount) return true
     if (this == null) return false
     if (role == ShopRole.PendingApproval) return false
@@ -121,8 +132,12 @@ internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Bool
             BuildConfig.PRODUCT_TEMPLATES_ENABLED && allows(ShopPermission.EditProducts)
         Screen.Create, Screen.Edit, Screen.Fields, Screen.Categories, is Screen.CategoryDetail, Screen.FindingLookups ->
             allows(ShopPermission.EditProducts)
+        Screen.Approvals, is Screen.ApprovalRequest -> approvalHubEnabled
+        Screen.PermissionChangeRequest -> approvalHubEnabled && role in setOf(ShopRole.Owner, ShopRole.Staff)
+        Screen.PrimaryReplacementRequest -> approvalHubEnabled && primaryCheckoutEnabled && role != ShopRole.Admin && allows(ShopPermission.Checkout)
         Screen.CatalogSync, Screen.SyncStatus -> role == ShopRole.Admin ||
             (primaryCheckoutEnabled && mayRegisterPrimaryDevice())
+        Screen.AdminPermissions -> approvalHubEnabled && role == ShopRole.Admin
         Screen.DeveloperOption, Screen.Backups, Screen.Labels, Screen.PrinterSettings -> role == ShopRole.Admin
         Screen.GoogleAccount -> true
     }

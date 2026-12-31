@@ -38,14 +38,15 @@ private val primaryScreens = setOf(Screen.Home, Screen.Stock, Screen.Carts, Scre
 private val immediateScreens = setOf(
     Screen.Scan, Screen.Create, Screen.Edit, Screen.TemplateForm,
     Screen.Cart, Screen.CartProducts, Screen.Checkout, Screen.Receipt,
-    Screen.Labels, Screen.Backups, Screen.GoogleAccount, Screen.DeveloperOption,
+    Screen.Labels, Screen.Backups, Screen.GoogleAccount, Screen.AdminPermissions, Screen.DeveloperOption, Screen.Approvals, Screen.PrimaryReplacementRequest, Screen.PermissionChangeRequest,
 )
 
 /** The navigation axis expresses hierarchy, not the order of primary tabs.
  * Camera, payment, sensitive settings and system-owned workflows stay immediate.
  */
 internal fun shopRouteMotion(from: Screen?, to: Screen?, popping: Boolean): ShopRouteMotion = when {
-    from == null || to == null || from == to || from in immediateScreens || to in immediateScreens -> ShopRouteMotion.Snap
+    from == null || to == null || from == to || from in immediateScreens || to in immediateScreens ||
+        from is Screen.ApprovalRequest || to is Screen.ApprovalRequest -> ShopRouteMotion.Snap
     from in primaryScreens && to in primaryScreens -> ShopRouteMotion.Peer
     popping -> ShopRouteMotion.Back
     else -> ShopRouteMotion.Forward

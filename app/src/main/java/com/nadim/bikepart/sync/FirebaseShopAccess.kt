@@ -26,9 +26,7 @@ internal data class ShopMembership(
     val permissions: Set<ShopPermission>,
 ) {
     fun allows(permission: ShopPermission): Boolean =
-        role != ShopRole.PendingApproval &&
-            (role == ShopRole.Admin || (role == ShopRole.Owner && permission == ShopPermission.Checkout) ||
-                permission in permissions)
+        PermissionRegistry.allowsMembership(role, permissions, permission)
 }
 
 internal class FirebaseSession(

@@ -83,6 +83,18 @@ class ShopPermissionsTest {
         assertTrue(granted.allows(Screen.Receipt))
     }
 
+    @Test fun approvalRoutesRequireExplicitRuntimeAndActiveMembershipNotCheckoutPermission() {
+        val owner = ShopMembership("owner", ShopRole.Owner, emptySet())
+        val staff = ShopMembership("staff", ShopRole.Staff, emptySet())
+        val pending = ShopMembership("pending", ShopRole.PendingApproval, ShopPermission.entries.toSet())
+        for (route in listOf(Screen.Approvals, Screen.ApprovalRequest("synthetic"))) {
+            assertTrue(owner.allows(route, false, true))
+            assertTrue(staff.allows(route, false, true))
+            assertFalse(owner.allows(route, true, false))
+            assertFalse(pending.allows(route, true, true))
+        }
+    }
+
     @Test fun primaryModeSyncStatusDoesNotGrantAdministrativeRoutes() {
         val admin = ShopMembership("admin", ShopRole.Admin, emptySet())
         val owner = ShopMembership("owner", ShopRole.Owner, emptySet())

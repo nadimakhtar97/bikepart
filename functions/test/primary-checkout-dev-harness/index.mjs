@@ -3,6 +3,8 @@ import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
 import { makePrimaryCheckoutCallables } from '../../src/primary-checkout-callable.mjs'
+import { makeAdminGrantCallable } from '../../src/admin-grant-callable.mjs'
+import { makeApprovalCallables } from '../../src/approval-callable.mjs'
 
 const projectId='demo-bikepart-ci',shopId='bikepart-shop'
 if(process.env.FUNCTIONS_EMULATOR!=='true'||process.env.GCLOUD_PROJECT!==projectId||
@@ -48,3 +50,20 @@ export const primaryCheckoutLostCountPage=handlers.primaryCheckoutLostCountPage
 export const primaryCheckoutBeginLostVerification=handlers.primaryCheckoutBeginLostVerification
 
 export const primaryCheckoutVerifyLostPage=handlers.primaryCheckoutVerifyLostPage
+
+
+// Approval UI is exercised only in the same strictly local dev harness.
+const approvals=makeApprovalCallables({config:{projectId,shopId},db:getFirestore(app),auth:getAuth(app),allowRevisionlessTransition:true})
+export const approvalHubCreate=approvals.approvalHubCreate
+export const approvalHubCreateShopAccess=approvals.approvalHubCreateShopAccess
+export const approvalHubCreatePermissionChange=approvals.approvalHubCreatePermissionChange
+export const approvalHubDecision=approvals.approvalHubDecision
+export const approvalHubCancel=approvals.approvalHubCancel
+export const approvalHubDetail=approvals.approvalHubDetail
+export const approvalHubList=approvals.approvalHubList
+
+export const approvalHubBindNotificationBegin=approvals.approvalHubBindNotificationBegin
+export const approvalHubBindNotificationFinish=approvals.approvalHubBindNotificationFinish
+
+// Local synthetic grant writer only; no hosted deployment entrypoint.
+export const iamUpdateGrant=makeAdminGrantCallable({config:{projectId,shopId,grantWriterProtocol:1,allowRevisionlessTransition:true},db:getFirestore(app),auth:getAuth(app)})

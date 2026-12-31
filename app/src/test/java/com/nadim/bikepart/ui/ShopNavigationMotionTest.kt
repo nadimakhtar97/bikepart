@@ -23,6 +23,12 @@ class ShopNavigationMotionTest {
         }
     }
 
+    @Test fun approvalRoutesNeverAnimateProtectedRequestBetweenDestinations() {
+        assertEquals(ShopRouteMotion.Snap, shopRouteMotion(Screen.More, Screen.Approvals, popping = false))
+        assertEquals(ShopRouteMotion.Snap, shopRouteMotion(Screen.Approvals, Screen.ApprovalRequest("synthetic"), popping = false))
+        assertEquals(ShopRouteMotion.Snap, shopRouteMotion(Screen.ApprovalRequest("synthetic"), Screen.Approvals, popping = true))
+    }
+
     @Test fun selectedPrimaryTabTapIsNotAReEntryButExplicitSearchCanStillNavigate() {
         assertFalse(shouldSelectPrimaryTab(Screen.Stock, Screen.Stock, Screen.Stock))
         assertTrue(shouldSelectPrimaryTab(Screen.Home, Screen.Home, Screen.Stock))

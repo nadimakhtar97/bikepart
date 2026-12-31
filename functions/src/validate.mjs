@@ -1,4 +1,5 @@
 import { nfkc } from './nfkc.mjs'
+import { legacyKnownRoleAllowsPermission } from './permission-registry.mjs'
 import { createHash } from 'node:crypto'
 import { decimal } from './lww.mjs'
 import unicode from './unicode16-fold.json' with {type:'json'}
@@ -243,8 +244,10 @@ export function validateRequest(r, now = Date.now()) {
   return r
 }
 export function canWrite(member, audience) {
-  if (!member?.active || !['admin','owner','staff'].includes(member.role)) return false
-  return member.role === 'admin' || audience === 'public' && Array.isArray(member.permissions) && member.permissions.includes('editProducts')
+  // Keep the historical active-field test and Admin-only private audience boundary.
+  // Strict membership shape/revision migration is a distinct reviewed change.
+  return !!member?.active && legacyKnownRoleAllowsPermission(member.role, member.permissions, 'editProducts') &&
+    (member.role === 'admin' || audience === 'public')
 }
 export function validateHead(key, audience, fields) {
   validateFields(key, audience, fields)

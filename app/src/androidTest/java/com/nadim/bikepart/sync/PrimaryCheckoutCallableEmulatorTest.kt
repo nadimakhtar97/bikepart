@@ -69,8 +69,8 @@ class PrimaryCheckoutCallableEmulatorTest {
                 val ownerClient = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutHttpTransport(owner, ownerUid, project, functionPort))
                 val adminClient = PrimaryCheckoutClient(scope, adminUid, PrimaryCheckoutHttpTransport(admin, adminUid, project, functionPort))
                 val ownerTransport = PrimaryCheckoutHttpTransport(owner, ownerUid, project, functionPort)
-                val signer = verifyDeviceSetup(localShop, scope, alias, ownerApp, owner, ownerUid, adminUid,
-                    firestorePort, ownerClient, adminClient, ownerTransport)
+                val signer = verifyDeviceSetup(localShop, scope, alias, ownerApp, owner, admin, ownerUid, adminUid,
+                    firestorePort, functionPort, ownerClient, adminClient, ownerTransport)
                 val member = ShopMembership(ownerUid, ShopRole.Owner, setOf(ShopPermission.EditProducts))
                 val category = localShop.snapshot().categories.first()
                 val generation = "$root/liveGenerations/${scope.liveEpoch}"
@@ -1220,7 +1220,7 @@ class PrimaryCheckoutCallableEmulatorTest {
     }
 
     private suspend fun verifyDeviceSetup(localShop: Shop, scope: PrimaryCheckoutScope, alias: String,
-        ownerApp: FirebaseApp, owner: FirebaseAuth, ownerUid: String, adminUid: String, firestorePort: Int,
+        ownerApp: FirebaseApp, owner: FirebaseAuth, admin: FirebaseAuth, ownerUid: String, adminUid: String, firestorePort: Int, functionPort: Int,
         ownerClient: PrimaryCheckoutClient, adminClient: PrimaryCheckoutClient,
         ownerTransport: PrimaryCheckoutHttpTransport): PrimaryCheckoutDeviceSigner {
         assertEquals("unconfigured", ownerClient.status().state)
@@ -1250,8 +1250,47 @@ class PrimaryCheckoutCallableEmulatorTest {
             }
             try {
                 withTimeout(10_000) { wakes.receive() } // verified absent initial document
-                val selected = adminSetup.select(localShop, installation) { true }
-                withTimeout(10_000) { wakes.receive() } // actual commit from another login
+                val ownerApprovalTransport = PrimaryCheckoutHttpTransport(owner, ownerUid, project, functionPort, SignedCallableFamily.ApprovalHub)
+                val adminApprovalTransport = PrimaryCheckoutHttpTransport(admin, adminUid, project, functionPort, SignedCallableFamily.ApprovalHub)
+                val ownerApproval = ApprovalHubClient(scope, ownerUid, ownerApprovalTransport)
+                val adminApproval = ApprovalHubClient(scope, adminUid, adminApprovalTransport)
+                val request = PrimarySelectionApprovalRequest(UUID.randomUUID().toString(), scope, installation,
+                    "Synthetic / दुकान phone", PrimarySelectionPrior("unconfigured", null, null), "Counter \"setup\" / टेस्ट")
+                val lostRequest = ApprovalHubClient(scope, ownerUid, PrimaryCheckoutTransport { action, data ->
+                    ownerApprovalTransport.call(action, data)
+                    throw PrimaryCheckoutFailure("retry")
+                })
+                val intentRoot = java.io.File(context.noBackupFilesDir, "synthetic-approval-intent-" + UUID.randomUUID())
+                val store = PrimaryApprovalSubmissionStore(intentRoot)
+                val pending = try {
+                    val retained = store.retain(ownerUid, request)
+                    assertTrue(runCatching { lostRequest.create(retained, signer) }.isFailure)
+                    // Construct a new store, as after process death. Retry the
+                    // exact retained bytes rather than generating another ID.
+                    val restarted = PrimaryApprovalSubmissionStore(intentRoot)
+                    val original = requireNotNull(restarted.read(ownerUid, scope, installation))
+                    assertEquals(retained, original)
+                    ownerApproval.create(original, signer).also {
+                        restarted.confirm(ownerUid, original)
+                        assertNull(restarted.read(ownerUid, scope, installation))
+                    }
+                } finally { intentRoot.deleteRecursively() }
+                assertEquals("PENDING", pending.status)
+                assertEquals(request.requestId, pending.request.requestId)
+                assertEquals("unconfigured", ownerClient.status().state)
+                assertTrue(adminApproval.list("review", null, 10).items.any { it.request.requestId == request.requestId })
+                assertEquals("approval-denied", (runCatching { ownerApproval.review(request.requestId, pending.revision, "APPROVED", "") }
+                    .exceptionOrNull() as PrimaryCheckoutFailure).reason)
+                val approved = adminApproval.review(request.requestId, pending.revision, "APPROVED", "")
+                assertEquals("APPROVED", approved.status)
+                assertEquals("COMPLETED", approved.effect.state)
+                assertEquals("preparing", approved.effect.primaryState)
+                assertEquals(1L, approved.effect.authorityEpoch)
+                assertEquals(approved, adminApproval.review(request.requestId, pending.revision, "APPROVED", ""))
+                assertEquals("APPROVED", ownerApproval.detail(request.requestId).status)
+                assertTrue(!localShop.hasLocalPrimaryAuthority())
+                withTimeout(10_000) { wakes.receive() } // disposition committed with the same primary wake
+                val selected = adminSetup.select(localShop, installation) { true } // direct path remains idempotent
                 requireNotNull(selected.remote)
             } finally { listener.cancelAndJoin(); wakes.close() }
         }

@@ -32,13 +32,16 @@ internal fun MoreScreen(
     showDeveloper: Boolean = com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release",
     onVersionTap: (() -> Unit)? = null,
     primaryCheckoutEnabled: Boolean = com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME,
+    onApprovals: (() -> Unit)? = null,
+    onPermissionChange: (() -> Unit)? = null,
 ) {
     val access = LocalShopMembership.current
     val showSync = access.allows(Screen.SyncStatus, primaryCheckoutEnabled)
     ShopSectionHeader(stringResource(R.string.settings_app_sync))
     val showPrinter = access.allows(Screen.PrinterSettings)
     val accountIndex = if (showPrinter) 2 else 1
-    val accountRowCount = accountIndex + if (showSync) 2 else 1
+    val accountRowCount = accountIndex + (if (showSync) 2 else 1) +
+        (if (onApprovals != null) 1 else 0) + (if (onPermissionChange != null) 1 else 0)
     ShopListGroup {
         ShopListRow(
             title = stringResource(R.string.more_appearance),
@@ -79,6 +82,21 @@ internal fun MoreScreen(
             onClick = onSyncStatus,
             showChevron = true,
             wrapText = true,
+        )
+        if (onApprovals != null) ShopListRow(
+            title = stringResource(R.string.approval_notifications),
+            supporting = stringResource(R.string.approval_more_supporting),
+            position = ShopListPosition(accountRowCount - 1 - if (onPermissionChange != null) 1 else 0, accountRowCount),
+            icon = R.drawable.ic_notifications,
+            enabled = !busy,
+            onClick = onApprovals,
+            showChevron = true,
+            wrapText = true,
+        )
+        if (onPermissionChange != null) ShopListRow(
+            title = stringResource(R.string.permission_change_title), supporting = stringResource(R.string.permission_change_more_supporting),
+            position = ShopListPosition(accountRowCount - 1, accountRowCount),icon = R.drawable.ic_person,enabled = !busy,
+            onClick = onPermissionChange,showChevron = true,wrapText = true,
         )
     }
     updates()

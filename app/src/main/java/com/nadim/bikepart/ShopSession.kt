@@ -23,6 +23,8 @@ import com.nadim.bikepart.sync.ShopMembership
 import com.nadim.bikepart.sync.PhoneSetupDownloader
 import com.nadim.bikepart.sync.VerifiedShop
 import com.nadim.bikepart.sync.VerifiedShopReader
+import com.nadim.bikepart.sync.ApprovalHubClient
+import com.nadim.bikepart.sync.SignedCallableFamily
 import com.nadim.bikepart.sync.PrimaryCheckoutClient
 import com.nadim.bikepart.sync.PrimaryCheckoutConnection
 import com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner
@@ -62,6 +64,13 @@ internal interface ShopSession {
      * flag is disabled. Only explicit local/test sessions may use local sale. */
     val sharedCheckoutShop: Boolean get() = false
     val primaryCheckoutEnabled: Boolean get() = false
+    val approvalHubEnabled: Boolean get() = false
+    fun approvalHubClient(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): ApprovalHubClient? = null
+    fun pendingShopAccessApprovalClient(uid: String, current: () -> Boolean): com.nadim.bikepart.sync.PendingShopAccessApprovalClient? = null
+    val adminGrantEnabled: Boolean get() = false
+    fun adminGrantBinding(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): com.nadim.bikepart.sync.AdminGrantSessionBinding? = null
     fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> = emptyFlow()
     fun primaryCheckoutDevice(): PrimaryCheckoutDeviceSigner? = null
     fun createPrimaryCheckoutDevice(): PrimaryCheckoutDeviceSigner = error("Primary checkout is not available")
@@ -104,6 +113,62 @@ internal class DefaultShopSession @Inject constructor(
     // Explicitly gated until matching reviewed Functions/rules are activated.
     // A disabled gate is not permission to return to legacy stock writes.
     override val primaryCheckoutEnabled get() = BuildConfig.PRIMARY_CHECKOUT_RUNTIME
+
+    // These UI routes are deliberate local-only development surfaces until
+    // the separately reviewed hosted approval protocol exists.
+    override val approvalHubEnabled get() = BuildConfig.BUILD_TYPE == "debug" && primaryCheckoutEnabled
+    override fun approvalHubClient(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): ApprovalHubClient? {
+        if (!approvalHubEnabled || !current() || auth.currentUser?.uid != member.uid) return null
+        val project = FirebaseApp.getInstance().options.projectId ?: return null
+        if (project != "demo-bikepart-ci") return null
+        val scope = PrimaryCheckoutScope(project, sharedShop.shop().id, datasetId, marker.epoch, marker.checkoutRevision)
+        return ApprovalHubClient(scope, member.uid, PrimaryCheckoutHttpTransport(auth, member.uid, project, 5001,
+            SignedCallableFamily.ApprovalHub))
+    }
+
+    override fun pendingShopAccessApprovalClient(uid: String, current: () -> Boolean): com.nadim.bikepart.sync.PendingShopAccessApprovalClient? {
+        // Pending users do not have a Room workspace, a private live marker,
+        // or a checkout grant. The server derives the scope for this API.
+        if (!approvalHubEnabled || !current() || auth.currentUser?.uid != uid) return null
+        val project = FirebaseApp.getInstance().options.projectId ?: return null
+        if (project != "demo-bikepart-ci") return null
+        return com.nadim.bikepart.sync.PendingShopAccessApprovalClient(PrimaryCheckoutHttpTransport(auth, uid, project,
+            5001, SignedCallableFamily.ApprovalHub))
+    }
+
+    // The complete mediated writer is deliberately local-only until matching
+    // Rules are deployed first, then the separately approved hosted protocol.
+    override val adminGrantEnabled get() = approvalHubEnabled
+
+    override fun adminGrantBinding(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean): com.nadim.bikepart.sync.AdminGrantSessionBinding? {
+        if(!adminGrantEnabled || !current() || member.role!=com.nadim.bikepart.sync.ShopRole.Admin ||
+            auth.currentUser?.uid!=member.uid)return null
+        val project=FirebaseApp.getInstance().options.projectId ?: return null
+        if(project!="demo-bikepart-ci")return null
+        // The synthetic local integration harness explicitly allows initial
+        // revisionless fixture members. Hosted transition is a separate gate.
+        val context=com.nadim.bikepart.sync.AdminGrantContext(project,sharedShop.shop().id,member.uid,
+            datasetId,marker.epoch,revisionlessTransitionVerified=true)
+        val client=com.nadim.bikepart.sync.AdminGrantClient(context,
+            com.nadim.bikepart.sync.AdminGrantHttpTransport(auth,context,current,5001))
+        return com.nadim.bikepart.sync.AdminGrantSessionBinding(context,client,
+            listMembers={
+                check(current())
+                val result=sharedShop.memberships().awaitResult()
+                check(current() && !result.metadata.isFromCache && !result.metadata.hasPendingWrites())
+                result.documents.map {
+                    requireNotNull(com.nadim.bikepart.sync.projectVerifiedAdminGrantMember(it,context.revisionlessTransitionVerified))
+                }
+            },
+            readMember={ uid ->
+                check(current())
+                val result=sharedShop.membershipDocument(uid).get(Source.SERVER).awaitResult()
+                check(current())
+                com.nadim.bikepart.sync.projectVerifiedAdminGrantMember(result,context.revisionlessTransitionVerified)
+            })
+    }
 
     override fun primaryCheckoutWake(member: ShopMembership, current: () -> Boolean): Flow<Unit> =
         if (!primaryCheckoutEnabled) emptyFlow()

@@ -1,0 +1,27 @@
+name: IAM permission contract
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  permission-contract:
+    name: IAM contract validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: functions/.node-version
+          package-manager-cache: false
+      - name: Refuse generated candidate drift and check capability parity
+        run: |
+          node tools/iam/generate-permission-registry.mjs --check
+          node --test tools/iam/*.test.mjs

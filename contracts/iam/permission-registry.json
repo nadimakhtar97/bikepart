@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "categories": ["catalog", "stock", "sales"],
+  "roles": [
+    {
+      "id": "admin",
+      "kotlinName": "Admin",
+      "allowsActiveMembership": true,
+      "acceptsExplicitGrants": false,
+      "defaultPermissions": ["editProducts", "receiveStock", "correctStock", "checkout", "readSales"]
+    },
+    {
+      "id": "owner",
+      "kotlinName": "Owner",
+      "allowsActiveMembership": true,
+      "acceptsExplicitGrants": true,
+      "defaultPermissions": ["checkout"]
+    },
+    {
+      "id": "staff",
+      "kotlinName": "Staff",
+      "allowsActiveMembership": true,
+      "acceptsExplicitGrants": true,
+      "defaultPermissions": []
+    },
+    {
+      "id": "pendingApproval",
+      "kotlinName": "PendingApproval",
+      "allowsActiveMembership": false,
+      "acceptsExplicitGrants": false,
+      "defaultPermissions": []
+    }
+  ],
+  "permissions": [
+    {
+      "id": "editProducts",
+      "kotlinName": "EditProducts",
+      "category": "catalog",
+      "androidLabel": "shop_grant_edit_products",
+      "requestable": true,
+      "grantedBy": ["admin"]
+    },
+    {
+      "id": "receiveStock",
+      "kotlinName": "ReceiveStock",
+      "category": "stock",
+      "androidLabel": "shop_grant_receive_stock",
+      "requestable": true,
+      "grantedBy": ["admin"]
+    },
+    {
+      "id": "correctStock",
+      "kotlinName": "CorrectStock",
+      "category": "stock",
+      "androidLabel": "shop_grant_correct_stock",
+      "requestable": true,
+      "grantedBy": ["admin"]
+    },
+    {
+      "id": "checkout",
+      "kotlinName": "Checkout",
+      "category": "sales",
+      "androidLabel": "shop_grant_checkout",
+      "requestable": true,
+      "grantedBy": ["admin"]
+    },
+    {
+      "id": "readSales",
+      "kotlinName": "ReadSales",
+      "category": "sales",
+      "androidLabel": "shop_grant_read_sales",
+      "requestable": true,
+      "grantedBy": ["admin"]
+    }
+  ]
+}

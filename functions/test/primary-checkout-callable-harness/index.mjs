@@ -3,13 +3,15 @@ import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
 import { makePrimaryCheckoutCallables } from '../../src/primary-checkout-callable.mjs'
+import { makeApprovalCallables } from '../../src/approval-callable.mjs'
 
 const projectId='demo-bikepart-permissions',shopId='primary-checkout-callable-shop'
 if(process.env.FUNCTIONS_EMULATOR!=='true'||process.env.GCLOUD_PROJECT!==projectId||
   !/^(127\.0\.0\.1|localhost):\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||
   !/^(127\.0\.0\.1|localhost):\d+$/.test(process.env.FIREBASE_AUTH_EMULATOR_HOST??''))throw new Error('local emulator required')
 const app=initializeApp({projectId})
-const handlers=makePrimaryCheckoutCallables({config:{projectId,shopId},db:getFirestore(app),auth:getAuth(app)})
+const options={config:{projectId,shopId},db:getFirestore(app),auth:getAuth(app)}
+const handlers=makePrimaryCheckoutCallables(options)
 export const primaryCheckoutBeginEnrollment=handlers.primaryCheckoutBeginEnrollment
 export const primaryCheckoutFinishEnrollment=handlers.primaryCheckoutFinishEnrollment
 export const primaryCheckoutPrepareAuthority=handlers.primaryCheckoutPrepareAuthority
@@ -47,3 +49,16 @@ export const primaryCheckoutLostCountPage=handlers.primaryCheckoutLostCountPage
 export const primaryCheckoutBeginLostVerification=handlers.primaryCheckoutBeginLostVerification
 
 export const primaryCheckoutVerifyLostPage=handlers.primaryCheckoutVerifyLostPage
+
+// The same local-only identity and project guard applies to Approval Hub.
+const approvals=makeApprovalCallables({...options,allowRevisionlessTransition:true})
+export const approvalHubCreate=approvals.approvalHubCreate
+export const approvalHubCreateShopAccess=approvals.approvalHubCreateShopAccess
+export const approvalHubCreatePermissionChange=approvals.approvalHubCreatePermissionChange
+export const approvalHubDecision=approvals.approvalHubDecision
+export const approvalHubCancel=approvals.approvalHubCancel
+export const approvalHubDetail=approvals.approvalHubDetail
+export const approvalHubList=approvals.approvalHubList
+
+export const approvalHubBindNotificationBegin=approvals.approvalHubBindNotificationBegin
+export const approvalHubBindNotificationFinish=approvals.approvalHubBindNotificationFinish
