@@ -103,6 +103,7 @@ internal fun CashCheckout(
             onValueChange = { cash = it; onChange() },
             label = stringResource(R.string.cash_received),
             enabled = !busy,
+            supporting = tenderError,
             error = tenderError,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )

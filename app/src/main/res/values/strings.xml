@@ -340,7 +340,9 @@
         <item quantity="other">Current stock allows up to %1$s pieces</item>
     </plurals>
     <string name="cart_stock_remaining">You can add up to %1$s more pieces</string>
-    <string name="cart_stock_reduced">%1$s reduced to %2$s pieces because stock changed</string>
+    <string name="cart_stock_changes">Stock changed</string>
+    <string name="cart_stock_reduced_unknown_product">A product</string>
+    <string name="cart_stock_reduced">%1$s reduced to %2$s because stock changed</string>
     <string name="cart_stock_removed">%1$s removed because it went out of stock</string>
     <string name="cart_stock_dismiss">Dismiss stock changes</string>
     <string name="cart_saved_total">Saved draft total: ₹%s</string>
