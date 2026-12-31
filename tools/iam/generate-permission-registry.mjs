@@ -135,10 +135,21 @@ function renderNode(registry) {
 const roles = ${JSON.stringify(registry.roles, null, 2)}
 const permissions = ${JSON.stringify(registry.permissions, null, 2)}
 const knownIds = new Set(permissions.map(permission => permission.id))
+const permissionById = new Map(permissions.map(permission => [permission.id, permission]))
 const roleById = new Map(roles.map(role => [role.id, role]))
 
 export function isKnownPermission(id) {
   return knownIds.has(id)
+}
+
+// Registry metadata is not authorization. Callers still check current actor,
+// role, member revision, and explicit resource/domain boundaries.
+export function isRequestablePermission(id) {
+  return permissionById.get(id)?.requestable === true
+}
+
+export function mayGrantPermission(roleId, id) {
+  return permissionById.get(id)?.grantedBy.includes(roleId) === true
 }
 
 // Phase 2A compatibility bridge only. The domain must perform its existing active-member

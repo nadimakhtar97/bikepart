@@ -220,3 +220,17 @@ test('Rules runtime contains the exact generated fragment and can preserve unrel
   const extra = source.replace("rules_version = '2';", "// unrelated comment\nrules_version = '2';")
   assert.equal(renderRulesFile(extra, fragment), extra)
 })
+
+test('generated Node requestability and grantor metadata agree with reviewed contract and deny unknown IDs',async()=>{
+  const candidate=await getCandidate(),runtime=await import('../../functions/src/permission-registry.mjs')
+  for(const api of [candidate,runtime]) {
+    for(const permission of getRegistry().permissions) {
+      assert.equal(api.isRequestablePermission(permission.id),permission.requestable)
+      for(const role of roles) assert.equal(api.mayGrantPermission(role,permission.id),permission.grantedBy.includes(role))
+    }
+    for(const invalid of [null,'unknown','__proto__',[],42]) {
+      assert.equal(api.isRequestablePermission(invalid),false)
+      assert.equal(api.mayGrantPermission('admin',invalid),false)
+    }
+  }
+})

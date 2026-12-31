@@ -173,3 +173,74 @@ test('namespaced receipt and event must agree with exact trusted provenance',asy
   assert.equal((await g.run(command)).grantRevision,2)
   assert.ok(g.docs.has('memberGrantOperations/direct-'+command.mutationId))
 })
+
+const deltaCommand={...command,intent:{kind:'APPROVE_PERMISSION_CHANGE',role:'staff',priorPermissions:['readSales'],permissionIds:['checkout','receiveStock']}}
+const deltaOptions={provenance:approvalProvenance}
+
+test('approved delta adds exact missing canonical permission IDs without replacing existing grants',async()=>{
+  const f=fixture({active:true,role:'staff',permissions:['readSales'],grantRevision:1,displayName:'Fixture'})
+  const result=await f.run(deltaCommand,deltaOptions)
+  assert.deepEqual(result,{role:'staff',active:true,permissions:['checkout','readSales','receiveStock'],grantRevision:2})
+  assert.deepEqual(f.docs.get('members/subject'),{...result,displayName:'Fixture'})
+  assert.deepEqual(await f.run({...deltaCommand,intent:{...deltaCommand.intent,permissionIds:['receiveStock','checkout']}},deltaOptions),result)
+  assert.equal(f.docs.size,4)
+  await denied(f,{...deltaCommand,intent:{...deltaCommand.intent,permissionIds:['correctStock']}},'mutation-id-conflict',deltaOptions)
+  await denied(f,{...deltaCommand,intent:{...deltaCommand.intent,priorPermissions:[]}},'mutation-id-conflict',deltaOptions)
+})
+
+test('approved delta denies inherited/current/unknown/duplicate/empty grants and unrelated intent fields',async()=>{
+  for(const intent of [
+    {...deltaCommand.intent,permissionIds:[]},
+    {...deltaCommand.intent,permissionIds:['checkout','checkout']},
+    {...deltaCommand.intent,permissionIds:['unknown']},
+    {...deltaCommand.intent,permissionIds:['readSales','checkout']},
+    {...deltaCommand.intent,role:'owner',priorPermissions:[],permissionIds:['checkout']},
+    {...deltaCommand.intent,role:'admin'},
+    {...deltaCommand.intent,active:false},
+    {...deltaCommand.intent,permissions:[]},
+    {...deltaCommand.intent,priorPermissions:['readSales','readSales']},
+  ]) {
+    const f=fixture({active:true,role:'staff',permissions:['readSales'],grantRevision:1})
+    await denied(f,{...deltaCommand,intent},'invalid-command',deltaOptions);assert.equal(f.docs.size,2)
+  }
+  await denied(fixture(),deltaCommand,'invalid-provenance')
+  const owner=fixture({active:true,role:'owner',permissions:['checkout','readSales'],grantRevision:1})
+  const ownerDelta={...deltaCommand,intent:{kind:'APPROVE_PERMISSION_CHANGE',role:'owner',priorPermissions:['readSales','checkout'],permissionIds:['receiveStock']}}
+  assert.deepEqual(await owner.run(ownerDelta,deltaOptions),{role:'owner',active:true,permissions:['checkout','readSales','receiveStock'],grantRevision:2})
+})
+
+test('approved delta checks the exact current role/activity/revision and prior explicit set before any write',async()=>{
+  for(const [member,code] of [
+    [{active:false,role:'staff',permissions:['readSales'],grantRevision:1},'denied'],
+    [{active:true,role:'owner',permissions:['readSales'],grantRevision:1},'stale-grants'],
+    [{active:true,role:'staff',permissions:['readSales'],grantRevision:2},'stale-revision'],
+    [{active:true,role:'staff',permissions:[],grantRevision:1},'stale-grants'],
+    [{active:true,role:'staff',permissions:['readSales','checkout'],grantRevision:1},'stale-grants'],
+    [{active:true,role:'admin',permissions:['readSales'],grantRevision:1},'denied'],
+    [{active:false,role:'pendingApproval',permissions:[],grantRevision:1},'denied']
+  ]) {
+    const f=fixture(member);await denied(f,deltaCommand,code,deltaOptions);assert.equal(f.docs.size,2)
+  }
+  const legacy=fixture({active:true,role:'staff',permissions:['readSales']})
+  await denied(legacy,{...deltaCommand,expectedGrantRevision:0},'invalid-revision',deltaOptions)
+  assert.equal((await legacy.run({...deltaCommand,expectedGrantRevision:0},{...deltaOptions,allowRevisionlessTransition:true})).grantRevision,1)
+})
+
+test('transaction preflight performs all reads and no writes until explicit single-use commit',async()=>{
+  const {prepareGrantMutation}=await import('../../functions/src/permission-grants.mjs')
+  const docs=new Map([['members/admin',{active:true,role:'admin',permissions:[]}],
+    ['members/subject',{active:true,role:'staff',permissions:['readSales'],grantRevision:1}]])
+  const shop={collection:c=>({doc:id=>c+'/'+id})}
+  let reads=0;const writes=[]
+  const tx={getAll:async(...refs)=>{assert.equal(writes.length,0);reads++;return refs.map(ref=>({exists:docs.has(ref),data:()=>docs.get(ref)}))},
+    update:(ref,value)=>writes.push([ref,value]),create:(ref,value)=>writes.push([ref,value])}
+  const prepared=await prepareGrantMutation(tx,shop,{actorUid:'admin',...deltaCommand},deltaOptions)
+  assert.equal(reads,1);assert.equal(writes.length,0);assert.equal(prepared.replayed,false)
+  assert.deepEqual(prepared.result,{role:'staff',active:true,permissions:['checkout','readSales','receiveStock'],grantRevision:2})
+  assert.throws(()=>prepared.result.permissions.push('correctStock'),TypeError)
+  assert.throws(()=>{prepared.result.role='admin'},TypeError)
+  prepared.commit()
+  assert.equal(writes.length,3)
+  assert.throws(()=>prepared.commit(),e=>e.code==='already-committed')
+  assert.equal(writes.length,3);assert.equal(reads,1)
+})

@@ -66,3 +66,37 @@ test('real local Auth verified applicant admission and revisionless transition a
     }
   } finally {await deleteApp(app)}
 })
+
+test('real local atomic approved delta preflight competes with direct edit without losing old grants',async()=>{
+  const shop=db.doc('shops/'+randomUUID())
+  await shop.collection('members').doc('admin').set({active:true,role:'admin',permissions:[]})
+  const subject=shop.collection('members').doc('member')
+  await subject.set({active:true,role:'staff',permissions:['readSales'],grantRevision:1,displayName:'Synthetic'})
+  const delta={actorUid:'admin',subjectUid:'member',mutationId:randomUUID(),expectedGrantRevision:1,
+    intent:{kind:'APPROVE_PERMISSION_CHANGE',role:'staff',priorPermissions:['readSales'],permissionIds:['checkout']}}
+  const direct={actorUid:'admin',subjectUid:'member',mutationId:randomUUID(),expectedGrantRevision:1,
+    intent:{kind:'DIRECT_EDIT',role:'staff',active:true,permissions:['readSales','receiveStock']}}
+  const {prepareGrantMutation}=await import('../src/permission-grants.mjs')
+  const resultRef=shop.collection('syntheticApprovalResult').doc(delta.mutationId)
+  const runDelta=()=>db.runTransaction(async tx=>{
+    const prepared=await prepareGrantMutation(tx,shop,delta,{provenance:{source:'APPROVAL',requestId:delta.mutationId,decisionRevision:2}})
+    if(prepared.replayed)return prepared.result
+    prepared.commit()
+    tx.create(resultRef,{result:prepared.result})
+    return prepared.result
+  })
+  const runDirect=()=>db.runTransaction(tx=>applyGrantMutation(tx,shop,direct,{provenance:{source:'DIRECT'}}))
+  const results=await Promise.allSettled([runDelta(),runDirect()])
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
+  const winner=results.findIndex(r=>r.status==='fulfilled')
+  const loser=results[1-winner]
+  assert.ok(['stale-grants','stale-revision'].includes(loser.reason.code))
+  const result=results[winner].value
+  assert.equal(result.grantRevision,2)
+  assert.ok(result.permissions.includes('readSales'))
+  assert.deepEqual((await subject.get()).data(),{...result,displayName:'Synthetic'})
+  assert.deepEqual(await (winner===0?runDelta():runDirect()),result)
+  assert.equal((await resultRef.get()).exists,winner===0)
+  assert.equal((await shop.collection('memberGrantOperations').get()).size,1)
+  assert.equal((await shop.collection('memberGrantEvents').get()).size,1)
+})
