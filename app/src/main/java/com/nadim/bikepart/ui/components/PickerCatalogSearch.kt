@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 
 // Compose effect keys compare equality. A new, equal snapshot must not leave a
 // referentially guarded result stuck forever, or do a large list equality on UI.
-private class SnapshotIdentity(val snapshot: ShopSnapshot) {
+internal class SnapshotIdentity(val snapshot: ShopSnapshot) {
     override fun equals(other: Any?): Boolean =
         other is SnapshotIdentity && snapshot === other.snapshot
     override fun hashCode(): Int = System.identityHashCode(snapshot)

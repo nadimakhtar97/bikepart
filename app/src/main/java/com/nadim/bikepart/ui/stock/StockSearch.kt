@@ -72,6 +72,7 @@ import com.nadim.bikepart.ui.components.ErrorSnackbarHost
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.ProductPhoto
 import com.nadim.bikepart.ui.components.ShopChoiceChip
+import com.nadim.bikepart.ui.components.SnapshotIdentity
 import com.nadim.bikepart.ui.components.ShopEmptyState
 import com.nadim.bikepart.ui.components.ShopListGroup
 import com.nadim.bikepart.ui.components.ShopListPosition
@@ -128,8 +129,8 @@ private fun StockSort(order: StockOrder, onSelect: (StockOrder) -> Unit) {
     }
 }
 
-private data class PreparedCatalog(val snapshot: ShopSnapshot, val search: CatalogSearch)
-private data class CatalogResult(val snapshot: ShopSnapshot, val filter: ProductFilter, val order: StockOrder, val products: List<Product>)
+private class PreparedCatalog(val snapshot: ShopSnapshot, val search: CatalogSearch)
+private class CatalogResult(val snapshot: ShopSnapshot, val filter: ProductFilter, val order: StockOrder, val products: List<Product>)
 
 @Composable
 internal fun StockHealthIndicator(product: Product) {
@@ -212,11 +213,15 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
     val filter = ProductFilter(query, category, make?.takeUnless { it == "unknown" }, model, location?.takeUnless { it == "none" }, health,
         make == "unknown", location == "none", if (definition != null && decimal.isNotBlank() && !decimalError) DecimalFilter(requireNotNull(definition), decimal) else null)
     LaunchedEffect(filter, order) { limit = 40 }
-    val prepared by produceState<PreparedCatalog?>(null, shop) {
+    // A sync refresh can publish an equal but distinct snapshot. Compose's
+    // structural keys must not leave a referentially checked result stale.
+    val snapshotKey = SnapshotIdentity(shop)
+    val prepared by produceState<PreparedCatalog?>(null, snapshotKey) {
+        value = null
         value = withContext(Dispatchers.Default) { PreparedCatalog(shop, CatalogSearch(shop)) }
     }
     val search = prepared?.takeIf { it.snapshot === shop }?.search
-    val results by produceState<CatalogResult?>(null, search, filter, decimalError, order) {
+    val results by produceState<CatalogResult?>(null, snapshotKey, search, filter, decimalError, order) {
         value = null
         val current = search
         if (current != null) value = withContext(Dispatchers.Default) {
