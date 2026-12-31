@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import com.nadim.bikepart.R
 import com.nadim.bikepart.sync.PrimaryAuthorityStatus
 import com.nadim.bikepart.sync.PrimaryDeviceSetupState
+import com.nadim.bikepart.sync.PrimarySelectionApprovalRequest
 import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.sync.mayRegisterPrimaryDevice
@@ -36,7 +38,10 @@ import com.nadim.bikepart.ui.components.ShopTextField
 @Composable
 internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAccess: Boolean, busy: Boolean,
     error: String?, onRefresh: () -> Unit, onEnroll: () -> Unit, onSelect: (String) -> Unit, onActivate: () -> Unit,
-    onDrain: (PrimaryAuthorityStatus) -> Unit = {}, blockedReason: String? = null) {
+    onDrain: (PrimaryAuthorityStatus) -> Unit = {}, blockedReason: String? = null,
+    approvalEnabled: Boolean = false, pendingApproval: PrimarySelectionApprovalRequest? = null,
+    approvalIntentReady: Boolean = true, onRequestPrimaryApproval: ((String) -> Unit)? = null,
+    onOpenApprovals: (() -> Unit)? = null) {
     val member = LocalShopMembership.current ?: return
     val context = LocalContext.current
     val code = state?.deviceCode
@@ -48,6 +53,14 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
     var confirmCode by rememberSaveable(member.uid, state?.scope, remote?.authorityEpoch, remote?.state) { mutableStateOf<String?>(null) }
     val selecting = admin && online && remote?.state in setOf("unconfigured", "retired")
     val mayDrain = admin && online && remote?.state == "active"
+    val safeSelection = remote?.state in setOf("unconfigured", "retired") && code != remote?.primaryInstallationId
+    val requestVisible = approvalEnabled && !admin && seller && code != null &&
+        (!online || state?.enrollmentVerified == true) &&
+        state?.localReady != true && (pendingApproval != null || safeSelection || remote == null)
+    val canSendApproval = requestVisible && online && approvalIntentReady && state?.enrollmentVerified == true &&
+        (pendingApproval != null || safeSelection)
+    var requestDialog by rememberSaveable(member.uid, code) { mutableStateOf(false) }
+    var requestReason by rememberSaveable(member.uid, code) { mutableStateOf("") }
     var confirmDrain by remember(member.uid, state?.scope, remote?.authorityEpoch, remote?.primaryInstallationId, remote?.state) { mutableStateOf(false) }
     val primaryReady = state?.localReady == true
     val status = when {
@@ -72,12 +85,16 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         if (member.mayRegisterPrimaryDevice()) {
             if (code != null && state?.enrollmentVerified == true) {
-                Text(stringResource(R.string.primary_setup_phone_code), style = MaterialTheme.typography.labelLarge)
-                Text(code, style = MaterialTheme.typography.bodyMedium)
-                ShopSecondaryButton(onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("phone code", code))
-                }, enabled = !busy) { Text(stringResource(R.string.primary_setup_copy_code)) }
+                if (approvalEnabled) {
+                    Text(stringResource(R.string.approval_phone_registered), style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Text(stringResource(R.string.primary_setup_phone_code), style = MaterialTheme.typography.labelLarge)
+                    Text(code, style = MaterialTheme.typography.bodyMedium)
+                    ShopSecondaryButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("phone code", code))
+                    }, enabled = !busy) { Text(stringResource(R.string.primary_setup_copy_code)) }
+                }
             } else if (state != null && !primaryReady) {
                 ShopSecondaryButton(onClick = onEnroll, enabled = !busy && online) {
                     Text(stringResource(R.string.primary_setup_register))
@@ -85,6 +102,15 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
             }
             if (seller && state?.mayActivate == true) ShopPrimaryButton(stringResource(R.string.primary_setup_activate),
                 enabled = !busy && online, onClick = onActivate)
+        }
+        if (requestVisible && onRequestPrimaryApproval != null) ShopPrimaryButton(
+            stringResource(if (pendingApproval != null) R.string.approval_retry_previous else R.string.approval_request_primary),
+            enabled = !busy && (!online || approvalIntentReady), onClick = {
+                requestReason = pendingApproval?.reason ?: requestReason
+                requestDialog = true
+            })
+        if (approvalEnabled && onOpenApprovals != null) ShopSecondaryButton(onClick = onOpenApprovals, enabled = !busy) {
+            Text(stringResource(R.string.approval_view_requests))
         }
         if (mayDrain) ShopSecondaryButton(onClick = { confirmDrain = true }, enabled = !busy) {
             Text(stringResource(R.string.primary_setup_start_drain))
@@ -96,7 +122,11 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
                     style = MaterialTheme.typography.bodyMedium)
         }
         if (online && remote?.state == "retired") Text(stringResource(R.string.primary_setup_retired_help), style = MaterialTheme.typography.bodyMedium)
-        if (selecting) {
+        if (selecting && approvalEnabled) {
+            Text(stringResource(R.string.approval_admin_review_help), style = MaterialTheme.typography.bodyMedium)
+            if (code != null && state?.enrollmentVerified == true && code != remote?.primaryInstallationId)
+                ShopPrimaryButton(stringResource(R.string.primary_setup_use_this_phone), enabled = !busy, onClick = { confirmCode = code })
+        } else if (selecting) {
             if (code != null && state?.enrollmentVerified == true && code != remote?.primaryInstallationId) ShopSecondaryButton(onClick = { targetCode = code },
                 enabled = !busy) { Text(stringResource(R.string.primary_setup_use_this_phone)) }
             ShopTextField(targetCode, { targetCode = it.trim().lowercase() },
@@ -109,6 +139,30 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
             Text(stringResource(R.string.primary_setup_refresh))
         }
     }
+    if (requestDialog && requestVisible && onRequestPrimaryApproval != null) AlertDialog(
+        onDismissRequest = { requestDialog = false },
+        title = { Text(stringResource(if (pendingApproval != null) R.string.approval_retry_previous else R.string.approval_request_primary)) },
+        text = {
+            androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(com.nadim.bikepart.ui.theme.ShopSpacing.content)) {
+                Text(stringResource(R.string.approval_request_explanation))
+                if (!canSendApproval) Text(stringResource(R.string.approval_draft_not_sent), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (pendingApproval != null && verifiedAccess) Text(pendingApproval.reason.ifBlank { stringResource(R.string.approval_no_reason) })
+                else OutlinedTextField(requestReason, { value ->
+                    if (value.length <= 500) requestReason = value.map { if (it.code == 10 || it.code == 13) ' ' else it }.joinToString("")
+                }, label = { Text(stringResource(R.string.approval_reason_optional)) }, modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text(stringResource(R.string.approval_reason_limit)) })
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                requestDialog = false
+                onRequestPrimaryApproval(pendingApproval?.reason ?: requestReason)
+            }, enabled = canSendApproval && !busy) {
+                Text(stringResource(if (pendingApproval != null) R.string.approval_retry_request else R.string.approval_send_request))
+            }
+        },
+        dismissButton = { TextButton(onClick = { requestDialog = false }) { Text(stringResource(R.string.cancel)) } },
+    )
     if (mayDrain && confirmDrain && remote != null) AlertDialog(onDismissRequest = { confirmDrain = false },
         title = { Text(stringResource(R.string.primary_setup_start_drain)) },
         text = { Text(stringResource(R.string.primary_setup_drain_confirmation)) },
@@ -117,7 +171,7 @@ internal fun PrimaryDeviceControls(state: PrimaryDeviceSetupState?, verifiedAcce
         } }, dismissButton = { TextButton(onClick = { confirmDrain = false }) { Text(stringResource(R.string.cancel)) } })
     if (selecting && confirmCode != null) AlertDialog(onDismissRequest = { confirmCode = null },
         title = { Text(stringResource(R.string.primary_setup_select)) },
-        text = { Text(stringResource(R.string.primary_setup_confirm_select, confirmCode.orEmpty())) },
+        text = { Text(if (approvalEnabled) stringResource(R.string.approval_confirm_this_phone) else stringResource(R.string.primary_setup_confirm_select, confirmCode.orEmpty())) },
         confirmButton = { TextButton(onClick = { val confirmed = confirmCode; confirmCode = null; confirmed?.let(onSelect) }, enabled = !busy) {
             Text(stringResource(R.string.primary_setup_confirm))
         } }, dismissButton = { TextButton(onClick = { confirmCode = null }) { Text(stringResource(R.string.cancel)) } })

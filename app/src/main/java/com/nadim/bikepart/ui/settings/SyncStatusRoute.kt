@@ -57,6 +57,11 @@ internal fun SyncStatusRoute(
     accessRechecking: Boolean = false,
     requestDashboard: com.nadim.bikepart.sync.PrimaryRequestDashboard? = null,
     onCancelDashboardRequest: (com.nadim.bikepart.sync.PrimaryRequestDashboardItem) -> Unit = {},
+    approvalEnabled: Boolean = false,
+    pendingApproval: com.nadim.bikepart.sync.PrimarySelectionApprovalRequest? = null,
+    approvalIntentReady: Boolean = true,
+    onRequestPrimaryApproval: ((String) -> Unit)? = null,
+    onOpenApprovals: (() -> Unit)? = null,
 ) {
     val member = LocalShopMembership.current
     val adminCards = member?.role == ShopRole.Admin
@@ -74,7 +79,8 @@ internal fun SyncStatusRoute(
             if (adminCards) PhotoSyncCard(photoStatus, shop.managedPhotoMode, shop.managedPhotoPendingCount)
             if (primaryCheckoutEnabled) {
                 PrimaryDeviceControls(primarySetup, primarySetupVerifiedAccess, busy || lostRecoveryBusy,
-                    primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice, onDrainPrimaryDevice, primarySetupBlockedReason)
+                    primarySetupError, onRefreshPrimarySetup, onEnrollPrimaryDevice, onSelectPrimaryDevice, onActivatePrimaryDevice, onDrainPrimaryDevice, primarySetupBlockedReason,
+                    approvalEnabled, pendingApproval, approvalIntentReady, onRequestPrimaryApproval, onOpenApprovals)
                 PrimaryLostRecoveryControls(primarySetup, primarySetupVerifiedAccess, busy || lostRecoveryBusy,
                     lostRecovery, lostRecoveryFailed, onLostRecovery)
                 PrimaryRequestsCard(requestDashboard?.takeIf { it.member == member && it.datasetId == shop.datasetId },

@@ -94,6 +94,22 @@ private fun JSONObject.approvalScope(): PrimaryCheckoutScope {
     return PrimaryCheckoutScope(approvalString("projectId"), approvalString("shopId"), approvalString("datasetId"),
         approvalString("liveEpoch"), approvalLong("checkoutFence")).also { it.validate() }
 }
+/** Strict wire decoder also used for the private, durable submission intent. */
+internal fun parsePrimarySelectionApprovalRequest(input: JSONObject): PrimarySelectionApprovalRequest {
+    input.approvalExact("requestId", "type", "policyVersion", "scope", "target", "reason")
+    require(input.approvalString("type") == "PRIMARY_DEVICE_SELECTION" && input.approvalLong("policyVersion") == 1L)
+    val target = input.getJSONObject("target")
+    target.approvalExact("installationId", "deviceLabel", "prior")
+    val prior = target.getJSONObject("prior")
+    prior.approvalExact("state", "authorityEpoch", "installationId")
+    return PrimarySelectionApprovalRequest(input.approvalString("requestId"), input.getJSONObject("scope").approvalScope(),
+        target.approvalString("installationId"), target.approvalString("deviceLabel"),
+        PrimarySelectionPrior(prior.approvalString("state"),
+            if (prior.isNull("authorityEpoch")) null else prior.approvalLong("authorityEpoch"),
+            if (prior.isNull("installationId")) null else prior.approvalString("installationId")),
+        input.approvalString("reason")).normalized()
+}
+
 private fun JSONObject.approvalRecord(): ApprovalRecord {
     val required = setOf("schemaVersion", "requestId", "type", "policyVersion", "scope", "target", "reason",
         "requesterUid", "status", "revision", "createdAt", "updatedAt", "expiresAt", "decision", "effect")
@@ -101,15 +117,9 @@ private fun JSONObject.approvalRecord(): ApprovalRecord {
     require(fields.containsAll(required) && fields.all { it in required || it in setOf("lastCommand", "invalidatedReason", "requesterDisplay") })
     require(approvalLong("schemaVersion") == 1L && approvalLong("policyVersion") == 1L &&
         approvalString("type") == "PRIMARY_DEVICE_SELECTION")
-    val target = getJSONObject("target")
-    target.approvalExact("installationId", "deviceLabel", "prior")
-    val priorJson = target.getJSONObject("prior")
-    priorJson.approvalExact("state", "authorityEpoch", "installationId")
-    val request = PrimarySelectionApprovalRequest(approvalString("requestId"), getJSONObject("scope").approvalScope(),
-        target.approvalString("installationId"), target.approvalString("deviceLabel"),
-        PrimarySelectionPrior(priorJson.approvalString("state"),
-            if (priorJson.isNull("authorityEpoch")) null else priorJson.approvalLong("authorityEpoch"),
-            if (priorJson.isNull("installationId")) null else priorJson.approvalString("installationId")), approvalString("reason")).normalized()
+    val request = parsePrimarySelectionApprovalRequest(JSONObject().put("requestId", get("requestId"))
+        .put("type", get("type")).put("policyVersion", get("policyVersion")).put("scope", get("scope"))
+        .put("target", get("target")).put("reason", get("reason")))
     val requester = approvalString("requesterUid").also { require(approvalUid.matches(it)) }
     val status = approvalString("status").also { require(it in setOf("PENDING", "APPROVED", "REJECTED", "CANCELLED", "EXPIRED", "INVALIDATED")) }
     val revision = approvalLong("revision").also { require(it >= 1) }

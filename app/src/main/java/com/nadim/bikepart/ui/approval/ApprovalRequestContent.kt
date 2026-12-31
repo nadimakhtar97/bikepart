@@ -79,6 +79,7 @@ internal fun ApprovalRequestContent(
     onCancel: () -> Unit,
     onActivate: () -> Unit,
     activationComplete: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
 ) {
     var rejectDialog by remember(item.id, item.revision) { mutableStateOf(false) }
     var rejectReason by remember(item.id, item.revision) { mutableStateOf("") }
@@ -114,7 +115,9 @@ internal fun ApprovalRequestContent(
         }
         Scaffold(topBar = {
             ShopRouteAppBar(stringResource(if (canReview) R.string.approval_review_request else R.string.approval_my_request),
-                showBack = true, enabled = !busy)
+                showBack = true, enabled = !busy, actions = onRefresh?.let {
+                    { TextButton(onClick = it, enabled = !busy) { Text(stringResource(R.string.approval_refresh)) } }
+                })
         }, bottomBar = {
             if (!stackActions && (reviewing || cancelling)) Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(ShopSpacing.content)) { decisionButtons() }

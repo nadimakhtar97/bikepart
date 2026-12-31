@@ -199,6 +199,7 @@ internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMemb
                 onCancel = { if (mayCancel) mutate { it.cancel(requestId, record.revision) } },
                 onActivate = { if (mayActivate) model.changePrimaryDeviceSetup(PrimaryDeviceSetupAction.Activate) },
                 activationComplete = activated,
+                onRefresh = { refresh++ },
             )
         }
     }

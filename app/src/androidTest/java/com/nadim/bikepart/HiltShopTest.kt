@@ -66,6 +66,10 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
         current: () -> Boolean) = approvalHubFactory?.invoke(datasetId, marker, member, current)
     var primaryDeviceOverride: com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner? = null
     override fun primaryCheckoutDevice() = primaryDeviceOverride
+    override fun createPrimaryCheckoutDevice() = requireNotNull(primaryDeviceOverride)
+    var primaryConnectionFactory: ((String, LiveMarker, ShopMembership, () -> Boolean) -> com.nadim.bikepart.sync.PrimaryCheckoutConnection?)? = null
+    override fun primaryCheckoutConnection(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean) = primaryConnectionFactory?.invoke(datasetId, marker, member, current)
     var primaryCheckoutRunner: com.nadim.bikepart.sync.PrimaryCheckoutDrainRunner? = null
     override fun primaryCheckoutRunner(datasetId: String, marker: LiveMarker, member: ShopMembership,
         current: () -> Boolean) = primaryCheckoutRunner

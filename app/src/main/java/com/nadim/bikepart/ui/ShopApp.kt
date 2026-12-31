@@ -1080,8 +1080,20 @@ private fun AuthorizedShopApp(
                                             LaunchedEffect(primaryCheckoutEnabled, checkoutAccess, remoteAccessVerified, primaryCheckoutStatus?.state, busy) {
                                                 if (primaryCheckoutEnabled && !busy) model.refreshPrimaryDeviceSetup()
                                             }
-                                            SyncStatusRoute(shop, photoStatus, busy,
+                                            val intent by model.primaryApprovalIntent.collectAsStateWithLifecycle()
+                                            val intentReady by model.primaryApprovalIntentReady.collectAsStateWithLifecycle()
+                                            val pendingApproval = intent?.takeIf { remoteAccessVerified &&
+                                                it.actorUid == membership.uid && it.request.scope == primarySetup?.scope &&
+                                                it.request.installationId == primarySetup?.deviceCode }?.request
+                                            SyncStatusRoute(shop, photoStatus, busy || approvalBusy,
                                                 liveSync, primaryCheckoutEnabled = primaryCheckoutEnabled,
+                                                approvalEnabled = approvalHubEnabled,
+                                                pendingApproval = pendingApproval,
+                                                approvalIntentReady = intentReady,
+                                                onRequestPrimaryApproval = if (approvalHubEnabled) { { reason ->
+                                                    model.requestPrimaryApproval(reason) { navigateTo(Screen.ApprovalRequest(it)) }
+                                                } } else null,
+                                                onOpenApprovals = if (approvalHubEnabled) { { navigateTo(Screen.Approvals) } } else null,
                                                 primarySetup = primarySetup,
                                                 primarySetupVerifiedAccess = checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && remoteAccessVerified,
                                                 accessRechecking = accessRechecking,

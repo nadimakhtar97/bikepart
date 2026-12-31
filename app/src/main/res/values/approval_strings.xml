@@ -54,4 +54,17 @@
     <string name="approval_result_selected_other">The phone was selected.</string>
     <string name="approval_primary_ready">Primary phone ready</string>
     <string name="approval_primary_ready_explanation">Stock verification and activation completed on this phone.</string>
+    <string name="approval_request_primary">Request primary access</string>
+    <string name="approval_retry_previous">Retry previous request</string>
+    <string name="approval_send_request">Send request</string>
+    <string name="approval_retry_request">Retry request</string>
+    <string name="approval_view_requests">View requests</string>
+    <string name="approval_this_phone">This phone</string>
+    <string name="approval_phone_registered">This phone is registered.</string>
+    <string name="approval_request_explanation">An authorized reviewer will review this phone. Selection does not enable checkout until stock is verified and the phone is activated.</string>
+    <string name="approval_draft_not_sent">Not sent. Connect and verify access to submit this request.</string>
+    <string name="approval_request_unconfirmed">Request not confirmed. Retry the original request, or check Notifications.</string>
+    <string name="approval_intent_unavailable">Could not recover the previous request. Check Notifications before retrying.</string>
+    <string name="approval_admin_review_help">Review other phones through Notifications. You can select your own registered phone directly.</string>
+    <string name="approval_confirm_this_phone">Select this registered phone as primary? Verified activation is still required.</string>
 </resources>

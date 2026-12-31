@@ -1260,8 +1260,21 @@ class PrimaryCheckoutCallableEmulatorTest {
                     ownerApprovalTransport.call(action, data)
                     throw PrimaryCheckoutFailure("retry")
                 })
-                assertTrue(runCatching { lostRequest.create(request, signer) }.isFailure)
-                val pending = ownerApproval.create(request, signer)
+                val intentRoot = java.io.File(context.noBackupFilesDir, "synthetic-approval-intent-" + UUID.randomUUID())
+                val store = PrimaryApprovalSubmissionStore(intentRoot)
+                val pending = try {
+                    val retained = store.retain(ownerUid, request)
+                    assertTrue(runCatching { lostRequest.create(retained, signer) }.isFailure)
+                    // Construct a new store, as after process death. Retry the
+                    // exact retained bytes rather than generating another ID.
+                    val restarted = PrimaryApprovalSubmissionStore(intentRoot)
+                    val original = requireNotNull(restarted.read(ownerUid, scope, installation))
+                    assertEquals(retained, original)
+                    ownerApproval.create(original, signer).also {
+                        restarted.confirm(ownerUid, original)
+                        assertNull(restarted.read(ownerUid, scope, installation))
+                    }
+                } finally { intentRoot.deleteRecursively() }
                 assertEquals("PENDING", pending.status)
                 assertEquals(request.requestId, pending.request.requestId)
                 assertEquals("unconfigured", ownerClient.status().state)

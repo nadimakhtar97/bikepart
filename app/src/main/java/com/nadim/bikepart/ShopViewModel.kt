@@ -388,6 +388,88 @@ class ShopViewModel @Inject internal constructor(
         }, { syncCoordinator.scheduleOutboxRecovery() }, { syncCoordinator.scheduleOutboxRecovery() })
     }
 
+    private val primaryApprovalStore by lazy {
+        com.nadim.bikepart.sync.PrimaryApprovalSubmissionStore(java.io.File(context.noBackupFilesDir, "approval-hub-primary-intents"))
+    }
+    private val _primaryApprovalIntent = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.OwnedPrimaryApprovalIntent?>(null)
+    internal val primaryApprovalIntent = _primaryApprovalIntent.asStateFlow()
+    private val _primaryApprovalIntentReady = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val primaryApprovalIntentReady = _primaryApprovalIntentReady.asStateFlow()
+    private var primaryApprovalIntentJob: Job? = null
+
+    private fun refreshPrimaryApprovalIntent() {
+        primaryApprovalIntentJob?.cancel()
+        _primaryApprovalIntent.value = null
+        _primaryApprovalIntentReady.value = false
+        val setup = _primaryDeviceSetup.value ?: return
+        val scope = setup.scope ?: return
+        val device = setup.deviceCode ?: return
+        val member = access.value.membership ?: return
+        val opened = readyShop.value ?: return
+        val revision = accessRevision
+        if (!approvalHubEnabled || member.role == ShopRole.Admin || !member.allows(ShopPermission.Checkout) ||
+            !workspaceServerVerified.value) return
+        primaryApprovalIntentJob = viewModelScope.launch {
+            fun current() = readyShop.value === opened && accessRevision == revision && access.value.membership == member &&
+                auth.currentUser?.uid == member.uid && workspaceServerVerified.value &&
+                _primaryDeviceSetup.value?.scope == scope && _primaryDeviceSetup.value?.deviceCode == device
+            try {
+                val pending = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { primaryApprovalStore.read(member.uid, scope, device) }
+                if (current()) {
+                    _primaryApprovalIntent.value = pending?.let { com.nadim.bikepart.sync.OwnedPrimaryApprovalIntent(member.uid, it) }
+                    _primaryApprovalIntentReady.value = true
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (current()) primaryDeviceSetupError.value = context.getString(R.string.approval_intent_unavailable)
+            }
+        }
+    }
+
+    /** Retain the exact signed request before submitting; retry a previous
+     * intent only with its original payload. Never create or activate stock
+     * authority here, and never return a stale account's submission result. */
+    internal fun requestPrimaryApproval(reason: String, onSubmitted: (String) -> Unit) {
+        val setup = _primaryDeviceSetup.value ?: return
+        val scope = setup.scope ?: return
+        val device = setup.deviceCode ?: return
+        val member = access.value.membership ?: return
+        if (!approvalHubEnabled || !workspaceServerVerified.value || !_primaryApprovalIntentReady.value ||
+            !setup.enrollmentVerified || member.role == ShopRole.Admin || !member.allows(ShopPermission.Checkout) ||
+            busy.value || approvalBusy.value) return
+        primaryDeviceSetupError.value = null
+        viewModelScope.launch {
+            try {
+                val result = approvalHub(mutating = true) { client ->
+                    check(client.scope == scope)
+                    val signer = requireNotNull(shopSession.primaryCheckoutDevice())
+                    check(signer.publicIdentity.installationId == device)
+                    val existing = primaryApprovalStore.read(member.uid, scope, device)
+                    val request = if (existing != null) {
+                        check(existing.reason == reason) { "approval-intent-changed" }
+                        existing
+                    } else {
+                        val remote = requireNotNull(setup.remote)
+                        check(remote.state in setOf("unconfigured", "retired") && remote.primaryInstallationId != device)
+                        val label = android.os.Build.MODEL.take(80).filter { it.code !in 0..31 && it.code !in 127..159 &&
+                            it.code !in 0x202a..0x202e && it.code !in 0x2066..0x2069 }.trim().ifBlank { context.getString(R.string.approval_this_phone) }
+                        com.nadim.bikepart.sync.PrimarySelectionApprovalRequest(java.util.UUID.randomUUID().toString(),
+                            scope, device, label, com.nadim.bikepart.sync.PrimarySelectionPrior(remote.state,
+                                remote.authorityEpoch, remote.primaryInstallationId), reason).normalized()
+                    }
+                    val retained = primaryApprovalStore.retain(member.uid, request)
+                    client.create(retained, signer).also { primaryApprovalStore.confirm(member.uid, retained) }
+                }
+                Timber.d("step=approval_submission outcome=verified")
+                onSubmitted(result.request.requestId)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (access.value.membership == member) primaryDeviceSetupError.value = context.getString(R.string.approval_request_unconfirmed)
+                Timber.w("step=approval_submission outcome=retry reason=remote")
+            } finally { refreshPrimaryApprovalIntent() }
+        }
+    }
+
     private var primaryDeviceSetupJob: Job? = null
 
     private fun publishPrimaryDeviceSetup(next: com.nadim.bikepart.sync.PrimaryDeviceSetupState) {
@@ -399,6 +481,7 @@ class ShopViewModel @Inject internal constructor(
             clearPrimaryLostRecovery()
         _primaryDeviceSetup.value = if (previous?.enrollmentVerified == true && previous.scope == next.scope &&
             previous.deviceCode == next.deviceCode) next.copy(enrollmentVerified = true) else next
+        refreshPrimaryApprovalIntent()
     }
 
     internal fun refreshPrimaryDeviceSetup(clearError: Boolean = false) {
@@ -656,6 +739,9 @@ class ShopViewModel @Inject internal constructor(
         primaryDeviceSetupJob?.cancel()
         clearPrimaryLostRecovery()
         _primaryDeviceSetup.value = null
+        primaryApprovalIntentJob?.cancel()
+        _primaryApprovalIntent.value = null
+        _primaryApprovalIntentReady.value = false
         primaryDeviceSetupError.value = null
         clearCustomerLookup()
         setupJob?.cancel()
