@@ -35,6 +35,12 @@ class LabelPreviewTest {
                     assertEquals(media.heightMm * 8, bitmap.height)
                     val pixels = IntArray(bitmap.width * bitmap.height)
                     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                    val commands = com.nadim.bikepart.printing.TsplLabel.encode(media, bitmap)
+                    val offset = commands.size - pixels.size / 8 - "\r\nPRINT 1,1\r\n".length
+                    for (i in pixels.indices) {
+                        val white = commands[offset + i / 8].toInt() and (128 shr (i % 8)) != 0
+                        assertEquals(if (white) android.graphics.Color.WHITE else android.graphics.Color.BLACK, pixels[i])
+                    }
                     assertEquals(payload, QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(bitmap.width, bitmap.height, pixels)))).text)
                     bitmap.recycle()
                 }
