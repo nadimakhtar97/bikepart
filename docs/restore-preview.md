@@ -1,5 +1,10 @@
 # Restore preview and validation
 
+This page describes the **classic Drive** preview. For current build/mode
+availability, managed portable backup and primary-phone recovery, start with
+[choosing a backup or recovery path](backup-and-recovery.md). Never use the
+classic local replacement as a substitute for strict-primary recovery.
+
 ## Preview a backup without replacing the shop
 
 1. Open **More → Shop backups → Restore preview**, then tap **Find restore
@@ -32,9 +37,10 @@ validate the backup and choose to activate it.
 
 ## Which backup to test
 
-The backup file format is version 2. The Room schema version is independently
-reset to 1 for a fresh pre-release baseline. Format 1 and all previous test
-archives are unsupported, including those labelled Room version 1. See the
+The current backup file format is version 3. The Room schema version is
+independently reset to 1 for the fresh pre-release baseline. Formats 1 and 2
+and archives with a mismatched Room schema identity are unsupported, including
+older test archives labelled Room version 1. See the
 [baseline schema notes](../app/schemas/README.md).
 
 Before release, create a fresh backup with the current build and validate it

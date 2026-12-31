@@ -7,7 +7,7 @@
 - **Catalog and inventory:** Create products with permanent SKUs, photos, fitment, storage locations, and category-specific fields. Reuse templates, track low stock, and record arrivals and corrections.
 - **Scan and label:** Find products with shared QR labels or link existing barcodes. A shared QR identifies a product, not an individual piece; staff enter the quantity. Preview labels before printing.
 - **Carts and sales:** Pause and resume carts, check stock at checkout, calculate cash change, and look up past receipts. Checkout records the sale and deducts stock in one database transaction.
-- **Backup and recovery:** Export local backups or configure Google Drive restore points. Review a backup before restoring it and explicitly activate a replacement shop phone.
+- **Backup and recovery:** Use the available local, classic Drive or managed portable backup workflow. [Choose the right backup or recovery path](docs/backup-and-recovery.md); restoring a copy does not transfer primary checkout authority.
 
 Google Drive backups are for recovery, **not live inventory sync between phones**.
 For Firebase sync, offline checkout, and how private photo access differs from backup, see

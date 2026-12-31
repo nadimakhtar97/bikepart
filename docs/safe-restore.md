@@ -1,6 +1,11 @@
 # Safe restore activation
 
-A restored copy does not grant checkout authority. Primary replacement requires separate verified [primary activation/recovery](sync/primary-checkout.md#phone-replacement-and-loss).
+This page describes **classic local replacement**, not managed portable backup
+validation or live shared-shop recovery. A restored copy does not grant checkout
+authority. For the live shop, use the separate verified
+[primary activation/recovery](sync/primary-checkout.md#phone-replacement-and-loss)
+workflow rather than replacing the local shop from a classic backup. See
+[choosing a backup or recovery path](backup-and-recovery.md).
 
 After a successful **More → Restore preview** validation, **Replace shop with
 validated restore** opens an explicit replacement confirmation. It warns that
