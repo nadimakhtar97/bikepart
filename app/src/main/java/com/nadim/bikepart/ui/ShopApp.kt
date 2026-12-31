@@ -72,6 +72,7 @@ import com.nadim.bikepart.shop.availableForSelection
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.CatalogDraft
 import com.nadim.bikepart.shop.CorrectionKind
+import com.nadim.bikepart.shop.ProductField
 import com.nadim.bikepart.shop.SaleListEntry
 import com.nadim.bikepart.shop.StockHealth
 import com.nadim.bikepart.shop.copyCatalog
@@ -714,8 +715,14 @@ private fun AuthorizedShopApp(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         ErrorSnackbarHost(route) {
-                            // The editor keeps the error and recovery actions together above the products.
-                            val displayedError = shopOpenError ?: error.takeUnless { route == Screen.Cart && cartDraft != null }
+                            // Keep errors at the editable field when its route can show them.
+                            // A duplicate snackbar can cover Exact amount at large font sizes.
+                            val inlineCashError = route == Screen.Checkout && error?.field == ProductField.CashReceived &&
+                                selectedSale == null && state?.carts?.any { it.id == selectedId } == true &&
+                                currentCheckoutRequest?.let { it.frozen || it.state == "terminal-closed" } != true
+                            val displayedError = shopOpenError ?: error.takeUnless {
+                                (route == Screen.Cart && cartDraft != null) || inlineCashError
+                            }
                             ErrorSnackbar(displayedError?.message, blocking = state == null, attempt = displayedError)
                             val shop = state
                             if (shop == null) {
