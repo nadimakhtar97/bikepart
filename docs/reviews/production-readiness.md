@@ -211,3 +211,17 @@ Update this matrix with exact commit/test results and separate source review, sy
 
 ### IAM/Approval Hub release boundary
 The [source cutover and exact staged rollout guide](iam-final-cutover.md) is the current permission lifecycle reference. The reviewed registry, shared grant writer and Approval Hub are locally enabled candidates only; ordinary hosted activation and physical device acceptance remain separate. A current Admin must retain management access after verified Rules-first rollout and reviewed revision initialization. Require exact green IAM contract, Functions and Android PR checks, real local Rules/transaction/UI evidence, and then the approved [physical Staging drills](../sync/primary-connected-staging-drills.md). Synthetic results alone do not establish retail deployment readiness.
+
+## Finding R-13: verify privacy boundaries after APK packaging
+
+The source-level raw backup regressions do not prove the final manifest or
+the XML resource selected by the package merger. The new
+[packaged APK privacy guard](packaged-apk-privacy-boundaries.md) checks actual
+Debug and Offline Staging APKs in PR CI and the signed Release APK in its
+existing build workflow. It follows the packaged resource ID (not a guessed
+source filename), verifies whole-domain exclusions in legacy/cloud/device
+transfer, exact Debug loopback policy, private FileProvider and Release
+messaging, and variant-specific network/debuggable attributes. Six focused
+guard tests pass; 198 Debug JVM tests, both assemblies, Debug lint and
+freshly packaged Debug and Offline Staging APK checks pass. No hosted
+change, signed Release build or real OEM device-transfer test performed.

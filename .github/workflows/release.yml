@@ -85,6 +85,11 @@ jobs:
           install -D -m 600 tools/ci/firebase-debug-fixture.json app/src/debug/google-services.json
           bash ./gradlew --no-daemon --no-configuration-cache :app:test :app:lintRelease :app:assembleRelease :app:bundleRelease
 
+      - name: Require packaged Release APK privacy boundaries
+        run: |
+          python3 -m unittest discover -s tools/ci -p test_apk_manifest_boundaries.py -v
+          python3 tools/ci/check_apk_manifest_boundaries.py release app/build/outputs/apk/release/app-release.apk "$ANDROID_HOME/build-tools/37.0.0/aapt" "$(command -v apkanalyzer)"
+
       - name: Refuse public publication without primary checkout runtime
         if: github.event_name == 'push'
         run: |
