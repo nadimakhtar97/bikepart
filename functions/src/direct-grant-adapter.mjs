@@ -37,6 +37,6 @@ export async function runDirectGrantCommand(options, data) {
   if (decoded?.uid !== expectedAuthenticatedUid || decoded?.aud !== config.projectId) fail('denied')
   const shop=db.doc('shops/'+config.shopId)
   return db.runTransaction(tx=>applyGrantMutation(tx,shop,command,{
-    allowRevisionlessTransition:config.allowRevisionlessTransition === true
+    provenance:{source:'DIRECT'},allowRevisionlessTransition:config.allowRevisionlessTransition === true
   }))
 }

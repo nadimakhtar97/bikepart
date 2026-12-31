@@ -45,7 +45,7 @@ test('revoked token, wrong audience and UID mismatch denied before transaction',
   await denied(f.run(),'denied')
 })
 test('client cannot supply actor, scope, transition mode or arbitrary kind',async()=>{
-  for(const extra of [{actorUid:'admin'},{shopId:'shop'},{intent:{kind:'ADMIT_PENDING'}},{allowRevisionlessTransition:true},{grantWriterProtocol:1}]){
+  for(const extra of [{actorUid:'admin'},{shopId:'shop'},{intent:{kind:'ADMIT_PENDING'}},{allowRevisionlessTransition:true},{grantWriterProtocol:1},{provenance:{source:'APPROVAL'}}]){
     const f=fixture();await denied(f.run({...request,...extra}),'invalid-command');assert.deepEqual(f.calls,[])
   }
 })
@@ -55,6 +55,7 @@ test('verified direct grant is delegated atomically with canonical receipt, resu
   assert.deepEqual(f.calls,[['verify','synthetic-token',true],['shop','shops/shop'],['tx']])
   assert.deepEqual(await f.run(),result)
   assert.equal(f.docs.size,4)
+  assert.deepEqual(f.docs.get('memberGrantOperations/direct-'+request.mutationId).provenance,{source:'DIRECT'})
   f.docs.set('members/admin',{role:'staff',active:true,permissions:['checkout']})
   await denied(f.run(),'denied')
 })

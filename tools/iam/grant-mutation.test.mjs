@@ -17,7 +17,7 @@ function fixture(subject = {active:true, role:'staff', permissions:[], grantRevi
       update(ref,data){writes.push(['update',ref,data])},
       create(ref,data){writes.push(['create',ref,data])}
     }
-    const result = await applyGrantMutation(tx,shop,{actorUid:'admin',...command},options)
+    const result = await applyGrantMutation(tx,shop,{actorUid:'admin',...command},{provenance:{source:'DIRECT'},...options})
     const next = new Map(docs)
     for(const [op,ref,data] of writes) {
       assert.equal(next.has(ref), op==='update')
@@ -30,6 +30,7 @@ function fixture(subject = {active:true, role:'staff', permissions:[], grantRevi
 }
 const command = {subjectUid:'subject',mutationId:'00000000-0000-4000-8000-000000000001',
   expectedGrantRevision:1,intent:{kind:'DIRECT_EDIT',role:'staff',active:true,permissions:['checkout']}}
+const approvalProvenance = {source:'APPROVAL',requestId:command.mutationId,decisionRevision:2}
 const denied = (f,c,code,opts) => assert.rejects(f.run(c,opts),e=>e.code===code)
 test('atomic canonical mutation, history, exact retry and metadata retention',async()=>{
   const f=fixture()
@@ -77,10 +78,10 @@ test('pending admission requires current exact verified applicant evidence, pres
   const member={active:false,role:'pendingApproval',permissions:[],email:'synthetic@example.test',displayName:'Fixture'}
   const f=fixture(member)
   const c={...command,expectedGrantRevision:0,intent:{kind:'ADMIT_PENDING',role:'owner',active:true,permissions:[]}}
-  await denied(f,c,'denied',{allowRevisionlessTransition:true})
-  await denied(f,c,'denied',{allowRevisionlessTransition:true,trustedApplicantEvidence:{uid:'subject',email:'wrong@example.test',emailVerified:true,disabled:false}})
-  await denied(f,c,'denied',{allowRevisionlessTransition:true,trustedApplicantEvidence:{uid:'subject',email:member.email,emailVerified:true,disabled:true}})
-  const result=await f.run(c,{allowRevisionlessTransition:true,trustedApplicantEvidence:{uid:'subject',email:member.email,emailVerified:true,disabled:false}})
+  await denied(f,c,'denied',{provenance:approvalProvenance,allowRevisionlessTransition:true})
+  await denied(f,c,'denied',{provenance:approvalProvenance,allowRevisionlessTransition:true,trustedApplicantEvidence:{uid:'subject',email:'wrong@example.test',emailVerified:true,disabled:false}})
+  await denied(f,c,'denied',{provenance:approvalProvenance,allowRevisionlessTransition:true,trustedApplicantEvidence:{uid:'subject',email:member.email,emailVerified:true,disabled:true}})
+  const result=await f.run(c,{provenance:approvalProvenance,allowRevisionlessTransition:true,trustedApplicantEvidence:{uid:'subject',email:member.email,emailVerified:true,disabled:false}})
   assert.deepEqual(f.docs.get('members/subject'),{...member,active:true,role:'owner',grantRevision:1})
   assert.equal(result.grantRevision,1)
 })
@@ -100,7 +101,7 @@ test('canonical grant ordering, revoke, inactive and malformed subject cases',as
 test('audit evidence required for retry; operation collision cannot write',async()=>{
   const f=fixture()
   await f.run(command)
-  const eventKey='memberGrantEvents/'+command.mutationId
+  const eventKey='memberGrantEvents/direct-'+command.mutationId
   const event=f.docs.get(eventKey)
   assert.equal(event.actorUid,'admin')
   assert.equal(event.before.grantRevision,1)
@@ -108,7 +109,67 @@ test('audit evidence required for retry; operation collision cannot write',async
   f.docs.delete(eventKey)
   await denied(f,command,'invalid-receipt')
   f.docs.set(eventKey,event)
-  f.docs.delete('memberGrantOperations/'+command.mutationId)
+  f.docs.delete('memberGrantOperations/direct-'+command.mutationId)
   await denied(f,command,'mutation-id-conflict')
   assert.equal(f.docs.get('members/subject').grantRevision,2)
+})
+
+test('missing, malformed, unrecognized or cross-kind provenance fails before touching Firestore',async()=>{
+  const noReads={collection(){assert.fail('invalid provenance accessed shop')}}
+  const full={actorUid:'admin',...command}
+  for(const opts of [undefined,{},Object.create({provenance:{source:'DIRECT'}}), {provenance:null}, {provenance:'DIRECT'},
+    {provenance:{source:'OTHER'}},{provenance:{source:'DIRECT',decisionRevision:2}},
+    {provenance:{source:'APPROVAL',requestId:command.mutationId,decisionRevision:2}},
+    {provenance:{source:'APPROVAL',requestId:'wrong',decisionRevision:2}},
+    {provenance:{source:'APPROVAL',requestId:command.mutationId,decisionRevision:1}}]){
+    await assert.rejects(applyGrantMutation({},noReads,full,opts),e=>e.code==='invalid-provenance')
+  }
+  const admission={...full,intent:{kind:'ADMIT_PENDING',role:'owner',active:true,permissions:[]}}
+  for(const provenance of [{source:'DIRECT'}, {source:'APPROVAL',requestId:'wrong',decisionRevision:2},
+      {source:'APPROVAL',requestId:command.mutationId,decisionRevision:1},
+      {source:'APPROVAL',requestId:command.mutationId,decisionRevision:Infinity},
+      {...approvalProvenance,other:'unexpected'}]) {
+    await assert.rejects(applyGrantMutation({},noReads,admission, {provenance}),e=>e.code==='invalid-provenance')
+  }
+})
+test('same raw UUID across direct and approval sources cannot collide or replay',async()=>{
+  const member={active:false,role:'pendingApproval',permissions:[],email:'synthetic@example.test'}
+  const f=fixture(member)
+  const admission={...command,expectedGrantRevision:0,intent:{kind:'ADMIT_PENDING',role:'staff',active:true,permissions:[]}}
+  const opts={provenance:approvalProvenance,allowRevisionlessTransition:true,trustedApplicantEvidence:{uid:'subject',email:member.email,emailVerified:true,disabled:false}}
+  const admitted=await f.run(admission,opts)
+  assert.equal(admitted.grantRevision,1)
+  const edited=await f.run(command)
+  assert.equal(edited.grantRevision,2)
+  assert.deepEqual(await f.run(admission,opts),admitted)
+  assert.deepEqual(await f.run(command),edited)
+  const direct=f.docs.get('memberGrantOperations/direct-'+command.mutationId)
+  const approval=f.docs.get('memberGrantOperations/approval-'+command.mutationId)
+  assert.deepEqual(direct.provenance,{source:'DIRECT'})
+  assert.deepEqual(approval.provenance,approvalProvenance)
+  assert.notEqual(direct.commandDigest,approval.commandDigest)
+  await denied(f,admission,'mutation-id-conflict',{...opts,provenance:{...approvalProvenance,decisionRevision:3}})
+  await denied(f,{...command,actorUid:'another-admin'},'denied')
+  f.docs.set('members/another-admin',{active:true,role:'admin',permissions:[]})
+  await denied(f,{...command,actorUid:'another-admin'},'mutation-id-conflict')
+  await denied(f,{...command,subjectUid:'other'},'mutation-id-conflict')
+  await denied(f,{...command,expectedGrantRevision:2},'mutation-id-conflict')
+  assert.equal(f.docs.size,7)
+})
+test('namespaced receipt and event must agree with exact trusted provenance',async()=>{
+  const f=fixture()
+  await f.run(command)
+  const key='memberGrantEvents/direct-'+command.mutationId
+  const event=f.docs.get(key)
+  f.docs.set(key,{...event,provenance:approvalProvenance})
+  await denied(f,command,'invalid-receipt')
+  f.docs.set(key,event)
+  const receiptKey='memberGrantOperations/direct-'+command.mutationId
+  f.docs.set(receiptKey,{...f.docs.get(receiptKey),provenance:approvalProvenance})
+  await denied(f,command,'invalid-receipt')
+  // No raw UUID fallback or replay even when a legacy raw document exists.
+  const g=fixture()
+  g.docs.set('memberGrantOperations/'+command.mutationId,{commandDigest:'legacy',result:{role:'staff',active:true,permissions:['checkout'],grantRevision:2}})
+  assert.equal((await g.run(command)).grantRevision,2)
+  assert.ok(g.docs.has('memberGrantOperations/direct-'+command.mutationId))
 })

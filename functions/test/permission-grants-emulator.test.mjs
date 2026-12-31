@@ -15,7 +15,7 @@ test('real local transactions serialize competing revisions and exact response-l
   const command=permissions=>({actorUid:'admin',subjectUid:'member',mutationId:randomUUID(),
     expectedGrantRevision:1,intent:{kind:'DIRECT_EDIT',role:'staff',active:true,permissions}})
   const changes=[command(['checkout']),command(['readSales'])]
-  const run=c=>db.runTransaction(tx=>applyGrantMutation(tx,shop,c))
+  const run=c=>db.runTransaction(tx=>applyGrantMutation(tx,shop,c,{provenance:{source:'DIRECT'}}))
   const results=await Promise.allSettled(changes.map(run))
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
   const winner=results.findIndex(r=>r.status==='fulfilled')
@@ -44,10 +44,25 @@ test('real local Auth verified applicant admission and revisionless transition a
       expectedGrantRevision:0,intent:{kind:'ADMIT_PENDING',role:'owner',active:true,permissions:[]}}
     const verified=await auth.getUser(applicant.uid)
     const trustedApplicantEvidence={uid:verified.uid,email:verified.email,emailVerified:verified.emailVerified,disabled:verified.disabled}
-    const run=options=>db.runTransaction(tx=>applyGrantMutation(tx,shop,command,options))
+    const run=options=>db.runTransaction(tx=>applyGrantMutation(tx,shop,command,{provenance:{source:'APPROVAL',requestId:command.mutationId,decisionRevision:2},...options}))
     await assert.rejects(run({trustedApplicantEvidence}),e=>e.code==='invalid-revision')
     const result=await run({allowRevisionlessTransition:true,trustedApplicantEvidence})
     assert.deepEqual((await subject.get()).data(),{...member,...result})
     assert.deepEqual(result,{role:'owner',active:true,permissions:[],grantRevision:1})
+    // Use the same raw UUID from the other trusted source. These must have
+    // unrelated immutable receipts and distinct exact replay evidence.
+    const direct={...command,expectedGrantRevision:1,intent:{kind:'DIRECT_EDIT',role:'owner',active:true,permissions:['receiveStock']}}
+    const runDirect=()=>db.runTransaction(tx=>applyGrantMutation(tx,shop,direct,{provenance:{source:'DIRECT'}}))
+    const edited=await runDirect()
+    assert.equal(edited.grantRevision,2)
+    assert.deepEqual(await runDirect(),edited)
+    assert.deepEqual(await run({allowRevisionlessTransition:true,trustedApplicantEvidence}),result)
+    for(const collection of ['memberGrantOperations','memberGrantEvents']){
+      const snap=await shop.collection(collection).get()
+      assert.deepEqual(snap.docs.map(d=>d.id).sort(),['approval-'+command.mutationId,'direct-'+command.mutationId])
+      assert.notEqual(snap.docs[0].data().commandDigest,snap.docs[1].data().commandDigest)
+      assert.deepEqual(snap.docs[0].data().provenance,{source:'APPROVAL',requestId:command.mutationId,decisionRevision:2})
+      assert.deepEqual(snap.docs[1].data().provenance,{source:'DIRECT'})
+    }
   } finally {await deleteApp(app)}
 })
