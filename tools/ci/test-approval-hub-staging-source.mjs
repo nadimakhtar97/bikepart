@@ -23,7 +23,8 @@ try{
   assert.equal(project,'bikepart-staging-97')
   assert.equal(deployed,false)
   assert.deepEqual(JSON.parse(readFileSync(join(localArtifact,'BUILD_PROVENANCE.json'))),{
-    commit,project,codebase:'approval-hub-staging',activationDefault:false,notificationsDefault:false,deployed:false
+    commit,project,codebase:'approval-hub-staging',activationDefault:false,notificationsDefault:false,
+    grantWriterProtocol:1,revisionlessTransitionDefault:false,legacyRulesCutoverRequired:true,deployed:false
   })
   const config=JSON.parse(readFileSync(join(localArtifact,'firebase.json')))
   assert.deepEqual(config,{functions:[{source:'functions',codebase:'approval-hub-staging',runtime:'nodejs22',ignore:['node_modules','*-debug.log']}]})
