@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="approval_notifications">Notifications</string>
+    <string name="approval_to_review">To review</string>
+    <string name="approval_my_requests">My requests</string>
+    <string name="approval_pending">Pending</string>
+    <string name="approval_history">History</string>
+    <string name="approval_approved">Approved</string>
+    <string name="approval_rejected">Rejected</string>
+    <string name="approval_cancelled">Cancelled</string>
+    <string name="approval_expired">Expired</string>
+    <string name="approval_invalidated">No longer valid</string>
+    <string name="approval_blocked">Approved · Action blocked</string>
+    <string name="approval_execution_pending">Approved · Action pending</string>
+    <string name="approval_refresh">Refresh</string>
+    <string name="approval_load_more">Load more</string>
+    <string name="approval_empty_pending">No pending requests</string>
+    <string name="approval_empty_history">No request history yet</string>
+    <string name="approval_loading">Checking requests…</string>
+    <string name="approval_review_request">Review request</string>
+    <string name="approval_my_request">My request</string>
+    <string name="approval_requester">Requester</string>
+    <string name="approval_device">Device</string>
+    <string name="approval_reason">Reason</string>
+    <string name="approval_no_reason">No reason provided</string>
+    <string name="approval_select_explanation">Approval selects this phone. It must verify stock and activate before selling offline.</string>
+    <string name="approval_request_submitted">Request submitted</string>
+    <string name="approval_activation_required">Activation required</string>
+    <string name="approval_activation_explanation">Connect to verify stock before using checkout.</string>
+    <string name="approval_activate_phone">Activate this phone</string>
+    <string name="approval_selected_explanation">Approval is recorded. Phone selection does not grant checkout until verified activation.</string>
+    <string name="approval_blocked_explanation">The request was approved, but the action could not complete. Check the current shop setup before making a new request.</string>
+    <string name="approval_pending_explanation">Waiting for an authorized reviewer. No permission has changed.</string>
+    <string name="approval_approve">Approve</string>
+    <string name="approval_reject">Reject</string>
+    <string name="approval_reject_request">Reject request</string>
+    <string name="approval_reason_optional">Reason (optional)</string>
+    <string name="approval_cancel_request">Cancel request</string>
+    <string name="approval_cancel_confirmation">Cancel this pending request? No permission will change.</string>
+    <string name="approval_reason_limit">Up to 500 characters</string>
+    <string name="approval_request_description">Use this phone as the primary checkout counter.</string>
+    <string name="approval_device_and_requester">%1$s · %2$s</string>
+</resources>
