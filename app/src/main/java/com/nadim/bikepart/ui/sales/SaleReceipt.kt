@@ -74,7 +74,9 @@ internal fun SaleReceipt(sale: Sale, showSales: Boolean = true, history: () -> U
                     indianNumber(line.totalRupees)
                 ),
                 position = ShopListPosition(index, sale.lines.size),
-                minHeight = 72.dp
+                minHeight = 72.dp,
+                wrapText = true,
+                metaMaxLines = Int.MAX_VALUE,
             )
         }
     }

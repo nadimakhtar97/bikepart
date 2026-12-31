@@ -67,6 +67,23 @@ internal fun CartEditor(shop: ShopSnapshot, cart: Cart, draft: CartDraft, busy: 
     val errorView = remember { BringIntoViewRequester() }
     LaunchedEffect(error) { if (error != null) errorView.bringIntoView() }
     CartDraftSaveStatus(draft, busy, error)
+    if (cart.stockReductions.isNotEmpty()) {
+        ShopGroup(
+            title = stringResource(R.string.cart_stock_changes),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            spacing = ShopSpacing.small,
+        ) {
+            // The saved notice includes rows reduced to zero, even when their cart lines are gone.
+            cart.stockReductions.forEach { (productId, quantity) ->
+                val title = shop.products.find { it.id == productId }?.title
+                    ?: stringResource(R.string.cart_stock_reduced_unknown_product)
+                val pieces = pluralStringResource(R.plurals.editor_pieces,
+                    if (quantity == 1L) 1 else 2, indianNumber(quantity))
+                Text(stringResource(R.string.cart_stock_reduced, title, pieces),
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
     if (cart.lines.isEmpty()) Text(stringResource(R.string.cart_no_products), style = MaterialTheme.typography.bodyMedium)
     else {
         val pieces = cart.lines.sumOf { it.quantity.toBigInteger() }
