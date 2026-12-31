@@ -145,8 +145,8 @@ internal fun PermissionChangeReviewContent(item: ApprovalUiItem, role: ShopRole,
                     PermissionListCard(stringResource(R.string.permission_change_approved_additions),delta)
                     PendingAccessStep(stringResource(R.string.approval_request_submitted),true,stringResource(R.string.permission_change_received))
                     PendingAccessStep(stringResource(R.string.shop_access_admin_review),true,stringResource(R.string.approval_approved))
-                    PendingAccessStep(stringResource(R.string.shop_access_verify_membership),membershipVerified,stringResource(if(membershipVerified) R.string.permission_change_access_verified else R.string.permission_change_verify_body))
-                    Text(stringResource(R.string.permission_change_verify_body),style=MaterialTheme.typography.bodyMedium)
+                    PendingAccessStep(stringResource(R.string.shop_access_verify_membership),membershipVerified,stringResource(if(membershipVerified) R.string.permission_change_access_verified else R.string.permission_change_verify_step))
+                    Text(stringResource(if(membershipVerified) R.string.permission_change_verified_body else R.string.permission_change_verify_body),style=MaterialTheme.typography.bodyMedium)
                 } else {
                     Row(horizontalArrangement=Arrangement.spacedBy(ShopSpacing.medium),verticalAlignment=Alignment.Top) {
                         ApprovalTypeIcon(if(approved) R.drawable.ic_check else R.drawable.ic_person)

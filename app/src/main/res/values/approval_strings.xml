@@ -155,7 +155,9 @@
     <string name="permission_change_approve_confirm">Confirm permission approval</string>
     <string name="permission_change_granted_title">Permissions approved</string>
     <string name="permission_change_refresh">Refresh access</string>
-    <string name="permission_change_verify_body">Refresh your verified shop access before using the new permissions.</string>
+    <string name="permission_change_verify_body">New permissions require current verified membership. No primary phone activation.</string>
+    <string name="permission_change_verify_step">Refresh to confirm the current grant</string>
+    <string name="permission_change_verified_body">Current verified membership includes these permissions. Primary phone activation remains separate.</string>
     <string name="permission_change_current_access">Your current access</string>
     <string name="permission_change_choose">Choose missing permissions</string>
     <string name="permission_change_view_requests">View my requests</string>
