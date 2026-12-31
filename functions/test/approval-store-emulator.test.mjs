@@ -328,7 +328,7 @@ test('leases prevent concurrent send; transient error retries and pruning cannot
 })
 
 test('ready query and cursor process a bounded page; a busy lease is not due',async()=>{
-  const {dispatchApprovalNotificationPage,listDueApprovalNotificationIds}=await import('../src/approval-notification-outbox.mjs')
+  const {dispatchDueApprovalNotifications,listDueApprovalNotificationIds}=await import('../src/approval-notification-outbox.mjs')
   const x=await setup()
   await submitApproval(x.opts(x.owner),x.signed())
   const batch=db.batch()
@@ -338,12 +338,12 @@ test('ready query and cursor process a bounded page; a busy lease is not due',as
   const sent=[]
   const opts=deliveryOptions(x,{sendEach:async messages=>{sent.push(...messages);return success(messages)}})
   assert.deepEqual(await listDueApprovalNotificationIds(opts),[deliveryRef(x).id])
-  await dispatchApprovalNotificationPage(opts,deliveryRef(x).id)
+  assert.deepEqual(await dispatchDueApprovalNotifications(opts),{attempted:1,failed:0})
   const page=(await deliveryRef(x).get()).data()
   assert.equal(page.deliveryState,'PENDING')
   assert.ok(page.cursor)
   assert.equal(sent.length,0)
-  await dispatchApprovalNotificationPage(opts,deliveryRef(x).id)
+  assert.deepEqual(await dispatchDueApprovalNotifications(opts),{attempted:1,failed:0})
   assert.equal(sent.length,1)
   assert.deepEqual(await listDueApprovalNotificationIds(opts),[])
 })

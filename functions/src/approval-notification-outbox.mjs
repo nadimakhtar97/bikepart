@@ -173,3 +173,15 @@ export async function listDueApprovalNotificationIds(options){
     .orderBy('nextAttemptAt').orderBy(FieldPath.documentId()).limit(20).get()
   return page.docs.map(snapshot=>{parseEventId(snapshot.id);return snapshot.id})
 }
+
+/** At most 20 due events and one leased page per event per scheduler wake.
+ * A bad event does not starve unrelated due work; provider failures remain
+ * represented by the durable retry/expiry state. No IDs in returned metrics. */
+export async function dispatchDueApprovalNotifications(options){
+  const due=await listDueApprovalNotificationIds(options)
+  let failed=0
+  for(const id of due){
+    try{await dispatchApprovalNotificationPage(options,id)}catch{failed++}
+  }
+  return {attempted:due.length,failed}
+}

@@ -34,7 +34,7 @@ export function approvalCallableHandler(options,action){
     }
   }
 }
-export function makeApprovalCallables(options){
+export function makeApprovalCallables(options,{serviceAccount}={}){
   return Object.fromEntries(Object.keys(actions).map(action=>['approvalHub'+action[0].toUpperCase()+action.slice(1),
-    onCall({region:'asia-south2',memory:'256MiB',timeoutSeconds:30,maxInstances:4,concurrency:4},approvalCallableHandler(options,action))]))
+    onCall({region:'asia-south2',memory:'256MiB',timeoutSeconds:30,maxInstances:4,concurrency:4,...(serviceAccount?{serviceAccount}:{})},approvalCallableHandler(options,action))]))
 }
