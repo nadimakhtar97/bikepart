@@ -92,6 +92,21 @@ class ApprovalCenterPresentationTest {
         screenshot("result-light.png")
     }
 
+    @Test fun activatedResultOnlyAppearsWhenVerifiedLocalSetupIsReady() {
+        val activated = mutableStateOf(false)
+        compose.setContent {
+            BikepartTheme(Appearance.Light) {
+                ApprovalRequestContent(pending.copy(status = ApprovalUiStatus.Approved), false, false, true, false, null,
+                    onDecision = { _, _ -> }, onCancel = {}, onActivate = {}, activationComplete = activated.value)
+            }
+        }
+        compose.onNodeWithText("Primary phone ready").assertDoesNotExist()
+        compose.onNodeWithText("Activate this phone").assertIsDisplayed()
+        compose.runOnIdle { activated.value = true }
+        compose.onNodeWithText("Primary phone ready").assertIsDisplayed()
+        compose.onNodeWithText("Activate this phone").assertDoesNotExist()
+    }
+
     @Test fun approvedResultAndBlockedResultHaveDifferentActivationActionsAtLargeText() {
         val item = mutableStateOf(pending.copy(status = ApprovalUiStatus.Approved))
         val activation = mutableStateOf(true)

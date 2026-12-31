@@ -56,7 +56,8 @@
 **Files:** Android `ui/approval/ApprovalCenter.kt`, `ApprovalRequestDetail.kt`, shared router/repository + existing navigation/notification entry; server `approval-notification-outbox.mjs`, token registration and scoped hints; tests.
 - [x] Share and obtain mockup approval before visual implementation (Nadim approved 31 December 15:12 IST).
 - [x] Phase 4B presentation: To review/My requests, pending/history filters, review and result pages, reject reason, status colors, large-font layout and actual emulator screenshots.
-- [ ] Connect presentation to authenticated navigation, current-scope request repository, stable submission, verified primary activation and notification badge/deep-link routing; real route and predictive Back tests.
+- [x] Phase 4C: authenticated inbox/details and decision route in guarded local dev harness; server-derived reviewer capability, bounded requester description, exact current-scope mutation and separate activation presentation. Actual Android Admin route and shared predictive Back tests.
+- [ ] Owner request creation UI, stable submission recovery, verified activation E2E, notification badge/deep-link routing and current-account notification registration.
 - [x] Phase 4A: server-only leased notification outbox with bounded due query and fan-out, live eligible-recipient checks, opaque event/binding hints, retry/expiry and conditional token prune. Synthetic bound-device tests only; no hosted trigger.
 - [ ] Complete reusable generic FCM event routing, no PII; current eligible recipient resolution, account/installation binding, expiry, bounded retries and duplicate events. In-app authoritative fetch survives FCM disabled. Fake local messaging and actual emulator tests for foreground/background, account switch, notification denial, process restart, 320dp/200%, predictive Back.
 - [ ] Keep Offline Staging disconnected; Connected Staging notification integration only explicit variant; real hosted push separate approval.

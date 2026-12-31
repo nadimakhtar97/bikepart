@@ -60,6 +60,10 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     override var managedPhotosEnabled: Boolean = false
     override var sharedCheckoutShop: Boolean = false
     override var primaryCheckoutEnabled: Boolean = false
+    override var approvalHubEnabled: Boolean = false
+    var approvalHubFactory: ((String, LiveMarker, ShopMembership, () -> Boolean) -> com.nadim.bikepart.sync.ApprovalHubClient?)? = null
+    override fun approvalHubClient(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean) = approvalHubFactory?.invoke(datasetId, marker, member, current)
     var primaryDeviceOverride: com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner? = null
     override fun primaryCheckoutDevice() = primaryDeviceOverride
     var primaryCheckoutRunner: com.nadim.bikepart.sync.PrimaryCheckoutDrainRunner? = null

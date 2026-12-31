@@ -40,4 +40,18 @@
     <string name="approval_reason_limit">Up to 500 characters</string>
     <string name="approval_request_description">Use this phone as the primary checkout counter.</string>
     <string name="approval_device_and_requester">%1$s · %2$s</string>
+    <string name="approval_more_supporting">Review and track access requests</string>
+    <string name="approval_primary_access">Primary phone access</string>
+    <string name="approval_requester_you">You</string>
+    <string name="approval_requester_member">Shop member</string>
+    <string name="approval_role_admin">Admin</string>
+    <string name="approval_role_owner">Owner</string>
+    <string name="approval_role_staff">Staff</string>
+    <string name="approval_unavailable">Connect to verify access before viewing requests.</string>
+    <string name="approval_load_failed">Could not verify requests. Refresh to try again.</string>
+    <string name="approval_action_uncertain">Could not confirm the action. Refreshing its current status.</string>
+    <string name="approval_result_selected">Admin selected your phone.</string>
+    <string name="approval_result_selected_other">The phone was selected.</string>
+    <string name="approval_primary_ready">Primary phone ready</string>
+    <string name="approval_primary_ready_explanation">Stock verification and activation completed on this phone.</string>
 </resources>

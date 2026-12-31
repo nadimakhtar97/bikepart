@@ -429,7 +429,9 @@ internal class PrimaryCheckoutHttpTransport(
         require(projectId.matches(Regex("[a-z0-9-]{1,128}")) && identifier.matches(actorUid))
         // Approval source remains inactive outside its explicitly guarded local harness.
         if (family == SignedCallableFamily.ApprovalHub) require(
-            BuildConfig.BUILD_TYPE == "debug" && projectId == "demo-bikepart-permissions" && emulatorPort == 8387,
+            BuildConfig.BUILD_TYPE == "debug" &&
+                ((projectId == "demo-bikepart-permissions" && emulatorPort == 8387) ||
+                    (BuildConfig.PRIMARY_CHECKOUT_RUNTIME && projectId == "demo-bikepart-ci" && emulatorPort == 5001)),
         )
         base = if (emulatorPort != null) {
             require(BuildConfig.BUILD_TYPE == "debug" && ((projectId == "demo-bikepart-permissions" && emulatorPort in 1..65535) ||

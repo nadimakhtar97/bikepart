@@ -408,3 +408,19 @@ test('abandoned delivery lease can be recovered without overwriting its newer ou
   release();await first
   assert.deepEqual((await deliveryRef(x).get()).data(),result)
 })
+
+test('authorized inbox returns only bounded current requester name and role, never private profile fields',async()=>{
+  const x=await setup()
+  await x.shop.collection('members').doc(x.owner.localId).update({displayName:'Ravi',email:'synthetic@example.test',phone:'12345'})
+  const created=await submitApproval(x.opts(x.owner),x.signed())
+  assert.equal(created.requesterDisplay,undefined)
+  const detail=await getApproval(x.opts(x.admin),{requestId:x.input.requestId})
+  assert.deepEqual(detail.requesterDisplay,{name:'Ravi',role:'owner'})
+  const inbox=await listApprovals(x.opts(x.admin),{mode:'review',after:null,limit:1})
+  assert.deepEqual(inbox.items[0].requesterDisplay,{name:'Ravi',role:'owner'})
+  assert.equal(inbox.reviewAllowed,true)
+  assert.equal((await listApprovals(x.opts(x.owner),{mode:'my',after:null,limit:1})).reviewAllowed,false)
+  await assert.rejects(()=>getApproval(x.opts(x.staff),{requestId:x.input.requestId}),getError('denied'))
+  await x.shop.collection('members').doc(x.owner.localId).update({displayName:'bad\u202ename'})
+  assert.deepEqual((await getApproval(x.opts(x.admin),{requestId:x.input.requestId})).requesterDisplay,{name:null,role:'owner'})
+})

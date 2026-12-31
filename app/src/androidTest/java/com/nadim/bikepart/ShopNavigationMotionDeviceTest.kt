@@ -136,7 +136,7 @@ class ShopNavigationMotionDeviceTest {
             Screen.Detail, Screen.Scan, Screen.Create, Screen.Edit, Screen.TemplateForm,
             Screen.Cart, Screen.CartProducts, Screen.Checkout, Screen.Receipt,
             Screen.Labels, Screen.Backups, Screen.GoogleAccount, Screen.DeveloperOption,
-            Screen.SyncStatus, Screen.Arrival, Screen.Correction, Screen.Categories,
+            Screen.SyncStatus, Screen.Approvals, Screen.ApprovalRequest("synthetic"), Screen.Arrival, Screen.Correction, Screen.Categories,
             Screen.CategoryDetail("sample"), Screen.Fields, Screen.FindingLookups,
             Screen.Reports, Screen.Sales, Screen.ReceiveProducts, Screen.CatalogSearch,
             Screen.ArchivedProducts, Screen.AppearanceSettings, Screen.Templates, Screen.TemplateDetail,

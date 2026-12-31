@@ -389,13 +389,15 @@ private fun AuthorizedShopApp(
     val checkoutRequest by model.checkoutRequest.collectAsStateWithLifecycle()
     val stockRequest by model.stockRequest.collectAsStateWithLifecycle()
     val primaryCheckoutEnabled = model.primaryCheckoutEnabled
+    val approvalHubEnabled = model.approvalHubEnabled
+    val approvalBusy by model.approvalBusy.collectAsStateWithLifecycle()
     val primaryCheckoutStatus by model.primaryCheckoutStatus.collectAsStateWithLifecycle()
     val checkoutAccess by model.access.collectAsStateWithLifecycle()
     val remoteAccessVerified by model.verifiedWorkspaceAccess.collectAsStateWithLifecycle()
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
     val salesSession = readSession?.takeIf { it.member == membership }
     fun mayOpen(screen: Screen): Boolean = if (screen == Screen.DeveloperOption) diagnosticAvailable
-        else membership.allows(screen, primaryCheckoutEnabled) ||
+        else membership.allows(screen, primaryCheckoutEnabled, approvalHubEnabled) ||
             (screen == Screen.Receipt && model.checkoutReceipt.value?.cartId == selectedId)
 
     fun selectTab(screen: Screen) {
@@ -571,6 +573,7 @@ private fun AuthorizedShopApp(
     }
 
     fun back() {
+        if (approvalBusy && (route == Screen.Approvals || route is Screen.ApprovalRequest)) return
         if (route in listOf(Screen.Create, Screen.Edit, Screen.TemplateForm)) discardCameraDraft()
         if (route is Screen.Scan) {
             if (backStack.getOrNull(backStack.lastIndex - 1) == scanReturn) {
@@ -903,10 +906,10 @@ private fun AuthorizedShopApp(
                             ) {
                                 ShopNavigationDisplay(
                                     backStack = backStack,
-                                    onBack = { if (!busy && backStack.size > 1) back() },
+                                    onBack = { if (!busy && !approvalBusy && backStack.size > 1) back() },
                                     modifier = Modifier.fillMaxSize(),
                                     motionAllowed = !busy,
-                                    backBlocked = busy || !mayOpen(route) ||
+                                    backBlocked = busy || approvalBusy || !mayOpen(route) ||
                                         (route == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))),
                                     content = { key ->
                                     if (!mayOpen(key) || key == Screen.Scan && !canScan(ScanPurpose.valueOf(scanPurpose))) {
@@ -999,6 +1002,7 @@ private fun AuthorizedShopApp(
                                                     onGoogleAccount = { navigateTo(Screen.GoogleAccount) },
                                                     onSyncStatus = { navigateTo(Screen.SyncStatus) },
                                                     primaryCheckoutEnabled = primaryCheckoutEnabled,
+                                                    onApprovals = if (approvalHubEnabled) { { navigateTo(Screen.Approvals) } } else null,
                                                     onDeveloperOption = { navigateTo(Screen.DeveloperOption) },
                                                     showDeveloper = diagnosticAvailable,
                                                     onVersionTap = if (BuildConfig.BUILD_TYPE == "release" && membership.role == ShopRole.Admin) {
@@ -1056,6 +1060,13 @@ private fun AuthorizedShopApp(
                                             )
                                         }
                                         // The legacy key only reaches here defensively after state restore.
+                                        Screen.Approvals -> com.nadim.bikepart.ui.approval.VerifiedApprovalCenterRoute(
+                                            model, membership, remoteAccessVerified && checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified,
+                                            onOpen = { navigateTo(Screen.ApprovalRequest(it)) },
+                                        )
+                                        is Screen.ApprovalRequest -> com.nadim.bikepart.ui.approval.VerifiedApprovalRequestRoute(
+                                            model, membership, remoteAccessVerified && checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified, key.requestId,
+                                        )
                                         is Screen.CatalogSync, is Screen.SyncStatus -> {
                                             val photoStatus by model.photoSyncStatus.collectAsStateWithLifecycle()
                                             val liveSync by model.liveSync.collectAsStateWithLifecycle()

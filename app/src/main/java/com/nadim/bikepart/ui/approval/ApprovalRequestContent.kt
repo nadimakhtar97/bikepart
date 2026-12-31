@@ -78,6 +78,7 @@ internal fun ApprovalRequestContent(
     onDecision: (Boolean, String) -> Unit,
     onCancel: () -> Unit,
     onActivate: () -> Unit,
+    activationComplete: Boolean = false,
 ) {
     var rejectDialog by remember(item.id, item.revision) { mutableStateOf(false) }
     var rejectReason by remember(item.id, item.revision) { mutableStateOf("") }
@@ -85,7 +86,8 @@ internal fun ApprovalRequestContent(
     val pending = item.status == ApprovalUiStatus.Pending
     val reviewing = canReview && pending
     val cancelling = canCancel && pending
-    val activation = canActivate && item.status == ApprovalUiStatus.Approved
+    val activated = activationComplete && item.status == ApprovalUiStatus.Approved
+    val activation = canActivate && item.status == ApprovalUiStatus.Approved && !activated
     val fontScale = LocalDensity.current.fontScale
     val success = shopSuccessColors()
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -160,13 +162,15 @@ internal fun ApprovalRequestContent(
                     if (item.status == ApprovalUiStatus.Approved) {
                         Column {
                             ApprovalTimelineStep(stringResource(R.string.approval_request_submitted), true, connects = true)
-                            ApprovalTimelineStep(stringResource(R.string.approval_approved), true, connects = activation)
+                            ApprovalTimelineStep(stringResource(R.string.approval_approved), true, connects = activation || activated)
                             if (activation) ApprovalTimelineStep(stringResource(R.string.approval_activation_required), false,
                                 stringResource(R.string.approval_activation_explanation))
+                            else if (activated) ApprovalTimelineStep(stringResource(R.string.approval_primary_ready), true,
+                                stringResource(R.string.approval_primary_ready_explanation))
                         }
                         if (activation) {
                             ShopPrimaryButton(stringResource(R.string.approval_activate_phone), enabled = !busy, onClick = onActivate)
-                        } else ApprovalInfo(stringResource(R.string.approval_selected_explanation))
+                        } else if (!activated) ApprovalInfo(stringResource(R.string.approval_selected_explanation))
                     } else if (item.status == ApprovalUiStatus.ApprovedBlocked) {
                         ApprovalTimelineStep(stringResource(R.string.approval_request_submitted), true)
                         ApprovalInfo(stringResource(R.string.approval_blocked_explanation))

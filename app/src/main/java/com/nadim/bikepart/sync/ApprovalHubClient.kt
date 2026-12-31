@@ -61,6 +61,7 @@ internal data class PrimarySelectionApprovalRequest(
 }
 internal data class ApprovalEffect(val state: String, val primaryState: String? = null, val authorityEpoch: Long? = null, val reason: String? = null)
 internal data class ApprovalDecision(val byUid: String, val at: Long, val reason: String)
+internal data class ApprovalRequesterDisplay(val name: String?, val role: String?)
 internal data class ApprovalRecord(
     val request: PrimarySelectionApprovalRequest,
     val requesterUid: String,
@@ -72,6 +73,7 @@ internal data class ApprovalRecord(
     val decision: ApprovalDecision?,
     val effect: ApprovalEffect,
     val invalidatedReason: String?,
+    val requesterDisplay: ApprovalRequesterDisplay? = null,
 )
 internal data class ApprovalCursor(val createdAt: Long, val requestId: String) {
     fun json(): JSONObject {
@@ -79,7 +81,7 @@ internal data class ApprovalCursor(val createdAt: Long, val requestId: String) {
         return JSONObject().put("createdAt", createdAt).put("requestId", requestId)
     }
 }
-internal data class ApprovalPage(val items: List<ApprovalRecord>, val next: ApprovalCursor?)
+internal data class ApprovalPage(val items: List<ApprovalRecord>, val next: ApprovalCursor?, val reviewAllowed: Boolean)
 
 private fun JSONObject.approvalString(key: String): String = get(key) as? String ?: error("invalid-approval-response")
 private fun JSONObject.approvalLong(key: String): Long = get(key).let {
@@ -96,7 +98,7 @@ private fun JSONObject.approvalRecord(): ApprovalRecord {
     val required = setOf("schemaVersion", "requestId", "type", "policyVersion", "scope", "target", "reason",
         "requesterUid", "status", "revision", "createdAt", "updatedAt", "expiresAt", "decision", "effect")
     val fields = keys().asSequence().toSet()
-    require(fields.containsAll(required) && fields.all { it in required || it in setOf("lastCommand", "invalidatedReason") })
+    require(fields.containsAll(required) && fields.all { it in required || it in setOf("lastCommand", "invalidatedReason", "requesterDisplay") })
     require(approvalLong("schemaVersion") == 1L && approvalLong("policyVersion") == 1L &&
         approvalString("type") == "PRIMARY_DEVICE_SELECTION")
     val target = getJSONObject("target")
@@ -146,13 +148,20 @@ private fun JSONObject.approvalRecord(): ApprovalRecord {
     val invalidation = if (has("invalidatedReason")) approvalString("invalidatedReason").also {
         require(status == "INVALIDATED" && it in setOf("scope-or-authority-changed", "requester-or-enrollment-revoked"))
     } else null
-    return ApprovalRecord(request, requester, status, revision, created, updated, expires, decision, effect, invalidation)
+    val display = if (has("requesterDisplay")) getJSONObject("requesterDisplay").let {
+        it.approvalExact("name", "role")
+        ApprovalRequesterDisplay(
+            if (it.isNull("name")) null else approvalText(it.approvalString("name"), 80, required = true),
+            if (it.isNull("role")) null else it.approvalString("role").also { role -> require(role in setOf("admin", "owner", "staff")) },
+        )
+    } else null
+    return ApprovalRecord(request, requester, status, revision, created, updated, expires, decision, effect, invalidation, display)
 }
 
 /** Typed local transport for the first approval policy. State and decision
  * never imply a verified local stock grant; PrimaryDeviceSetup still owns activation. */
 internal class ApprovalHubClient(
-    private val scope: PrimaryCheckoutScope,
+    val scope: PrimaryCheckoutScope,
     private val actorUid: String,
     private val transport: PrimaryCheckoutTransport,
 ) {
@@ -187,7 +196,8 @@ internal class ApprovalHubClient(
     suspend fun list(mode: String, after: ApprovalCursor?, limit: Int): ApprovalPage {
         require(mode in setOf("my", "review") && limit in 1..50)
         val response = transport.call("List", JSONObject().put("mode", mode).put("after", after?.json() ?: JSONObject.NULL).put("limit", limit))
-        response.approvalExact("items", "next")
+        response.approvalExact("items", "next", "reviewAllowed")
+        val reviewAllowed = response.get("reviewAllowed") as? Boolean ?: error("invalid-approval-response")
         val items = response.getJSONArray("items")
         require(items.length() <= limit)
         val records = List(items.length()) { record(items.getJSONObject(it)) }.also { list ->
@@ -199,6 +209,7 @@ internal class ApprovalHubClient(
             ApprovalCursor(it.approvalLong("createdAt"), it.approvalString("requestId").also { id -> require(approvalUuid.matches(id)) })
         }
         require(next == null || next != after)
-        return ApprovalPage(records, next)
+        require(mode != "review" || reviewAllowed || records.isEmpty())
+        return ApprovalPage(records, next, reviewAllowed)
     }
 }

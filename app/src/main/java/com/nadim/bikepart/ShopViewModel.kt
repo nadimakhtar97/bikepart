@@ -309,6 +309,38 @@ class ShopViewModel @Inject internal constructor(
     private val _checkoutReceipt = kotlinx.coroutines.flow.MutableStateFlow<Sale?>(null)
     internal val checkoutReceipt = _checkoutReceipt.asStateFlow()
     internal val primaryCheckoutEnabled get() = shopSession.primaryCheckoutEnabled
+    internal val approvalHubEnabled get() = shopSession.approvalHubEnabled
+    private val approvalMutationMutex = kotlinx.coroutines.sync.Mutex()
+    private val _approvalBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    internal val approvalBusy = _approvalBusy.asStateFlow()
+
+    /** Reverify the exact current account/generation before and after every
+     * approval operation. Mutations have one owner even on repeated taps. */
+    internal suspend fun <T> approvalHub(mutating: Boolean = false,
+        action: suspend (com.nadim.bikepart.sync.ApprovalHubClient) -> T): T {
+        val opened = requireNotNull(readyShop.value)
+        val account = access.value
+        val member = requireNotNull(account.membership)
+        val revision = accessRevision
+        fun current() = approvalHubEnabled && workspaceServerVerified.value && phoneSetup.value == PhoneSetup.Ready &&
+            accessRevision == revision && readyShop.value === opened && access.value == account && auth.currentUser?.uid == member.uid
+        check(current())
+        if (mutating) {
+            check(approvalMutationMutex.tryLock())
+            _approvalBusy.value = true
+        }
+        return try {
+            shopRepository.withApprovalHub(opened, member, account.status, ::current, action).also {
+                if (!current()) throw CancellationException("Approval session changed")
+            }
+        } finally {
+            if (mutating) {
+                _approvalBusy.value = false
+                approvalMutationMutex.unlock()
+            }
+        }
+    }
+
     internal val primaryCheckoutStatus get() = syncCoordinator.primaryCheckoutStatus
     private val _primaryDeviceSetup = kotlinx.coroutines.flow.MutableStateFlow<com.nadim.bikepart.sync.PrimaryDeviceSetupState?>(null)
     internal val primaryDeviceSetup = _primaryDeviceSetup.asStateFlow()
