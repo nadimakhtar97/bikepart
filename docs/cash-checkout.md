@@ -30,6 +30,16 @@ Sale confirmation describes local persistence independently of future backup
 and printing capabilities. The receipt is a cash-sale record; physical receipt
 printing and backup integration are separate tickets.
 
+## If stock changes while a draft is waiting
+
+An unfinished draft does not reserve stock. If the available pieces decrease,
+BikePart may already have reduced the saved quantity or removed an item that
+reached zero. Reopen the draft and check the **Stock changed** card above the
+items. It lists the recorded quantity reductions, including items that are no
+longer in the draft. Review the current items and total before accepting cash.
+The notice is informational; it does not deduct stock, complete a sale, or
+change the primary-phone rules.
+
 ## Take cash at the counter
 
 1. Open the saved cart and tap **Checkout**. Review the products, quantities

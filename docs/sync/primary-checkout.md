@@ -43,6 +43,96 @@ No per-SKU quotas or 450-product reservation limit. The primary ledger and follo
 
 **Lost or wiped phone:** Admin explicitly retires the lost installation, acknowledges unsynced receipts may be missing, resolves outstanding requests and physically counts stock. Auditable corrections reconcile actual quantities; no invented receipts. Replacement only activates from verified evidence. A receipt that never left the lost phone cannot be recreated automatically. No zero-data-loss promise. Cloud/D2D backup excludes the local database authority material and portable backup cannot clone authority.
 
+### Choose the right recovery path
+
+| Situation | Safe next step |
+| --- | --- |
+| Primary is locked, asleep, or briefly disconnected | Wake it and reconnect. Keep original waiting work; don't replace a device merely because a request is slow. |
+| Old primary is available and can still sync | Use the planned replacement path below. |
+| Old phone is permanently lost, wiped, or cannot be safely closed | Use lost-primary recovery only after ensuring the old installation will never be used for shop sales again. |
+
+Do not clear app data, uninstall BikePart, or restore another backup to
+fix a waiting request. A local sale that has not synced may exist only
+on the old phone. A disconnected phone cannot learn that its authority
+was revoked. If you cannot prevent its further use for sales, stop and
+resolve that risk before replacing it.
+
+### Planned replacement (Admin)
+
+1. Open **More → Sync status → Primary checkout phone**. On the Admin
+   phone, choose **Replace primary phone** and read the warning. Confirm
+   **Start closing old phone** only when ready to stop new requests.
+2. Keep the old phone connected and signed in. **Closing the old primary
+   phone** means retirement is not yet confirmed. If asked to sign in
+   as the original user who created pending stock work, do that on the
+   old phone; signing in as Admin does not replace that user's original
+   signed work.
+3. Wait for **Old primary phone closed**. Then register a different
+   connected phone, copy its phone code, select it as primary and
+   activate it using an account with Checkout permission. Check that it
+   shows **Primary phone ready**. See the
+   [exact selection steps](live-sync-explainer.md#primary-phone-setup-and-recovery-are-separate-actions).
+
+### Permanent loss or wipe (Admin)
+
+Only use these controls where the primary runtime is enabled, on an online
+Admin phone with verified access. They are not normal sync controls.
+
+1. Under **More → Sync status → Lost primary phone recovery**, tap
+   **Recover lost phone**. Confirm both that the old phone is permanently
+   retired from all shop sales and that unsynced sales may be lost. Tap
+   **Confirm recovery** only if both statements are true. If the app was
+   interrupted and offers **Resume verified recovery**, use that rather than
+   declaring the same lost phone again.
+2. When **Physical counts required** appears, use **Mark old requests
+   for review** and confirm. If the button remains, repeat until the
+   queued review work is done. This does not create receipts or give
+   permission to resell goods whose earlier sale is uncertain.
+3. Count the actual pieces on the shelves. The **Last server quantity** is
+   a reference, not the answer. Enter an explicit **Physical count** for
+   every product, including zero. Archived products must be zero; a deleted
+   product may still have physical units retained for Restore.
+4. Tap **Save entered counts**. Check the **Physical count saved** values
+   before choosing **Next products**. Use **Previous products** to revisit
+   earlier entries. A reply that is not confirmed may already have saved;
+   use **Retry exact counts** or **Refresh primary status** to resolve it
+   before making another count change.
+5. Once all products have been counted and the old requests marked for
+   review, tap **Verify all physical counts**. Verification checks all
+   stock and catalog pages. If it reports missing counts, return to
+   counting. If a verification reply is interrupted, reconnect and use
+   **Continue verification** when offered. Wait for **Physical stock
+   verified**; don't select a replacement during counting or verification.
+6. Select a different registered phone. It must verify the counted stock
+   and activate before checkout resumes. The old signing authority is no
+   longer accepted by the server. If the lost phone turns up, do not use it
+   for shop sales or attempt to upload its old offline work as new sales.
+
+Example: the last synced receipt left 2 brake pads. An unsynced offline
+sale might have left only 1 on the shelf. Enter 1, not 2. The recovery
+records an auditable Physical count adjustment; it does not invent a sales
+receipt for the missing sale, and a genuinely lost receipt stays missing.
+
+### Review a checkout whose outcome is unknown
+
+If a previously submitted checkout shows **Review lost-phone outcome**, it
+is locked because the old phone might already have sold those goods. Compare
+the payment, available receipts and physical goods with the Admin. If that
+specific checkout shows **Close reviewed cart**, use it only after completing
+this review, then confirm **Close without receipt**. A reviewed-and-closed
+cart cannot be sold again; closing it neither creates a receipt nor deducts
+stock. Keep any necessary accounting record separately. Do not close a
+known-confirmed sale or make up a receipt to balance the inventory.
+
+This distinction between pending and confirmed records is also common in
+POS systems: [Square's offline payment guide](https://squareup.com/help/us/en/article/8551-view-offline-payments)
+warns that unuploaded offline payments can be lost, and
+[Shopify's stock count guide](https://help.shopify.com/en/manual/inventory-and-locations/inventory-counts)
+separates counted physical quantities from recorded on-hand stock. BikePart
+uses its own stricter cash-sale and primary-authority protocol; these sources
+are operational inspiration, not evidence that those products share BikePart's
+architecture.
+
 ## What to verify before Staging activation
 
 - Last unit contention with two secondary requests; offline primary checkout, reconnect and same-ID retries.
