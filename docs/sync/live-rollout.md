@@ -69,7 +69,7 @@ review, matching hosted rules and Functions, explicit activation approval and
 a separately reviewed exact signed Release candidate pass. Keep
 PRIMARY_CHECKOUT_RUNTIME=false in Release until then. The public publication
 gate rejects disabled runtime. The managed photo/portable backup runtime also
-remains Staging-gated; review its Production requirements separately.
+remains Staging-gated; follow the [Production capability and abuse-protection gates](../reviews/production-capability-gates.md) before any enablement.
 
 ## Physical acceptance
 

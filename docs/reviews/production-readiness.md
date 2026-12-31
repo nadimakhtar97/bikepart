@@ -8,9 +8,9 @@ Use synthetic data, Debug and isolated Firebase emulators for engineering checks
 
 | Parameter | Required evidence | Baseline finding / status |
 | --- | --- | --- |
-| Release and configuration | Correct package, non-debug variant, separate Firebase project and signing; signed exact commit; reject a wrong or disabled runtime; matching backend readiness | **Blocking:** generated release BuildConfig has PRIMARY_CHECKOUT_RUNTIME=false; Production callable source now prepared separately and inactive by default (R-05). Publication and Production Firebase identity guards added (R-01, R-04); hosted Production activation remains blocked. |
+| Release and configuration | Correct package, non-debug variant, separate Firebase project and signing; signed exact commit; reject a wrong or disabled runtime; matching backend readiness | **Blocking:** generated release BuildConfig has PRIMARY_CHECKOUT_RUNTIME=false; Production callable source now prepared separately and inactive by default (R-05). Publication and Production Firebase identity guards added (R-01, R-04); managed photo/backup remain Staging-only; capability decisions and hosted activation remain blocked (R-11). |
 | Authentication and authorization | Rules emulator and callable tests: wrong role, device, epoch, dataset, malformed input, stale membership, retry, private prices and contacts | 110 backend integration + 33 Firestore tests pass after R-03 onboarding admission fix; signed callable transport passes. Remaining security review pending. |
-| Privacy and abuse | Least privilege, safe logs, backup/device transfer isolation, dependencies, explicit App Check rollout plan, no customer data in fixtures or snapshots | Raw Room DB, activated-generation files, private local archives, initial photo blobs and installation-local preferences explicitly excluded (R-07/R-09/R-10); production Node dependency audit reported zero advisories on Dec 31. Android dependency/manifest and App Check review pending. |
+| Privacy and abuse | Least privilege, safe logs, backup/device transfer isolation, dependencies, explicit App Check rollout plan, no customer data in fixtures or snapshots | Raw Room DB, activated-generation files, private local archives, initial photo blobs and installation-local preferences explicitly excluded (R-07/R-09/R-10); production Node dependency audit reported zero advisories on Dec 31. App Check feasibility and rollout gates reviewed (R-11); provider/enforcement not configured. Broader Android dependency/manifest review pending. |
 | Stock and checkout | Competing last-unit requests, primary offline, no independent secondary writer; atomic receipt and deduction; repeat response/retry; zero and max quantities; verified state and permission | Local signed callable transport and Android primary E2E pass; 47 focused regressions per variant. Real two-phone acceptance pending. |
 | Offline/sync/recovery | Network loss, pending recheck, outbox, process death, reconnect, ordering, fresh setup, old primary retirement and lost-device physical counts | Re-run isolated integration tests, then physical staging drills. Unreplicated lost receipts cannot be magically restored. |
 | Stability | Full relevant JVM, rules/Functions integration and actual Android instrumentation; process recreation, interrupted camera and scanner, background and idle | 47/47 focused primary Android regressions pass in each Debug variant after fixture repair; real primary callable E2E passes. Broader device matrix pending; CI still compiles rather than executes instrumentation. |
@@ -160,6 +160,16 @@ Exclude the shared-preference domain in legacy, cloud and device-transfer
 rules. Existing app-owned preferences are only installation-local update and
 verified membership metadata; business settings remain in Room and deliberate
 BikePart backup flow. See [review note](auth-session-system-backup.md).
+
+## Finding R-11: release capability and App Check decisions are still open
+
+The managed photo/portable backup client and Functions paths remain Staging-only.
+The current GitHub APK release does not install App Check, and the custom HTTP
+callable transports must explicitly attach its token before any enforcement.
+[Capability and abuse-protection gates](production-capability-gates.md) records
+source evidence, first-release feature decisions, environment isolation, the
+recommended off-Play attestation policy and physical/hosted acceptance. No flag,
+SDK dependency, hosted setting, IAM, provider or app distribution was changed.
 
 ## References
 
