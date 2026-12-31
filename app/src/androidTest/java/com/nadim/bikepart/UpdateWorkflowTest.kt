@@ -15,12 +15,15 @@ import com.nadim.bikepart.updates.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 @HiltAndroidTest
-class UpdateWorkflowTest : HiltShopTest() {
+class UpdateWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
+    @Before fun allowNotifications() = grantNotificationPermission()
+
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private fun snapshot() = runBlocking { Shop.open(context).use { it.snapshot() } }
     private fun await(text: String) { compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
@@ -165,7 +168,6 @@ class UpdateWorkflowTest : HiltShopTest() {
     }
 
     @Test fun reminderWaitsForStockFilterAndPreservesItsInput() {
-        grantNotificationPermission()
         runBlocking {
             Shop.open(context).use { shop ->
                 shop.createProduct("Reminder part ${System.nanoTime()}", shop.snapshot().categories.first().id, "", "1", "250")

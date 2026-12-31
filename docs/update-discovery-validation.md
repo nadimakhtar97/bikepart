@@ -3,6 +3,10 @@
 Validated 2026-11-15 for GitHub issue #3, the manual discovery slice of parent
 issue #2. Automatic reminders, downloading and installation remain later tickets.
 
+This is the historical discovery validation. To rerun the current
+`UpdateWorkflowTest` activity cases, use the synthetic Auth/Firestore fixture
+and steps in [verified update workflow tests](reviews/verified-update-workflow-tests.md).
+
 ## Implementation and contract
 
 More > Application updates reuses existing grouped settings surfaces, semantic
