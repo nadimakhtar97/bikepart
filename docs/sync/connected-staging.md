@@ -226,3 +226,18 @@ Admin authorized to delete and restore a product:
 
 The physical two-phone result is still pending; this guide does not authorize any
 hosted change, reset or credential use.
+
+
+### Explicit Approval Hub + IAM opt-in
+
+Use a separately approved, signed Connected Staging build on the exact reviewed source:
+
+```sh
+./gradlew -PconnectedStaging=true -PprimaryCheckoutStaging=true -PapprovalHubStaging=true :app:assembleStaging
+```
+
+On Windows use `gradlew.bat` with the same three properties and optionally `:app:installStaging` after reviewing the exact APK and device. Keep the existing registered Staging signing configuration and its own `google-services.json`; the existing signing and application/resource identity validation still applies. Do not pass or copy signing credentials in chat or logs. Ordinary Connected Staging and Primary Connected Staging remain unchanged without the third opt-in. Offline Staging, ordinary Debug, Release and Production cannot use the hosted Approval/IAM transports.
+
+Before installation, verify hosted Staging activation, exact final deny Rules, fixed `asia-south2` callable set, existing active member positive grant revisions (audited source-only initialization if needed, separately reviewed), and physical rollout approval. The app sends its current Firebase Auth bearer token only to the fixed `bikepart-staging-97` Approval/IAM endpoints; server verifies identity, current role/scope and receipt. No client grant revisionless fallback and no direct grant writer. Pending applicant status remains a fixed server-scoped exception; membership is verified separately. App Check is **not enforced** by this change: real signed Staging provider/attestation validation is a separate test before enforcement.
+
+Only this opted-in Staging variant packages the existing Approval messaging service/SDK, allows an Android notification permission prompt for verified active members, and disables automatic token initialization. A current verified workspace with notification permission may request a token and register it through the signed Approval binding API; no legacy client Firestore token write occurs in Staging. Permission denial or unavailable FCM leaves the authoritative in-app inbox usable; pending applicants can use in-app status without a verified workspace. Existing Release legacy alerts are unchanged, and Release Approval/IAM stay disabled. Real FCM delivery, sign-out/account switch, retry and physical two-phone acceptance remain separate checks; do not enable hosted notification delivery just because a local compile passed.

@@ -14,6 +14,8 @@ plugins {
 val connectedStaging = providers.gradleProperty("connectedStaging").orNull?.toBooleanStrict() ?: false
 val primaryCheckoutStaging = providers.gradleProperty("primaryCheckoutStaging").orNull?.toBooleanStrict() ?: false
 val primaryCheckoutEmulator = providers.gradleProperty("primaryCheckoutEmulator").orNull?.toBooleanStrict() ?: false
+val approvalHubStaging = providers.gradleProperty("approvalHubStaging").orNull?.toBooleanStrict() ?: false
+check(!approvalHubStaging || (connectedStaging && primaryCheckoutStaging)) { "Approval Hub/IAM require explicit Primary Connected Staging opt-in" }
 val approvalMessagingSourceCheck = providers.gradleProperty("approvalMessagingSourceCheck").orNull?.toBooleanStrict() ?: false
 check(!approvalMessagingSourceCheck || !connectedStaging) { "Messaging source check is local compile only" }
 check(!primaryCheckoutStaging || connectedStaging) { "Primary checkout requires explicit Connected Staging opt-in" }
@@ -76,6 +78,7 @@ android {
         buildConfigField("boolean", "CONNECTED_STAGING", "false")
         buildConfigField("boolean", "MANAGED_PHOTO_SYNC", "false")
         buildConfigField("boolean", "PRIMARY_CHECKOUT_RUNTIME", "false")
+        buildConfigField("boolean", "APPROVAL_HUB_STAGING", "false")
         buildConfigField("boolean", "PRODUCT_TEMPLATES_ENABLED", "false")
         buildConfigField("String", "STAGING_APP_ID", "\"\"")
         testInstrumentationRunner = "com.nadim.bikepart.ShopTestRunner"
@@ -122,6 +125,7 @@ android {
         create("staging") {
             initWith(getByName("debug"))
             buildConfigField("boolean", "PRIMARY_CHECKOUT_RUNTIME", (connectedStaging && primaryCheckoutStaging).toString())
+            buildConfigField("boolean", "APPROVAL_HUB_STAGING", approvalHubStaging.toString())
             buildConfigField("boolean", "PRODUCT_TEMPLATES_ENABLED", "false")
             applicationIdSuffix = ".staging"
             versionNameSuffix = "-staging"
@@ -146,13 +150,13 @@ android {
         }
     }
     for (type in listOf("debug", "staging")) {
-        val path = if (type == "debug" && approvalMessagingSourceCheck)
+        val path = if ((type == "debug" && approvalMessagingSourceCheck) || (type == "staging" && approvalHubStaging))
             "src/release/java/com/nadim/bikepart/notifications" else "src/nonRelease/java"
         sourceSets.getByName(type).kotlin.directories.add(path)
     }
     if (connectedStaging) {
         sourceSets.getByName("staging") {
-            manifest.srcFile("src/connectedStaging/AndroidManifest.xml")
+            manifest.srcFile(if (approvalHubStaging) "src/connectedApprovalStaging/AndroidManifest.xml" else "src/connectedStaging/AndroidManifest.xml")
             kotlin.directories.add("src/connectedStaging/java")
             if (stagingWebClient == null) res.directories.add("src/stagingNoOAuth/res")
         }
@@ -282,6 +286,7 @@ dependencies {
     implementation("com.google.firebase:firebase-firestore")
     releaseImplementation("com.google.firebase:firebase-messaging")
     if (approvalMessagingSourceCheck) debugImplementation("com.google.firebase:firebase-messaging")
+    if (approvalHubStaging) add("stagingImplementation", "com.google.firebase:firebase-messaging")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation(libs.google.play.services.auth)
     implementation(libs.androidx.camera.camera2)

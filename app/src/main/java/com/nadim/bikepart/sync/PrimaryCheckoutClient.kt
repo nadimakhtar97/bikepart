@@ -427,13 +427,9 @@ internal class PrimaryCheckoutHttpTransport(
 
     init {
         require(projectId.matches(Regex("[a-z0-9-]{1,128}")) && identifier.matches(actorUid))
-        // Approval source remains inactive outside its explicitly guarded local harness.
-        if (family == SignedCallableFamily.ApprovalHub) require(
-            BuildConfig.BUILD_TYPE == "debug" &&
-                ((projectId == "demo-bikepart-permissions" && emulatorPort == 8387) ||
-                    (BuildConfig.PRIMARY_CHECKOUT_RUNTIME && projectId == "demo-bikepart-ci" && emulatorPort == 5001)),
-        )
-        base = if (emulatorPort != null) {
+        base = if (family == SignedCallableFamily.ApprovalHub) {
+            requireNotNull(approvalRuntimeConfiguration(auth.app).endpoint(ApprovalEndpointKind.Hub,projectId,emulatorPort))
+        } else if (emulatorPort != null) {
             require(BuildConfig.BUILD_TYPE == "debug" && ((projectId == "demo-bikepart-permissions" && emulatorPort in 1..65535) ||
                 (projectId == "demo-bikepart-ci" && emulatorPort == 5001)))
             "http://127.0.0.1:$emulatorPort/$projectId/asia-south2/${family.prefix}"

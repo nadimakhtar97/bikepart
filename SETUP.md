@@ -165,6 +165,9 @@ test-only installation and the current signing limitations.
 Use the [connected Staging runbook](docs/sync/connected-staging.md) for the
 opt-in `-PconnectedStaging=true` build. It requires the registered Staging
 key and configuration. Plain `assembleStaging` still builds the offline APK.
+Approval Hub/IAM require the additional explicit `-PprimaryCheckoutStaging=true`
+and `-PapprovalHubStaging=true` flags and matching separately approved hosted gates;
+see the same runbook. Existing Connected Staging shortcuts remain unchanged.
 
 ## Offline Staging APK
 

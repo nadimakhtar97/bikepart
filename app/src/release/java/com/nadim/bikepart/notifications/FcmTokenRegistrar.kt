@@ -15,11 +15,15 @@ internal object FcmTokenRegistrar {
     private val _approvalToken = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val approvalToken: kotlinx.coroutines.flow.StateFlow<String?> get() = _approvalToken
 
-    fun noteApprovalToken(token: String) { _approvalToken.value = token }
+    internal fun hostedApprovalEnabled(): Boolean = runCatching {
+        com.nadim.bikepart.sync.approvalRuntimeConfiguration(FirebaseAuth.getInstance().app).hostedNotificationsEnabled
+    }.getOrDefault(false)
+
+    fun noteApprovalToken(token: String) { if (hostedApprovalEnabled()) _approvalToken.value = token }
 
     /** Called only from a verified, enabled Approval Hub workspace. */
     fun refreshApprovalToken() {
-        if (com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release" || !com.nadim.bikepart.BuildConfig.PRIMARY_CHECKOUT_RUNTIME) return
+        if (!hostedApprovalEnabled()) return
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
             if (task.isSuccessful) task.result?.let(::noteApprovalToken)
         }
@@ -43,6 +47,9 @@ internal object FcmTokenRegistrar {
     }
 
     fun register(context: Context) {
+        // Existing Release legacy notification path only. Opted-in Staging
+        // uses signed Approval binding, never its old raw Firestore token write.
+        if (com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release") return
         ensureChannel(context)
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
             if (!task.isSuccessful) return@addOnCompleteListener
@@ -53,6 +60,7 @@ internal object FcmTokenRegistrar {
     }
 
     fun registerToken(uid: String, token: String) {
+        if (com.nadim.bikepart.BuildConfig.BUILD_TYPE != "release") return
         FirebaseFirestore.getInstance()
             .collection("shops").document(SHOP_ID)
             .collection("members").document(uid)

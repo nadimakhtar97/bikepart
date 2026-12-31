@@ -1,7 +1,6 @@
 package com.nadim.bikepart.sync
 
 import com.google.firebase.auth.FirebaseAuth
-import com.nadim.bikepart.BuildConfig
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -77,17 +76,9 @@ internal class AdminGrantHttpTransport(
     private val endpoint: String
     init {
         context.validate()
-        val project=context.projectId
-        endpoint=if(emulatorPort!=null){
-            require(BuildConfig.BUILD_TYPE=="debug" &&
-                ((project=="demo-bikepart-permissions" && emulatorPort in 1..65535) ||
-                    (project=="demo-bikepart-ci" && emulatorPort==5001)))
-            "http://127.0.0.1:$emulatorPort/$project/asia-south2/iamUpdateGrant"
-        }else{
-            require((BuildConfig.CONNECTED_STAGING && project=="bikepart-staging-97") ||
-                (BuildConfig.BUILD_TYPE=="release" && project=="bikepart-e0528"))
-            "https://asia-south2-$project.cloudfunctions.net/iamUpdateGrant"
-        }
+        val runtime=approvalRuntimeConfiguration(auth.app)
+        require(!context.revisionlessTransitionVerified || runtime.revisionlessTransitionVerified)
+        endpoint=requireNotNull(runtime.endpoint(ApprovalEndpointKind.Iam,context.projectId,emulatorPort))
     }
 
     override suspend fun update(data: JSONObject): JSONObject = withContext(Dispatchers.IO) {
