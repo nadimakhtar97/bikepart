@@ -201,6 +201,47 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("staging
     }
 }
 
+// Production uses its own explicit Firebase identity; a matching package alone
+// cannot establish that a config belongs to the intended production project.
+val releaseFirebase = layout.projectDirectory.file("src/release/google-services.json")
+val verifyReleaseFirebase = tasks.register("verifyReleaseFirebase") {
+    val supplied = releaseFirebase.asFile
+    doLast {
+        check(supplied.isFile) { "Release requires app/src/release/google-services.json" }
+        // Do not propagate parsing exceptions containing the configuration itself.
+        val valid = runCatching {
+            val config = JsonSlurper().parseText(supplied.readText()) as Map<*, *>
+            val project = config["project_info"] as Map<*, *>
+            val number = project["project_number"] as String
+            check(project["project_id"] == "bikepart-e0528" && Regex("[1-9][0-9]*").matches(number))
+            val clients = config["client"] as List<*>
+            val client = clients.filterIsInstance<Map<*, *>>().single {
+                val info = it["client_info"] as? Map<*, *>
+                val androidClient = info?.get("android_client_info") as? Map<*, *>
+                androidClient?.get("package_name") == "com.nadim.bikepart"
+            }
+            val info = client["client_info"] as Map<*, *>
+            check(Regex("1:$number:android:[a-fA-F0-9]+").matches(info["mobilesdk_app_id"] as String))
+            val key = (client["api_key"] as List<*>).single() as Map<*, *>
+            check((key["current_key"] as String).isNotBlank())
+            // Google sign-in consumes default_web_client_id from this selected client.
+            val web = (client["oauth_client"] as List<*>).filterIsInstance<Map<*, *>>()
+                .single { it["client_type"] == 3 }
+            check(Regex("$number-[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com")
+                .matches(web["client_id"] as String))
+            true
+        }.getOrDefault(false)
+        check(valid) { "Invalid Release Firebase configuration: expected Production project, app and Google sign-in client" }
+    }
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) {
+    tasks.named<com.google.gms.googleservices.GoogleServicesTask>("processReleaseGoogleServices") {
+        googleServicesJsonFiles.set(listOf(releaseFirebase.asFile))
+        googleServicesJsonFiles.disallowChanges()
+        dependsOn(verifyReleaseFirebase)
+    }
+}
+
 // PR test CI uses an increasing build sequence only for the Debug APK.
 val prTestVersion = providers.gradleProperty("prTestVersionCode").orNull
 val prTestName = providers.gradleProperty("prTestVersionName").orNull

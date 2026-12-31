@@ -17,9 +17,12 @@ In repository Settings → Secrets and variables → Actions, add these reposito
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | Signing key alias |
 | `ANDROID_KEY_PASSWORD` | Signing key password |
-| `FIREBASE_RELEASE_CONFIG` | Raw JSON from the release Firebase Android app’s `google-services.json` for `com.nadim.bikepart`; not Base64 |
+| `FIREBASE_RELEASE_CONFIG` | Raw JSON from Production `bikepart-e0528` Firebase Android app’s `google-services.json` for `com.nadim.bikepart`; not Base64 |
 
 The release job writes the Firebase configuration only to the release source set.
+Gradle verifies the declared Production project, package, consistent Android app
+and Google sign-in client; it refuses module-root fallback. This is a local
+identity check, not proof of a live registration or valid credentials.
 Its debug tests use the synthetic CI fixture, not the release Firebase project.
 Verify the setup first with a manual, artifact-only workflow run. Do not include
 configuration contents in logs or review evidence.
