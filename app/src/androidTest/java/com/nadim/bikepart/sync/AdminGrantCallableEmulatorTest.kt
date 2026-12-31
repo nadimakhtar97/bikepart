@@ -62,7 +62,9 @@ class AdminGrantCallableEmulatorTest {
                 // The real server commits the first request, but the UI deliberately
                 // loses its reply. An app restart must retry the exact retained ID.
                 val dropping=AdminGrantClient(context,AdminGrantTransport { data ->
-                    transport.update(data)
+                    try { transport.update(data) } catch (error: Exception) {
+                        throw AssertionError("The real request did not return before the simulated lost response", error)
+                    }
                     throw AdminGrantTransportFailure("retry")
                 })
                 assertEquals(AdminGrantSubmissionOutcome.Unconfirmed,

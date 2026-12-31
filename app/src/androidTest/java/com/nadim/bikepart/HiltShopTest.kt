@@ -61,6 +61,10 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     override var sharedCheckoutShop: Boolean = false
     override var primaryCheckoutEnabled: Boolean = false
     override var approvalHubEnabled: Boolean = false
+    override var adminGrantEnabled: Boolean = false
+    var adminGrantFactory: ((String, LiveMarker, ShopMembership, () -> Boolean) -> com.nadim.bikepart.sync.AdminGrantSessionBinding?)? = null
+    override fun adminGrantBinding(datasetId: String, marker: LiveMarker, member: ShopMembership,
+        current: () -> Boolean) = adminGrantFactory?.invoke(datasetId, marker, member, current)
     var approvalHubFactory: ((String, LiveMarker, ShopMembership, () -> Boolean) -> com.nadim.bikepart.sync.ApprovalHubClient?)? = null
     override fun approvalHubClient(datasetId: String, marker: LiveMarker, member: ShopMembership,
         current: () -> Boolean) = approvalHubFactory?.invoke(datasetId, marker, member, current)

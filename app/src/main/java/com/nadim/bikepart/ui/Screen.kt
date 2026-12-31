@@ -25,6 +25,8 @@ sealed class Screen : NavKey, java.io.Serializable {
     data object More : Screen()
     @Serializable
     data object GoogleAccount : Screen()
+    @Serializable
+    data object AdminPermissions : Screen()
     /**
      * Serialized navigation compatibility key retained for one compatibility window.
      *
@@ -130,6 +132,7 @@ internal fun ShopMembership?.allows(screen: Screen, primaryCheckoutEnabled: Bool
         Screen.PrimaryReplacementRequest -> approvalHubEnabled && primaryCheckoutEnabled && role != ShopRole.Admin && allows(ShopPermission.Checkout)
         Screen.CatalogSync, Screen.SyncStatus -> role == ShopRole.Admin ||
             (primaryCheckoutEnabled && mayRegisterPrimaryDevice())
+        Screen.AdminPermissions -> approvalHubEnabled && role == ShopRole.Admin
         Screen.DeveloperOption, Screen.Backups, Screen.Labels -> role == ShopRole.Admin
         Screen.GoogleAccount -> true
     }

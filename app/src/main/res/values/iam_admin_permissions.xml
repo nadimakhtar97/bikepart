@@ -65,4 +65,5 @@
     <string name="iam_confirm_revocation">Confirm revocation</string>
     <string name="iam_go_back">Go back</string>
     <string name="iam_online_required">This change needs a connection.</string>
+    <string name="iam_unavailable">Access management needs a verified connection and the matching server setup.</string>
 </resources>

@@ -412,6 +412,8 @@ private fun AuthorizedShopApp(
     val readSession by model.salesReadSession.collectAsStateWithLifecycle()
     val salesSession = readSession?.takeIf { it.member == membership }
     fun mayOpen(screen: Screen): Boolean = if (screen == Screen.DeveloperOption) diagnosticAvailable
+        else if (screen == Screen.AdminPermissions) model.adminGrantEnabled && remoteAccessVerified &&
+            checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified && membership.role == ShopRole.Admin
         else membership.allows(screen, primaryCheckoutEnabled, approvalHubEnabled) ||
             (screen == Screen.Receipt && model.checkoutReceipt.value?.cartId == selectedId)
 
@@ -440,7 +442,7 @@ private fun AuthorizedShopApp(
     }
     LaunchedEffect(openMemberReview, membership.role) {
         if (openMemberReview && membership.role == ShopRole.Admin) {
-            navigateTo(Screen.GoogleAccount)
+            navigateTo(if (approvalHubEnabled) Screen.Approvals else Screen.GoogleAccount)
         }
         if (openMemberReview) onMemberReviewHandled()
     }
@@ -1144,7 +1146,15 @@ private fun AuthorizedShopApp(
                                         }
                                         is Screen.GoogleAccount -> {
                                             val access by model.access.collectAsStateWithLifecycle()
-                                            GoogleAccountRoute(shop, access, model)
+                                            GoogleAccountRoute(shop, access, model,
+                                                onAdminPermissions = if (mayOpen(Screen.AdminPermissions)) { { navigateTo(Screen.AdminPermissions) } } else null)
+                                        }
+                                        Screen.AdminPermissions -> {
+                                            com.nadim.bikepart.ui.account.AdminPermissionsRoute(
+                                                checkoutAccess.takeIf { remoteAccessVerified } ?: com.nadim.bikepart.sync.ShopAccess(),
+                                                approvalHubEnabled, model::adminGrantSnapshot, model::submitAdminGrant,
+                                                onApprovalHub = { navigateTo(Screen.Approvals) },
+                                            )
                                         }
                                         is Screen.DeveloperOption -> {
                                             if (diagnosticAvailable) {
