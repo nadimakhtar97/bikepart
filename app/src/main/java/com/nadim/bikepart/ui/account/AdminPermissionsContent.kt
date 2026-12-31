@@ -116,6 +116,8 @@ internal fun AdminPermissionsListContent(
     onOpen: (AdminPermissionSubject) -> Unit,
     onApprovalHub: () -> Unit,
     revisionlessTransitionVerified: Boolean = false,
+    unconfirmed: Boolean = false,
+    onRetryUnconfirmed: () -> Unit = {},
 ) {
     val allowed = access.isVerifiedAdmin()
     Scaffold(topBar = { AdminPermissionsAppBar(R.string.iam_users_permissions, R.string.iam_users_compact) }) { padding ->
@@ -141,6 +143,17 @@ internal fun AdminPermissionsListContent(
                         Icon(com.nadim.bikepart.ui.theme.shopIconVector(R.drawable.ic_chevron_right), null)
                     }
                 }
+                if (unconfirmed) {
+                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer) {
+                        Column(Modifier.fillMaxWidth().padding(ShopSpacing.content),
+                            verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                            Text(stringResource(R.string.iam_previous_unconfirmed), style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(R.string.iam_previous_retry_help))
+                            ShopPrimaryButton(stringResource(R.string.iam_retry), enabled = !busy, onClick = onRetryUnconfirmed)
+                        }
+                    }
+                }
                 if (busy) {
                     ShopIndeterminateProgressIndicator(Modifier.fillMaxWidth())
                     Text(stringResource(R.string.iam_loading), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -155,7 +168,7 @@ internal fun AdminPermissionsListContent(
                     editable.forEachIndexed { index, subject ->
                         val name = subject.name(access.uid)
                         val revisionVerified = AdminPermissionDraft.open(access, subject, revisionlessTransitionVerified) != null
-                        val canOpen = revisionVerified && !busy && !failed
+                        val canOpen = revisionVerified && !busy && !failed && !unconfirmed
                         ShopListRow(title = name, supporting = stringResource(subject.member.role.iamLabel()),
                             leading = { AdminAvatar(name) }, wrapText = true,
                             status = { AdminPermissionStatusChip(stringResource(if (subject.member.active) R.string.iam_active else R.string.iam_inactive), subject.member.active)
@@ -226,7 +239,7 @@ internal fun AdminPermissionsEditorContent(
     val editing = draft.canEdit(access, state)
     val submit = draft.canSubmit(access, state)
     Scaffold(topBar = { AdminPermissionsAppBar(R.string.iam_user_permissions, R.string.iam_permissions,
-        enabled = state != AdminPermissionSaveState.Saving) },
+        enabled = state !in setOf(AdminPermissionSaveState.Saving,AdminPermissionSaveState.Refreshing)) },
         bottomBar = {
             if (allowed) Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(ShopSpacing.content),
@@ -237,12 +250,17 @@ internal fun AdminPermissionsEditorContent(
                         AdminPermissionSaveState.Saved -> R.string.iam_saved
                         AdminPermissionSaveState.Unconfirmed -> R.string.iam_unconfirmed
                         AdminPermissionSaveState.Conflict -> R.string.iam_conflict
+                        AdminPermissionSaveState.RefreshRequired -> R.string.iam_confirmed_refresh
+                        AdminPermissionSaveState.Refreshing -> R.string.iam_loading
+                        AdminPermissionSaveState.ReadFailed -> R.string.iam_revision_unavailable
                     }
                     Text(stringResource(status), color = if (state == AdminPermissionSaveState.Unconfirmed)
                         MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    if (state == AdminPermissionSaveState.Saving) ShopIndeterminateProgressIndicator(Modifier.fillMaxWidth())
-                    ShopPrimaryButton(stringResource(if (state == AdminPermissionSaveState.Unconfirmed) R.string.iam_retry else R.string.iam_save),
+                    if (state in setOf(AdminPermissionSaveState.Saving,AdminPermissionSaveState.Refreshing)) ShopIndeterminateProgressIndicator(Modifier.fillMaxWidth())
+                    if (state in setOf(AdminPermissionSaveState.RefreshRequired,AdminPermissionSaveState.ReadFailed)) {
+                        ShopPrimaryButton(stringResource(R.string.iam_refresh), onClick = onRefresh)
+                    } else ShopPrimaryButton(stringResource(if (state == AdminPermissionSaveState.Unconfirmed) R.string.iam_retry else R.string.iam_save),
                         enabled = submit) {
                         if (state == AdminPermissionSaveState.Editing && draft.requiresRevocationConfirmation) onReviewRevocation(draft)
                         else onSave(draft)

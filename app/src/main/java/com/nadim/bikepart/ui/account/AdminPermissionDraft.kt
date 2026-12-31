@@ -10,7 +10,7 @@ import com.nadim.bikepart.sync.ShopRole
  * No screen may infer a missing revision from local cache. */
 internal data class AdminPermissionSubject(val member: ShopMember, val grantRevision: Long?)
 
-internal enum class AdminPermissionSaveState { Editing, Saving, Saved, Unconfirmed, Conflict }
+internal enum class AdminPermissionSaveState { Editing, Saving, Saved, Unconfirmed, Conflict, RefreshRequired, Refreshing, ReadFailed }
 
 internal fun ShopAccess.isVerifiedAdmin() =
     uid != null && membership?.let { it.uid == uid && it.role == ShopRole.Admin } == true && status == ShopAccess.Status.Verified

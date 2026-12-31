@@ -44,6 +44,13 @@
     <string name="iam_saved">Changes verified</string>
     <string name="iam_unconfirmed">Could not confirm. Retry the same change.</string>
     <string name="iam_retry">Retry save</string>
+    <string name="iam_previous_unconfirmed">Previous change not confirmed</string>
+    <string name="iam_previous_retry_help">Retry the same change before editing another member.</string>
+    <string name="iam_confirmed_refresh">Change confirmed. Refresh current permissions.</string>
+    <string name="iam_discard_title">Discard unsaved changes?</string>
+    <string name="iam_discard_body">The current member permissions will not change.</string>
+    <string name="iam_discard">Discard changes</string>
+    <string name="iam_keep_editing">Keep editing</string>
     <string name="iam_conflict">Conflict</string>
     <string name="iam_conflict_title">Access was changed</string>
     <string name="iam_conflict_body">Another Admin updated this member. Your changes were not saved.</string>

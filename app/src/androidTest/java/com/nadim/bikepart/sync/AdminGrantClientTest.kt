@@ -52,6 +52,26 @@ class AdminGrantClientTest {
         assertEquals(0L,parseAdminGrantCommand(command.copy(expectedGrantRevision=0).json()).expectedGrantRevision)
     }
 
+    @Test fun onlyExactCallableErrorStatusCanCertifyTerminalRejection() {
+        assertEquals(4,parseAdminGrantCallableResponse(200,JSONObject().put("result",result())).getInt("grantRevision"))
+        fun failure(status:Int,message:String,code:String,extra:Boolean=false): AdminGrantTransportFailure {
+            val body=JSONObject().put("message",message).put("status",code)
+            if(extra)body.put("unknown",true)
+            return runCatching { parseAdminGrantCallableResponse(status,JSONObject().put("error",body)) }
+                .exceptionOrNull() as AdminGrantTransportFailure
+        }
+        val stale=failure(400,"iam-grant-stale-revision","FAILED_PRECONDITION")
+        assertEquals("stale-revision",stale.reason)
+        assertTrue(stale.verifiedServerResponse)
+        for(bad in listOf(failure(500,"iam-grant-stale-revision","FAILED_PRECONDITION"),
+            failure(400,"iam-grant-stale-revision","INTERNAL"),
+            failure(400,"iam-grant-stale-revision","FAILED_PRECONDITION",true),
+            failure(400,"unknown","FAILED_PRECONDITION"))){
+            assertEquals("retry",bad.reason)
+            assertFalse(bad.verifiedServerResponse)
+        }
+    }
+
     @Test fun noSelfOrUnreviewedRevisionlessCommandReachesTransport() = runBlocking {
         var calls=0
         val client=AdminGrantClient(context) { calls++;result() }

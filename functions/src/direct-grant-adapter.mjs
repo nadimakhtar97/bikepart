@@ -8,6 +8,15 @@ const exactKeys = (value,keys) => value && typeof value === 'object' && !Array.i
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value,key))
 const fail = code => {throw Object.assign(new Error(code),{code})}
 
+/** Exact command parser shared by the callable boundary before SDK init. */
+export function parseDirectGrantCommand(data,actorUid){
+  if (!exactKeys(data,['subjectUid','mutationId','expectedGrantRevision','role','active','permissions']) ||
+      !identifier(actorUid) || !identifier(data.subjectUid)) fail('invalid-command')
+  return parseGrantMutation({actorUid,subjectUid:data.subjectUid,
+    mutationId:data.mutationId,expectedGrantRevision:data.expectedGrantRevision,
+    intent:{kind:'DIRECT_EDIT',role:data.role,active:data.active,permissions:data.permissions}})
+}
+
 /**
  * Future direct Admin grant transport, with dependencies supplied only by the
  * reviewed server runtime. Never pass caller input as options. The protocol
@@ -29,9 +38,7 @@ export async function runDirectGrantCommand(options, data) {
   try {
     if (db?.projectId !== config.projectId || db.databaseId !== '(default)') fail('denied')
   } catch {fail('denied')}
-  const command = parseGrantMutation({actorUid:expectedAuthenticatedUid,subjectUid:data.subjectUid,
-    mutationId:data.mutationId,expectedGrantRevision:data.expectedGrantRevision,
-    intent:{kind:'DIRECT_EDIT',role:data.role,active:data.active,permissions:data.permissions}})
+  const command = parseDirectGrantCommand(data,expectedAuthenticatedUid)
   let decoded
   try {decoded=await auth.verifyIdToken(idToken,true)} catch {fail('denied')}
   if (decoded?.uid !== expectedAuthenticatedUid || decoded?.aud !== config.projectId) fail('denied')
