@@ -191,6 +191,15 @@ without changing app runtime. On develop 51094c34, 13 actual Android
 scanner/catalog tests passed with two template-only assumptions skipped.
 See [scanner test review](scanner-current-workflow-tests.md) for evidence and limits.
 
+## Finding R-14: fail closed for unknown raw Android backup paths
+
+The earlier path-specific rules did not exclude all documented Android backup
+domains, and the base manifest still opted into automated system backup. Because
+BikePart has its own verified portable backup, disable the system opt-in and
+exclude entire raw domains in legacy, cloud and device-transfer rules. This
+protects against future or leftover SDK files without changing explicit
+backups. See [review note](system-backup-deny-raw-data.md).
+
 ## References
 
 - [Android core app quality guidelines](https://developer.android.com/docs/quality-guidelines/core-app-quality): visual quality, accessibility, compatibility, stability, performance and platform behavior.
