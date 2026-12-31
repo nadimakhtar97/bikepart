@@ -198,7 +198,7 @@ internal fun ShopAccessApplicantContent(
 }
 
 @Composable
-private fun PendingAccessStep(title: String, done: Boolean, description: String) {
+internal fun PendingAccessStep(title: String, done: Boolean, description: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium), verticalAlignment = Alignment.Top) {
         PendingAccessIcon(done, Modifier.size(36.dp))
         Column(Modifier.weight(1f)) {

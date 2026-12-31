@@ -184,7 +184,7 @@ private fun ApprovalDetailUnavailable(review: Boolean, error: String?, onRefresh
  * The actual PrimaryDeviceSetup controller alone can grant local authority. */
 @Composable
 internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMembership, verified: Boolean, requestId: String,
-    onViewSync: () -> Unit = {}) {
+    onViewSync: () -> Unit = {}, onViewRequests: () -> Unit = {}) {
     val admin = member.role == ShopRole.Admin
     if (!verified) {
         ApprovalDetailUnavailable(admin, stringResource(R.string.approval_unavailable)) { model.refreshAccess() }
@@ -268,7 +268,8 @@ internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMemb
                     mutationBusy || shopBusy,if(uncertain) stringResource(R.string.approval_action_uncertain) else null,
                     onDecision={ approved,reason -> if(mayReview && record.status=="PENDING") mutate { it.reviewPermissionChange(requestId,record.revision,approved,reason) } },
                     onCancel={ if(own && record.status=="PENDING") mutate { it.cancelPermissionChange(requestId,record.revision) } },
-                    onRefresh={ refresh++ },onRefreshAccess={ if(own && scopeCurrent && record.status=="APPROVED") model.refreshAccess() })
+                    onRefresh={ refresh++ },onRefreshAccess={ if(own && scopeCurrent && record.status=="APPROVED") model.refreshAccess() },
+                    membershipVerified=own && scopeCurrent && record.permissionIds.all(member::allows),onViewRequests=onViewRequests)
             } else if (entry is TypedApprovalEntry.ShopAccess) {
                 val record = entry.record
                 val mayReview = admin && record.requesterUid != member.uid && record.scope == view.currentScope

@@ -51,4 +51,22 @@ class PermissionChangePresentationTest {
         compose.runOnIdle { assertEquals(listOf(true),decisions) }
     }
 
+    @Test fun approvedResultVerifiesMembershipSeparately() {
+        val verified=androidx.compose.runtime.mutableStateOf(false)
+        var refreshes=0
+        var opened=0
+        val item=ApprovalUiItem(java.util.UUID.randomUUID().toString(),2,"Permission change","You","","","",ApprovalUiStatus.Approved)
+        compose.setContent { BikepartTheme { PermissionChangeReviewContent(item,ShopRole.Staff,setOf(ShopPermission.Checkout),setOf(ShopPermission.ReadSales),false,true,false,null,
+            { _,_ -> error("No repeat approval") },{}, {}, { refreshes++ },membershipVerified=verified.value,onViewRequests={opened++}) } }
+        compose.onNodeWithText("Verifying access").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Approved additions").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Access verified").assertDoesNotExist()
+        screenshot("permission-result-light.png")
+        val refresh=compose.onNodeWithText("Refresh access");if(!refresh.isDisplayed())refresh.performScrollTo();refresh.performClick()
+        compose.runOnIdle { assertEquals(1,refreshes);verified.value=true }
+        compose.onAllNodesWithText("Access verified").onFirst().performScrollTo().assertIsDisplayed()
+        val view=compose.onNodeWithText("View my requests");if(!view.isDisplayed())view.performScrollTo();view.performClick()
+        compose.runOnIdle { assertEquals(1,opened) }
+    }
+
 }

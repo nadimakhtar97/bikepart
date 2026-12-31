@@ -8,6 +8,6 @@ The approval effect and audited IAM grant receipt/event are one Firestore transa
 
 - Focused policy RED: 2 expected failures prior to registered type/command, then GREEN 23/23 including existing primary, Shop Access, callable and staging gate unit regressions.
 - Actual local demo Auth + Firestore 39/39 including own delta, exact union and provenance, same-receipt replay, stale direct change, explicit revisionless transition, audited pending admission and all prior primary authority tests. No hosted services accessed. Used unique loopback ports because default Firestore port was occupied; stopped isolated services after completion.
-- Android strict decoder/durable retry store and real requester/Admin route tests are prepared; actual build/device results pending.
+- Combined exact Android checkpoint: Debug APK and test APK, JVM 179/179, lint passed. Actual API37 presentation/typed decoder/retry tests 9/9 and actual dark 200% font presentation 4/4. Real Owner More → permission request → Admin callable exact delta review → approved status, 1/1. Actual prior replacement regression timed out after successful enrollment before any create HTTP during sequential suite; isolated #475 previously passed. Same verified binding readiness refresh and approved visual parity follow-up must be retested before final release.
 
 No hosted runtime enabled or deployed; Production and main untouched. Direct Admin route and member-write Rules cutover are a coordinated IAM integration step, followed by independently verified release gates.

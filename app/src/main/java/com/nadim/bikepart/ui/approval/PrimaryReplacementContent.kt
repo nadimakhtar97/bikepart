@@ -46,7 +46,7 @@ internal fun PrimaryReplacementRequestContent(deviceLabel: String, retainedReaso
                 ShopSecondaryButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.cancel)) }
             }
         }
-        Scaffold(topBar = { ShopRouteAppBar(stringResource(R.string.primary_setup_heading), true, enabled = !busy) },
+        Scaffold(topBar = { ShopRouteAppBar(stringResource(if(stack) R.string.approval_primary_phone_short else R.string.primary_setup_heading), true, enabled = !busy) },
             bottomBar = { if (!stack) Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(ShopSpacing.content)) { actions() }
             } }) { padding ->
@@ -105,7 +105,7 @@ internal fun PrimaryReplacementReviewContent(item: ApprovalUiItem, canReview: Bo
                 }
             }
         }
-        Scaffold(topBar = { ShopRouteAppBar(stringResource(if (canReview) R.string.approval_review_request else R.string.approval_my_request), true, enabled = !busy,
+        Scaffold(topBar = { ShopRouteAppBar(stringResource(if (canReview && stack) R.string.permission_change_review_short else if (canReview) R.string.approval_review_request else R.string.approval_my_request), true, enabled = !busy,
             actions = { TextButton(onClick = onRefresh, enabled = !busy) { Text(stringResource(R.string.approval_refresh)) } }) },
             bottomBar = { if (!stack && (reviewing || cancelling || approved)) Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(ShopSpacing.content)) { actions() }
@@ -137,10 +137,10 @@ internal fun PrimaryReplacementReviewContent(item: ApprovalUiItem, canReview: Bo
                     Text(stringResource(R.string.approval_replacement_effect_title), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.approval_replacement_explanation))
                 } else if (approved) {
-                    ReplacementCard(stringResource(R.string.approval_admin_review_status), stringResource(R.string.approval_drain_requested))
-                    ReplacementCard(stringResource(R.string.approval_reconcile_and_seal), stringResource(R.string.approval_old_phone_must_retire))
-                    ReplacementCard(stringResource(R.string.approval_select_after_retire), stringResource(R.string.approval_separate_selection))
-                    Text(stringResource(R.string.approval_replacement_verify_activate))
+                    PendingAccessStep(stringResource(R.string.approval_admin_review_status),true,stringResource(R.string.approval_drain_requested))
+                    PendingAccessStep(stringResource(R.string.approval_reconcile_and_seal),false,stringResource(R.string.approval_old_phone_must_retire))
+                    PendingAccessStep(stringResource(R.string.approval_select_after_retire),false,stringResource(R.string.approval_separate_selection))
+                    PendingAccessStep(stringResource(R.string.approval_replacement_verify_activate),false,stringResource(R.string.approval_replacement_not_active))
                 } else Text(stringResource(R.string.approval_replacement_no_effect))
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())

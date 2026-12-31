@@ -98,6 +98,7 @@ class PrimaryReplacementVerifiedRouteTest : VerifiedActivityTest() {
                 compose.onNodeWithText("Reason (optional)").performScrollTo().performTextInput("Replace counter")
                 val send = compose.onNodeWithText("Send replacement request")
                 if (!send.isDisplayed()) send.performScrollTo()
+                compose.waitUntil(30_000) { compose.onAllNodes(hasText("Send replacement request") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 send.performClick()
                 compose.waitUntil(30_000) { compose.onAllNodesWithText("My request").fetchSemanticsNodes().isNotEmpty() }
                 compose.waitUntil(30_000) { compose.onAllNodesWithText("Pending").fetchSemanticsNodes().isNotEmpty() }

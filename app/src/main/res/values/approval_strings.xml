@@ -156,4 +156,14 @@
     <string name="permission_change_granted_title">Permissions approved</string>
     <string name="permission_change_refresh">Refresh access</string>
     <string name="permission_change_verify_body">Refresh your verified shop access before using the new permissions.</string>
+    <string name="permission_change_current_access">Your current access</string>
+    <string name="permission_change_choose">Choose missing permissions</string>
+    <string name="permission_change_view_requests">View my requests</string>
+    <string name="permission_change_review_short">Review</string>
+    <string name="permission_change_review_title">Permission change</string>
+    <string name="permission_change_access_verified">Access verified</string>
+    <string name="permission_change_verifying">Verifying access</string>
+    <string name="permission_change_approved_additions">Approved additions</string>
+    <string name="permission_change_received">Received by Approval Hub</string>
+    <string name="approval_primary_phone_short">Primary phone</string>
 </resources>

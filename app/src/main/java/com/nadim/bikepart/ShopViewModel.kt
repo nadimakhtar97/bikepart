@@ -580,21 +580,37 @@ class ShopViewModel @Inject internal constructor(
     private val _primaryApprovalIntentReady = kotlinx.coroutines.flow.MutableStateFlow(false)
     internal val primaryApprovalIntentReady = _primaryApprovalIntentReady.asStateFlow()
     private var primaryApprovalIntentJob: Job? = null
+    private data class PrimaryApprovalIntentBinding(val actorUid: String, val scope: com.nadim.bikepart.sync.PrimaryCheckoutScope,
+        val device: String, val accessRevision: Long)
+    private var primaryApprovalIntentBinding: PrimaryApprovalIntentBinding? = null
 
-    private fun refreshPrimaryApprovalIntent() {
+    private fun clearPrimaryApprovalIntent() {
         primaryApprovalIntentJob?.cancel()
+        primaryApprovalIntentJob = null
+        primaryApprovalIntentBinding = null
         _primaryApprovalIntent.value = null
         _primaryApprovalIntentReady.value = false
-        val setup = _primaryDeviceSetup.value ?: return
-        val scope = setup.scope ?: return
-        val device = setup.deviceCode ?: return
-        val member = access.value.membership ?: return
-        val opened = readyShop.value ?: return
+    }
+
+    private fun refreshPrimaryApprovalIntent(force: Boolean = false) {
+        val setup = _primaryDeviceSetup.value ?: return clearPrimaryApprovalIntent()
+        val scope = setup.scope ?: return clearPrimaryApprovalIntent()
+        val device = setup.deviceCode ?: return clearPrimaryApprovalIntent()
+        val member = access.value.membership ?: return clearPrimaryApprovalIntent()
+        val opened = readyShop.value ?: return clearPrimaryApprovalIntent()
         val revision = accessRevision
         if (!approvalHubEnabled || member.role == ShopRole.Admin || !member.allows(ShopPermission.Checkout) ||
-            !workspaceServerVerified.value) return
+            !workspaceServerVerified.value || auth.currentUser?.uid != member.uid) return clearPrimaryApprovalIntent()
+        val binding = PrimaryApprovalIntentBinding(member.uid,scope,device,revision)
+        // A repeated authority status refresh for the exact same verified phone
+        // must not cancel its disk read or momentarily disable an enabled send.
+        // A different account/scope/revision invalidates the binding immediately.
+        if (!force && primaryApprovalIntentBinding == binding &&
+            (_primaryApprovalIntentReady.value || primaryApprovalIntentJob?.isActive == true)) return
+        clearPrimaryApprovalIntent()
+        primaryApprovalIntentBinding = binding
         primaryApprovalIntentJob = viewModelScope.launch {
-            fun current() = readyShop.value === opened && accessRevision == revision && access.value.membership == member &&
+            fun current() = primaryApprovalIntentBinding == binding && readyShop.value === opened && accessRevision == revision && access.value.membership == member &&
                 auth.currentUser?.uid == member.uid && workspaceServerVerified.value &&
                 _primaryDeviceSetup.value?.scope == scope && _primaryDeviceSetup.value?.deviceCode == device
             try {
@@ -654,7 +670,7 @@ class ShopViewModel @Inject internal constructor(
             catch (_: Exception) {
                 if (access.value.membership == member) primaryDeviceSetupError.value = context.getString(R.string.approval_request_unconfirmed)
                 Timber.w("step=approval_submission outcome=retry reason=remote")
-            } finally { refreshPrimaryApprovalIntent() }
+            } finally { refreshPrimaryApprovalIntent(force = true) }
         }
     }
 

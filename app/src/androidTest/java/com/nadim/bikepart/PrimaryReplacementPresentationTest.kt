@@ -43,7 +43,7 @@ class PrimaryReplacementPresentationTest {
     @Test fun reviewRequiresExplicitNormalDrainConfirmationAndNoActivation() {
         val decisions = mutableListOf<Boolean>()
         compose.setContent {
-            BikepartTheme { PrimaryReplacementReviewContent(item, true, false, false, null, null,
+            BikepartTheme { PrimaryReplacementReviewContent(item, true, false, false, null, "active",
                 { accepted, _ -> decisions += accepted }, {}, {}, {}) }
         }
         screenshot("replacement-review-light.png")
@@ -55,4 +55,14 @@ class PrimaryReplacementPresentationTest {
         compose.runOnIdle { assertEquals(listOf(true), decisions) }
         compose.onNodeWithText("Activate this phone").assertDoesNotExist()
     }
+    @Test fun drainResultShowsSeparateUnfinishedAuthoritySteps() {
+        val approved=item.copy(status=ApprovalUiStatus.Approved,revision=2)
+        compose.setContent { BikepartTheme { PrimaryReplacementReviewContent(approved,false,false,false,null,"draining",{_,_->error("No decision")},{},{},{}) } }
+        compose.onAllNodesWithText("Drain requested").onFirst().performScrollTo().assertIsDisplayed()
+        screenshot("replacement-result-light.png")
+        compose.onNodeWithText("Activate this phone").assertDoesNotExist()
+        val refresh=compose.onNodeWithText("Refresh primary status");if(!refresh.isDisplayed())refresh.performScrollTo();refresh.assertIsEnabled()
+        val sync=compose.onNodeWithText("View Sync status");if(!sync.isDisplayed())sync.performScrollTo();sync.assertIsEnabled()
+    }
+
 }

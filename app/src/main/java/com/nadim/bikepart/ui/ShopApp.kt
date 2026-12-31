@@ -1096,7 +1096,7 @@ private fun AuthorizedShopApp(
                                         )
                                         is Screen.ApprovalRequest -> com.nadim.bikepart.ui.approval.VerifiedApprovalRequestRoute(
                                             model, membership, remoteAccessVerified && checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified, key.requestId,
-                                            onViewSync = { navigateTo(Screen.SyncStatus) },
+                                            onViewSync = { navigateTo(Screen.SyncStatus) }, onViewRequests = { navigateTo(Screen.Approvals) },
                                         )
                                         Screen.PermissionChangeRequest -> com.nadim.bikepart.ui.approval.VerifiedPermissionChangeRequestRoute(
                                             model, membership, remoteAccessVerified && checkoutAccess.status == com.nadim.bikepart.sync.ShopAccess.Status.Verified,
