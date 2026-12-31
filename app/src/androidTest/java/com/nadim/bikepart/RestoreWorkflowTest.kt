@@ -4,6 +4,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -23,7 +24,7 @@ import java.util.zip.ZipFile
 import org.json.JSONObject
 
 @HiltAndroidTest
-class RestoreWorkflowTest : HiltShopTest() {
+class RestoreWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun lostJournalCommitResponseStillReopensTheRunningAppAndAllowsTheNextWrite() {
@@ -47,7 +48,10 @@ class RestoreWorkflowTest : HiltShopTest() {
                     } catch (_: java.io.IOException) { }
                 }
             } }
-            compose.waitUntil(30_000) { model.state.value == expected }
+            compose.waitUntil(30_000) {
+                model.state.value == expected && model.phoneSetup.value == com.nadim.bikepart.sync.PhoneSetup.Ready &&
+                    model.verifiedWorkspaceAccess.value
+            }
             scenario.onActivity { model.write({ setAppearance(if (expected.appearance == Appearance.Dark) Appearance.Light else Appearance.Dark) }) }
             compose.waitUntil(30_000) { model.state.value!!.revision > expected.revision || model.error.value != null }
             assertNull(model.error.value)
@@ -81,7 +85,8 @@ class RestoreWorkflowTest : HiltShopTest() {
                     compose.waitUntil(30_000) { model.restorePoints.value != null && !model.driveBusy.value }
                     val point = model.restorePoints.value!!.single()
                     compose.onNodeWithText(context.getString(R.string.restore_point_counts, point.products, point.sales, point.carts, point.photos))
-                        .performScrollTo().performClick()
+                        .performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                    compose.waitUntil(5_000) { model.selectedRestore.value == point }
                     scenario.onActivity { model.validateSelectedRestore(drive) }
                     compose.waitUntil(30_000) { model.restoreValidated.value && !model.driveBusy.value }
                     compose.onNodeWithText("Replace shop with validated restore").performScrollTo().performClick()
@@ -93,6 +98,18 @@ class RestoreWorkflowTest : HiltShopTest() {
                     compose.onNodeWithText("Replace shop now").performClick()
                     compose.waitUntil(30_000) { model.restoreComplete.value || model.driveError.value != null }
                     assertNull(model.driveError.value)
+                    compose.waitUntil(30_000) {
+                        model.phoneSetup.value == com.nadim.bikepart.sync.PhoneSetup.Ready &&
+                            model.verifiedWorkspaceAccess.value
+                    }
+                    compose.waitUntil(30_000) {
+                        compose.onAllNodesWithText("Shop restored.", substring = true).fetchSemanticsNodes().isNotEmpty() ||
+                            compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    if (compose.onAllNodesWithText("Shop restored.", substring = true).fetchSemanticsNodes().isEmpty()) {
+                        compose.onNodeWithText("More").performClick()
+                        compose.onNodeWithText("Shop backups").performScrollTo().performClick()
+                    }
                     compose.onNodeWithText("Shop restored.", substring = true).performScrollTo().assertIsDisplayed()
                     screenshot("activation-success-${mode.name}-$scale.png")
                     assertEquals(expected, model.state.value)
@@ -153,10 +170,12 @@ class RestoreWorkflowTest : HiltShopTest() {
                     compose.waitUntil(30_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText("More").performClick()
                     compose.onNodeWithText("Shop backups").performScrollTo().performClick()
+                    lateinit var model: ShopViewModel
+                    scenario.onActivity { model = ViewModelProvider(it)[ShopViewModel::class.java] }
+                    compose.waitUntil(30_000) { model.driveStatus.value?.target == target && !model.driveBusy.value }
                     compose.onNodeWithText("Find restore points").performScrollTo().assertIsDisplayed().assertIsEnabled()
                     // Substitute the Google transport after authorization, retaining the actual app/model/Room workflow.
-                    lateinit var model: ShopViewModel
-                    scenario.onActivity { model = ViewModelProvider(it)[ShopViewModel::class.java]; model.loadRestorePoints(drive) }
+                    scenario.onActivity { model.loadRestorePoints(drive) }
                     compose.waitUntil(30_000) { model.restorePoints.value != null && !model.driveBusy.value }
                     val point = model.restorePoints.value!!.single()
                     val capturedAt = DateFormat.getDateTimeInstance().format(Date(point.point.capturedAt))
@@ -165,7 +184,13 @@ class RestoreWorkflowTest : HiltShopTest() {
                     val semantics = row.fetchSemanticsNode().config
                     assertEquals(1, semantics[SemanticsProperties.Text].count { capturedAt in it.text })
                     assertEquals(context.getString(R.string.restore_select_point), semantics[SemanticsActions.OnClick].label)
-                    row.performClick().assertIsSelected()
+                    assertNull(semantics.getOrNull(SemanticsProperties.ContentDescription))
+                    screenshot("restore-point-before-select-${mode.name}-$scale.png")
+                    // Exercise the row's announced accessibility action and verify
+                    // that the real ViewModel selected exactly this restore point.
+                    row.performSemanticsAction(SemanticsActions.OnClick)
+                    compose.waitUntil(5_000) { model.selectedRestore.value == point }
+                    row.assertIsSelected()
                     screenshot("restore-point-${mode.name}-$scale.png")
                     compose.onNodeWithText("Local changes absent from this restore point", substring = true).performScrollTo().assertIsDisplayed()
                     compose.onNodeWithText("Validate selected restore point").performScrollTo().assertIsDisplayed().assertIsEnabled()

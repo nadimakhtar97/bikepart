@@ -261,7 +261,15 @@ class ShopViewModel @Inject internal constructor(
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { driveError.value = error.message ?: context.getString(R.string.drive_backup_failed_retry_or_repair) }
-            finally { driveStatus.value = shop?.driveBackup?.status(); driveBusy.value = false }
+            finally {
+                try {
+                    val current = shop
+                    driveStatus.value = if (current != null && shopRepository.isCurrent(current)) current.driveBackup.status() else null
+                } catch (_: ShopReplaced) {
+                    // The active-generation observer will publish the new status.
+                    driveStatus.value = null
+                } finally { driveBusy.value = false }
+            }
         }
     }
     private val _state = kotlinx.coroutines.flow.MutableStateFlow<ShopSnapshot?>(null)
