@@ -126,6 +126,15 @@ and preserves the restore row's accessible date/count text. The new
 generation may not write until setup re-verifies. No physical/OEM backup
 transport or hosted change.
 
+## Finding R-08: Stock search can hang on an equal replacement snapshot
+
+The real Stock route prepared results using a structural effect key but
+accepted only the exact current snapshot reference. A synthetic equal copy
+reproduced the indefinite Searching state (10-second actual Android test
+timeout). Reusing the existing picker snapshot-identity key makes both
+preparation and results refresh safely. See [review note](stock-search-snapshot-identity.md).
+No stock contract change or new physical-device latency guarantee.
+
 ## References
 
 - [Android core app quality guidelines](https://developer.android.com/docs/quality-guidelines/core-app-quality): visual quality, accessibility, compatibility, stability, performance and platform behavior.
