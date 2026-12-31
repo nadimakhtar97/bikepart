@@ -6,6 +6,14 @@ interaction feedback. Apply it through the shared theme and components, not
 through one-off screen styling. Android accessibility, safe areas and system
 behavior apply across the app.
 
+## Redesign approval
+
+Before implementing an intentional UI redesign, show a visual mockup of the
+affected screens and key states and wait for the user's explicit approval.
+An existing user-approved mockup satisfies this step. Reference it in the
+handoff. Keep nonvisual fixes focused on the reported behavior and its tests.
+They need no mockup. If a fix would become a redesign, pause for approval.
+
 ## Reference and precedence
 
 Follow [Material 3 Expressive in Compose](https://developer.android.com/develop/ui/compose/designsystems/material3) for theming, components and motion. Follow [Google's Material Design 3](https://m3.material.io/) for visual roles
@@ -871,8 +879,8 @@ For list changes, check the segmented gap, endpoint shapes, row alignment and
 separation, readable labels and metadata at 200% font scale, and TalkBack and
 keyboard access to row and trailing actions.
 
-When a visual mockup is explicitly approved, compare an actual rendered screen
-with its layout, proportions, hierarchy, iconography and action grouping before
+For a redesign, compare actual app screenshots against the approved mockup
+for layout, proportions, hierarchy, iconography and action grouping before
 requesting merge. Call out deliberate differences for authorization, real data,
 responsive layouts and accessibility; do not treat a composition test alone as
 proof of visual parity. Use representative data and clearly label test imagery.
