@@ -25,6 +25,7 @@ internal fun LabelsRoute(
     error: ShopError?,
     labelUsb: (android.content.Context, () -> Boolean) -> LabelUsbAccess,
     model: ShopViewModel,
+    onOpenPrinter: () -> Unit,
 ) {
     if (product == null) {
         LabelPage(busy, {}) {}
@@ -32,6 +33,8 @@ internal fun LabelsRoute(
     }
     LabelPreview(
         shop = shop,
+        session = androidx.compose.runtime.remember(model, shop, product) { model.printerSession(shop, product) },
+        onOpenPrinter = onOpenPrinter,
         product = product,
         busy = busy,
         error = error,
@@ -43,10 +46,10 @@ internal fun LabelsRoute(
 }
 
 @Composable
-internal fun LabelPage(busy: Boolean, action: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun LabelPage(busy: Boolean, action: @Composable () -> Unit, title: Int = R.string.title_product_labels, content: @Composable ColumnScope.() -> Unit) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
-        topBar = { ShopRouteAppBar(title = stringResource(R.string.title_product_labels), showBack = true, enabled = !busy) },
+        topBar = { ShopRouteAppBar(title = stringResource(title), showBack = true, enabled = !busy) },
         bottomBar = {
             Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
                 WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).imePadding(),

@@ -40,3 +40,16 @@ internal class PrinterSelection(directory: File, scope: String) {
         }
     }
 }
+
+/** A UI session must still own the current shop and grant at the IO boundary. */
+internal class PrinterSession(private val store: PrinterSelection, val current: () -> Boolean) {
+    fun read(): SelectionState {
+        check(current())
+        return store.read()
+    }
+
+    fun select() {
+        check(current())
+        store.select()
+    }
+}

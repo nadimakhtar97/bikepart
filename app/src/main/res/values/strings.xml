@@ -524,11 +524,33 @@
     <!-- Label preview / print -->
     <string name="label_identify_note">Labels identify this product, including a shared loose-item bin. They do not identify individual pieces or locations.</string>
     <string name="label_media_copies">Label format and copies</string>
+    <string name="printer_settings">Printer and labels</string>
+    <string name="printer_summary">TE244 · USB · 203 DPI</string>
+    <string name="printer_phone">This phone</string>
+    <string name="printer_model">Printer</string>
+    <string name="printer_connection">Connection</string>
+    <string name="printer_resolution">Resolution</string>
+    <string name="printer_dpi">%1$d DPI</string>
+    <string name="printer_language">Language</string>
+    <string name="printer_fixed">These settings are fixed for this printer. Other configurations aren’t available.</string>
+    <string name="printer_calibration">Calibration</string>
+    <string name="printer_calibrate">Set the gap, sensor and ribbon on the printer. Check the feed after changing the roll.</string>
+    <string name="printer_default">Label default</string>
+    <string name="printer_change">Change the default on the product label screen.</string>
+    <string name="printer_local">This selection applies only to this phone.</string>
+    <string name="printer_use">Use on this phone</string>
+    <string name="printer_selected">Selected on this phone</string>
+    <string name="printer_failed">Couldn’t access the printer settings. Try again.</string>
+    <string name="printer_newer">Update BikePart to read these printer settings.</string>
+    <string name="printer_invalid">Select the printer again and check one sample before printing a batch.</string>
+    <string name="printer_required">Choose a printer on this phone before printing.</string>
+    <string name="printer_check">Check the printer settings and review again.</string>
+    <string name="printer_roll">Load and calibrate the %1$d × %2$d mm roll.</string>
     <string name="label_copies_label">Label copies</string>
     <string name="label_preview_btn">Review labels</string>
     <string name="label_save_preferences">Save as default</string>
     <string name="label_preview_section">Label preview</string>
-    <string name="label_review">Print review</string>
+    <string name="label_review">Review labels</string>
     <string name="label_edit">Edit settings</string>
     <string name="label_fits">Fits %1$s</string>
     <string name="label_increase">Increase label copies</string>
@@ -716,7 +738,7 @@
         <item quantity="other">%1$d matching products</item>
     </plurals>
     <string name="inspect_previous_output">Inspect previous output: %1$s</string>
-    <string name="i_confirm_the_loaded_mm_roll_calibrated">I loaded the %1$s × %2$s mm roll, calibrated the TSPL profile, checked the ribbon and material, and confirm the copy count (%3$s).</string>
+    <string name="i_confirm_the_loaded_mm_roll_calibrated">I checked the TE244, loaded the %1$s × %2$s mm roll, calibrated the TSPL profile, checked the ribbon and material, and confirm the copy count (%3$s).</string>
     <string name="on_hand_pieces">On hand: %1$s pieces</string>
     <string name="other_carts_pieces">Other drafts: %1$s pieces</string>
     <string name="quoted_unit_price">Quoted unit price: ₹%1$s</string>
