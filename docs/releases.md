@@ -78,6 +78,15 @@ The [Git ancestry check](https://git-scm.com/docs/git-merge-base) and the
 
 ## Publish a version
 
+**Primary checkout is a release gate.** The current Release variant deliberately
+keeps the new runtime off while the matching hosted backend and physical
+acceptance remain unverified. The tagged release workflow rejects a generated
+Release build with the primary runtime disabled or the wrong variant identity
+before publication. A manual artifact-only build is still a rehearsal, not
+an approved release candidate. Follow the
+[production-readiness audit](reviews/production-readiness.md) and
+[physical Staging drills](sync/primary-connected-staging-drills.md) first.
+
 1. Increase `versionCode` and set `versionName` in `app/build.gradle.kts`.
    Every distributed update must use a larger version code.
 2. Commit and push the version change to `main`.
