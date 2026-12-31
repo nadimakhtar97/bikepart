@@ -45,6 +45,7 @@ internal fun MoreScreen(
             enabled = !busy,
             onClick = onOpenAppearance,
             showChevron = true,
+            wrapText = true,
         )
 
         ShopListRow(
@@ -54,6 +55,7 @@ internal fun MoreScreen(
             enabled = !busy,
             onClick = onGoogleAccount,
             showChevron = true,
+            wrapText = true,
         )
         if (showSync) ShopListRow(
             title = stringResource(R.string.sync_status),
@@ -63,6 +65,7 @@ internal fun MoreScreen(
             enabled = !busy,
             onClick = onSyncStatus,
             showChevron = true,
+            wrapText = true,
         )
     }
     updates()
@@ -76,20 +79,20 @@ internal fun MoreScreen(
     val shopRowCount = archivedIndex + 1
     ShopListGroup {
         if (showSales) ShopListRow(stringResource(R.string.more_sales_history), supporting = stringResource(R.string.more_sales_history_supporting), icon = R.drawable.ic_receipt,
-            enabled = !busy, onClick = onSales, showChevron = true, position = ShopListPosition(0, shopRowCount))
+            enabled = !busy, onClick = onSales, showChevron = true, wrapText = true, position = ShopListPosition(0, shopRowCount))
         if (showReports) ShopListRow(stringResource(R.string.more_reports), supporting = stringResource(R.string.more_reports_supporting), icon = R.drawable.ic_trending,
-            enabled = !busy, onClick = onReports, showChevron = true, position = ShopListPosition(reportsIndex, shopRowCount))
+            enabled = !busy, onClick = onReports, showChevron = true, wrapText = true, position = ShopListPosition(reportsIndex, shopRowCount))
         if (showTemplates) ShopListRow(stringResource(R.string.more_product_templates), supporting = stringResource(R.string.more_product_templates_supporting), icon = R.drawable.ic_template,
-            enabled = !busy, onClick = onTemplates, showChevron = true,
+            enabled = !busy, onClick = onTemplates, showChevron = true, wrapText = true,
             position = ShopListPosition(templateIndex, shopRowCount))
         ShopListRow(stringResource(R.string.more_archived_products), supporting = stringResource(R.string.product_lifecycle_archive_supporting), icon = R.drawable.ic_archive,
-            enabled = !busy, onClick = onArchived, showChevron = true, position = ShopListPosition(archivedIndex, shopRowCount))
+            enabled = !busy, onClick = onArchived, showChevron = true, wrapText = true, position = ShopListPosition(archivedIndex, shopRowCount))
     }
     if (access.allows(Screen.Backups)) {
         ShopSectionHeader(stringResource(R.string.more_backup_recovery))
         ShopListGroup {
             if (access.allows(Screen.Backups)) ShopListRow(stringResource(R.string.more_shop_backups), supporting = stringResource(R.string.more_shop_backups_supporting), icon = R.drawable.ic_cloud,
-                enabled = !busy, onClick = onBackups, showChevron = true)
+                enabled = !busy, onClick = onBackups, showChevron = true, wrapText = true)
         }
     }
     if (access.allows(Screen.Categories)) {
@@ -101,10 +104,10 @@ internal fun MoreScreen(
                 stringResource(R.string.more_edit_categories),
                 supporting = stringResource(R.string.categories_shared_fields_and_options, shop.categories.size),
                 icon = R.drawable.ic_category,
-                enabled = !busy, onClick = onCategories, showChevron = true,
+                enabled = !busy, onClick = onCategories, showChevron = true, wrapText = true,
                 position = ShopListPosition(0, catalogRowCount))
             if (showFindingLookups) ShopListRow(stringResource(R.string.more_manage_fitment), supporting = stringResource(R.string.makes_locations, shop.makes.size, shop.locations.size),
-                icon = R.drawable.ic_two_wheeler, enabled = !busy, onClick = onFindingLookups, showChevron = true,
+                icon = R.drawable.ic_two_wheeler, enabled = !busy, onClick = onFindingLookups, showChevron = true, wrapText = true,
                 position = ShopListPosition(1, catalogRowCount))
         }
     }
@@ -115,12 +118,14 @@ internal fun MoreScreen(
             enabled = !busy,
             onClick = onDeveloperOption,
             showChevron = true,
+            wrapText = true,
         )
     }
     if (access?.role == com.nadim.bikepart.sync.ShopRole.Admin && onVersionTap != null) ShopListGroup {
         ShopListRow(
             title = stringResource(R.string.diagnostics_app_version),
             supporting = com.nadim.bikepart.BuildConfig.VERSION_NAME,
+            wrapText = true,
             icon = R.drawable.ic_settings,
             enabled = !busy,
             onClick = onVersionTap,
