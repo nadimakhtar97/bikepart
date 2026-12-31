@@ -2,7 +2,9 @@
 
 The ordinary live-sync Functions index remains unchanged. This separate local
 source package contains seven Approval Hub callables and two notification
-triggers: creation of a private outbox event, and a bounded due retry scan.
+triggers: creation of a private outbox event, and a bounded due retry scan every five
+minutes. New events still trigger their first delivery attempt immediately;
+only abandoned/failed pages and other due work wait for the scheduled scan.
 The latter processes at most 20 event IDs and one leased page of at most 25
 bindings per event per invocation; it uses the same durable next-attempt and
 lease rules, not a parallel approval/stock writer. A failed event page does not stop other validated due IDs. The provider receives opaque generic hints only.
@@ -25,8 +27,8 @@ messaging adapter and bounded paginated due queue.
 Before any actual Staging rollout, separately approve account creation and
 least-privilege IAM (callable Auth/Firestore, notifier Firestore/FCM), reviewed
 rules/indexes, TTL retention of binding challenges/rates, explicit feature
-flags and Android variant configuration. A deployed one-minute scheduler
-would incur invocations even with the runtime disabled, so deployment itself
+flags and Android variant configuration. A deployed five-minute retry scheduler
+would normally invoke 288 times each day even with the runtime disabled, so deployment itself
 needs approval. No real device token, provider push, hosted job or database
 change has been performed. Additional approval types, in-app state and
 physical acceptance remain on the approved plan.
