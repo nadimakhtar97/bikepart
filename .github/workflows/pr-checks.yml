@@ -26,6 +26,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check core agent documentation
+        run: |
+          python3 -m unittest discover -s tools/ci -p test_core_docs.py -v
+          python3 tools/ci/check_core_docs.py
+
       - name: Verify Room lifecycle and first-release policy
         env:
           ROOM_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
