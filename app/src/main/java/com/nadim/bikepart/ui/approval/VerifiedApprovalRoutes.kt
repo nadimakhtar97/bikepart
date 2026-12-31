@@ -74,6 +74,9 @@ internal fun VerifiedApprovalCenterRoute(model: ShopViewModel, member: ShopMembe
         fun resetPage() {
             records = emptyList(); after = null; next = null; failed = false; loading = true; refresh++
         }
+        LaunchedEffect(model, member.uid) {
+            com.nadim.bikepart.notifications.ApprovalNotificationWake.hints.collect { resetPage() }
+        }
         LaunchedEffect(tab, filter, refresh, after) {
             loading = true
             failed = false
@@ -144,6 +147,11 @@ internal fun VerifiedApprovalRequestRoute(model: ShopViewModel, member: ShopMemb
         val shopBusy by model.busy.collectAsStateWithLifecycle()
         val setup by model.primaryDeviceSetup.collectAsStateWithLifecycle()
         val setupError by model.primaryDeviceSetupError.collectAsStateWithLifecycle()
+        LaunchedEffect(model, member.uid, requestId) {
+            com.nadim.bikepart.notifications.ApprovalNotificationWake.hints.collect { hint ->
+                if (hint.requestId == requestId && !model.approvalBusy.value) refresh++
+            }
+        }
         LaunchedEffect(refresh) {
             detail = null; failed = false
             try {

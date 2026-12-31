@@ -67,4 +67,7 @@
     <string name="approval_intent_unavailable">Could not recover the previous request. Check Notifications before retrying.</string>
     <string name="approval_admin_review_help">Review other phones through Notifications. You can select your own registered phone directly.</string>
     <string name="approval_confirm_this_phone">Select this registered phone as primary? Verified activation is still required.</string>
+    <string name="approval_notification_channel">Approval updates</string>
+    <string name="approval_notification_title">Approval update</string>
+    <string name="approval_notification_body">Open BikePart to review your approval update.</string>
 </resources>

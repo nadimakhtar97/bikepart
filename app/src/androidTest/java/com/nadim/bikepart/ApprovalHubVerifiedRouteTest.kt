@@ -9,6 +9,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.nadim.bikepart.shop.Shop
+import com.nadim.bikepart.notifications.*
 import com.nadim.bikepart.sync.*
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.util.UUID
@@ -16,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -38,6 +40,8 @@ class ApprovalHubVerifiedRouteTest : VerifiedActivityTest() {
         val ownerAuth = FirebaseAuth.getInstance(ownerApp).apply { useEmulator("127.0.0.1", 9099) }
         lateinit var scope: PrimaryCheckoutScope
         lateinit var ownerClient: ApprovalHubClient
+        lateinit var signer: PrimaryCheckoutDeviceSigner
+        val wakeFile = java.io.File(context.noBackupFilesDir, "synthetic-approval-wake-${UUID.randomUUID()}")
         val requestId = UUID.randomUUID().toString()
         val alias = "approval-ui-owner-${UUID.randomUUID()}"
         try {
@@ -52,13 +56,11 @@ class ApprovalHubVerifiedRouteTest : VerifiedActivityTest() {
                 }
                 PhoneSetupFixture.seed("$root/sync/live", JSONObject().put("schemaVersion", 2)
                     .put("minimumClientProtocol", 2).put("state", "active").put("datasetId", dataset).put("epoch", scope.liveEpoch))
-                val signer = PrimaryCheckoutDeviceKeyStore(alias).createForEnrollment()
+                signer = PrimaryCheckoutDeviceKeyStore(alias).createForEnrollment()
                 val primary = PrimaryCheckoutClient(scope, ownerUid, PrimaryCheckoutHttpTransport(ownerAuth, ownerUid, project, 5001))
                 assertEquals(signer.publicIdentity.installationId, primary.enroll(signer))
                 ownerClient = ApprovalHubClient(scope, ownerUid,
                     PrimaryCheckoutHttpTransport(ownerAuth, ownerUid, project, 5001, SignedCallableFamily.ApprovalHub))
-                ownerClient.create(PrimarySelectionApprovalRequest(requestId, scope, signer.publicIdentity.installationId,
-                    "Samsung S23", PrimarySelectionPrior("unconfigured", null, null), "Counter setup"), signer)
                 shopSession.approvalHubEnabled = true
                 shopSession.validated.value = true
                 shopSession.liveMarkerOverride = LiveMarker(scope.liveEpoch, 0)
@@ -72,6 +74,19 @@ class ApprovalHubVerifiedRouteTest : VerifiedActivityTest() {
                 compose.waitUntil(30_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("More").performClick()
                 compose.onNodeWithText("Notifications").performScrollTo().performClick()
+                compose.waitUntil(30_000) { compose.onAllNodesWithText("No pending requests").fetchSemanticsNodes().isNotEmpty() }
+                val created = runBlocking { ownerClient.create(PrimarySelectionApprovalRequest(requestId, scope,
+                    signer.publicIdentity.installationId, "Samsung S23", PrimarySelectionPrior("unconfigured", null, null), "Counter setup"), signer) }
+                // Model the OS notification permission being denied. The accepted
+                // opaque hint still wakes the real in-app inbox; no manual refresh.
+                val store = ApprovalNotificationRegistrationStore(wakeFile)
+                val binding = UUID.randomUUID().toString()
+                val installation = "a".repeat(64)
+                store.replace(ApprovalNotificationRegistrationRecord(adminUid, scope, installation, "b".repeat(64),
+                    binding, System.currentTimeMillis() + 60_000))
+                assertTrue(ApprovalNotificationDelivery(store, show = { error("Denied notification must not post") })
+                    .receive(ApprovalNotificationHint(requestId, created.revision, binding).data(), adminUid, installation,
+                        false, { auth.currentUser?.uid == adminUid }))
                 compose.waitUntil(30_000) { compose.onAllNodesWithText("Primary phone access").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("Primary phone access").performClick()
                 compose.waitUntil(30_000) { compose.onAllNodesWithText("Ravi · Owner").fetchSemanticsNodes().isNotEmpty() }
@@ -112,6 +127,7 @@ class ApprovalHubVerifiedRouteTest : VerifiedActivityTest() {
                 compose.onNodeWithText("Approved").assertIsDisplayed()
             }
         } finally {
+            wakeFile.delete()
             ownerAuth.signOut()
             ownerApp.delete()
             java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
