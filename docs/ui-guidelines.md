@@ -509,7 +509,9 @@ accessible.
   status. Do not render permanent SKU or internal product IDs in ordinary browse,
   detail, cart, receiving, scanner-result or receipt-line views. Keep identifiers
   in data and search; show them only where the task requires identity verification,
-  such as label preview/printing and duplicate catalog review. Preserve useful
+  such as duplicate catalog review. Product labels and previews use a stable QR
+  and descriptive fields. Omit visible SKU, price and stock. Review the same
+  artwork before confirming the roll, calibration, material and copies. Preserve useful
   fitment and storage-location information. Detail screens distinguish current
   stock/price from descriptive information. Empty states use truthful shop copy
   and bundled shop icons.

@@ -23,15 +23,15 @@ import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.ErrorSnackbar
 import com.nadim.bikepart.ui.components.ShopPrimaryButton
 import com.nadim.bikepart.ui.components.ShopSecondaryButton
-import com.nadim.bikepart.ui.components.ShopSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
-internal fun LabelPrintControls(media: LabelMedia, copies: Long, sku: String, artwork: android.graphics.Bitmap,
-    usbAccess: (Context, () -> Boolean) -> LabelUsbAccess, createPrinter: () -> LabelPrinter, inspected: () -> Unit) {
+internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, artwork: android.graphics.Bitmap,
+    usbAccess: (Context, () -> Boolean) -> LabelUsbAccess, createPrinter: () -> LabelPrinter,
+    preview: @Composable () -> Unit, edit: () -> Unit, inspected: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val printer = remember { createPrinter() }
     val scope = rememberCoroutineScope()
@@ -60,10 +60,35 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, sku: String, ar
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         onDispose { cancelled.set(true); context.unregisterReceiver(receiver) }
     }
-    ShopSection(stringResource(R.string.label_print_section)) {
-        Text(stringResource(R.string.label_print_hardware))
-        Text(stringResource(R.string.load_and_calibrate_the_mm_roll_verify, media.widthMm, media.heightMm))
-        Text(stringResource(R.string.label_cancel_note))
+    LabelPage(busy = false, action = {
+        if (sending) ShopSecondaryButton(onClick = { cancelled.set(true); feedback = context.getString(R.string.cancelling_unsent_copies_output_already_sent) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.label_cancel_unsent)) }
+        else ShopPrimaryButton(stringResource(R.string.label_print_confirmed), enabled = !sending && pending == null && confirmed) {
+            sending = true
+            cancelled.set(false)
+            confirmed = false
+            scope.launch {
+                try {
+                    feedback = withContext(Dispatchers.IO) {
+                        val connection = usb.connect()
+                        if (connection == null) {
+                            context.getString(R.string.usb_permission_requested_nothing_has_been)
+                        } else connection.use { transport ->
+                            val result = printer.send(context.getString(R.string.copies_2, title, context.getString(media.label), copies.toString()), copies, TsplLabel.encode(media, artwork), transport) { cancelled.get() }
+                            context.getString(result.messageRes, result.copiesSent)
+                        }
+                    }
+                } catch (e: Exception) {
+                    feedback = e.message ?: context.getString(R.string.printer_unavailable_check_usb_otg_and)
+                } finally { pending = printer.pending(); sending = false }
+            }
+        }
+    }) {
+        preview()
+        TextButton(enabled = !sending, onClick = edit) { Text(stringResource(R.string.label_edit)) }
+        ErrorSnackbar(feedback)
+        Text(stringResource(R.string.label_print_section), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.label_print_hardware), style = MaterialTheme.typography.bodyMedium)
         pending?.let { description ->
             Text(stringResource(R.string.inspect_previous_output, description), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             Text(stringResource(R.string.check_the_physical_labels_after_interrupted_output))
@@ -78,28 +103,6 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, sku: String, ar
             Checkbox(checked = confirmed, enabled = !sending && pending == null, onCheckedChange = null)
             Text(stringResource(R.string.i_confirm_the_loaded_mm_roll_calibrated, media.widthMm, media.heightMm, copies))
         }
-        ShopPrimaryButton(stringResource(R.string.label_print_confirmed), enabled = !sending && pending == null && confirmed) {
-            sending = true
-            cancelled.set(false)
-            confirmed = false
-            scope.launch {
-                try {
-                    feedback = withContext(Dispatchers.IO) {
-                        val connection = usb.connect()
-                        if (connection == null) {
-                            context.getString(R.string.usb_permission_requested_nothing_has_been)
-                        } else connection.use { transport ->
-                            val result = printer.send(context.getString(R.string.copies_2, sku, context.getString(media.label), copies.toString()), copies, TsplLabel.encode(media, artwork), transport) { cancelled.get() }
-                            context.getString(result.messageRes, result.copiesSent)
-                        }
-                    }
-                } catch (e: Exception) {
-                    feedback = e.message ?: context.getString(R.string.printer_unavailable_check_usb_otg_and)
-                } finally { pending = printer.pending(); sending = false }
-            }
-        }
-        if (sending) ShopSecondaryButton(onClick = { cancelled.set(true); feedback = context.getString(R.string.cancelling_unsent_copies_output_already_sent) },
-            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.label_cancel_unsent)) }
-        ErrorSnackbar(feedback)
+        Text(stringResource(R.string.label_cancel_note), style = MaterialTheme.typography.bodyMedium)
     }
 }

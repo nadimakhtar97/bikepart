@@ -26,7 +26,11 @@ class LabelPreviewTest {
                 val product = before.products.single()
                 payload = ItemQr.product(before.datasetId, id)
                 for (media in LabelMedia.entries) {
-                    val bitmap = renderProductLabel(product, payload, media)
+                    val bitmap = renderProductLabel(before.labelContent(product), payload, media, null)
+                    val changed = product.copy(sku = "HIDDEN", priceRupees = 42, quantity = 7)
+                    val same = renderProductLabel(before.labelContent(changed), payload, media, null)
+                    assertTrue(bitmap.sameAs(same))
+                    same.recycle()
                     assertEquals(media.widthMm * 8, bitmap.width)
                     assertEquals(media.heightMm * 8, bitmap.height)
                     val pixels = IntArray(bitmap.width * bitmap.height)
@@ -48,6 +52,7 @@ class LabelPreviewTest {
                 shop.setSellingPrice(id, "90")
                 val edited = shop.snapshot()
                 assertEquals(payload, ItemQr.product(edited.datasetId, edited.products.single().id))
+                assertEquals(90L, (edited.resolveScan(payload) as ScanTarget.StockedProduct).product.priceRupees)
                 assertEquals(product.quantity, edited.products.single().quantity)
                 assertEquals(product.sku, edited.products.single().sku)
             }
