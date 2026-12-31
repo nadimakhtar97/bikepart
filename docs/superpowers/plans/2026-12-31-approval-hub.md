@@ -73,6 +73,8 @@
 
 Phase 5A backend: [typed shop-access policy and minimal pending status](../../reviews/approval-hub-shop-access-backend.md). Android mixed types/onboarding and notification parity remain; no hosted activation.
 
+Phase 5A Android: [pending-only status transport](../../reviews/approval-hub-pending-android-client.md). Existing active Approval Center requires a typed mixed-record adapter before onboarding is exposed.
+
 **Files:** type policy and adapter modules, existing member signup/admin review, permissions, primary replacement flow. Add types independently in dependency order.
 - [ ] SHOP_ACCESS pending applicant exception only own request, exact approved grants, active Admin approval; migrate previous notification presentation only after parity.
 - [ ] PERMISSION_CHANGE existing grant enum only; never auto-create Admin, never self grant. Current Admin and scope checks.

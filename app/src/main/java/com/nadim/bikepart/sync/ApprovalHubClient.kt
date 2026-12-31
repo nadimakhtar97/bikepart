@@ -224,3 +224,83 @@ internal class ApprovalHubClient(
         return ApprovalPage(records, next, reviewAllowed)
     }
 }
+
+/** The pending applicant gets only its own status, never a shop scope,
+ * membership grant, approver identity, device key or internal command receipts.
+ * A completed result is not an access grant: refresh verified membership. */
+internal data class PendingShopAccessApprovalStatus(
+    val requestId: String,
+    val reason: String,
+    val status: String,
+    val revision: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val expiresAt: Long,
+    val decidedAt: Long?,
+    val decisionReason: String?,
+    val effectState: String,
+)
+internal data class PendingShopAccessApprovalPage(val items: List<PendingShopAccessApprovalStatus>, val next: ApprovalCursor?)
+
+private fun JSONObject.pendingShopAccessApprovalStatus(): PendingShopAccessApprovalStatus {
+    approvalExact("schemaVersion", "requestId", "type", "policyVersion", "reason", "status", "revision",
+        "createdAt", "updatedAt", "expiresAt", "decision", "effect")
+    require(approvalLong("schemaVersion") == 1L && approvalLong("policyVersion") == 1L && approvalString("type") == "SHOP_ACCESS")
+    val id = approvalString("requestId").also { require(approvalUuid.matches(it)) }
+    val reason = approvalText(approvalString("reason"), 500)
+    val status = approvalString("status").also { require(it in setOf("PENDING", "APPROVED", "REJECTED", "CANCELLED", "EXPIRED", "INVALIDATED")) }
+    val revision = approvalLong("revision").also { require(it >= 1) }
+    val created = approvalLong("createdAt")
+    val updated = approvalLong("updatedAt")
+    val expires = approvalLong("expiresAt")
+    require(updated >= created && expires > created)
+    val decision = if (isNull("decision")) null else getJSONObject("decision").let {
+        it.approvalExact("at", "reason")
+        it.approvalLong("at").also { at -> require(at in created..updated) } to approvalText(it.approvalString("reason"), 500)
+    }
+    require((decision != null) == (status in setOf("APPROVED", "REJECTED")))
+    val effect = getJSONObject("effect").let {
+        it.approvalExact("state")
+        it.approvalString("state")
+    }
+    require(if (status == "APPROVED") effect in setOf("EXECUTION_PENDING", "BLOCKED", "COMPLETED") else effect == "NOT_STARTED")
+    return PendingShopAccessApprovalStatus(id, reason, status, revision, created, updated, expires,
+        decision?.first, decision?.second, effect)
+}
+
+/** The pending-user API takes no scope or requester UID. The server derives
+ * both from its own authenticated actor and active marker. It cannot review. */
+internal class PendingShopAccessApprovalClient(private val transport: PrimaryCheckoutTransport) {
+    suspend fun create(requestId: String, reason: String): PendingShopAccessApprovalStatus {
+        require(approvalUuid.matches(requestId))
+        val normalized = approvalText(reason, 500)
+        return transport.call("CreateShopAccess", JSONObject().put("requestId", requestId).put("reason", normalized))
+            .pendingShopAccessApprovalStatus().also { require(it.requestId == requestId && it.reason == normalized) }
+    }
+    suspend fun detail(requestId: String): PendingShopAccessApprovalStatus {
+        require(approvalUuid.matches(requestId))
+        return transport.call("Detail", JSONObject().put("requestId", requestId)).pendingShopAccessApprovalStatus()
+            .also { require(it.requestId == requestId) }
+    }
+    suspend fun cancel(requestId: String, expectedRevision: Long): PendingShopAccessApprovalStatus {
+        require(approvalUuid.matches(requestId) && expectedRevision in 1..APPROVAL_MAX_INTEGER)
+        return transport.call("Cancel", JSONObject().put("requestId", requestId).put("expectedRevision", expectedRevision))
+            .pendingShopAccessApprovalStatus().also { require(it.requestId == requestId && it.revision > expectedRevision && it.status != "PENDING") }
+    }
+    suspend fun list(after: ApprovalCursor?, limit: Int): PendingShopAccessApprovalPage {
+        require(limit in 1..50)
+        val response = transport.call("List", JSONObject().put("mode", "my").put("after", after?.json() ?: JSONObject.NULL).put("limit", limit))
+        response.approvalExact("items", "next", "reviewAllowed")
+        require(response.get("reviewAllowed") == false)
+        val items = response.getJSONArray("items")
+        require(items.length() <= limit)
+        val records = List(items.length()) { items.getJSONObject(it).pendingShopAccessApprovalStatus() }
+        require(records.map { it.requestId }.distinct().size == records.size)
+        val next = if (response.isNull("next")) null else response.getJSONObject("next").let {
+            it.approvalExact("createdAt", "requestId")
+            ApprovalCursor(it.approvalLong("createdAt"), it.approvalString("requestId").also { id -> require(approvalUuid.matches(id)) })
+        }
+        require(next == null || next != after)
+        return PendingShopAccessApprovalPage(records, next)
+    }
+}

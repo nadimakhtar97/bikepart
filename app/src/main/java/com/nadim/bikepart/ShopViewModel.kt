@@ -341,6 +341,38 @@ class ShopViewModel @Inject internal constructor(
         }
     }
 
+    /** Pending onboarding is remote-only, without opening a private Room
+     * workspace. A successful status response never installs membership. */
+    internal suspend fun <T> pendingShopAccessApproval(mutating: Boolean = false,
+        action: suspend (com.nadim.bikepart.sync.PendingShopAccessApprovalClient) -> T): T {
+        val account = access.value
+        val pending = requireNotNull(account.pendingMember)
+        val revision = accessRevision
+        val user = requireNotNull(auth.currentUser)
+        fun current() = approvalHubEnabled && accessRevision == revision && access.value == account &&
+            account.status == ShopAccess.Status.Verified && account.membership == null &&
+            account.uid == pending.uid && pending.role == ShopRole.PendingApproval && !pending.active &&
+            pending.permissions.isEmpty() && user.uid == pending.uid && user.isEmailVerified &&
+            pending.email != null && pending.email == user.email && auth.currentUser === user
+        check(current())
+        if (mutating) {
+            check(approvalMutationMutex.tryLock())
+            _approvalBusy.value = true
+        }
+        return try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val client = requireNotNull(shopSession.pendingShopAccessApprovalClient(pending.uid, ::current))
+                check(current())
+                action(client).also { if (!current()) throw CancellationException("Approval session changed") }
+            }
+        } finally {
+            if (mutating) {
+                _approvalBusy.value = false
+                approvalMutationMutex.unlock()
+            }
+        }
+    }
+
     /** A notification only names a target. Re-fetch it with the current
      * authenticated workspace, and ensure the binding survived the roundtrip. */
     internal suspend fun resolveApprovalNotification(hint: com.nadim.bikepart.notifications.ApprovalNotificationHint): String? {
