@@ -64,6 +64,9 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     var approvalHubFactory: ((String, LiveMarker, ShopMembership, () -> Boolean) -> com.nadim.bikepart.sync.ApprovalHubClient?)? = null
     override fun approvalHubClient(datasetId: String, marker: LiveMarker, member: ShopMembership,
         current: () -> Boolean) = approvalHubFactory?.invoke(datasetId, marker, member, current)
+    var pendingApprovalFactory: ((String, () -> Boolean) -> com.nadim.bikepart.sync.PendingShopAccessApprovalClient?)? = null
+    override fun pendingShopAccessApprovalClient(uid: String, current: () -> Boolean) =
+        pendingApprovalFactory?.invoke(uid, current)
     var primaryDeviceOverride: com.nadim.bikepart.sync.PrimaryCheckoutDeviceSigner? = null
     override fun primaryCheckoutDevice() = primaryDeviceOverride
     override fun createPrimaryCheckoutDevice() = requireNotNull(primaryDeviceOverride)
@@ -115,7 +118,9 @@ internal class TestShopSession @Inject constructor() : ShopSession, ValidatedCon
     private val listeners = CopyOnWriteArraySet<(ShopAccess) -> Unit>()
     @Volatile private var current = adminAccess
 
+    var accessObserverFactory: (((ShopAccess) -> Unit) -> ShopAccessSubscription)? = null
     override fun observeShopAccess(update: (ShopAccess) -> Unit): ShopAccessSubscription {
+        accessObserverFactory?.let { return it(update) }
         listeners.add(update)
         update(current)
         return object : ShopAccessSubscription {

@@ -106,4 +106,6 @@
     <string name="shop_access_no_permissions">No explicit permissions</string>
     <string name="shop_access_existing_request">Your existing request</string>
     <string name="shop_access_other_pending">Another request is already pending. Check or cancel it before retrying this request.</string>
+    <string name="shop_access_verifying">Verifying access</string>
+    <string name="shop_access_still_locked">No shop access until verification succeeds.</string>
 </resources>

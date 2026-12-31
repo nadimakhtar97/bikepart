@@ -85,7 +85,7 @@ class ShopAccessAdminVerifiedRouteTest : VerifiedActivityTest() {
                 compose.waitUntil(30_000) { compose.onAllNodesWithText("Assign role").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("Staff").performScrollTo().performClick()
                 compose.onNodeWithContentDescription("Receive stock").performScrollTo().performClick()
-                compose.onNodeWithText("Approve access").performScrollTo().performClick()
+                compose.onNodeWithText("Approve access").reachShopAccessAction().performClick()
                 compose.onNode(hasText("Confirm approval") and hasClickAction()).performClick()
                 compose.waitUntil(30_000) { compose.onAllNodesWithText("Approved").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("Activate this phone").assertDoesNotExist()
@@ -120,3 +120,5 @@ class ShopAccessAdminVerifiedRouteTest : VerifiedActivityTest() {
         } finally { connection.disconnect() }
     }
 }
+
+private fun SemanticsNodeInteraction.reachShopAccessAction(): SemanticsNodeInteraction = apply { if (!isDisplayed()) performScrollTo() }

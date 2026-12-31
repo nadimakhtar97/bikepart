@@ -27,14 +27,16 @@ class ShopAccessAdminReviewPresentationTest {
                     { _, _, grant -> if (grant != null) approvals += grant }, {})
             }
         }
-        compose.onNodeWithText("Approve access").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Approve access").reachShopAccessAction().assertIsNotEnabled()
         compose.onNodeWithText("Owner").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Checkout").performScrollTo().assertIsOn().assertIsNotEnabled()
         compose.onNodeWithContentDescription("Receive stock").performScrollTo().performClick()
         compose.onNodeWithText("Staff").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Checkout").performScrollTo().assertIsOff().assertIsEnabled()
-        compose.onNodeWithText("Approve access").performScrollTo().performClick()
+        compose.onNodeWithText("Approve access").reachShopAccessAction().performClick()
         compose.onNode(hasText("Confirm approval") and hasClickAction()).performClick()
         compose.runOnIdle { assertEquals(listOf(ShopAccessApprovalGrant(ShopRole.Staff, setOf(ShopPermission.ReceiveStock))), approvals) }
     }
 }
+
+private fun SemanticsNodeInteraction.reachShopAccessAction(): SemanticsNodeInteraction = apply { if (!isDisplayed()) performScrollTo() }

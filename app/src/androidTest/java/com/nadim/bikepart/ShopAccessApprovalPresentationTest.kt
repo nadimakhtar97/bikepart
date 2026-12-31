@@ -27,7 +27,7 @@ class ShopAccessApprovalPresentationTest {
         }
         compose.onNodeWithText("Request submitted").assertDoesNotExist()
         compose.onNodeWithText("Original reason").assertExists()
-        compose.onNodeWithText("Retry request").performScrollTo().performClick()
+        compose.onNodeWithText("Retry request").reachShopAccessAction().performClick()
         compose.runOnIdle { assertEquals(listOf("Original reason"), clicks) }
     }
 
@@ -44,8 +44,8 @@ class ShopAccessApprovalPresentationTest {
         }
         compose.onNodeWithText("Existing request").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Unconfirmed attempt").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Retry request").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithText("Cancel request").performScrollTo().performClick()
+        compose.onNodeWithText("Retry request").reachShopAccessAction().assertIsNotEnabled()
+        compose.onNodeWithText("Cancel request").reachShopAccessAction().performClick()
         compose.onAllNodesWithText("Cancel request").filter(hasClickAction()).onLast().performClick()
         compose.runOnIdle { assertEquals(listOf(other), cancelled) }
     }
@@ -63,7 +63,9 @@ class ShopAccessApprovalPresentationTest {
         compose.onNodeWithText("Access approved").assertExists()
         compose.onNodeWithText("Send request").assertDoesNotExist()
         compose.onNodeWithText("Activate this phone").assertDoesNotExist()
-        compose.onNodeWithText("Refresh access").performScrollTo().performClick()
+        compose.onNodeWithText("Refresh access").reachShopAccessAction().performClick()
         compose.runOnIdle { assertEquals(1, refresh.size) }
     }
 }
+
+private fun SemanticsNodeInteraction.reachShopAccessAction(): SemanticsNodeInteraction = apply { if (!isDisplayed()) performScrollTo() }

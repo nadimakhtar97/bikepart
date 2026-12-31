@@ -19,6 +19,7 @@ import com.nadim.bikepart.sync.ShopPermission
 import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.components.*
 import com.nadim.bikepart.ui.theme.ShopSpacing
+import com.nadim.bikepart.ui.theme.shopIconVector
 
 @Composable
 private fun shopAccessPermissionName(permission: ShopPermission): String = stringResource(when (permission) {
@@ -79,82 +80,118 @@ internal fun ShopAccessReviewContent(
             permissions = permissions - ShopPermission.Checkout
         }
     }
-    Scaffold(topBar = {
-        ShopRouteAppBar(stringResource(if (canReview) R.string.approval_review_request else R.string.approval_my_request),
-            showBack = true, enabled = !busy, actions = {
-                TextButton(enabled = !busy, onClick = onRefresh) { Text(stringResource(R.string.approval_refresh)) }
-            })
-    }) { padding ->
-        ShopRouteColumn(contentPadding = padding) {
-            Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium), verticalAlignment = Alignment.Top) {
-                ApprovalTypeIcon(R.drawable.ic_person)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                    Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    ApprovalStatusChip(item.status)
-                }
-            }
-            OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                    Text(stringResource(R.string.approval_requester), style = MaterialTheme.typography.labelLarge)
-                    Text(item.requester, style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.approval_reason), style = MaterialTheme.typography.labelLarge)
-                    Text(item.reason.ifBlank { stringResource(R.string.approval_no_reason) })
-                }
-            }
-            if (mayChoose) {
-                Text(stringResource(R.string.shop_access_assign_role), style = MaterialTheme.typography.titleMedium)
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val stack = maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.5f
-                    if (stack) Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                        ShopAccessRoleChoice(ShopRole.Owner, role == ShopRole.Owner, !busy, Modifier.fillMaxWidth(), ::selectRole)
-                        ShopAccessRoleChoice(ShopRole.Staff, role == ShopRole.Staff, !busy, Modifier.fillMaxWidth(), ::selectRole)
-                    } else Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-                        ShopAccessRoleChoice(ShopRole.Owner, role == ShopRole.Owner, !busy, Modifier.weight(1f), ::selectRole)
-                        ShopAccessRoleChoice(ShopRole.Staff, role == ShopRole.Staff, !busy, Modifier.weight(1f), ::selectRole)
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val stackActions = fontScale >= 1.5f || maxWidth < 360.dp
+        val decisionButtons: @Composable () -> Unit = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                draft?.let { Text(grantSummary(it), style = MaterialTheme.typography.titleSmall) }
+                if (stackActions) {
+                    ShopPrimaryButton(stringResource(R.string.shop_access_approve), enabled = draft != null && !busy) { confirmGrant = draft }
+                    ShopSecondaryButton(onClick = { rejectDialog = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.approval_reject))
+                    }
+                } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    ShopSecondaryButton(onClick = { rejectDialog = true }, enabled = !busy, modifier = Modifier.weight(0.4f)) {
+                        Text(stringResource(R.string.approval_reject))
+                    }
+                    ShopPrimaryButton(stringResource(R.string.shop_access_approve), modifier = Modifier.weight(0.6f), enabled = draft != null && !busy) {
+                        confirmGrant = draft
                     }
                 }
-                Text(stringResource(R.string.shop_access_choose_permissions), style = MaterialTheme.typography.titleMedium)
-                Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Column(Modifier.padding(horizontal = ShopSpacing.content)) {
-                        shopAccessPermissions.forEachIndexed { index, permission ->
-                            if (index > 0) HorizontalDivider()
-                            val inherited = role == ShopRole.Owner && permission == ShopPermission.Checkout
-                            val title = shopAccessPermissionName(permission)
-                            Row(Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
-                                horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).padding(vertical = ShopSpacing.small)) {
-                                    Text(title, style = MaterialTheme.typography.titleMedium)
-                                    if (inherited) Text(stringResource(R.string.shop_access_inherited_checkout),
-                                        style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Scaffold(topBar = {
+            if (stackActions) {
+                Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(end = ShopSpacing.content), verticalAlignment = Alignment.CenterVertically) {
+                    ShopBackButton(onClick = LocalShopRouteBack.current, enabled = !busy)
+                    Text(stringResource(if (canReview) R.string.approval_review_request else R.string.approval_my_request),
+                        Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+            } else ShopRouteAppBar(stringResource(if (canReview) R.string.approval_review_request else R.string.approval_my_request),
+                showBack = true, enabled = !busy, actions = {
+                    TextButton(enabled = !busy, onClick = onRefresh) { Text(stringResource(R.string.approval_refresh)) }
+                })
+        }, bottomBar = {
+            if (mayChoose && !stackActions) Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(ShopSpacing.content)) { decisionButtons() }
+            }
+        }) { padding ->
+            ShopRouteColumn(contentPadding = padding) {
+                Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium), verticalAlignment = Alignment.Top) {
+                    ApprovalTypeIcon(R.drawable.ic_person)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                        Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        ApprovalStatusChip(item.status)
+                    }
+                }
+                OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                        Text(stringResource(R.string.approval_requester), style = MaterialTheme.typography.labelLarge)
+                        Text(item.requester, style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.approval_reason), style = MaterialTheme.typography.labelLarge)
+                        Text(item.reason.ifBlank { stringResource(R.string.approval_no_reason) })
+                    }
+                }
+                if (mayChoose) {
+                    Text(stringResource(R.string.shop_access_assign_role), style = MaterialTheme.typography.titleMedium)
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val stack = maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.5f
+                        if (stack) Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                            ShopAccessRoleChoice(ShopRole.Owner, role == ShopRole.Owner, !busy, Modifier.fillMaxWidth(), ::selectRole)
+                            ShopAccessRoleChoice(ShopRole.Staff, role == ShopRole.Staff, !busy, Modifier.fillMaxWidth(), ::selectRole)
+                        } else Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                            ShopAccessRoleChoice(ShopRole.Owner, role == ShopRole.Owner, !busy, Modifier.weight(1f), ::selectRole)
+                            ShopAccessRoleChoice(ShopRole.Staff, role == ShopRole.Staff, !busy, Modifier.weight(1f), ::selectRole)
+                        }
+                    }
+                    Text(stringResource(R.string.shop_access_choose_permissions), style = MaterialTheme.typography.titleMedium)
+                    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainer) {
+                        Column(Modifier.padding(horizontal = ShopSpacing.content)) {
+                            shopAccessPermissions.forEachIndexed { index, permission ->
+                                if (index > 0) HorizontalDivider()
+                                val inherited = role == ShopRole.Owner && permission == ShopPermission.Checkout
+                                val title = shopAccessPermissionName(permission)
+                                Row(Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget),
+                                    horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f).padding(vertical = ShopSpacing.small)) {
+                                        Text(title, style = MaterialTheme.typography.titleMedium)
+                                        if (inherited) Text(stringResource(R.string.shop_access_inherited_checkout),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Switch(checked = inherited || permission in permissions,
+                                        enabled = role != null && !inherited && !busy,
+                                        modifier = Modifier.semantics { contentDescription = title },
+                                        colors = if (inherited) SwitchDefaults.colors(
+                                            disabledCheckedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                            disabledCheckedTrackColor = MaterialTheme.colorScheme.primary,
+                                            disabledCheckedBorderColor = MaterialTheme.colorScheme.primary,
+                                            disabledCheckedIconColor = MaterialTheme.colorScheme.primary) else SwitchDefaults.colors(),
+                                        thumbContent = if (inherited) {{ Icon(shopIconVector(R.drawable.ic_lock), null, Modifier.size(16.dp)) }} else null,
+                                        onCheckedChange = { enabled ->
+                                            if (role != null && !inherited && !busy)
+                                                permissions = if (enabled) permissions + permission else permissions - permission
+                                        })
                                 }
-                                Switch(checked = inherited || permission in permissions,
-                                    enabled = role != null && !inherited && !busy,
-                                    modifier = Modifier.semantics { contentDescription = title },
-                                    onCheckedChange = { enabled ->
-                                        if (role != null && !inherited && !busy)
-                                            permissions = if (enabled) permissions + permission else permissions - permission
-                                    })
                             }
                         }
                     }
+                    Text(stringResource(R.string.shop_access_only_explanation), style = MaterialTheme.typography.bodySmall)
+                    if (stackActions) decisionButtons()
+                } else if (currentGrant != null) {
+                    Text(grantSummary(currentGrant), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.shop_access_only_explanation))
                 }
-                Text(stringResource(R.string.shop_access_only_explanation), style = MaterialTheme.typography.bodySmall)
-                draft?.let { Text(grantSummary(it), style = MaterialTheme.typography.titleSmall) }
-                ShopPrimaryButton(stringResource(R.string.shop_access_approve), enabled = draft != null && !busy) {
-                    confirmGrant = draft
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+                if (stackActions) ShopSecondaryButton(onClick = onRefresh, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.approval_refresh))
                 }
-                ShopSecondaryButton(onClick = { rejectDialog = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.approval_reject))
-                }
-            } else if (currentGrant != null) {
-                Text(grantSummary(currentGrant), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.shop_access_only_explanation))
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
     confirmGrant?.takeIf { mayChoose && !busy }?.let { grant ->
