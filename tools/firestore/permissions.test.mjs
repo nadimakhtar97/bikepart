@@ -106,6 +106,98 @@ test('sensitive documents enforce the active role and specific read grants', asy
   await read('admin', 'members')
 })
 
+test('IAM registry preserves actual rule decisions for every valid role and grant subset', async () => {
+  const ids = ['editProducts', 'receiveStock', 'correctStock', 'checkout', 'readSales']
+  const roles = ['admin', 'owner', 'staff', 'pendingApproval']
+  const epoch = '00000000-0000-4000-8000-000000000001'
+  const absentRequest = `liveGenerations/${epoch}/requests/10000000-0000-4000-8000-000000000001`
+  const contact = `liveGenerations/${epoch}/customerContacts/iam-fixture`
+  await write(null, contact, { name: 'Synthetic contact' })
+  const cases = roles.flatMap(role => [true, false].flatMap(active =>
+    Array.from({ length: 32 }, (_, mask) => ({
+      uid: `iam-${role}-${active}-${mask}`, role, active,
+      grants: ids.filter((_, index) => (mask & (1 << index)) !== 0),
+    }))))
+
+  // Bounded concurrent REST requests exercise actual compiled Rules, not a model.
+  for (let start = 0; start < cases.length; start += 8) {
+    await Promise.all(cases.slice(start, start + 8).map(async ({ uid, role, active, grants }) => {
+      // The pre-existing direct Admin membership rules accept these wire values.
+      // Even a directly created pending/active document grants no shop access.
+      await write('admin', member(uid), membership(role, grants, active))
+      const canEnter = active && role !== 'pendingApproval'
+      const canCheckout = canEnter && (role === 'admin' || role === 'owner' || grants.includes('checkout'))
+      const canEdit = canEnter && (role === 'admin' || grants.includes('editProducts'))
+      await request(uid, 'sync/live', undefined, canEnter ? 200 : 403)
+      await request(uid, contact, undefined, canCheckout ? 200 : 403)
+      await request(uid, absentRequest, undefined, canEdit ? 404 : 403)
+    }))
+  }
+
+  // Receiving, correction and sales grants must not introduce a direct stock/receipt writer.
+  for (const role of roles) {
+    const uid = `iam-${role}-true-31`
+    await denied(uid, 'stockBalances/iam-stock', { onHand: 99 })
+    await denied(uid, 'sales/iam-receipt', { actorUid: uid, cashRupees: 100 })
+    await denied(uid, 'checkoutAuthority/current', { active: true })
+    await denied(uid, 'stockBalances/iam-stock')
+    await denied(uid, 'sales/iam-receipt')
+  }
+})
+
+test('IAM registry preserves direct grant shape checks, duplicate legacy grants and malformed stored default behavior', async () => {
+  const epoch = '00000000-0000-4000-8000-000000000001'
+  const contact = `liveGenerations/${epoch}/customerContacts/iam-fixture`
+  const absentRequest = `liveGenerations/${epoch}/requests/10000000-0000-4000-8000-000000000002`
+  const uid = 'iam-write-shape'
+  const malformed = [
+    { active: true, role: 'futureRole', permissions: [] },
+    { active: 'true', role: 'staff', permissions: [] },
+    { active: true, role: 'staff', permissions: 'checkout' },
+    { active: true, role: 'staff', permissions: ['futurePermission'] },
+    { active: true, role: 'staff', permissions: Array(6).fill('checkout') },
+    { active: true, role: 'staff' },
+    { active: true, permissions: [] },
+    { active: true, role: 'staff', permissions: [], unexpected: true },
+  ]
+  for (const input of malformed) await denied('admin', member(uid), input)
+
+  // Duplicates within the old five-item bound were valid stored grants; strict
+  // de-duplication is a later migration decision, not silently cut over here.
+  await write('admin', member(uid), membership('staff', ['checkout', 'checkout']))
+  await read(uid, contact)
+  await denied(uid, absentRequest)
+  await denied(uid, member(uid), membership('staff', ['editProducts']))
+  await denied('admin', member(uid), membership('owner', ['checkout']))
+  await write('admin', member(uid), membership('staff', ['editProducts']))
+  await denied(uid, contact)
+  await request(uid, absentRequest, undefined, 404)
+  await write('admin', member(uid), membership('staff', ['editProducts'], false))
+  await denied(uid, 'sync/live')
+  await denied(uid, absentRequest)
+
+  // Administrative emulator seeding models historical malformed persisted data,
+  // not a client grant. Defaults short-circuit absent/malformed grants exactly
+  // as before, and unknown entries cannot create a new known capability.
+  for (const [name, input, enter, checkout, edit] of [
+    ['admin-missing', { active: true, role: 'admin' }, true, true, true],
+    ['owner-missing', { active: true, role: 'owner' }, true, true, false],
+    ['owner-string', { active: true, role: 'owner', permissions: 'checkout' }, true, true, false],
+    ['staff-string', { active: true, role: 'staff', permissions: 'checkout' }, true, false, false],
+    ['staff-unknown', membership('staff', ['futurePermission']), true, false, false],
+    ['staff-mixed', membership('staff', ['checkout', 'futurePermission']), true, true, false],
+    ['bad-role', membership('futureRole', ['checkout', 'editProducts']), false, false, false],
+    ['bad-active', membership('admin', [], 'true'), false, false, false],
+    ['armed-pending', membership('pendingApproval', ['checkout', 'editProducts']), false, false, false],
+  ]) {
+    const actor = 'iam-old-' + name
+    await write(null, member(actor), input)
+    await request(actor, 'sync/live', undefined, enter ? 200 : 403)
+    await request(actor, contact, undefined, checkout ? 200 : 403)
+    await request(actor, absentRequest, undefined, edit ? 404 : 403)
+  }
+})
+
 test('legacy catalog write paths are gone', async () => {
   const generation = '55000000-0000-4000-8000-000000000001'
   const datasetId = '55000000-0000-4000-8000-000000000002'

@@ -69,9 +69,9 @@ Before replacing primary-domain predicates, reconcile the integrated Approval Hu
 
 **Interfaces:** `hasPermission(shopId, permission)` combines authenticated active member and generated capability eligibility; generated `validPermissionIds(list)` handles known IDs. Keep all ownership, document scope, shape and admin-only checks; keep old grant mutation path until replacement cutover.
 
-- [ ] Add emulator matrix incl pending/inactive, unknown role/ID, direct access from wrong actor, private buying cost and own receipts, all grant combinations and no role/self escalation. Regression tests must reach actual deployed-rule equivalent emulator and callable.
-- [ ] Insert generated fragment at fixed markers; integrate only compatibility-reviewed membership validation. Do not move member writes to callable yet.
-- [ ] Run isolated local Firebase Functions/Firestore rules tests, exact generator check and CI. Compare existing and migrated behavior; incompatible malformed/old data is an explicit migration concern, not silent release.
+- [x] Prepare actual Rules emulator matrix for all role/active/grant combinations and malformed/direct grant behavior; retain existing private buying-cost/receipt/own-request/pending onboarding coverage and no new direct writer. Actual emulator matrix and full Rules suite passed.
+- [x] Insert the generated fragment at fixed markers; integrate only compatible active-role, role/default lookup and current grant allowlist. Retain historical duplicate/malformed behavior; do not move member writes to callable. Node drift tests pass.
+- [x] Run isolated local Firebase Functions/Firestore Rules tests and exact generator check: 110/110 integration and 35/35 Rules passed, zero skips. Existing malformed/old data remains explicit migration concern, not a silent release. Standalone CI is verified separately at the PR head.
 
 ## Phase 4 — authoritative grant writes and Approval Hub integration (dependency gate)
 
