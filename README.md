@@ -4,7 +4,7 @@
 
 ## What it does
 
-- **Catalog and inventory:** Create products with permanent SKUs, photos, fitment, storage locations, and category-specific fields. Reuse templates, track low stock, and record arrivals and corrections.
+- **Catalog and inventory:** Create products with permanent SKUs, [photos](docs/product-photos-validation.md#current-phone-workflow), fitment, storage locations, and category-specific fields. Reuse templates, track low stock, and record arrivals and corrections.
 - **Scan and label:** Find products with shared QR labels or link existing barcodes. A shared QR identifies a product, not an individual piece; staff enter the quantity. Preview labels before printing.
 - **Carts and sales:** Pause and resume carts, check stock at checkout, calculate cash change, and look up past receipts. Checkout records the sale and deducts stock in one database transaction.
 - **Backup and recovery:** Export local backups or configure Google Drive restore points. Review a backup before restoring it and explicitly activate a replacement shop phone.

@@ -1,5 +1,90 @@
 # Product photos
 
+## Current phone workflow
+
+Photos are optional. An Admin can add or edit photos, subject to normal product
+permissions. Use sample photos on a test shop when trying these steps.
+
+### Add photos to a product
+
+1. Open **New product**. The **Product photos (optional)** section is at the top.
+2. Choose **Take photo**, **Choose from gallery**, or **Add photos**. Android's
+   photo picker lets you select specific images, not grant access to the whole
+   gallery. Camera capture may need camera permission.
+3. Add up to 20 photos, with a maximum of 20 MB per selected photo. Keep a clear
+   identifying image first: BikePart uses the first photo in stock search.
+4. Complete the other required fields and choose **Save product**. A selection
+   shown in the form is not yet a successfully saved product photo.
+
+### View or change the photo list
+
+1. Open **Stock**, choose the product and open its **Product details**. Swipe
+   the photo carousel, then tap a photo to see the full-screen gallery.
+   The Details gallery is read-only. Use Back to return.
+2. With Admin access, open **More product actions → Edit details**. All saved
+   photos appear at the top. Use the pencil (**Replace photo**) or close
+   (**Remove photo**) control on the intended thumbnail; tap it to view the
+   edit gallery, where **Delete photo** removes the currently viewed draft
+   image. Add photos using the same camera/gallery controls.
+3. Replacing an image keeps its place. Removing the first image promotes the
+   next retained image; removing another leaves the other entries alone.
+4. Save the edit and reopen the product to verify the result. Back without
+   saving leaves the saved photo list unchanged. Photo-only editing does not
+   change stock or prices.
+
+See the actual synthetic Android screenshots for
+[New product](reviews/new-product-form-mock-parity.md),
+[Edit details](reviews/edit-product-form-mock-parity.md) and
+[Product details](reviews/product-details-mock-parity.md).
+
+### If a photo does not appear
+
+| What you see | What to do |
+| --- | --- |
+| **No product photo** / stock placeholder | The product might have no image, or your role may not be allowed to see private photos. Check the same product with an authorized Admin before editing. |
+| **Photo unavailable** | If it is an existing saved image, check access/connectivity first. If a newly selected image has become unavailable, select it again or remove it from the unsaved form. |
+| **Product photos are syncing** | Wait for the photo sync to finish; a stock or catalog update arriving does not establish image delivery. |
+| **Recover camera photo?** | If the app restored your unsaved form after camera interruption, review the image and choose **Use photo**, or **Discard capture** if no useful image was returned. |
+| **Photos changed on another device. Reopen the product to edit the latest photos.** | Reopen the current product before editing; do not overwrite the other phone's photo list blindly. |
+
+On Connected Staging, distinguish the two storage paths:
+
+- The existing private, Admin-owned Drive path requires the correct designated
+  Admin account and photo consent on each authorized receiving phone. If prompted,
+  use **Allow photo access** in setup or the private photo consent in
+  **More → Google account → Connect photo sync** if offered. Staff do not see
+  these legacy private photos. Do not make the Drive folder public.
+  Inspect the Admin **Photo sync** card in **More → Sync status**.
+- The managed-photo design permits authorized members to read catalog photos
+  without a personal Drive grant; photo editing remains Admin-only. Its
+  server/client activation is separate and must not be inferred from the
+  primary-checkout rollout. See the
+  [managed-photo rollout prerequisites](sync/managed-photos/staging-runtime.md).
+- Debug and Offline Staging are not real Google Drive acceptance environments.
+  Use the [Connected Staging two-phone checklist](sync/connected-staging.md#4-verify-private-product-photos-on-both-connected-staging-phones)
+  only with authorized test devices. The managed-photo transport has a separate
+  [verification guide](sync/managed-photos/README.md).
+
+A product photo is different from a recovery backup. Do not delete the app's
+Drive folder, reset the device, or replace the primary just because a photo
+is missing. These actions can destroy evidence or unsynced work. The
+[sync guide](sync/live-sync-explainer.md) explains the separate status cards.
+
+The first-image convention also appears in
+[Shopify's product media guidance](https://help.shopify.com/en/manual/products/product-media/add-media);
+[Android Photo Picker](https://developer.android.com/training/data-storage/shared/photo-picker)
+documents the narrower media permission model. BikePart's shop permissions
+and private storage are different from public Shopify storefront media.
+
+## Historical Ticket 05 validation
+
+The original implementation report follows for traceability. Its single-photo
+UI, historical migration tests, and backup/sync implementation status refer
+to the November 2026 build, not current develop. The current app uses the
+[pre-release Room v1 baseline](../app/schemas/README.md), and recent photo
+workflow checks are documented in the review notes linked above and in
+[photo control regression coverage](reviews/photo-editor-controls-regression.md).
+
 Ticket 05 adds optional staff-selected photos to product creation and editing, with previews on
 forms, details and compact stock rows. The photo field opens the Android image-only photo picker,
 without broad media permissions. Tapping an added photo replaces it; its close control removes it.
