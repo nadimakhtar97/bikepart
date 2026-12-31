@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
+import com.nadim.bikepart.ui.components.ShopGroup
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -33,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, artwork: android.graphics.Bitmap,
     usbAccess: (Context, () -> Boolean) -> LabelUsbAccess, createPrinter: () -> LabelPrinter,
     session: PrinterSession?, onOpenPrinter: () -> Unit,
-    preview: @Composable () -> Unit, edit: () -> Unit, inspected: () -> Unit) {
+    preview: @Composable (Boolean) -> Unit, edit: () -> Unit, inspected: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val printer = remember { createPrinter() }
     val scope = rememberCoroutineScope()
@@ -121,11 +122,17 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, 
                         if (connection == null) {
                             context.getString(R.string.usb_permission_requested_nothing_has_been)
                         } else connection.use { transport ->
-                            val description = context.getString(R.string.copies_2, title, context.getString(media.label), copies.toString())
+                            val description = context.getString(R.string.copies_2, title, context.getString(media.label), context.copyQuantity(copies))
                             val result = printer.send(description, copies, commands, transport) {
                                 cancelled.get() || !session.current()
                             }
-                            context.getString(result.messageRes, result.copiesSent)
+                            val sent = when (result.messageRes) {
+                                R.string.usb_transport_failed_after_copies_sent,
+                                R.string.cancelled_after_copies_sent_already_sent,
+                                R.string.copies_sent_over_usb_physical_output -> context.copyQuantity(result.copiesSent)
+                                else -> result.copiesSent.toString()
+                            }
+                            context.getString(result.messageRes, sent)
                         }
                     }
                 } catch (e: CancellationException) {
@@ -146,64 +153,77 @@ internal fun LabelPrintControls(media: LabelMedia, copies: Long, title: String, 
             }
         }
     }) {
-        if (pending == null) {
-            preview()
-            TextButton(enabled = !sending && !inspecting, onClick = edit) { Text(stringResource(R.string.label_edit)) }
-        }
-        // Keep USB status in the review content: a snackbar can cover the fixed Print button,
-        // and uncertain output must stay readable until the user inspects it.
-        feedback?.let { message ->
-            Text(message, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        }
         if (journalFailed) {
             Text(stringResource(R.string.printer_journal_failed), color = MaterialTheme.colorScheme.error)
         }
-        if (checkedSelection == false && pending == null) {
-            Text(stringResource(R.string.printer_required))
-            TextButton(onClick = { edit(); onOpenPrinter() }) { Text(stringResource(R.string.printer_settings)) }
-        }
-        if (pending == null) {
-            Text(stringResource(R.string.label_print_section), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.label_print_hardware), style = MaterialTheme.typography.bodyMedium)
-        }
-        pending?.let { reviewed ->
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer) {
-                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
-                    Text(stringResource(R.string.inspect_previous_output, reviewed.description), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    Text(stringResource(R.string.check_the_physical_labels_after_interrupted_output))
-                    ShopSecondaryButton(enabled = !sending && journalReady && !inspecting, onClick = {
-                        if (inspecting) return@ShopSecondaryButton
-                        inspecting = true
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    check(session?.current?.invoke() == true)
-                                    printer.inspected(reviewed)
-                                }
-                                confirmed = false
-                                inspected()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                feedback = context.getString(R.string.could_not_save_inspection_printing_remains)
-                                refreshJournal()
-                            } finally {
-                                inspecting = false
-                            }
-                        }
-                    }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.label_inspected_btn)) }
+        val reviewed = pending
+        if (reviewed == null) {
+            preview(!sending && !inspecting)
+            ShopGroup {
+                PrinterHeading(R.drawable.ic_settings, R.string.label_print_section)
+                Text(stringResource(R.string.printer_summary))
+                if (checkedSelection == false) {
+                    Text(stringResource(R.string.printer_required))
+                    TextButton(onClick = { edit(); onOpenPrinter() }) { Text(stringResource(R.string.printer_settings)) }
+                }
+                // Feedback stays in the scrollable card, clear of the fixed Print action.
+                feedback?.let { message ->
+                    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.primaryContainer) {
+                        Text(message, Modifier.padding(ShopSpacing.medium).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget).toggleable(
+                    value = confirmed, enabled = canConfirm, role = Role.Checkbox, onValueChange = { confirmed = it }),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(checked = confirmed, enabled = canConfirm, onCheckedChange = null)
+                    Text(stringResource(R.string.i_confirm_the_loaded_mm_roll_calibrated,
+                        media.widthMm, media.heightMm, context.copyQuantity(copies)))
                 }
             }
-        }
-        if (pending == null) {
-            Row(Modifier.fillMaxWidth().heightIn(min = ShopSpacing.touchTarget).toggleable(
-                value = confirmed, enabled = canConfirm, role = Role.Checkbox, onValueChange = { confirmed = it }),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Checkbox(checked = confirmed, enabled = canConfirm, onCheckedChange = null)
-                Text(stringResource(R.string.i_confirm_the_loaded_mm_roll_calibrated, media.widthMm, media.heightMm, copies))
-            }
             Text(stringResource(R.string.label_cancel_note), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer) {
+                Column(Modifier.padding(ShopSpacing.content), verticalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
+                    PrinterHeading(R.drawable.ic_warning, R.string.label_inspect, MaterialTheme.colorScheme.onErrorContainer)
+                    Text(reviewed.description, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Text(feedback ?: stringResource(R.string.label_inspect_unknown),
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            ShopGroup(stringResource(R.string.label_before_retry)) {
+                listOf(R.string.label_step_wait, R.string.label_step_reset, R.string.label_step_count)
+                    .forEachIndexed { index, instruction ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.medium)) {
+                            Text(stringResource(R.string.label_step_number, index + 1),
+                                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(instruction))
+                        }
+                    }
+                ShopSecondaryButton(enabled = !sending && journalReady && !inspecting, onClick = {
+                    if (inspecting) return@ShopSecondaryButton
+                    inspecting = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                check(session?.current?.invoke() == true)
+                                printer.inspected(reviewed)
+                            }
+                            confirmed = false
+                            inspected()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            feedback = context.getString(R.string.could_not_save_inspection_printing_remains)
+                            refreshJournal()
+                        } finally {
+                            inspecting = false
+                        }
+                    }
+                }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.label_inspected_btn)) }
+            }
+            Text(stringResource(R.string.label_missing), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
