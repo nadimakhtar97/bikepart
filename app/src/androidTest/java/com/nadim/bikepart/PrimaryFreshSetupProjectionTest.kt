@@ -23,6 +23,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// Synthetic local-only ledger fixtures deliberately seed state before binding authority.
+// Keep fixture mode explicit; real shared activation is verified in PrimaryCheckoutCallableEmulatorTest.
 class PrimaryFreshSetupProjectionTest {
     private val member = ShopMembership("synthetic-reader", ShopRole.Staff, emptySet())
     private fun id(index: Int) = "00000000-0000-4000-8000-${index.toString().padStart(12, '0')}"
@@ -37,7 +39,7 @@ class PrimaryFreshSetupProjectionTest {
         val size = 50_000
         try {
             val start = android.os.SystemClock.elapsedRealtime()
-            val scope = Shop.open(context, name).use { shop ->
+            val scope = Shop.open(context, name, primarySharedRuntime = false).use { shop ->
                 val category = shop.snapshot().categories.first().id
                 val db = Shop.openDatabase(context, name)
                 try {
@@ -77,12 +79,12 @@ class PrimaryFreshSetupProjectionTest {
                 }
             }
             val setup = PrimaryFreshSetupProjection(client, member)
-            Shop.open(context, name).use { shop ->
+            Shop.open(context, name, primarySharedRuntime = false).use { shop ->
                 assertTrue(runCatching { setup.downloadStock(shop, client.status()) { true } }.exceptionOrNull() is CancellationException)
                 assertEquals(id(200), shop.primaryStockSnapshotProgress(scope, 1L)?.lastProductId)
             }
             interrupt = false
-            Shop.open(context, name).use { shop ->
+            Shop.open(context, name, primarySharedRuntime = false).use { shop ->
                 assertEquals(size.toLong(), setup.downloadStock(shop, client.status()) { true })
                 assertEquals(251, snapshotCalls) // 250 successful pages, one interrupted request
                 shop.requirePrimarySetupStock(scope, 1L, size.toLong())
@@ -110,7 +112,7 @@ class PrimaryFreshSetupProjectionTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "primary-fresh-incomplete-" + UUID.randomUUID() + ".db"
         try {
-            Shop.open(context, name).use { shop ->
+            Shop.open(context, name, primarySharedRuntime = false).use { shop ->
                 val category = shop.snapshot().categories.first().id
                 shop.createProduct("Synthetic part", category, "", "0", "5")
                 val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
@@ -132,7 +134,7 @@ class PrimaryFreshSetupProjectionTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "primary-fresh-history-" + UUID.randomUUID() + ".db"
         try {
-            Shop.open(context, name).use { shop ->
+            Shop.open(context, name, primarySharedRuntime = false).use { shop ->
                 val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
                 val audience = primaryHistoryAudience(member)
                 var historyCalls = 0
@@ -198,7 +200,7 @@ class PrimaryFreshSetupProjectionTest {
         val name = "primary-cross-epoch-history-${UUID.randomUUID()}.db"
         val admin = ShopMembership("synthetic-admin", ShopRole.Admin, emptySet())
         try {
-            Shop.open(context, name).use { shop ->
+            Shop.open(context, name, primarySharedRuntime = false).use { shop ->
                 val category = shop.snapshot().categories.first().id
                 val product = shop.createProduct("Synthetic epoch part", category, "", "10", "20", buyingPriceRupees = "17")
                 val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
@@ -238,7 +240,7 @@ class PrimaryFreshSetupProjectionTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "primary-partial-rebind-" + UUID.randomUUID() + ".db"
         try {
-            Shop.open(context, name).use { shop ->
+            Shop.open(context, name, primarySharedRuntime = false).use { shop ->
                 val product = shop.createProduct("Synthetic part", shop.snapshot().categories.first().id, "", "5", "10")
                 val scope = PrimaryCheckoutScope("demo-bikepart-permissions", "synthetic-shop", shop.datasetId(), UUID.randomUUID().toString(), 0L)
                 val db = Shop.openDatabase(context, name)

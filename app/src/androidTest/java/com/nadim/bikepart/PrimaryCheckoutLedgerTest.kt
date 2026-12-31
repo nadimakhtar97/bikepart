@@ -30,6 +30,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// Synthetic local-only ledger fixtures deliberately seed state before binding authority.
+// Keep fixture mode explicit; real shared activation is verified in PrimaryCheckoutCallableEmulatorTest.
 class PrimaryCheckoutLedgerTest {
     private val owner = ShopMembership("owner", ShopRole.Owner, emptySet())
     private val staff = ShopMembership("staff", ShopRole.Staff, emptySet())
@@ -66,7 +68,7 @@ class PrimaryCheckoutLedgerTest {
             assertEquals(cart, row.operationId)
             assertEquals(owner.uid, row.actorUid)
             assertTrue(row.signature.isNotBlank())
-            Shop.open(context, name).use { reopened ->
+            Shop.open(context, name, primarySharedRuntime = false).use { reopened ->
                 assertEquals(sale.id, reopened.checkoutAsPrimary(scope, device, owner, cart, version, "800") { true }.id)
                 assertEquals(row, reopened.pendingPrimaryLedger().single())
                 assertEquals(1, reopened.salesForTest().size)
@@ -185,7 +187,7 @@ class PrimaryCheckoutLedgerTest {
             val second = shop.createCart()
             val v2 = shop.saveCart(second, 0, "", mapOf(product to "1"))
             assertTrue(shop.blockLocalPrimaryAuthority(scope, 1L))
-            Shop.open(context, name).use { reopened ->
+            Shop.open(context, name, primarySharedRuntime = false).use { reopened ->
                 assertTrue(runCatching { reopened.checkoutAsPrimary(scope, device, owner, second, v2, "80") { true } }.isFailure)
                 assertTrue(runCatching { reopened.checkoutNew(second, v2, "80", owner.uid) }.isFailure)
                 assertTrue(runCatching { reopened.acceptVerifiedPrimaryAuthority(scope,
@@ -378,7 +380,7 @@ class PrimaryCheckoutLedgerTest {
             val rejected = shop.refreshSecondaryCheckoutRequest(id, confirmed, device, owner) { true }
             assertEquals("rejected", rejected.state)
             assertTrue(runCatching { shop.discardCart(cart, version) }.isFailure)
-            Shop.open(context, name).use { reopened ->
+            Shop.open(context, name, primarySharedRuntime = false).use { reopened ->
                 assertTrue(runCatching { reopened.closeSecondaryAlreadySoldCart(id, scope, signer(), owner) { true } }.isFailure)
                 assertTrue(runCatching { reopened.closeSecondaryAlreadySoldCart(id, scope, device, owner) { false } }.isFailure)
                 assertEquals("terminal-closed", reopened.closeSecondaryAlreadySoldCart(id, scope, device, owner) { true }.state)
@@ -412,7 +414,7 @@ class PrimaryCheckoutLedgerTest {
             assertEquals("rejected", rejected.state)
             assertTrue(runCatching { shop.discardCart(cart, version) }.isFailure)
             val exact = unknown.historicalStatus(device, rejected.summary())
-            Shop.open(context, name).use { reopened ->
+            Shop.open(context, name, primarySharedRuntime = false).use { reopened ->
                 assertTrue(runCatching { reopened.closeLostReviewedSecondaryCart(id, scope, signer(), owner, exact) { true } }.isFailure)
                 assertTrue(runCatching { reopened.closeLostReviewedSecondaryCart(id, scope, device, owner, exact) { false } }.isFailure)
                 val wrong = exact.copy(summary = exact.summary.copy(payloadSha256 = "a".repeat(64)))
@@ -459,7 +461,7 @@ class PrimaryCheckoutLedgerTest {
             assertEquals("submit-pending", attempted.state)
             assertEquals(row.payload, attempted.payload)
             assertTrue(runCatching { shop.cancelUnsentSecondaryCheckoutRequest(id, scope, device, owner) { true } }.isFailure)
-            Shop.open(context, name).use { reopened ->
+            Shop.open(context, name, primarySharedRuntime = false).use { reopened ->
                 assertEquals(attempted, reopened.secondaryCheckoutRequest(id))
                 assertTrue(runCatching { reopened.saveCart(cart, version, "Modified", mapOf(product to "1")) }.isFailure)
                 val reply = JSONObject().put("requestId", id).put("cartId", cart).put("state", "pending")
@@ -518,7 +520,7 @@ class PrimaryCheckoutLedgerTest {
             assertEquals(row, shop.claimSecondaryCheckoutRequest(summary, client, device, owner) { true })
             assertTrue(shop.pendingPrimaryLedger().isEmpty())
             assertTrue(shop.salesForTest().isEmpty())
-            Shop.open(context, name).use { reopened -> assertEquals(row, reopened.secondaryCheckoutRequest(summary.requestId)) }
+            Shop.open(context, name, primarySharedRuntime = false).use { reopened -> assertEquals(row, reopened.secondaryCheckoutRequest(summary.requestId)) }
         }
     }
 
@@ -567,7 +569,7 @@ class PrimaryCheckoutLedgerTest {
                 val contents = LocalBackup.read(context, shop.captureLocalBackup(backup).file)
                 assertEquals(sold.cashierUid, contents.tables.getValue("sales").records.single()["cashierUid"])
             } finally { backup.deleteRecursively() }
-            Shop.open(context, name).use { reopened ->
+            Shop.open(context, name, primarySharedRuntime = false).use { reopened ->
                 assertEquals(sold, reopened.executeClaimedSecondaryCheckout(sold.requestId, scope, device, owner) { true })
                 assertEquals(rejected, reopened.executeClaimedSecondaryCheckout(rejected.requestId, scope, device, owner) { true })
                 assertEquals(1, reopened.salesForTest().size)
@@ -642,7 +644,7 @@ class PrimaryCheckoutLedgerTest {
             assertTrue(runCatching { shop.createProductAsPrimary(scope, device, catalogMember, UUID.randomUUID().toString(),
                 "Synthetic blocked opening", shop.snapshot().categories.first().id, "", "1", "25") { true } }.isFailure)
             assertEquals(9L, shop.snapshot().products.single().quantity)
-            Shop.open(context, name).use { reopened ->
+            Shop.open(context, name, primarySharedRuntime = false).use { reopened ->
                 assertEquals("draining", reopened.primaryLocalAuthority()?.drainState)
                 assertTrue(runCatching { reopened.checkoutAsPrimary(scope, device, owner, next, nextVersion, "25") { true } }.isFailure)
             }
@@ -668,7 +670,7 @@ class PrimaryCheckoutLedgerTest {
             assertTrue(shop.acknowledgePrimaryLedger(scope, 1L, 2L, delegated.operationId, delegated.payloadSha256))
             assertTrue(shop.sealLocalPrimaryAuthority(challenge(2)) { true })
             assertEquals("sealed", shop.primaryLocalAuthority()?.drainState)
-            Shop.open(context, name).use { reopened ->
+            Shop.open(context, name, primarySharedRuntime = false).use { reopened ->
                 assertEquals("sealed", reopened.primaryLocalAuthority()?.drainState)
                 assertTrue(reopened.markLocalPrimaryDraining(scope, 1L, device.publicIdentity.installationId))
                 assertEquals("sealed", reopened.primaryLocalAuthority()?.drainState)
@@ -684,7 +686,7 @@ class PrimaryCheckoutLedgerTest {
     private suspend fun withShop(action: suspend (Shop, Context, String) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "primary-ledger-${UUID.randomUUID()}.db"
-        try { Shop.open(context, name).use { action(it, context, name) } }
+        try { Shop.open(context, name, primarySharedRuntime = false).use { action(it, context, name) } }
         finally { context.deleteDatabase(name) }
     }
 }
