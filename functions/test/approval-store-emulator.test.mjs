@@ -63,7 +63,7 @@ test('durable create verifies actual Auth and installation proof, deduplicates e
   assert.equal((await x.shop.collection('approvalConflictKeys').get()).size,1)
 })
 
-test('concurrent Admin decisions permit one transition and exact response-loss retry, not stock authority',async()=>{
+test('concurrent Admin decisions permit one atomic preparation and exact response-loss retry, not active stock authority',async()=>{
   const x=await setup()
   await submitApproval(x.opts(x.owner),x.signed())
   const a=decision(x.input),b=decision(x.input,'REJECTED','Not now')
@@ -75,12 +75,14 @@ test('concurrent Admin decisions permit one transition and exact response-loss r
   assert.deepEqual(await reviewApproval(x.opts(both[0].status==='fulfilled'?x.admin:x.second),both[0].status==='fulfilled'?a:b),won)
   assert.equal((await x.shop.collection('approvalEvents').get()).size,2)
   assert.equal((await x.shop.collection('approvalNotificationOutbox').get()).size,2)
-  assert.equal((await x.shop.collection('checkoutAuthority').doc('current').get()).exists,false)
   assert.equal((await x.shop.collection('stockBalances').get()).size,0)
+  assert.equal((await x.shop.collection('approvalConflictKeys').get()).size,0)
+  const authority=await x.shop.collection('checkoutAuthority').doc('current').get()
   if(won.status==='APPROVED'){
-    assert.equal(won.effect.state,'EXECUTION_PENDING')
-    assert.equal((await x.shop.collection('approvalConflictKeys').get()).size,1)
-  }else assert.equal((await x.shop.collection('approvalConflictKeys').get()).size,0)
+    assert.deepEqual(won.effect,{state:'COMPLETED',result:{kind:'PRIMARY_SELECTED',state:'preparing',authorityEpoch:1}})
+    assert.equal(authority.data().state,'preparing')
+    assert.equal(authority.data().primaryInstallationId,x.input.target.installationId)
+  }else assert.equal(authority.exists,false)
 })
 
 test('cancel/approve races, expiry and stale requester/approver respect current state',async()=>{
@@ -170,4 +172,51 @@ test('response loss after stale or expired review/cancel returns the original te
   assert.equal(expired.status,'EXPIRED')
   assert.deepEqual(await withdrawApproval(y.opts(y.owner),cancel),expired)
   assert.equal((await y.shop.collection('approvalEvents').get()).size,2)
+})
+
+test('approved primary request atomically prepares only the verified selected phone and never issues active authority',async()=>{
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  const cmd=decision(x.input),record=await reviewApproval(x.opts(x.admin),cmd)
+  assert.equal(record.status,'APPROVED')
+  assert.deepEqual(record.effect,{state:'COMPLETED',result:{kind:'PRIMARY_SELECTED',state:'preparing',authorityEpoch:1}})
+  const current=(await x.shop.collection('checkoutAuthority').doc('current').get()).data()
+  assert.equal(current.state,'preparing')
+  assert.equal(current.primaryInstallationId,x.input.target.installationId)
+  assert.equal(current.lastConfirmedSequence,0)
+  assert.equal((await x.shop.collection('stockBalances').get()).size,0)
+  const signal=(await x.shop.collection('primaryCheckoutSignals').doc('current').get()).data()
+  assert.deepEqual(await reviewApproval(x.opts(x.admin),cmd),record)
+  assert.deepEqual((await x.shop.collection('primaryCheckoutSignals').doc('current').get()).data(),signal)
+  assert.equal((await x.shop.collection('approvalEvents').get()).size,2)
+})
+
+test('existing nonempty baseline blocks approved effect without writing authority or overwriting stock',async()=>{
+  const x=await setup()
+  await x.shop.collection('stockBalances').doc('synthetic').set({onHand:9})
+  await submitApproval(x.opts(x.owner),x.signed())
+  const result=await reviewApproval(x.opts(x.admin),decision(x.input))
+  assert.equal(result.status,'APPROVED')
+  assert.deepEqual(result.effect,{state:'BLOCKED',reason:'authority-baseline-not-empty'})
+  assert.equal((await x.shop.collection('checkoutAuthority').doc('current').get()).exists,false)
+  assert.equal((await x.shop.collection('stockBalances').doc('synthetic').get()).data().onHand,9)
+  assert.equal((await x.shop.collection('approvalConflictKeys').get()).size,0)
+})
+
+test('competing different enrolled phones cannot both be selected',async()=>{
+  const x=await setup()
+  await submitApproval(x.opts(x.owner),x.signed())
+  const key=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),publicKeySpki=key.publicKey.export({type:'spki',format:'der'}).toString('base64url')
+  const {installationId}=readDeviceKey(publicKeySpki)
+  const other={...x.input,requestId:randomUUID(),target:{...x.input.target,installationId}}
+  await x.shop.collection('checkoutInstallations').doc(installationId).set({
+    schemaVersion:1,installationId,publicKeySpki,enrolledUid:x.owner.localId,datasetId:x.input.scope.datasetId,liveEpoch:x.input.scope.liveEpoch
+  })
+  await submitApproval(x.opts(x.owner),x.signed(other,key.privateKey))
+  const both=await Promise.all([reviewApproval(x.opts(x.admin),decision(x.input)),reviewApproval(x.opts(x.second),decision(other))])
+  assert.equal(both.filter(r=>r.status==='APPROVED'&&r.effect.state==='COMPLETED').length,1)
+  assert.equal(both.filter(r=>r.status==='INVALIDATED').length,1)
+  const current=(await x.shop.collection('checkoutAuthority').doc('current').get()).data()
+  assert.equal(current.primaryInstallationId,both.find(r=>r.effect.state==='COMPLETED').target.installationId)
+  assert.equal(current.state,'preparing')
 })

@@ -1,0 +1,204 @@
+package com.nadim.bikepart.sync
+
+import com.nadim.bikepart.shop.canonicalLiveJson
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val approvalUuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+private val approvalUid = Regex("[A-Za-z0-9_-]{1,128}")
+private val approvalInstallation = Regex("[a-f0-9]{64}")
+private const val APPROVAL_MAX_INTEGER = 9_007_199_254_740_991L
+
+// Match Node String.trim() after validating the original bounded text.
+private fun approvalText(value: String, max: Int, required: Boolean = false): String {
+    require(value.length <= max && value.none { it.code in 0..31 || it.code in 127..159 ||
+        it.code in 0x202a..0x202e || it.code in 0x2066..0x2069 })
+    val trimmed = value.trim { it == ' ' || it == '\u00a0' || it == '\u1680' || it.code in 0x2000..0x200a ||
+        it.code in 0x2028..0x2029 || it == '\u202f' || it == '\u205f' || it == '\u3000' || it == '\ufeff' }
+    require(!required || trimmed.isNotEmpty())
+    return trimmed
+}
+
+internal data class PrimarySelectionPrior(val state: String, val authorityEpoch: Long?, val installationId: String?) {
+    fun validate(target: String) {
+        if (state == "unconfigured") require(authorityEpoch == null && installationId == null)
+        else require(state == "retired" && authorityEpoch != null && authorityEpoch in 1..APPROVAL_MAX_INTEGER &&
+            installationId != null && approvalInstallation.matches(installationId) && installationId != target)
+    }
+    fun json() = JSONObject().put("state", state).put("authorityEpoch", authorityEpoch ?: JSONObject.NULL)
+        .put("installationId", installationId ?: JSONObject.NULL)
+}
+internal data class PrimarySelectionApprovalRequest(
+    val requestId: String,
+    val scope: PrimaryCheckoutScope,
+    val installationId: String,
+    val deviceLabel: String,
+    val prior: PrimarySelectionPrior,
+    val reason: String,
+) {
+    fun normalized(): PrimarySelectionApprovalRequest {
+        scope.validate()
+        require(approvalUuid.matches(requestId) && approvalInstallation.matches(installationId))
+        prior.validate(installationId)
+        return copy(deviceLabel = approvalText(deviceLabel, 80, required = true), reason = approvalText(reason, 500))
+    }
+    fun json(): JSONObject = normalized().let { r ->
+        JSONObject().put("requestId", r.requestId).put("type", "PRIMARY_DEVICE_SELECTION").put("policyVersion", 1)
+            .put("scope", r.scope.json()).put("target", JSONObject().put("installationId", r.installationId)
+                .put("deviceLabel", r.deviceLabel).put("prior", r.prior.json())).put("reason", r.reason)
+    }
+    /** Same domain-separated array and escaping as approvalCreateProofBytes. */
+    fun canonicalBytes(actorUid: String): ByteArray {
+        require(approvalUid.matches(actorUid))
+        val r = normalized()
+        val values = JSONArray().put("bikepart-approval-create-v1").put(actorUid).put(r.requestId)
+            .put("PRIMARY_DEVICE_SELECTION").put(1).put(r.scope.projectId).put(r.scope.shopId)
+            .put(r.scope.datasetId).put(r.scope.liveEpoch).put(r.scope.checkoutFence).put(r.installationId)
+            .put(r.deviceLabel).put(r.prior.state).put(r.prior.authorityEpoch ?: JSONObject.NULL)
+            .put(r.prior.installationId ?: JSONObject.NULL).put(r.reason)
+        return canonicalLiveJson(values).encodeToByteArray()
+    }
+}
+internal data class ApprovalEffect(val state: String, val primaryState: String? = null, val authorityEpoch: Long? = null, val reason: String? = null)
+internal data class ApprovalDecision(val byUid: String, val at: Long, val reason: String)
+internal data class ApprovalRecord(
+    val request: PrimarySelectionApprovalRequest,
+    val requesterUid: String,
+    val status: String,
+    val revision: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val expiresAt: Long,
+    val decision: ApprovalDecision?,
+    val effect: ApprovalEffect,
+    val invalidatedReason: String?,
+)
+internal data class ApprovalCursor(val createdAt: Long, val requestId: String) {
+    fun json(): JSONObject {
+        require(createdAt in 0..APPROVAL_MAX_INTEGER && approvalUuid.matches(requestId))
+        return JSONObject().put("createdAt", createdAt).put("requestId", requestId)
+    }
+}
+internal data class ApprovalPage(val items: List<ApprovalRecord>, val next: ApprovalCursor?)
+
+private fun JSONObject.approvalString(key: String): String = get(key) as? String ?: error("invalid-approval-response")
+private fun JSONObject.approvalLong(key: String): Long = get(key).let {
+    require(it is Int || it is Long)
+    (it as Number).toLong().also { number -> require(number in 0..APPROVAL_MAX_INTEGER) }
+}
+private fun JSONObject.approvalExact(vararg keys: String) { require(this.keys().asSequence().toSet() == keys.toSet()) }
+private fun JSONObject.approvalScope(): PrimaryCheckoutScope {
+    approvalExact("projectId", "shopId", "datasetId", "liveEpoch", "checkoutFence")
+    return PrimaryCheckoutScope(approvalString("projectId"), approvalString("shopId"), approvalString("datasetId"),
+        approvalString("liveEpoch"), approvalLong("checkoutFence")).also { it.validate() }
+}
+private fun JSONObject.approvalRecord(): ApprovalRecord {
+    val required = setOf("schemaVersion", "requestId", "type", "policyVersion", "scope", "target", "reason",
+        "requesterUid", "status", "revision", "createdAt", "updatedAt", "expiresAt", "decision", "effect")
+    val fields = keys().asSequence().toSet()
+    require(fields.containsAll(required) && fields.all { it in required || it in setOf("lastCommand", "invalidatedReason") })
+    require(approvalLong("schemaVersion") == 1L && approvalLong("policyVersion") == 1L &&
+        approvalString("type") == "PRIMARY_DEVICE_SELECTION")
+    val target = getJSONObject("target")
+    target.approvalExact("installationId", "deviceLabel", "prior")
+    val priorJson = target.getJSONObject("prior")
+    priorJson.approvalExact("state", "authorityEpoch", "installationId")
+    val request = PrimarySelectionApprovalRequest(approvalString("requestId"), getJSONObject("scope").approvalScope(),
+        target.approvalString("installationId"), target.approvalString("deviceLabel"),
+        PrimarySelectionPrior(priorJson.approvalString("state"),
+            if (priorJson.isNull("authorityEpoch")) null else priorJson.approvalLong("authorityEpoch"),
+            if (priorJson.isNull("installationId")) null else priorJson.approvalString("installationId")), approvalString("reason")).normalized()
+    val requester = approvalString("requesterUid").also { require(approvalUid.matches(it)) }
+    val status = approvalString("status").also { require(it in setOf("PENDING", "APPROVED", "REJECTED", "CANCELLED", "EXPIRED", "INVALIDATED")) }
+    val revision = approvalLong("revision").also { require(it >= 1) }
+    val created = approvalLong("createdAt")
+    val updated = approvalLong("updatedAt")
+    val expires = approvalLong("expiresAt")
+    require(updated >= created && expires > created)
+    val decision = if (isNull("decision")) null else getJSONObject("decision").let {
+        it.approvalExact("byUid", "at", "reason")
+        ApprovalDecision(it.approvalString("byUid").also { uid -> require(approvalUid.matches(uid) && uid != requester) },
+            it.approvalLong("at"), approvalText(it.approvalString("reason"), 500))
+    }
+    require((decision != null) == (status in setOf("APPROVED", "REJECTED")))
+    val effectJson = getJSONObject("effect")
+    val effect = when (val state = effectJson.approvalString("state")) {
+        "NOT_STARTED", "EXECUTION_PENDING" -> {
+            effectJson.approvalExact("state")
+            ApprovalEffect(state)
+        }
+        "BLOCKED" -> {
+            effectJson.approvalExact("state", "reason")
+            ApprovalEffect(state, reason = effectJson.approvalString("reason").also {
+                require(it in setOf("authority-baseline-not-empty", "authority-session-changed", "authority-denied"))
+            })
+        }
+        "COMPLETED" -> {
+            effectJson.approvalExact("state", "result")
+            val result = effectJson.getJSONObject("result")
+            result.approvalExact("kind", "state", "authorityEpoch")
+            require(result.approvalString("kind") == "PRIMARY_SELECTED" && result.approvalString("state") == "preparing")
+            ApprovalEffect(state, "preparing", result.approvalLong("authorityEpoch").also { require(it > 0) })
+        }
+        else -> error("invalid-approval-effect")
+    }
+    require(if (status == "APPROVED") effect.state != "NOT_STARTED" else effect.state == "NOT_STARTED")
+    val invalidation = if (has("invalidatedReason")) approvalString("invalidatedReason").also {
+        require(status == "INVALIDATED" && it in setOf("scope-or-authority-changed", "requester-or-enrollment-revoked"))
+    } else null
+    return ApprovalRecord(request, requester, status, revision, created, updated, expires, decision, effect, invalidation)
+}
+
+/** Typed local transport for the first approval policy. State and decision
+ * never imply a verified local stock grant; PrimaryDeviceSetup still owns activation. */
+internal class ApprovalHubClient(
+    private val scope: PrimaryCheckoutScope,
+    private val actorUid: String,
+    private val transport: PrimaryCheckoutTransport,
+) {
+    init { scope.validate(); require(approvalUid.matches(actorUid)) }
+    private fun record(value: JSONObject): ApprovalRecord = value.approvalRecord().also {
+        require(it.request.scope.projectId == scope.projectId && it.request.scope.shopId == scope.shopId)
+    }
+    suspend fun create(request: PrimarySelectionApprovalRequest, signer: PrimaryCheckoutDeviceSigner): ApprovalRecord {
+        val normalized = request.normalized()
+        require(normalized.scope == scope)
+        val data = JSONObject().put("request", normalized.json()).put("signature", signer.signApproval(normalized, actorUid))
+        return record(transport.call("Create", data)).also {
+            require(it.request == normalized && it.requesterUid == actorUid)
+        }
+    }
+    suspend fun review(requestId: String, expectedRevision: Long, decision: String, reason: String): ApprovalRecord {
+        require(approvalUuid.matches(requestId) && expectedRevision in 1..APPROVAL_MAX_INTEGER &&
+            decision in setOf("APPROVED", "REJECTED"))
+        return record(transport.call("Decision", JSONObject().put("requestId", requestId)
+            .put("expectedRevision", expectedRevision).put("decision", decision).put("reason", approvalText(reason, 500))))
+            .also { require(it.request.requestId == requestId && it.requesterUid != actorUid && (it.decision == null || it.decision.byUid == actorUid)) }
+    }
+    suspend fun cancel(requestId: String, expectedRevision: Long): ApprovalRecord {
+        require(approvalUuid.matches(requestId) && expectedRevision in 1..APPROVAL_MAX_INTEGER)
+        return record(transport.call("Cancel", JSONObject().put("requestId", requestId).put("expectedRevision", expectedRevision)))
+            .also { require(it.request.requestId == requestId && it.requesterUid == actorUid) }
+    }
+    suspend fun detail(requestId: String): ApprovalRecord {
+        require(approvalUuid.matches(requestId))
+        return record(transport.call("Detail", JSONObject().put("requestId", requestId))).also { require(it.request.requestId == requestId) }
+    }
+    suspend fun list(mode: String, after: ApprovalCursor?, limit: Int): ApprovalPage {
+        require(mode in setOf("my", "review") && limit in 1..50)
+        val response = transport.call("List", JSONObject().put("mode", mode).put("after", after?.json() ?: JSONObject.NULL).put("limit", limit))
+        response.approvalExact("items", "next")
+        val items = response.getJSONArray("items")
+        require(items.length() <= limit)
+        val records = List(items.length()) { record(items.getJSONObject(it)) }.also { list ->
+            require(list.map { it.request.requestId }.distinct().size == list.size)
+            require(list.all { if (mode == "my") it.requesterUid == actorUid else it.requesterUid != actorUid })
+        }
+        val next = if (response.isNull("next")) null else response.getJSONObject("next").let {
+            it.approvalExact("createdAt", "requestId")
+            ApprovalCursor(it.approvalLong("createdAt"), it.approvalString("requestId").also { id -> require(approvalUuid.matches(id)) })
+        }
+        require(next == null || next != after)
+        return ApprovalPage(records, next)
+    }
+}

@@ -234,38 +234,48 @@ export async function finishPrimaryEnrollment(options,request){
 export async function preparePrimaryAuthority(options,request){
   if(!exactShape(request,['scope','installationId'])||!hashHex(request.installationId))deny()
   const uid=await verifiedUid(options),shop=shopFor(options,request.scope)
-  return options.db.runTransaction(async tx=>{
-    const authorityRef=shop.collection('checkoutAuthority').doc('current')
-    const [live,admin,deviceSnapshot,current]=await tx.getAll(shop.collection('sync').doc('live'),
-      shop.collection('members').doc(uid),shop.collection('checkoutInstallations').doc(request.installationId),authorityRef)
-    requireAuthorityScope(options.config,live.data(),request.scope)
-    if(admin.data()?.active!==true||admin.data().role!=='admin')deny()
-    const device=deviceSnapshot.data()
-    if(device?.schemaVersion!==1||device.installationId!==request.installationId||
-      device.datasetId!==request.scope.datasetId||device.liveEpoch!==request.scope.liveEpoch||
-      !userId(device.enrolledUid)||readDeviceKey(device.publicKeySpki).installationId!==device.installationId)deny()
-    requireCheckoutMember((await tx.get(shop.collection('members').doc(device.enrolledUid))).data())
-    const scope=request.scope,prior=current.data()
-    let authorityEpoch=1,lastConfirmedSequence=0
-    if(prior){
-      if(prior.state==='preparing'){
-        requirePreparedAuthority(prior,scope)
-        if(prior.primaryInstallationId!==device.installationId||prior.publicKeySpki!==device.publicKeySpki)changed()
-        await requirePreparedBaseline(tx,shop,scope,prior)
-        return prior
-      }
-      requireDrainAuthority(prior,scope,prior.authorityEpoch,prior.primaryInstallationId)
-      if(prior.state!=='retired'||prior.primaryInstallationId===device.installationId||!positive(prior.authorityEpoch+1))changed()
-      const transition=(await tx.get(shop.collection('checkoutAuthorityTransitions').doc(String(prior.authorityEpoch)))).data()
-      requireDrainTransition(transition,prior,scope,'retired')
-      authorityEpoch=prior.authorityEpoch+1;lastConfirmedSequence=prior.lastConfirmedSequence
-    }else await requireEmptyStockBaseline(tx,shop,scope)
-    const next={schemaVersion:1,state:'preparing',datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
-      authorityEpoch,primaryInstallationId:device.installationId,publicKeySpki:device.publicKeySpki,lastConfirmedSequence}
-    if(prior)tx.set(authorityRef,next);else tx.create(authorityRef,next)
-    writeCheckoutWake(tx,shop,request.scope,next.authorityEpoch)
-    return next
-  })
+  return options.db.runTransaction(tx=>preparePrimaryAuthorityInTransaction(tx,shop,options.config,request,uid))
+}
+
+/** Server-only transaction entry point for an already authenticated Admin.
+ * Reuse the exact same scope, enrollment, retirement and baseline guards for
+ * direct selection and an approval decision in the same transaction. No
+ * activation or stock mutation is performed here.
+ */
+export async function preparePrimaryAuthorityInTransaction(tx,shop,config,request,uid,expectedRequesterUid){
+  if(!exactShape(request,['scope','installationId'])||!hashHex(request.installationId)||!userId(uid)||
+    !validScope(request.scope)||shop.path!=='shops/'+config?.shopId)deny()
+  const authorityRef=shop.collection('checkoutAuthority').doc('current')
+  const [live,admin,deviceSnapshot,current]=await tx.getAll(shop.collection('sync').doc('live'),
+    shop.collection('members').doc(uid),shop.collection('checkoutInstallations').doc(request.installationId),authorityRef)
+  requireAuthorityScope(config,live.data(),request.scope)
+  if(admin.data()?.active!==true||admin.data().role!=='admin')deny()
+  const device=deviceSnapshot.data()
+  if(device?.schemaVersion!==1||device.installationId!==request.installationId||
+    device.datasetId!==request.scope.datasetId||device.liveEpoch!==request.scope.liveEpoch||
+    !userId(device.enrolledUid)||(expectedRequesterUid!==undefined&&device.enrolledUid!==expectedRequesterUid)||
+    readDeviceKey(device.publicKeySpki).installationId!==device.installationId)deny()
+  requireCheckoutMember((await tx.get(shop.collection('members').doc(device.enrolledUid))).data())
+  const scope=request.scope,prior=current.data()
+  let authorityEpoch=1,lastConfirmedSequence=0
+  if(prior){
+    if(prior.state==='preparing'){
+      requirePreparedAuthority(prior,scope)
+      if(prior.primaryInstallationId!==device.installationId||prior.publicKeySpki!==device.publicKeySpki)changed()
+      await requirePreparedBaseline(tx,shop,scope,prior)
+      return prior
+    }
+    requireDrainAuthority(prior,scope,prior.authorityEpoch,prior.primaryInstallationId)
+    if(prior.state!=='retired'||prior.primaryInstallationId===device.installationId||!positive(prior.authorityEpoch+1))changed()
+    const transition=(await tx.get(shop.collection('checkoutAuthorityTransitions').doc(String(prior.authorityEpoch)))).data()
+    requireDrainTransition(transition,prior,scope,'retired')
+    authorityEpoch=prior.authorityEpoch+1;lastConfirmedSequence=prior.lastConfirmedSequence
+  }else await requireEmptyStockBaseline(tx,shop,scope)
+  const next={schemaVersion:1,state:'preparing',datasetId:scope.datasetId,liveEpoch:scope.liveEpoch,
+    authorityEpoch,primaryInstallationId:device.installationId,publicKeySpki:device.publicKeySpki,lastConfirmedSequence}
+  if(prior)tx.set(authorityRef,next);else tx.create(authorityRef,next)
+  writeCheckoutWake(tx,shop,request.scope,next.authorityEpoch)
+  return next
 }
 
 /** Single server-owned non-PII wake hint. Tokens may coalesce; clients must

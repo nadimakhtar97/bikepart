@@ -48,8 +48,8 @@
 ### Task 3: Primary selection adapter and local E2E
 
 **Files:** `primary-checkout-authority.mjs` validated preparation helper; new `approval-primary-device.mjs` proof/adapter; callable local harness; Android `sync/ApprovalClient.kt`, `ApprovalRepository.kt`, `sync/PrimaryDeviceSetup.kt` and tests.
-- [ ] Add P-256 signed request purpose domain separator binding authenticated requester, exact canonical request, installation and live scope. Verify key and enrollment in server transaction. Wrong same-account phone, replay, revoked grant, stale epoch and active old primary must fail.
-- [ ] Reuse primary preparation validator in same transaction as decision; no worker impersonation or stock activation. Preserve original direct Admin path. Result selected/preparing and local separate Activate this phone. Add emulator owner→admin→owner proof/result; ensure receipt/stock unchanged by approval. Open focused PR.
+- [x] Add P-256 signed request purpose domain separator binding authenticated requester, exact canonical request, installation and live scope. Verify key and enrollment in server transaction. Wrong same-account phone, replay, revoked grant, stale epoch and active old primary must fail.
+- [x] Reuse primary preparation validator in same transaction as decision; no worker impersonation or stock activation. Preserve original direct Admin path. Result selected/preparing and local separate Activate this phone. Actual local HTTPS and Android instrumentation passed, including response loss and Unicode proof. Open focused PR.
 
 ### Task 4: Approval Center and notifications
 

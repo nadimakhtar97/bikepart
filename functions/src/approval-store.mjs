@@ -5,6 +5,7 @@ import { parseApprovalCommand } from './approval-command.mjs'
 import { approvalConflictKey,assertSameApprovalRequest,cancelApproval,createApproval,decideApproval,expireApproval,invalidateApproval } from './approval-state.mjs'
 import { verifyApprovalCreateProof } from './approval-device-proof.mjs'
 import { requireAuthorityScope,requireCheckoutMember } from './primary-checkout-authority.mjs'
+import { applyApprovedEffect } from './approval-effect.mjs'
 
 function lockRef(shop,record){return shop.collection('approvalConflictKeys').doc(approvalConflictKey(record))}
 function exactLock(lock,record){
@@ -101,8 +102,8 @@ export async function submitApproval(options,command){
 }
 
 /** One current authorized reviewer wins. Idempotent retry is only the same
- * decision, revision, reviewer and normalized reason. This phase records an
- * execution command; it cannot itself change stock or activate a primary.
+ * decision, revision, reviewer and normalized reason. Primary selection is
+ * prepared atomically while activation remains independently verified.
  */
 export async function reviewApproval(options,command){
   command=parseApprovalCommand('decision',command)
@@ -130,6 +131,7 @@ export async function reviewApproval(options,command){
           invalidatedReason:error.message==='approval-stale'?'scope-or-authority-changed':'requester-or-enrollment-revoked'}
       }
     }
+    if(next.status==='APPROVED')next=await applyApprovedEffect(tx,shop,options.config,next,uid)
     next={...next,lastCommand:attempt}
     writeTransition(tx,shop,ref,lock,next,uid)
     return next
