@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.ArrivalRow
 import com.nadim.bikepart.shop.BalanceRow
@@ -22,6 +23,7 @@ import com.nadim.bikepart.shop.CartLineRow
 import com.nadim.bikepart.shop.CartRow
 import com.nadim.bikepart.shop.ProductRow
 import com.nadim.bikepart.shop.ReportRange
+import com.nadim.bikepart.shop.ReportsQuery
 import com.nadim.bikepart.shop.SaleLineRow
 import com.nadim.bikepart.shop.SaleRow
 import com.nadim.bikepart.shop.SalesFilter
@@ -37,6 +39,8 @@ import java.math.BigInteger
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -118,6 +122,62 @@ class ReportsQueryTest {
             assertTrue(sales.days.all { it.receiptCount == 0L && it.unitsSold == BigInteger.ZERO })
             assertTrue(sales.productsByUnits.isEmpty() && sales.productsByAmount.isEmpty() && sales.categories.isEmpty())
             assertEquals(midnight - 86_400_000L, sales.earliestSaleAt)
+        }
+    }
+
+    @Test fun sparseYearKeepsEmptyDaysWithoutQueryingEveryDay() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dailyQueries = AtomicInteger()
+        val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java)
+            .setQueryCallback(RoomDatabase.QueryCallback { sql, _ ->
+                if (sql.contains("SELECT totalRupees, COUNT(*)") ||
+                    sql.contains("SELECT COALESCE(SUM(sale_lines.quantity), 0)") ||
+                    sql.contains("SELECT DISTINCT recordedAt FROM sales")
+                ) dailyQueries.incrementAndGet()
+            }, Executor { it.run() })
+            .build()
+        val reportingZone = ZoneId.of("America/New_York")
+        val first = LocalDate.of(2026, 1, 1)
+        val last = first.plusYears(1).minusDays(1)
+        val spring = LocalDate.of(2026, 3, 8)
+        val autumn = LocalDate.of(2026, 11, 1)
+        fun atStart(date: LocalDate) = date.atStartOfDay(reportingZone).toInstant().toEpochMilli()
+        Shop.staged(context, database, context.cacheDir).use {
+            val dao = database.dao()
+            product(dao, "sparse", "Sample pad", 100)
+            sale(dao, "outside-before", atStart(first) - 1, 999)
+            sale(dao, "spring-start", atStart(spring), 200)
+            line(dao, "spring-start", "sparse", "Sample pad", "Brakes", 2, 100)
+            sale(dao, "spring-end", atStart(spring.plusDays(1)) - 1, 250)
+            line(dao, "spring-end", "sparse", "Sample pad", "Brakes", 1, 250)
+            sale(dao, "autumn-end", atStart(autumn.plusDays(1)) - 1, 300)
+            line(dao, "autumn-end", "sparse", "Sample pad", "Brakes", 3, 100)
+            sale(dao, "last", atStart(last), 500)
+            line(dao, "last", "sparse", "Sample pad", "Brakes", 5, 100)
+            sale(dao, "outside-after", atStart(last.plusDays(1)), 999)
+            val queries = mutableListOf<Int>()
+            repeat(3) {
+                dailyQueries.set(0)
+                val started = android.os.SystemClock.elapsedRealtimeNanos()
+                val sales = ReportsQuery(dao, reportingZone, ReportRange(first, last)).readSales()
+                val elapsedMs = (android.os.SystemClock.elapsedRealtimeNanos() - started) / 1_000_000
+                queries += dailyQueries.get()
+                android.util.Log.i("ReportSparseTest", "queries=${dailyQueries.get()} elapsedMs=$elapsedMs")
+                assertEquals(365, sales.days.size)
+                assertEquals(4L, sales.receiptCount)
+                assertEquals(BigInteger.valueOf(1250), sales.totalRupees)
+                assertEquals(BigInteger.valueOf(11), sales.unitsSold)
+                assertEquals(listOf(spring, autumn, last), sales.days.filter { it.receiptCount > 0 }.map { it.date })
+                val springTotal = sales.days.single { it.date == spring }
+                assertEquals(2L, springTotal.receiptCount)
+                assertEquals(BigInteger.valueOf(450), springTotal.totalRupees)
+                assertEquals(BigInteger.valueOf(3), springTotal.unitsSold)
+                assertTrue(sales.days.filter { it.receiptCount == 0L }.all {
+                    it.totalRupees == BigInteger.ZERO && it.unitsSold == BigInteger.ZERO
+                })
+                assertEquals(sales.totalRupees, sales.days.fold(BigInteger.ZERO) { sum, day -> sum + day.totalRupees })
+            }
+            assertTrue("Sparse range query counts: $queries", queries.all { it in 1..10 })
         }
     }
 
