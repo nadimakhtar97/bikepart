@@ -285,7 +285,10 @@ APK hash, environment, device and observed result for each gate:
   sign-in, permission changes, last-unit contention, network loss/reconnect,
   retry/restart, replacement/recovery, and matching stock/receipt history.
   Test approved virtual/sample shop data only. Verify Approval Hub/IAM
-  decisions, real push receipt and retry before notification enablement;
+  decisions and token binding with push disabled, then separately authorize
+  a restricted Staging delivery test. Confirm real push receipt, fallback and
+  retry before keeping delivery enabled. See the
+  [notification acceptance checklist](staging-approval-notification-checklist.md);
   emulator push or source checks do not establish delivery.
 - [ ] Verify required photo, backup and recovery workflows on physical
   Staging devices (real provider consent, cross-device photo equality,
