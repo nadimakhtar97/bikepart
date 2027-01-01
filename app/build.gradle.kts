@@ -267,6 +267,12 @@ if (prTestVersion != null && prTestName != null) {
 }
 
 dependencies {
+    constraints {
+        // Firestore gRPC brings Guava transitively. Require the patched Android edition.
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because("CVE-2026-102554: prevent excessive allocation during native deserialization")
+        }
+    }
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.retrofit)
