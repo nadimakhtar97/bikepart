@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.nadim.bikepart.shop.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -26,6 +27,7 @@ import org.json.JSONObject
 @HiltAndroidTest
 class RestoreWorkflowTest : VerifiedActivityTest() {
     @get:Rule val compose = createEmptyComposeRule()
+    @Before fun allowNotifications() = grantNotificationPermission()
 
     @Test fun lostJournalCommitResponseStillReopensTheRunningAppAndAllowsTheNextWrite() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -38,7 +40,7 @@ class RestoreWorkflowTest : VerifiedActivityTest() {
         } }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var model: ShopViewModel
-            compose.waitUntil(30_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(30_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
             scenario.onActivity { model = ViewModelProvider(it)[ShopViewModel::class.java] }
             runBlocking { Shop.open(context).use { shop ->
                 shop.validateLocalRestore(capture.file).use { staged ->
@@ -78,7 +80,7 @@ class RestoreWorkflowTest : VerifiedActivityTest() {
                 } }
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     lateinit var model: ShopViewModel
-                    compose.waitUntil(30_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
+                    compose.waitUntil(30_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
                     compose.onNodeWithText("More").performClick()
                     compose.onNodeWithText("Shop backups").performScrollTo().performClick()
                     scenario.onActivity { model = ViewModelProvider(it)[ShopViewModel::class.java]; model.loadRestorePoints(drive) }
@@ -103,10 +105,10 @@ class RestoreWorkflowTest : VerifiedActivityTest() {
                             model.verifiedWorkspaceAccess.value
                     }
                     compose.waitUntil(30_000) {
-                        compose.onAllNodesWithText("Shop restored.", substring = true).fetchSemanticsNodes().isNotEmpty() ||
-                            compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty()
+                        compose.onAllNodesWithText("Shop restored.", substring = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() ||
+                            compose.onAllNodesWithText("More").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
                     }
-                    if (compose.onAllNodesWithText("Shop restored.", substring = true).fetchSemanticsNodes().isEmpty()) {
+                    if (compose.onAllNodesWithText("Shop restored.", substring = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()) {
                         compose.onNodeWithText("More").performClick()
                         compose.onNodeWithText("Shop backups").performScrollTo().performClick()
                     }
@@ -119,7 +121,7 @@ class RestoreWorkflowTest : VerifiedActivityTest() {
                     val recovery = requireNotNull(model.recoveryCapture.value)
                     runBlocking { Shop.open(context).use { shop -> shop.validateLocalRestore(recovery.file).use { assertEquals(expected.products.size + 1, it.snapshot.products.size) } } }
                     scenario.recreate()
-                    compose.waitUntil(30_000) { compose.onAllNodesWithText("Shop backups").fetchSemanticsNodes().isNotEmpty() }
+                    compose.waitUntil(30_000) { compose.onAllNodesWithText("Shop backups").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
                     lateinit var reopened: ShopViewModel
                     scenario.onActivity { reopened = ViewModelProvider(it)[ShopViewModel::class.java] }
                     compose.waitUntil(30_000) { reopened.state.value != null && reopened.recoveryCapture.value != null }
@@ -167,7 +169,7 @@ class RestoreWorkflowTest : VerifiedActivityTest() {
                     RestoreDrive(shop.captureLocalBackup().file)
                 } }
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                    compose.waitUntil(30_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty() }
+                    compose.waitUntil(30_000) { compose.onAllNodesWithText("More").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
                     compose.onNodeWithText("More").performClick()
                     compose.onNodeWithText("Shop backups").performScrollTo().performClick()
                     lateinit var model: ShopViewModel
@@ -200,7 +202,7 @@ class RestoreWorkflowTest : VerifiedActivityTest() {
                     compose.onNodeWithText("Validation passed.", substring = true).performScrollTo().assertIsDisplayed()
                     screenshot("restore-${mode.name}-$scale.png")
                     scenario.recreate()
-                    compose.waitUntil(30_000) { compose.onAllNodesWithText("Validation passed.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                    compose.waitUntil(30_000) { compose.onAllNodesWithText("Validation passed.", substring = true).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
                     compose.onNodeWithText("Validation passed.", substring = true).performScrollTo().assertIsDisplayed()
                     drive.files.remove(drive.manifestId)
                     scenario.onActivity { model.loadRestorePoints(drive) }
