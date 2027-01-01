@@ -1794,16 +1794,18 @@ private fun AuthorizedShopApp(
                                                 onRetireMake = { model.write(ShopPermission.EditProducts, { retireMake(it) }) },
                                                 onRetireModel = { model.write(ShopPermission.EditProducts, { retireModel(it) }) },
                                                 onRetireLocation = { model.write(ShopPermission.EditProducts, { retireLocation(it) }) },
-                                                onCreateMake = { model.write(ShopPermission.EditProducts, { createMake(it) }) },
-                                                onCreateModel = { make, name ->
+                                                onCreateMake = { name, done -> model.write(ShopPermission.EditProducts, { createMake(name) }, done) },
+                                                onCreateModel = { make, name, done ->
                                                     model.write(ShopPermission.EditProducts, {
                                                         createModel(
                                                             make,
                                                             name
                                                         )
-                                                    })
+                                                    }, done)
                                                 },
-                                                onCreateLocation = { model.write(ShopPermission.EditProducts, { createLocation(it) }) },
+                                                onCreateLocation = { name, done -> model.write(ShopPermission.EditProducts, { createLocation(name) }, done) },
+                                                error = error,
+                                                onChange = { model.error.value = null },
                                             )
                                         }
                                         is Screen.Categories -> {

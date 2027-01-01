@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.nadim.bikepart.R
+import com.nadim.bikepart.ShopError
 import com.nadim.bikepart.shop.MotorcycleMake
 import com.nadim.bikepart.ui.theme.ShopSpacing
 import com.nadim.bikepart.ui.components.ShopChoiceChip
@@ -30,12 +31,14 @@ internal fun LookupNameDialog(
     busy: Boolean,
     onDismiss: () -> Unit,
     onCreate: (String) -> Unit,
+    error: ShopError? = null,
+    onChange: () -> Unit = {},
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(title) },
-        text = { ShopTextField(name, { name = it }, fieldLabel, enabled = !busy) },
+        text = { ShopTextField(name, { name = it; onChange() }, fieldLabel, enabled = !busy, supporting = error?.message, error = error?.message) },
         confirmButton = {
             TextButton(
                 enabled = !busy && name.isNotBlank(),
@@ -56,6 +59,8 @@ internal fun CreateModelDialog(
     busy: Boolean,
     onDismiss: () -> Unit,
     onCreate: (String, String) -> Unit,
+    error: ShopError? = null,
+    onChange: () -> Unit = {},
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var makeId by rememberSaveable { mutableStateOf(makes.firstOrNull()?.id.orEmpty()) }
@@ -78,15 +83,16 @@ internal fun CreateModelDialog(
                             label = make.name,
                             selected = make.id == selectedMakeId,
                             enabled = !busy,
-                            onClick = { makeId = make.id },
+                            onClick = { makeId = make.id; onChange() },
                         )
                     }
                 }
                 ShopTextField(
                     name,
-                    { name = it },
+                    { name = it; onChange() },
                     stringResource(R.string.finding_motorcycle_model_name),
                     enabled = !busy && makes.isNotEmpty(),
+                    supporting = error?.message, error = error?.message,
                 )
                 if (makes.isEmpty()) Text(stringResource(R.string.finding_create_model_make_required))
             }
