@@ -47,7 +47,10 @@ class CartWorkflowTest : VerifiedActivityTest() {
     private fun deleteCurrentDraftFromList(cartId: String) {
         returnToDrafts()
         val saved = snapshot().carts.single { it.id == cartId }
-        compose.onNodeWithContentDescription("Actions for Draft ${saved.displayNumber}").performScrollTo().performClick()
+        // Daily labels can repeat; scope the menu to this fixture’s uniquely named customer.
+        val menu = hasContentDescription("Actions for Draft ${saved.displayNumber}") and
+            hasAnyAncestor(hasText(saved.customer))
+        compose.onNode(menu).performScrollTo().performClick()
         compose.onNodeWithText("Delete draft").performClick()
     }
     private fun waitSaved(customer: String) { compose.waitUntil(15_000) { snapshot().carts.any { it.customer == customer } } }
@@ -306,7 +309,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             val second = snapshot().carts.single { it.customer == secondCustomer }; cartIds += second.id
             addProduct(title, "1")
             compose.onNodeWithText("Other drafts: 3 pieces").assertDoesNotExist()
-            returnToDrafts(); click("Draft ${first.displayNumber}")
+            returnToDrafts(); click(customer)
             phone.assertTextContains("+1 202 555 0100").performScrollTo().performTextClearance()
             compose.waitUntil(15_000) { snapshot().carts.single { it.id == first.id }.customerPhone.isEmpty() }
             await("Saved on this phone")
@@ -319,7 +322,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             scenario.recreate(); await("Saved draft total: ₹475")
             scenario.close()
             scenario = ActivityScenario.launch(MainActivity::class.java)
-            await("Sales"); click("Sales"); click("Draft ${first.displayNumber}")
+            await("Sales"); click("Sales"); click(customer)
             await("Saved draft total: ₹475")
             compose.onNodeWithContentDescription("Customer label (optional)").assertTextContains(customer)
             runBlocking { Shop.open(context).use { shop ->
@@ -344,7 +347,7 @@ class CartWorkflowTest : VerifiedActivityTest() {
             deleteCurrentDraftFromList(first.id)
             compose.onNode(hasText("Delete") and hasClickAction()).performClick()
             compose.waitUntil(15_000) { snapshot().carts.none { it.id == first.id } }
-            click("Draft ${second.displayNumber}"); await("Saved draft total: ₹95")
+            click(secondCustomer); await("Saved draft total: ₹95")
             assertEquals(5L, snapshot().products.single { it.id == product }.quantity)
             // Hold the real writer lock so typing during a commit is deterministic.
             val storage = ShopStorage(context, "shop.db")
