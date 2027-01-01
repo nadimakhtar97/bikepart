@@ -5,10 +5,28 @@ The Android app `com.nadim.bikepart.staging` is registered in
 Its dedicated test certificate SHA-1 is
 `1C:1D:5E:47:82:4A:84:2B:82:F3:55:B0:AD:E9:4E:EC:89:39:21:74`.
 The [offline baseline](../../SETUP.md#offline-staging-apk) remains the default.
-Both modes use the same package and APK output path. Copy the APK before
+All Staging modes use the same package and APK output path. Copy the APK before
 switching modes. The dedicated test key differs from the offline debug key.
 
-Android Studio has two explicit connected Staging shortcuts. **Install Connected Staging** keeps the primary checkout runtime disabled; **Install Primary Connected Staging** explicitly enables it for the separately approved strict checkout acceptance. Both use the same Staging package, project and signing key. Installing the APK alone is not checkout acceptance.
+## Choose the Staging build for the check
+
+These modes are not interchangeable. Pick the smallest mode that supports the
+test you are about to run.
+
+| Test | Required Gradle properties (all omitted properties are false) | Install route |
+| --- | --- | --- |
+| Offline UI or sample shop checks | None | [Offline Staging](../../SETUP.md#offline-staging-apk); no Internet permission |
+| Real Staging sign-in and ordinary sync | `connectedStaging=true` | **Install Connected Staging** |
+| Strict primary checkout and stock authority | `connectedStaging=true`, `primaryCheckoutStaging=true` | **Install Primary Connected Staging** |
+| Approval Hub, IAM and opt-in notification client | `connectedStaging=true`, `primaryCheckoutStaging=true`, `approvalHubStaging=true` | [Explicit Approval Hub + IAM opt-in](#explicit-approval-hub--iam-opt-in); neither existing shortcut supplies the third property |
+
+The connected modes use the same Staging package, Firebase project and dedicated
+test certificate. They update the same installed app instead of installing three
+side-by-side copies. Offline Staging shares the package name but uses the offline
+debug key; it cannot update a differently signed installation. Preserve and
+label the exact APK before switching modes. Do not uninstall or clear the
+Production app to solve an installation issue. An installed APK is not evidence
+that checkout, approval or notification delivery has passed physical acceptance.
 
 ## 1. Build on the authorized signing machine
 
@@ -36,9 +54,12 @@ The password file is encrypted for the Windows user on that machine. Keep the
 keystore, password and downloaded config out of Git. Never substitute Release
 credentials. Gradle checks the project, package, app ID, API key digest and
 signing certificate. A rotated key requires review of the pinned digest.
-The connected manifest disables Firebase auto-init. Only Release includes
-the Firebase Messaging dependency. AndroidX
-Startup validates installed identity before Firebase initialization. Look for
+The connected manifest disables Firebase auto-init. Ordinary Connected Staging
+and Primary Connected Staging do not package Firebase Messaging. The explicitly
+opted-in Approval Hub + IAM Staging mode does; automatic FCM token initialization
+remains disabled, and hosted notification delivery is a separate gate. Release's
+existing legacy messaging behavior is unchanged. AndroidX Startup validates
+installed identity before Firebase initialization. Look for
 `step=staging_firebase outcome=verified` in Logcat after a cold start.
 This proves the guard ran, not that sign-in or sync succeeded.
 
@@ -59,8 +80,10 @@ mode consecutively. Inspect the packaged project after each build with
 Select-String 'bikepart-staging-97|demo-bikepart-staging'`. Expect only
 `bikepart-staging-97` for connected and `demo-bikepart-staging` for offline.
 The connected APK remains debuggable and uses the existing Timber tree.
-Drive backup, restore, automatic Drive backup, the production updater and production
-notifications are disabled. Connected Staging alone can authorize the existing
+Drive backup, restore, automatic Drive backup, the production updater and
+production notifications are disabled. The opt-in Approval notification client
+is a separate Staging-only capability, not Production notification access.
+Connected Staging alone can authorize the existing
 private product-photo Drive access as described below. The separate managed-photo service is a different
 opt-in; see [its rollout guide](managed-photos/staging-runtime.md). Offline Staging
 still has no internet permission.
@@ -83,7 +106,7 @@ adb devices
 .\tools\install-primary-connected-staging.ps1
 ```
 
-The second helper adds `-PprimaryCheckoutStaging=true` and uses the same signing setup. Both helpers accept `-DryRun` to preview the Gradle task, not signing or sync. Neither helper deploys a backend, resets data or designates a primary phone. Never choose Install Production for this test.
+The second helper adds `-PprimaryCheckoutStaging=true` and uses the same signing setup. Neither helper passes `-PapprovalHubStaging=true`; use the [explicit Approval Hub + IAM build](#explicit-approval-hub--iam-opt-in) for that test. Both helpers accept `-DryRun` to preview the Gradle task, not signing or sync. Neither helper deploys a backend, resets data or designates a primary phone. Never choose Install Production for this test.
 
 The installer arguments can be checked without a phone, Firebase, signing key or real Gradle build:
 
