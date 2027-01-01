@@ -1659,7 +1659,7 @@ class ShopViewModel @Inject internal constructor(
         viewModelScope.launch {
             shopRepository.openFailure.collect { failure ->
                 _shopOpenError.value = failure?.let {
-                    Timber.e(it, "Could not open shop database")
+                    ShopDatabaseFailure.Open.report()
                     ShopError(context.getString(R.string.could_not_open_shop_reopen_the))
                 }
             }
@@ -1724,9 +1724,9 @@ class ShopViewModel @Inject internal constructor(
             }
         } catch (_: ShopReplaced) { /* The repository publishes the next generation. */ }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) {
+        catch (_: Exception) {
             if (!shopRepository.isCurrent(current)) return
-            Timber.e(error, "Could not observe shop database")
+            ShopDatabaseFailure.Observe.report()
             shop = null
             readyShop.value = null
             _shopOpenError.value = ShopError(context.getString(R.string.could_not_open_shop_reopen_the))
@@ -2033,4 +2033,11 @@ internal enum class WriteFailure(private val reason: String) {
         if (this == Unknown) Timber.w(message)
         else Timber.d(message)
     }
+}
+
+/** Database exceptions may contain paths, records or SQL values. Report only fixed stage codes. */
+internal enum class ShopDatabaseFailure(private val step: String) {
+    Open("shop_database_open"), Observe("shop_database_observe");
+
+    fun report() = Timber.w("step=$step outcome=failed reason=unknown")
 }
