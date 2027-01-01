@@ -1,6 +1,6 @@
 # BikePart production-readiness audit
 
-**Status: not production-ready.** Audit baseline: develop `69574fe959b82a7827db39ac84ef8cb26c44a0a9`. This checklist is not a release approval. A green Debug CI run does not establish real device, signed release, hosted backend, or physical shop readiness.
+**Status: repository-level audit complete; production release blocked.** Latest tested develop: `5e5b4d9af9ff41bd980acfd78681c9a7d54cf67b` (1 January 2027). Audit baseline: develop `69574fe959b82a7827db39ac84ef8cb26c44a0a9`. This checklist is not a release approval. A green Debug CI run does not establish real device, signed release, hosted backend, or physical shop readiness.
 
 Use synthetic data, Debug and isolated Firebase emulators for engineering checks. Maintain Room v1 until the first published Production release. Only the strict primary device authority can mutate stock; do not reintroduce direct checkout or manual stock allocation. Never deploy, publish, reset a hosted shop or modify IAM as part of this audit.
 
@@ -9,13 +9,13 @@ Use synthetic data, Debug and isolated Firebase emulators for engineering checks
 | Parameter | Required evidence | Baseline finding / status |
 | --- | --- | --- |
 | Release and configuration | Correct package, non-debug variant, separate Firebase project and signing; signed exact commit; reject a wrong or disabled runtime; matching backend readiness | **Blocking:** generated release BuildConfig has PRIMARY_CHECKOUT_RUNTIME=false; Production callable source now prepared separately and inactive by default (R-05). Publication and Production Firebase identity guards added (R-01, R-04); managed photo/backup remain Staging-only; capability decisions and hosted activation remain blocked (R-11). |
-| Authentication and authorization | Rules emulator and callable tests: wrong role, device, epoch, dataset, malformed input, stale membership, retry, private prices and contacts | 148/148 isolated backend integration + 37/37 Firestore rules tests pass on develop aff45a9 (R-16); signed callable transport passes. Remaining security review pending. |
+| Authentication and authorization | Rules emulator and callable tests: wrong role, device, epoch, dataset, malformed input, stale membership, retry, private prices and contacts | 148/148 isolated backend integration + 37/37 Firestore rules tests pass on develop aff45a9 (R-16); signed callable transport passes. R-03/R-18/R-19 address identified input, logging and dependency gaps; actual hosted identity, attestation and release acceptance remain unverified. |
 | Privacy and abuse | Least privilege, safe logs, backup/device transfer isolation, dependencies, explicit App Check rollout plan, no customer data in fixtures or snapshots | Raw Room DB, activated-generation files, private local archives, initial photo blobs and installation-local preferences explicitly excluded (R-07/R-09/R-10); production Node dependency audit reported zero advisories on Dec 31. App Check feasibility and rollout gates reviewed (R-11); provider/enforcement not configured. Packaged privacy boundaries checked (R-15); fixed two raw database error log paths (R-18). Resolved Android release runtime dependency review and Guava patch (R-19); unknown vulnerabilities and embedded/native/build-tool dependencies remain outside this check. |
 | Stock and checkout | Competing last-unit requests, primary offline, no independent secondary writer; atomic receipt and deduction; repeat response/retry; zero and max quantities; verified state and permission | Local signed callable transport and Android primary E2E pass; 47 focused regressions per variant. Real two-phone acceptance pending. |
 | Offline/sync/recovery | Network loss, pending recheck, outbox, process death, reconnect, ordering, fresh setup, old primary retirement and lost-device physical counts | Isolated backend integration and rules rerun passes (R-16); 44/44 actual Android backup and interrupted-restore cases pass (R-17). Physical Staging drills remain pending. Unreplicated lost receipts cannot be magically restored. |
-| Stability | Full relevant JVM, rules/Functions integration and actual Android instrumentation; process recreation, interrupted camera and scanner, background and idle | 47/47 focused primary Android regressions pass in each Debug variant after fixture repair; real primary callable E2E passes. 40/40 additional actual Debug Android tests pass after checkout/cart fixture corrections (R-16). Broader device matrix pending; CI still compiles rather than executes instrumentation. |
+| Stability | Full relevant JVM, rules/Functions integration and actual Android instrumentation; process recreation, interrupted camera and scanner, background and idle | 47/47 focused primary Android regressions pass in each Debug variant after fixture repair; real primary callable E2E passes. 40/40 additional actual Debug Android tests pass after checkout/cart fixture corrections (R-16). 73/73 additional actual API 37 visual, accessibility, camera/scanner, receipt and navigation tests pass (R-20). CI still compiles rather than executes instrumentation; physical devices remain unverified. |
 | Performance | Startup/interactions, memory and frame timing, 50k catalog/search/picker, bounded transfer, no main-thread stalls | [50k picker](background-picker-search.md) real Debug emulator diagnostic reproduced 8s main-loop gaps; background fix measured below 1.1s max in two after runs. [Barcode target picker](barcode-target-search-responsive.md) also reviewed (R-12). Physical phone frame/ANR/memory pending. |
-| Visual/accessibility | Light and dark, 320dp and 200% font, readable labels/touch targets, keyboard and predictive Back, camera/USB hardware as relevant | Prior targeted tests and approved mockups; broader review pending. |
+| Visual/accessibility | Light and dark, 320dp and 200% font, readable labels/touch targets, keyboard and predictive Back, camera/USB hardware as relevant | 73/73 selected actual API 37 tests pass (R-20), including accessible labels, reduced motion, product details, receipts and interrupted camera flows. Earlier mockup and 320dp/200% font evidence is targeted, not exhaustive; physical accessibility, camera and USB remain pending. |
 | Distribution and operations | Current SDK/distribution policies, update authenticity/rollback, release signing, privacy declarations if Play is chosen, telemetry and support, recovery runbook | Existing [release guide](../releases.md); no physical USB/tested release candidate or Play pre-launch report yet. |
 
 ## Finding R-01: prevent accidental publication while primary runtime is off
@@ -243,3 +243,69 @@ On develop `56de966cb284314777e9b495c7d860b0ccea2b5d`, two ViewModel paths forwa
 ## Finding R-19: patch Guava in the Android runtime dependency graph
 
 On develop `a7834418e0733291916bae142d3e0e3179aa68ca`, the resolved release runtime graph contained 245 unique coordinates including Guava 33.6.0-android (CVE-2026-102554). An Android-edition dependency constraint selects 33.7.2-android; the only other resolved version change is jspecify 1.0.1. A local OSV Maven snapshot comparison of the updated graph found no remaining matched affected versions; this is not comprehensive vulnerability assurance. 199 Debug JVM tests, Debug/test APK and lint passed; 18/18 actual API 37 local Firestore sync and setup tests passed. No signed Release or real hosted testing. See [review note](guava-runtime-security.md).
+
+
+## R-20: final local accessibility, navigation and device regression gate
+
+On clean develop `5e5b4d9af9ff41bd980acfd78681c9a7d54cf67b`, the actual Debug and
+instrumentation APKs built successfully. A disposable API 37 Android emulator
+and isolated Auth/Firestore/Functions project `demo-bikepart-ci` ran **73/73**
+tests in 214.397 seconds, with 73 successful instrumentation statuses, no skipped
+or failed cases, and no AndroidRuntime fatal exception captured. The 16 selected
+classes were:
+
+- GoogleAccountAccessibilityTest, ProductDetailsPresentationTest,
+  ShopNavigationMotionDeviceTest, ShopReducedMotionDeviceTest,
+  SyncStatusAccessibilityTest, UpdateProgressAccessibilityTest.
+- receipt.SaleReceiptReadabilityTest, receipt.ReceiptShareConsentUiTest,
+  receipt.ReceiptImageSharingTest.
+- ScannerChromeTest, ScannerTorchToggleTest, CameraWorkspaceRestorationTest,
+  CameraGalleryDraftTest, DurableCameraDraftTest, DurableCameraLaunchTest,
+  DurableCameraRouteTest.
+
+This is an actual Android test run, not a test APK compilation result or
+a claim of universal accessibility/device compatibility. No app/runtime/UI
+change was needed. Together with R-16 through R-19 and the earlier phased
+evidence, it completes the planned local audit of identified repository gaps.
+The separate runs were on the exact commits specified in each finding, not
+one single exhaustive regression suite or a signed Production APK.
+
+## First-release acceptance: outstanding gates
+
+Do not tag, publish, enable Production runtime, deploy or change credentials
+based solely on this audit. Record pass/fail/not tested, candidate commit and
+APK hash, environment, device and observed result for each gate:
+
+- [ ] Owner confirms first-release capabilities and distribution channel;
+  choose managed photo/portable backup versus an explicitly verified
+  alternative, and the App Check provider/rollout policy. See
+  [capability and abuse-protection gates](production-capability-gates.md).
+- [ ] Two authorized physical Connected Staging phones complete the
+  [primary drills](../sync/primary-connected-staging-drills.md): verified
+  sign-in, permission changes, last-unit contention, network loss/reconnect,
+  retry/restart, replacement/recovery, and matching stock/receipt history.
+  Test approved virtual/sample shop data only. Verify Approval Hub/IAM
+  decisions, real push receipt and retry before notification enablement;
+  emulator push or source checks do not establish delivery.
+- [ ] Verify required photo, backup and recovery workflows on physical
+  Staging devices (real provider consent, cross-device photo equality,
+  portable backup capture/restore/revoke). Verify TSC TE244 USB/OTG receipt
+  and label printing on intended hardware; a generated image is not a print.
+- [ ] Verify intended physical-device accessibility, camera/scanner,
+  startup/frame/memory and stability, including a lower-resource phone.
+- [ ] Obtain separate scoped Production backend and IAM approval. Prepare
+  exact project identities, least-privilege runtime, matching rules/indexes,
+  disabled-by-default source and any required capabilities; independently
+  verify rollout, reversibility, abuse protection and operational monitoring.
+  No hosted Production action was performed by this audit.
+- [ ] Build and verify the exact signed release candidate with the approved
+  runtime flags and matching backend; exercise packaged privacy/signing and
+  update/rollback checks in [release guide](../releases.md#check-the-exact-candidate-before-tagging).
+  Complete applicable distribution/privacy declarations and obtain the
+  owner's explicit release approval. Apply the Room schema freeze procedure
+  only after the first actual Production publication.
+
+These items are not passed by local tests. They require capability decisions,
+physical test access or separate hosted/release approval, not repeated
+local checks. The product remains **not production-ready** until all
+applicable first-release gates have verified evidence.
