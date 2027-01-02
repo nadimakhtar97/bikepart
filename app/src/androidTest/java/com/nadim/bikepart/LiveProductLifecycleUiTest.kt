@@ -13,6 +13,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +33,7 @@ import com.nadim.bikepart.sync.ShopRole
 import com.nadim.bikepart.ui.LocalShopMembership
 import com.nadim.bikepart.ui.carts.CartEditor
 import com.nadim.bikepart.ui.products.ArchivedProducts
+import com.nadim.bikepart.ui.products.ArchivedProductsRoute
 import com.nadim.bikepart.ui.products.ProductDetails
 import com.nadim.bikepart.ui.products.ProductDetailActions
 import com.nadim.bikepart.ui.theme.BikepartTheme
@@ -170,11 +173,40 @@ class LiveProductLifecycleUiTest(
         val search = compose.onNodeWithContentDescription("Search inactive products")
         compose.onNodeWithText("Inactive products (1)").assertExists()
         search.performScrollTo().performTextReplacement("No such part")
+        awaitText("No matching inactive products")
         compose.onNodeWithText("No matching inactive products").performScrollTo().assertIsDisplayed()
         search.performScrollTo().performTextReplacement("")
         compose.onNodeWithText(product.title).performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(product.id, opened) }
         compose.onNodeWithText("Deleted product", substring = true).assertExists()
+    }
+
+    private fun awaitText(text: String) = compose.waitUntil(10_000) {
+        compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun archiveRouteSearchesBeyondFirstPageAndOpensRefreshedMatch() {
+        val others = List(1000) { product.copy(id = "p$it", sku = "SKU-$it", title = "Pad $it") }
+        val target = product.copy(title = "Rear sprocket", archived = true, deleted = false)
+        val snapshot = mutableStateOf(shop.copy(products = others + target))
+        var opened: String? = null
+        compose.setContent {
+            BikepartTheme(appearance) {
+                ArchivedProductsRoute(snapshot.value, { null }) { opened = it }
+            }
+        }
+        val search = compose.onNodeWithContentDescription("Search inactive products")
+        search.performTextReplacement("pad")
+        search.performTextReplacement("  ＬＩＦＥＣＹＣＬＥ-001 ")
+        awaitText(target.title)
+        val replacement = target.copy(id = "replacement", title = "New sprocket")
+        compose.runOnIdle {
+            snapshot.value = shop.copy(products = others + target.copy(archived = false, sku = "ACTIVE") + replacement)
+        }
+        awaitText(replacement.title)
+        compose.onNodeWithText(target.title).assertDoesNotExist()
+        compose.onNodeWithText(replacement.title).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(replacement.id, opened) }
     }
 
     @Test fun activeProductDeletionRequiresConfirmation() {
