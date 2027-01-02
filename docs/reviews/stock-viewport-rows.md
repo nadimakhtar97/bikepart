@@ -82,3 +82,17 @@ identity. Historical eager-list results in the baseline note remain intact.
 The combined local build passed twelve Android instrumentation cases,
 including both adapted benchmark cases and both viewport regression cases.
 No existing PR has been edited.
+
+## Final replay on merged develop
+
+The follow-up was replayed onto develop
+`d7f6d4ce62464ac50fbd2f0db025b1cc0271d8cd` after #496–500 merged.
+On that exact candidate, 208 JVM tests, Debug and instrumentation APK
+assembly, lint (0 errors), and 18 actual Android cases passed. Both
+benchmark cases and both viewport cases again recorded four initial
+thumbnail lookups; the benchmark recorded nine after expanding at the
+footer and the viewport cases reached the last newly admitted item with
+13 total. The local search/filter workflows, photo identity regression
+and predictive navigation checks passed. The emulator log contained a
+Nexus Launcher crash during startup before BikePart installation, not a
+BikePart crash. This does not test physical-device or production timing.
