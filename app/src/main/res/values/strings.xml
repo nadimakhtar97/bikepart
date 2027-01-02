@@ -1580,7 +1580,15 @@
     <string name="report_open_product">Open product · %1$s</string>
     <string name="report_open_stock_low">Open low stock in Stock</string>
     <string name="report_open_stock_out">Open out of stock in Stock</string>
-    <string name="report_now_note">Stock counts are current (Now). The date range above changes sales and movement numbers only.</string>
+    <string name="report_now_note">Stock counts are current. Sales and movements use the report dates.</string>
+    <string name="report_sold_only">Sold in this period</string>
+    <plurals name="report_shortage_count">
+        <item quantity="one">Showing %1$s of %2$s shortage</item>
+        <item quantity="other">Showing %1$s of %2$s shortages</item>
+    </plurals>
+    <string name="report_no_matches">No matching shortages</string>
+    <string name="report_no_matches_desc">None of the low or out-of-stock products sold during this period.</string>
+    <string name="report_show_all_shortages">Show all shortages</string>
     <string name="report_timezone_note">Dates use this phone’s timezone. Totals include sales recorded on this phone.</string>
     <string name="report_history_since">Sales history on this phone starts %1$s.</string>
     <string name="report_movements">Sold %1$s · Arrived %2$s · Corrections %3$s</string>

@@ -1,6 +1,9 @@
 package com.nadim.bikepart
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -318,6 +321,52 @@ class ReportsQueryTest {
         compose.onAllNodesWithText("₹200").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
         compose.onNode(hasScrollToKeyAction()).performScrollToKey("daily:$today")
         database.close()
+    }
+
+    @Test fun soldShortagesUseReportDatesAndCanBeClearedWithoutChangingStockTotals() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
+        val session = runBlocking {
+            val shop = Shop.staged(context, database, context.cacheDir)
+            val dao = database.dao()
+            product(dao, "out", "Clutch cable", 100, threshold = 3, qty = 0)
+            product(dao, "low", "Front brake pads", 100, threshold = 5, qty = 2)
+            val yesterday = LocalDate.now().minusDays(1).atTime(12, 0).atZone(ZoneId.systemDefault())
+            sale(dao, "sale", yesterday.toInstant().toEpochMilli(), 400)
+            line(dao, "sale", "low", "Front brake pads", "Brakes", 4, 100)
+            SalesReadSession(shop, reader)
+        }
+        fun scroll(key: String) = compose.onNode(hasScrollToKeyAction()).performScrollToKey(key)
+        fun showFilter() {
+            compose.waitUntil(timeoutMillis = 30_000) {
+                compose.onAllNodesWithText(context.getString(R.string.report_sales_amount)).fetchSemanticsNodes().isNotEmpty()
+            }
+            scroll("inventory-filter")
+        }
+        fun chip() = compose.onNodeWithText(context.getString(R.string.report_sold_only))
+        fun count(shown: String) = compose.onNodeWithText(
+            context.resources.getQuantityString(R.plurals.report_shortage_count, 2, shown, "2")
+        ).assertExists()
+        try {
+            compose.setContent { BikepartTheme { ReportsRoute(session, { _, _ -> }, {}, {}) } }
+            showFilter()
+            chip().assertIsNotSelected().performClick()
+            count("0")
+            compose.onNodeWithText(context.getString(R.string.report_no_matches)).assertExists()
+            compose.onNodeWithText(context.getString(R.string.report_show_all_shortages)).performClick()
+            count("2")
+            chip().assertIsNotSelected().performClick()
+            scroll("filters")
+            compose.onNodeWithText(context.getString(R.string.last_7_days)).performClick()
+            showFilter()
+            chip().assertIsSelected()
+            count("1")
+            scroll("inventory-summary")
+            compose.onNodeWithText(context.resources.getQuantityString(R.plurals.out_of_stock_product_count, 1, 1)).assertExists()
+            scroll("low:low")
+            compose.onNodeWithText(context.getString(R.string.report_movements, "4", "0", "0"),
+                substring = true, useUnmergedTree = true).assertExists()
+        } finally { database.close() }
     }
 
     @Test fun restockRowShowsCompleteStockAndMovementDetailsAtLargeText() {
