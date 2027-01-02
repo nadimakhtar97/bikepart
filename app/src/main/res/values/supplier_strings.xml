@@ -28,6 +28,9 @@
     <string name="supplier_share">Share PDF…</string>
     <string name="supplier_fields">Names, fitment and requested pieces</string>
     <string name="supplier_page">Page %1$d of %2$d</string>
+    <string name="supplier_description">%1$s. Request for quote. Motorcycle parts. %2$s. Please confirm availability, unit price and delivery time.</string>
+    <string name="supplier_line">Line %1$d. %2$s. %3$s</string>
+    <string name="supplier_continued">Continuation of line %1$d. %2$s</string>
     <string name="supplier_previous">Previous</string>
     <string name="supplier_next">Next</string>
     <string name="supplier_zoom">Zoom in</string>

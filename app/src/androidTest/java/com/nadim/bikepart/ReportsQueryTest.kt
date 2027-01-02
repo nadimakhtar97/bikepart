@@ -415,6 +415,8 @@ class ReportsQueryTest {
             compose.waitUntil(30_000) {
                 compose.onAllNodes(hasText("Share PDF…") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
+            compose.onNodeWithContentDescription("Line 1. Front brake pads. 6 pieces", substring = true).assertExists()
+            compose.onNodeWithContentDescription("Clutch cable", substring = true).assertDoesNotExist()
         } finally { database.close() }
     }
 

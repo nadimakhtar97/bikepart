@@ -68,6 +68,10 @@ class SupplierPdfTest {
         try {
             assertEquals(2, pdf.pages)
             assertEquals(91L, request.total)
+            assertEquals("14 June 2026", pdf.preview.date)
+            assertEquals(names.mapIndexed { i, name ->
+                PreviewLine(i + 1, "$name. ${models[i % 3]}", quantities[i])
+            }, pdf.preview.pages.flatten())
             repeat(pdf.pages) { page ->
                 val bitmap = pdf.render(page)
                 assertEquals(1190, bitmap.width)
@@ -98,9 +102,14 @@ class SupplierPdfTest {
     }
 
     @Test fun longRowContinuesAndOverLimitFails() {
-        val line = RequestLine("Brake pad ".repeat(750), "Honda · Shine", Int.MAX_VALUE)
+        val line = RequestLine("Brake pad ".repeat(750), "", Int.MAX_VALUE)
         val out = ByteArrayOutputStream()
-        assertTrue(writeSupplierPdf(SupplierRequest(listOf(line), LocalDate.now()), out) > 1)
+        val pages = writeSupplierPdf(SupplierRequest(listOf(line), LocalDate.now()), out).pages
+        assertTrue(pages.size > 1)
+        val slices = pages.map { it.single() }
+        assertTrue(slices.all { it.number == 1 })
+        assertEquals(listOf(Int.MAX_VALUE), slices.mapNotNull { it.pieces })
+        assertEquals(line.title, slices.joinToString("") { it.text })
         assertThrows(IllegalArgumentException::class.java) {
             writeSupplierPdf(SupplierRequest(List(3000) { RequestLine("Part $it", "", 1) }, LocalDate.now()), out)
         }
@@ -168,6 +177,11 @@ class SupplierPdfTest {
         compose.runOnIdle { dark.value = false }
         compose.onNodeWithText("Preview PDF · 1 part").performClick()
         compose.waitUntil(120_000) { compose.onAllNodes(hasText("Share PDF…") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        val description = hasContentDescription("Line 1. Front brake pads. Honda · Shine 125. 6 pieces", substring = true)
+        compose.onNode(description and hasContentDescription("Page 1 of 1", substring = true)).assertExists()
+        for (excluded in listOf("internal-a", "Rear brake shoes", "Clutch cable", "Out of stock")) {
+            compose.onNode(hasContentDescription(excluded, substring = true)).assertDoesNotExist()
+        }
         screenshot("supplier-preview")
         assertTrue(launches.isEmpty())
         compose.onNodeWithText("Share PDF…").performClick()
@@ -180,6 +194,7 @@ class SupplierPdfTest {
         compose.waitUntil(120_000) {
             compose.onAllNodesWithText("Stock list changed", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNode(description).assertDoesNotExist()
         assertEquals(1, launches.size)
     }
 }

@@ -23,9 +23,13 @@ private fun paint(size: Int, bold: Boolean = false, tint: Int = INK) =
         typeface = Typeface.create(Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
     }
 
+internal data class PreviewLine(val number: Int, val text: String, val pieces: Int?)
+
+internal data class PdfPreview(val date: String, val pages: List<List<PreviewLine>>)
+
 private data class Fragment(
     val number: Int, val pieces: Int?, val layout: StaticLayout,
-    val top: Int, val bottom: Int, val first: Boolean, val last: Boolean,
+    val text: String, val top: Int, val bottom: Int, val first: Boolean, val last: Boolean,
 )
 
 private fun layout(text: String, style: TextPaint) =
@@ -64,7 +68,8 @@ private fun paginate(request: SupplierRequest, checkActive: () -> Unit): List<Li
                 }
                 val last = block === blocks.last() && end == block.lineCount
                 val bottom = block.getLineBottom(end - 1)
-                pages.last().add(Fragment(index + 1, row.pieces.takeIf { first }, block, top, bottom, first, last))
+                val text = block.text.substring(block.getLineStart(start), block.getLineEnd(end - 1))
+                pages.last().add(Fragment(index + 1, row.pieces.takeIf { first }, block, text, top, bottom, first, last))
                 remaining -= bottom - top + (if (first) 10 else 0) + (if (last) 14 else 0)
                 first = false
                 start = end
@@ -79,7 +84,8 @@ private fun Canvas.label(text: String, x: Int, y: Int, style: TextPaint, right: 
     drawText(text, x.toFloat() - if (right) style.measureText(text) else 0f, y.toFloat(), style)
 }
 
-internal fun writeSupplierPdf(request: SupplierRequest, output: OutputStream, checkActive: () -> Unit = {}): Int {
+/** Return the same page slices we draw, without retaining layouts or remeasuring catalog text. */
+internal fun writeSupplierPdf(request: SupplierRequest, output: OutputStream, checkActive: () -> Unit = {}): PdfPreview {
     val pages = paginate(request, checkActive)
     val date = request.date.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH))
     val caption = paint(10, true, android.graphics.Color.WHITE)
@@ -134,5 +140,9 @@ internal fun writeSupplierPdf(request: SupplierRequest, output: OutputStream, ch
     } finally {
         document.close()
     }
-    return pages.size
+    return PdfPreview(date, pages.map { fragments ->
+        fragments.groupBy { it.number }.map { (number, blocks) ->
+            PreviewLine(number, blocks.joinToString(". ") { it.text }, blocks.first().pieces)
+        }
+    })
 }

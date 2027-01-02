@@ -6,6 +6,12 @@ Enter how many pieces you want. Each selected line starts blank. The low-stock t
 
 Share PDF opens Android’s chooser with a temporary read grant. You choose the app and recipient. Cancelling leaves the preview open. A receiving app may keep its own copy. The request never places an order or changes stock. Closing the editor or replacing its session discards the in-memory draft.
 
+## Review with a screen reader
+
+Focus the preview image to read the current page number, request date, quote instructions and numbered lines. Each line includes the part name, fitment when present and the requested quantity. A line that spans pages continues under the same number. Its quantity appears only where the PDF prints it. The totals above the image cover the whole request.
+
+Use Next or Previous, then focus the image again. Each page has one description, so you cannot move between rows as separate controls. Long descriptions may be interrupted. This helps you review the preview in BikePart. It does not add accessibility tags to the shared PDF.
+
 ## Integration
 
 - Keep the current Reports read gate. Before preview and share, check the active shop and member and read the same report again. Reject mismatches. A live stock change keeps only unchanged selections, cancels outstanding work and invalidates the preview.

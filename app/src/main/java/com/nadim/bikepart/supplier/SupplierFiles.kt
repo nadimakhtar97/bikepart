@@ -81,7 +81,9 @@ internal suspend fun clearSupplierFiles(context: Context) = writes.withLock {
     }
 }
 
-internal data class SupplierFile(val file: File, val pages: Int, val request: SupplierRequest) {
+internal data class SupplierFile(val file: File, val preview: PdfPreview, val request: SupplierRequest) {
+    val pages get() = preview.pages.size
+
     fun checkAvailable() {
         check(file.isFile && file.length() in 1..REQUEST_BYTES &&
             System.currentTimeMillis() - file.lastModified() in 0 until REQUEST_TTL)
@@ -126,11 +128,11 @@ internal suspend fun createSupplierFile(context: Context, request: SupplierReque
     val file = File.createTempFile("parts-", ".pdf", dir)
     var success = false
     try {
-        val pages = file.outputStream().buffered().use {
+        val preview = file.outputStream().buffered().use {
             writeSupplierPdf(request, LimitedOutput(it)) { job.ensureActive() }
         }
         job.ensureActive()
-        val pdf = SupplierFile(file, pages, request)
+        val pdf = SupplierFile(file, preview, request)
         pdf.checkAvailable()
         scheduleExpiry(dir)
         success = true
