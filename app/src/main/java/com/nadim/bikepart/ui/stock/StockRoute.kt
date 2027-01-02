@@ -1,6 +1,6 @@
 package com.nadim.bikepart.ui.stock
 
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
@@ -27,7 +27,6 @@ import com.nadim.bikepart.ui.Screen
 import com.nadim.bikepart.ui.allows
 import com.nadim.bikepart.ui.components.PhotoLoader
 import com.nadim.bikepart.ui.components.ShopRouteAppBar
-import com.nadim.bikepart.ui.components.ShopRouteColumn
 import com.nadim.bikepart.ui.components.ShopRouteScaffoldModifier
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,7 +47,7 @@ internal fun StockRoute(
     // A raised extended FAB covers the empty result and product actions above the keyboard.
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showFab = !keyboardOpen && !busy && LocalShopMembership.current.allows(Screen.Create)
-    val scroll = rememberScrollState()
+    val scroll = rememberLazyListState()
     val barState = rememberTopAppBarState()
     val bar = TopAppBarDefaults.enterAlwaysScrollBehavior(
         state = barState,
@@ -70,20 +69,20 @@ internal fun StockRoute(
             }
         },
     ) { padding ->
-        ShopRouteColumn(scrollState = scroll, contentPadding = padding, bottomSpacing = if (showFab) 72.dp else 0.dp) {
-            stateHolder.SaveableStateProvider("stock:$session") {
-                StockScreen(
-                    shop = shop,
-                    onAdd = onAdd,
-                    onOpen = onOpen,
-                    loadPhoto = loadPhoto,
-                    initialHealth = initialHealth,
-                    initialQuery = initialQuery,
-                    busy = busy,
-                    onScan = onScan,
-                    onProductAction = onProductAction,
-                )
-            }
+        stateHolder.SaveableStateProvider("stock:$session") {
+            StockScreen(
+                shop = shop,
+                scroll = scroll,
+                contentPadding = padding,
+                bottomSpacing = if (showFab) 72.dp else 0.dp,
+                onOpen = onOpen,
+                loadPhoto = loadPhoto,
+                initialHealth = initialHealth,
+                initialQuery = initialQuery,
+                busy = busy,
+                onScan = onScan,
+                onProductAction = onProductAction,
+            )
         }
     }
 }

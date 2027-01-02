@@ -1,6 +1,9 @@
 package com.nadim.bikepart.ui.components
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,6 +71,38 @@ internal fun ShopRouteColumn(
                     .padding(ShopSpacing.content)
                     .padding(bottom = bottomSpacing),
                 verticalArrangement = Arrangement.spacedBy(ShopSpacing.content),
+                content = content,
+            )
+        }
+    }
+}
+
+/** A single lazy scroll owner with the same surface, width and insets as a shop route. */
+@Composable
+internal fun ShopRouteLazyColumn(
+    state: LazyListState,
+    contentPadding: PaddingValues,
+    bottomSpacing: Dp,
+    content: LazyListScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxSize()
+            .background(colors.surface)
+            .padding(contentPadding)
+            .consumeWindowInsets(contentPadding),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().widthIn(max = ShopSpacing.formWidth),
+                state = state,
+                contentPadding = PaddingValues(
+                    start = ShopSpacing.content,
+                    end = ShopSpacing.content,
+                    top = ShopSpacing.content,
+                    bottom = ShopSpacing.content + bottomSpacing,
+                ),
                 content = content,
             )
         }

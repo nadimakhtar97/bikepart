@@ -110,6 +110,15 @@ class SearchWorkflowTest : VerifiedActivityTest() {
             catch (failure: Throwable) { throw AssertionError("Waiting for $text\n" + compose.onAllNodes(isRoot()).onFirst().printToString(), failure) }
         }
         fun awaitSearch(label: String) {
+            if (label == "Search products") {
+                compose.waitUntil(15_000) {
+                    compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() ||
+                        compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty()
+                }
+                if (compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isEmpty()) {
+                    compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+                }
+            }
             compose.waitUntil(15_000) {
                 compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
             }
@@ -117,7 +126,11 @@ class SearchWorkflowTest : VerifiedActivityTest() {
         fun click(text: String) {
             val action = compose.onNode(hasText(text) and hasClickAction() and !hasSetTextAction())
             if (text == title) {
-                compose.onNodeWithText(text, useUnmergedTree = true).performScrollTo()
+                val row = compose.onNodeWithText(text, useUnmergedTree = true)
+                if (compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()) {
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
+                }
+                row.performScrollTo()
             } else {
                 action.performScrollTo()
             }
@@ -244,7 +257,11 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextInput(token)
                 await("1 matching product")
                 compose.onAllNodesWithText("Out of stock").onFirst().performScrollTo().performClick()
-                await("Empty companion $token")
+                await("1 matching product")
+                // At double font scale the keyboard can hide the only row.
+                // Scroll the lazy owner to the admitted result, not an uncomposed node.
+                compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+                compose.onNodeWithText("Empty companion $token").assertIsDisplayed()
                 compose.onNodeWithText("Home").performClick()
                 compose.onNodeWithText("Low stock: ", substring = true).performScrollTo().performClick()
                 awaitSearch("Search products")
@@ -262,12 +279,14 @@ class SearchWorkflowTest : VerifiedActivityTest() {
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextInput(token)
                 compose.onAllNodesWithText("Out of stock").onFirst().performScrollTo().performClick()
                 await("1 matching product")
-                compose.onNodeWithText("Empty companion $token").performScrollTo().assertIsDisplayed()
                 androidx.test.espresso.Espresso.closeSoftKeyboard()
+                compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+                compose.onNodeWithText("Empty companion $token").assertIsDisplayed()
                 compose.onNodeWithText("₹80", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("0 pieces", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("No location assigned", useUnmergedTree = true).assertDoesNotExist()
                 compose.onNodeWithText("Unknown fitment", useUnmergedTree = true).assertDoesNotExist()
+                compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
                 compose.onNodeWithContentDescription("Search products").performScrollTo().performTextReplacement("no-such-part-$token")
                 await("0 matching products")
                 await("No matching products")
