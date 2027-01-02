@@ -1,5 +1,7 @@
 package com.nadim.bikepart
 
+import com.nadim.bikepart.shop.InventoryReport
+import com.nadim.bikepart.shop.RestockEntry
 import com.nadim.bikepart.shop.ReportProductGroup
 import com.nadim.bikepart.shop.ReportRange
 import com.nadim.bikepart.shop.averageSaleValue
@@ -14,6 +16,26 @@ import org.junit.Test
 
 class ReportsTest {
     private val zone = ZoneId.of("Asia/Kolkata")
+
+    @Test fun soldFilterPreservesEachGroupOrderAndFullShortageCounts() {
+        fun row(id: String, quantity: Long, sold: Long) = RestockEntry(
+            id, id, "Brakes", quantity, 5, emptyList(), emptyList(), sold,
+            arrivedPieces = 4, correctionNetPieces = 2, correctionEvents = 1,
+        )
+        val report = InventoryReport(
+            lowStock = listOf(row("z", 1, 1), row("b", 2, 0), row("a", 3, 6)),
+            outOfStock = listOf(row("c", 0, 0), row("d", 0, 2)),
+        )
+        val filtered = report.visibleShortages(soldOnly = true)
+        assertEquals(listOf("z", "a"), filtered.lowStock.map { it.productId })
+        assertEquals(listOf("d"), filtered.outOfStock.map { it.productId })
+        assertEquals(3, filtered.shortageCount)
+        assertEquals(5, report.visibleShortages(soldOnly = false).shortageCount)
+        val quiet = InventoryReport(lowStock = listOf(row("x", 2, 0)))
+        assertEquals(0, quiet.visibleShortages(true).shortageCount)
+        assertEquals(1, quiet.shortageCount)
+        assertEquals(0, InventoryReport().shortageCount)
+    }
 
     @Test fun rangeIsStartInclusiveEndExclusiveAtMidnightInZone() {
         // 2026-11-14T00:00:00+05:30 == 2026-11-13T18:30:00Z (same instant SalesHistoryQueryTest uses).

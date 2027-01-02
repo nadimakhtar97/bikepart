@@ -82,6 +82,7 @@ internal fun ReportsScreen(
     var startDay by rememberSaveable { mutableStateOf<String?>(null) }
     var endDay by rememberSaveable { mutableStateOf<String?>(null) }
     var choosingDates by rememberSaveable { mutableStateOf(false) }
+    var soldOnly by rememberSaveable { mutableStateOf(false) }
     var rankMode by rememberSaveable { mutableStateOf("units") }
     var attempt by rememberSaveable { mutableIntStateOf(0) }
     val today = LocalDate.now(zone)
@@ -98,6 +99,8 @@ internal fun ReportsScreen(
         remember(session, range, attempt) { session.reports(zone, range) }
             .collectAsStateWithLifecycle(initialValue = null)
     }
+    val report = data
+    val visible = remember(report?.inventory, soldOnly) { report?.inventory?.visibleShortages(soldOnly) }
     val dayFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
 
     fun reset() {
@@ -154,7 +157,6 @@ internal fun ReportsScreen(
             }
         }
 
-        val report = data
         if (report == null) {
             item(key = "loading") {
                 Column(Modifier.fillMaxWidth()) {
@@ -313,7 +315,7 @@ internal fun ReportsScreen(
         }
 
         val inventory = report.inventory
-        if (inventory.lowStock.isEmpty() && inventory.outOfStock.isEmpty()) {
+        if (inventory.shortageCount == 0) {
             item(key = "inventory-empty") {
                 ShopEmptyState(
                     stringResource(R.string.report_no_restock_title),
@@ -350,10 +352,43 @@ internal fun ReportsScreen(
                     )
                 }
             }
-            items(inventory.outOfStock, key = { "out:" + it.productId }) { entry ->
+            val rows = requireNotNull(visible)
+            item(key = "inventory-filter") {
+                Column {
+                    ShopChoiceChip(
+                        label = stringResource(R.string.report_sold_only),
+                        selected = soldOnly,
+                        onClick = { soldOnly = !soldOnly },
+                    )
+                    Text(
+                        pluralStringResource(
+                            R.plurals.report_shortage_count,
+                            inventory.shortageCount,
+                            indianNumber(rows.shortageCount.toLong()),
+                            indianNumber(inventory.shortageCount.toLong()),
+                        ),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (rows.shortageCount == 0) {
+                item(key = "inventory-no-matches") {
+                    Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                        ShopSectionHeader(
+                            stringResource(R.string.report_no_matches),
+                            supporting = stringResource(R.string.report_no_matches_desc),
+                        )
+                        TextButton(onClick = { soldOnly = false }) {
+                            Text(stringResource(R.string.report_show_all_shortages))
+                        }
+                    }
+                }
+            }
+            items(rows.outOfStock, key = { "out:" + it.productId }) { entry ->
                 RestockRow(entry, StockHealth.OutOfStock) { onOpenProduct(entry.productId) }
             }
-            items(inventory.lowStock, key = { "low:" + it.productId }) { entry ->
+            items(rows.lowStock, key = { "low:" + it.productId }) { entry ->
                 RestockRow(entry, StockHealth.LowStock) { onOpenProduct(entry.productId) }
             }
         }

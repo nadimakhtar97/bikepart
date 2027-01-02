@@ -188,7 +188,15 @@ internal data class SalesReport(
 internal data class InventoryReport(
     val lowStock: List<RestockEntry> = emptyList(),
     val outOfStock: List<RestockEntry> = emptyList(),
-)
+) {
+    val shortageCount: Int get() = lowStock.size + outOfStock.size
+
+    /** Only narrow the displayed rows. The Stock shortcuts always describe the full inventory. */
+    fun visibleShortages(soldOnly: Boolean): InventoryReport = if (!soldOnly) this else InventoryReport(
+        lowStock = lowStock.filter { it.soldPieces > 0 },
+        outOfStock = outOfStock.filter { it.soldPieces > 0 },
+    )
+}
 
 internal data class ReportData(
     val range: ReportRange,
