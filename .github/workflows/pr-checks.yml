@@ -45,6 +45,9 @@ jobs:
       - name: Test APK privacy boundary guard
         run: python3 -m unittest discover -s tools/ci -p test_apk_manifest_boundaries.py -v
 
+      - name: Test APK native page-size guard
+        run: python3 -m unittest discover -s tools/ci -p test_apk_page_sizes.py -v
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -106,6 +109,7 @@ jobs:
           grep -F "package: name='com.nadim.bikepart.debug.test'" test-badging.txt
           "$aapt" dump xmltree "$apk" AndroidManifest.xml > debug-manifest.txt
           python3 tools/ci/check_apk_manifest_boundaries.py debug "$apk" "$aapt" "$(command -v apkanalyzer)"
+          python3 tools/ci/check_apk_page_sizes.py "$apk" "$ANDROID_HOME/build-tools/37.0.0/zipalign"
           grep -F 'com.nadim.bikepart.DebugFirebaseInitializer' debug-manifest.txt
           if grep -E 'FirebaseInitProvider|FirebaseMessaging(Ktx)?Registrar|FirebaseMessagingService|BikePartMessagingService' debug-manifest.txt; then
             echo "Unexpected automatic Firebase or messaging component in Debug"
@@ -183,6 +187,7 @@ jobs:
           fi
           "$aapt" dump xmltree "$apk" AndroidManifest.xml > staging-manifest.txt
           python3 tools/ci/check_apk_manifest_boundaries.py offline-staging "$apk" "$aapt" "$(command -v apkanalyzer)"
+          python3 tools/ci/check_apk_page_sizes.py "$apk" "$ANDROID_HOME/build-tools/37.0.0/zipalign"
           if grep -E 'FirebaseMessaging(Ktx)?Registrar|FirebaseMessagingService|BikePartMessagingService|firebase_messaging_auto_init_enabled' staging-manifest.txt; then
             echo "Unexpected messaging component in offline Staging"
             exit 1
