@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -22,7 +24,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.RadioButton
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -51,6 +52,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.nadim.bikepart.R
 import com.nadim.bikepart.shop.AttributeType
 import com.nadim.bikepart.shop.CatalogSearch
@@ -74,7 +76,7 @@ import com.nadim.bikepart.ui.components.ProductPhoto
 import com.nadim.bikepart.ui.components.ShopChoiceChip
 import com.nadim.bikepart.ui.components.SnapshotIdentity
 import com.nadim.bikepart.ui.components.ShopEmptyState
-import com.nadim.bikepart.ui.components.ShopListGroup
+import com.nadim.bikepart.ui.components.ShopRouteLazyColumn
 import com.nadim.bikepart.ui.components.ShopListPosition
 import com.nadim.bikepart.ui.components.ShopListRow
 import com.nadim.bikepart.ui.components.ShopMenuAction
@@ -197,7 +199,9 @@ private fun SearchFilter(label: String, choices: List<Pair<String, String>>, sel
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: PhotoLoader, onOpen: (String) -> Unit,
-    busy: Boolean = false, onScan: () -> Unit = {}, onProductAction: (Product, String) -> Unit = { _, _ -> }, initialQuery: String = "") {
+    busy: Boolean = false, onScan: () -> Unit = {}, onProductAction: (Product, String) -> Unit = { _, _ -> }, initialQuery: String = "",
+    scroll: LazyListState, contentPadding: PaddingValues, bottomSpacing: Dp,
+) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
@@ -229,43 +233,104 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
             CatalogResult(shop, filter, order, order.applyTo(matches))
         }
     }
-    ShopSearchField(query, { query = it }, stringResource(R.string.search_products),
-        enabled = !busy, placeholder = stringResource(R.string.stock_search_hint),
-        scanLabel = stringResource(R.string.search_scan_stock), onScan = onScan,
-        clearOnExit = false)
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-        ShopChoiceChip(
-            label = stringResource(R.string.search_all_stock),
-            selected = health == null,
-            onClick = { health = null },
-        )
-        StockHealth.entries.forEach { state ->
-            ShopChoiceChip(
-                label = stringResource(state.label),
-                selected = health == state,
-                onClick = { health = if (health == state) null else state },
-            )
+    val found = results?.takeIf { it.snapshot === shop && it.filter == filter && it.order == order }?.products
+    val page = found?.take(limit).orEmpty()
+    val access = LocalShopMembership.current
+    ShopRouteLazyColumn(scroll, contentPadding, bottomSpacing) {
+        item(key = "stock-header", contentType = "header") {
+            Column(verticalArrangement = Arrangement.spacedBy(ShopSpacing.content)) {
+                ShopSearchField(query, { query = it }, stringResource(R.string.search_products),
+                    enabled = !busy, placeholder = stringResource(R.string.stock_search_hint),
+                    scanLabel = stringResource(R.string.search_scan_stock), onScan = onScan,
+                    clearOnExit = false)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    ShopChoiceChip(
+                        label = stringResource(R.string.search_all_stock),
+                        selected = health == null,
+                        onClick = { health = null },
+                    )
+                    StockHealth.entries.forEach { state ->
+                        ShopChoiceChip(
+                            label = stringResource(state.label),
+                            selected = health == state,
+                            onClick = { health = if (health == state) null else state },
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
+                    ShopSecondaryButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
+                        Icon(painterResource(R.drawable.ic_filter), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(ShopSpacing.small))
+                        Text(stringResource(R.string.search_filters))
+                    }
+                    StockSort(order) { order = it }
+                    if (query.isNotEmpty() || category != null || make != null || model != null || location != null || health != null || definition != null) TextButton(onClick = { query = ""; category = null; make = null; model = null; location = null; health = null; definition = null; decimal = "" },
+                        modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.search_clear_and_filters)) }
+                }
+                val active = listOfNotNull(
+                    shop.categories.find { it.id == category }?.let { stringResource(R.string.formatted_text, stringResource(R.string.category_2), it.name) },
+                    make?.let { id -> stringResource(R.string.make_2, shop.makes.find { it.id == id }?.name ?: stringResource(R.string.finding_unknown_fitment)) },
+                    model?.let { id -> stringResource(R.string.model_2, shop.models.find { it.id == id }?.name.toString()) },
+                    location?.let { id -> stringResource(R.string.location, shop.locations.find { it.id == id }?.name ?: stringResource(R.string.no_location_assigned)) },
+                    definition?.let { id -> stringResource(R.string.formatted_text, shop.attributes.find { it.id == id }?.name ?: stringResource(R.string.decimal_field), decimal) })
+                if (active.isNotEmpty()) Text(active.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (decimalError && !expanded) ErrorSnackbar(stringResource(R.string.search_decimal_error))
+                if (found == null) {
+                    Text(stringResource(R.string.search_searching), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                } else {
+                    Text(pluralStringResource(R.plurals.matching_products, found.size, found.size), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    if (found.isEmpty()) {
+                        ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.search_no_matching_desc), R.drawable.ic_stock)
+                    }
+                }
+            }
+        }
+        // Keep the same segmented row positions within the admitted page. Only
+        // visible and prefetched items compose and request their local photos.
+        itemsIndexed(page, key = { _, product -> "product:${product.id}" }, contentType = { _, _ -> "product" }) { index, product ->
+            val actions = buildList {
+                if (access.allows(Screen.Edit)) add("edit")
+                if (access.allows(Screen.Arrival)) add("receive")
+                if (access.allows(Screen.Create)) add("copy")
+                if (access.allows(Screen.Labels)) add("labels")
+            }
+            val menu: (@Composable () -> Unit)? = if (actions.isEmpty()) null else ({
+                val items = actions.map { action ->
+                    val (label, icon) = when (action) {
+                        "edit" -> R.string.product_edit_details to R.drawable.ic_edit
+                        "receive" -> R.string.product_receive_stock to R.drawable.ic_inventory
+                        "copy" -> R.string.scanner_copy_catalog to R.drawable.ic_content_copy
+                        else -> R.string.product_preview_labels to R.drawable.ic_qr_code_scanner
+                    }
+                    ShopMenuAction(stringResource(label), icon) { onProductAction(product, action) }
+                }
+                ShopOverflowMenu(stringResource(R.string.actions_for_2, product.title), items, enabled = !busy)
+            })
+            Box(Modifier.padding(
+                top = if (index == 0) ShopSpacing.content else ListItemDefaults.SegmentedGap,
+            )) {
+                StockProductRow(shop, product, loadPhoto, enabled = !busy, menu = menu, compact = true,
+                    position = ShopListPosition(index, page.size)) { onOpen(product.id) }
+            }
+        }
+        if (found != null && found.size > limit) {
+            item(key = "stock-more", contentType = "footer") {
+                ShopSecondaryButton(
+                    onClick = {
+                        // If the footer alone is visible, anchoring by its key
+                        // would jump past the newly admitted rows.
+                        if (scroll.firstVisibleItemIndex == page.size + 1) {
+                            scroll.requestScrollToItem(page.size)
+                        }
+                        limit += 40
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = ShopSpacing.content)
+                        .heightIn(min = ShopSpacing.touchTarget),
+                ) { Text(stringResource(R.string.search_show_more)) }
+            }
         }
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(ShopSpacing.small)) {
-        ShopSecondaryButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) {
-            Icon(painterResource(R.drawable.ic_filter), contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(ShopSpacing.small))
-            Text(stringResource(R.string.search_filters))
-        }
-        StockSort(order) { order = it }
-        if (query.isNotEmpty() || category != null || make != null || model != null || location != null || health != null || definition != null) TextButton(onClick = { query = ""; category = null; make = null; model = null; location = null; health = null; definition = null; decimal = "" },
-            modifier = Modifier.heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.search_clear_and_filters)) }
-    }
-    val active = listOfNotNull(
-        shop.categories.find { it.id == category }?.let { stringResource(R.string.formatted_text, stringResource(R.string.category_2), it.name) },
-        make?.let { id -> stringResource(R.string.make_2, shop.makes.find { it.id == id }?.name ?: stringResource(R.string.finding_unknown_fitment)) },
-        model?.let { id -> stringResource(R.string.model_2, shop.models.find { it.id == id }?.name.toString()) },
-        location?.let { id -> stringResource(R.string.location, shop.locations.find { it.id == id }?.name ?: stringResource(R.string.no_location_assigned)) },
-        definition?.let { id -> stringResource(R.string.formatted_text, shop.attributes.find { it.id == id }?.name ?: stringResource(R.string.decimal_field), decimal) })
-    if (active.isNotEmpty()) Text(active.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (decimalError && !expanded) ErrorSnackbar(stringResource(R.string.search_decimal_error))
     if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Box(Modifier.fillMaxWidth()) {
@@ -296,43 +361,6 @@ internal fun StockSearch(shop: ShopSnapshot, initialHealth: String?, loadPhoto: 
                 }
             }
         }
-    }
-    val found = results?.takeIf { it.snapshot === shop && it.filter == filter && it.order == order }?.products
-    if (found == null) Text(stringResource(R.string.search_searching), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    else {
-        Text(pluralStringResource(R.plurals.matching_products, found.size, found.size), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (found.isEmpty()) ShopEmptyState(stringResource(R.string.manual_no_matching_title), stringResource(R.string.search_no_matching_desc), R.drawable.ic_stock)
-        else ShopListGroup {
-            val access = LocalShopMembership.current
-            found.take(limit).forEachIndexed { index, product ->
-                val actions = buildList {
-                    if (access.allows(Screen.Edit)) add("edit")
-                    if (access.allows(Screen.Arrival)) add("receive")
-                    if (access.allows(Screen.Create)) add("copy")
-                    if (access.allows(Screen.Labels)) add("labels")
-                }
-                val menu: (@Composable () -> Unit)? = if (actions.isEmpty()) null else ({
-                    val items = actions.map { action ->
-                        val (label, icon) = when (action) {
-                            "edit" -> R.string.product_edit_details to R.drawable.ic_edit
-                            "receive" -> R.string.product_receive_stock to R.drawable.ic_inventory
-                            "copy" -> R.string.scanner_copy_catalog to R.drawable.ic_content_copy
-                            else -> R.string.product_preview_labels to R.drawable.ic_qr_code_scanner
-                        }
-                        ShopMenuAction(stringResource(label), icon) { onProductAction(product, action) }
-                    }
-                    ShopOverflowMenu(stringResource(R.string.actions_for_2, product.title), items, enabled = !busy)
-                })
-                key(product.id) {
-                    StockProductRow(shop, product, loadPhoto, enabled = !busy, menu = menu, compact = true,
-                        position = ShopListPosition(index, minOf(found.size, limit))) { onOpen(product.id) }
-                }
-            }
-        }
-        if (found.size > limit) ShopSecondaryButton(onClick = { limit += 40 },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = ShopSpacing.touchTarget)) { Text(stringResource(R.string.search_show_more)) }
     }
 }
 

@@ -145,7 +145,9 @@ class StockRouteTest {
     @Test fun scrollHidesAndRestoresStockTitle() {
         products.value = scrollableCatalog()
         show(Appearance.Light, 1f)
-        val list = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(bolt.title)))
+        // The first row may be disposed after the swipe. Find the scroll
+        // owner itself so the reverse gesture still targets the same list.
+        val list = compose.onNode(hasScrollToIndexAction())
         compose.onNode(hasText("Stock") and !hasClickAction()).assertIsDisplayed()
         list.performTouchInput { swipeUp() }
         compose.waitForIdle()
