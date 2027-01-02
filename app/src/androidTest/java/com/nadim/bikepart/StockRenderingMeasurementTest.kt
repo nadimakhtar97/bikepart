@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.nadim.bikepart.shop.Appearance
 import com.nadim.bikepart.shop.PhotoReference
@@ -79,15 +80,22 @@ class StockRenderingMeasurementTest {
         record("initial", SystemClock.elapsedRealtime() - start, 39)
         assertTrue(uniqueLoads.size <= 40)
 
+        // The lazy list has one header, 40 product items and a footer.
+        // Scroll to the footer rather than expecting off-screen nodes.
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(41)
         val more = compose.onNodeWithText("Show more products")
-        more.performScrollTo().assertIsDisplayed()
+        more.assertIsDisplayed()
         val moreAt = SystemClock.elapsedRealtime()
         more.performClick()
-        awaitTitle(79)
+        compose.waitUntil(60_000) {
+            list.fetchSemanticsNode().config[SemanticsProperties.CollectionInfo].rowCount == 82
+        }
         record("expanded", SystemClock.elapsedRealtime() - moreAt, 79)
         assertTrue(uniqueLoads.size <= 80)
-        // Preserve the item identity in the newly exposed page.
-        compose.onNodeWithText(snapshot.products[79].title).performScrollTo().performClick()
+        // Preserve the newly admitted item's identity while scrolling to it.
+        list.performScrollToIndex(80)
+        compose.onNodeWithText(snapshot.products[79].title).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf(snapshot.products[79].id), open) }
     }
 

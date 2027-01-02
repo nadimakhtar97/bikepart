@@ -75,7 +75,10 @@ results; the keyboard and title should still respond as before.
 - Physical handset performance, actual photo decoding and TalkBack are
   not verified.
 
-The separate baseline PR has an instrumentation test that assumes all
-off-screen rows are already composed. It must land first, then its test
-must be adapted/replayed against the lazy list before both changes are
-integrated. No existing PR or branch has been edited.
+The baseline PR has an instrumentation test that originally assumed all
+off-screen rows were composed. The follow-up adapts that test to scroll the
+lazy container, wait for the 80-product page, and verify the last row's
+identity. Historical eager-list results in the baseline note remain intact.
+The combined local build passed twelve Android instrumentation cases,
+including both adapted benchmark cases and both viewport regression cases.
+No existing PR has been edited.
