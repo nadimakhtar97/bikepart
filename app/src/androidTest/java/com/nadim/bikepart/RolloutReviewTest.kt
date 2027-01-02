@@ -178,7 +178,7 @@ class RolloutReviewTest {
                                 23 -> CategoriesRoute(shop, false, {}, { _, _ -> }, {})
                                 24 -> CategoryDetailRoute(shop, "parts", false, null, {},
                                     CategoryFieldActions({ _, _ -> }, { _, _, _ -> }, {}, {}, { _, _ -> }, { _, _, _ -> }))
-                                25 -> FindingLookupsRoute(shop, false, {}, {}, {}, {}, { _, _ -> }, {})
+                                25 -> FindingLookupsRoute(shop, false, {}, {}, {}, { _, _ -> }, { _, _, _ -> }, { _, _ -> })
                                 26 -> ArchivedProductsRoute(shop, { null }, {})
                                 27 -> SalesRoute(session, onOpenReceipt = {})
                                 29 -> ReportsRoute(session, { _, _ -> }, {}, {})

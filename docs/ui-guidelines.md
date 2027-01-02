@@ -97,6 +97,23 @@ recreation, input/scroll state and access-gate behavior. APKSim is useful for
 visual smoke only; verify gesture semantics on an actual emulator/device and
 report physical frame-time/jank checks separately.
 
+## Lookup management and retirement
+
+In Fitment and locations, reading a row must never retire its name. Use a
+named Retire action and a Material confirmation that identifies the current
+item, explains what stays on existing products, and confirms no stock is
+deleted. If another edit makes the target obsolete, dismiss the confirmation.
+Keep retired entries readable and grouped separately; search explicitly reveals
+matching retired names. Show an unavailable model as unavailable when its
+parent make is retired, without changing the stored model retirement flag.
+
+Keep add actions available while a search has no matches. Provide a clear search
+action and distinguish no matching names from a genuinely empty list. Where a
+model requires an active make, provide the adjacent Add make action rather
+than a disabled dead end. Preserve the query on cancellation or save failure,
+and keep the entered name on save failure. Clear the query only after the save succeeds so the new item
+can be found. Wrap heading actions and row actions at larger font scales.
+
 ## Platform foundations and visual styles
 
 Use `ShopTextField` for form inputs. It wraps Compose Material 3's

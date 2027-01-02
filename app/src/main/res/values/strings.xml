@@ -497,8 +497,37 @@
     <string name="finding_no_makes">No makes added</string>
     <string name="finding_no_models">No models added</string>
     <string name="finding_no_locations">No locations added</string>
-    <string name="finding_find_lookup">Find make, model or location</string>
-    <string name="finding_retired_names_note">Inactive names stay readable on existing products and cannot be newly selected.</string>
+    <string name="finding_find_lookup">Search makes, models or locations</string>
+    <string name="finding_retired_names_note">Existing products keep this name. It cannot be assigned to new products.</string>
+    <string name="finding_lookup_no_matches">No matching names</string>
+    <string name="finding_lookup_try_search">Try a make, model or location.</string>
+    <string name="finding_lookup_clear_search">Clear search</string>
+    <string name="finding_lookup_no_section_matches">No matches in this section.</string>
+    <string name="finding_lookup_no_active_makes">No active makes</string>
+    <string name="finding_lookup_make_needed">Add a motorcycle make to create a model.</string>
+    <string name="finding_lookup_add_make_for_model">Add make to create a model</string>
+    <string name="finding_lookup_retired">Retired</string>
+    <string name="finding_lookup_parent_retired">Unavailable · make retired</string>
+    <string name="finding_lookup_parent_missing">Unavailable · make missing</string>
+    <string name="finding_lookup_retire">Retire</string>
+    <string name="finding_lookup_retire_named">Retire %1$s</string>
+    <string name="finding_lookup_retire_title">Retire %1$s?</string>
+    <string name="finding_lookup_retire_make_note">Existing products keep their saved fitment. This make and its models cannot be assigned to new products. Products and stock are not deleted.</string>
+    <string name="finding_lookup_retire_entry_note">Existing products keep this name. It cannot be assigned to new products. Products and stock are not deleted.</string>
+    <string name="finding_lookup_expanded">Expanded</string>
+    <string name="finding_lookup_collapsed">Collapsed</string>
+    <plurals name="finding_lookup_retired_makes">
+        <item quantity="one">Retired makes (%d)</item>
+        <item quantity="other">Retired makes (%d)</item>
+    </plurals>
+    <plurals name="finding_lookup_retired_models">
+        <item quantity="one">Retired or unavailable models (%d)</item>
+        <item quantity="other">Retired or unavailable models (%d)</item>
+    </plurals>
+    <plurals name="finding_lookup_retired_locations">
+        <item quantity="one">Retired locations (%d)</item>
+        <item quantity="other">Retired locations (%d)</item>
+    </plurals>
 
     <!-- Product photos -->
     <string name="photos_section">Product photos (optional)</string>

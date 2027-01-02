@@ -107,9 +107,10 @@ internal fun AdminRoutes(demo: DemoShop, holder: SaveableStateHolder) {
             onRetireMake = { id -> demo.change { retireMake(id) } },
             onRetireModel = { id -> demo.change { retireModel(id) } },
             onRetireLocation = { id -> demo.change { retireLocation(id) } },
-            onCreateMake = { name -> demo.change { createMake(name) } },
-            onCreateModel = { make, name -> demo.change { createModel(make, name) } },
-            onCreateLocation = { name -> demo.change { createLocation(name) } })
+            onCreateMake = { name, done -> demo.change(done) { createMake(name) } },
+            onCreateModel = { make, name, done -> demo.change(done) { createModel(make, name) } },
+            onCreateLocation = { name, done -> demo.change(done) { createLocation(name) } },
+            error = demo.error, onChange = clear)
         else -> error("Unsupported catalog tool")
     }
 }

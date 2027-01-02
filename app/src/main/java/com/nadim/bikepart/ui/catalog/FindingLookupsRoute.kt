@@ -1,6 +1,7 @@
 package com.nadim.bikepart.ui.catalog
 
 import com.nadim.bikepart.R
+import com.nadim.bikepart.ShopError
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Scaffold
@@ -16,9 +17,11 @@ internal fun FindingLookupsRoute(
     onRetireMake: (String) -> Unit,
     onRetireModel: (String) -> Unit,
     onRetireLocation: (String) -> Unit,
-    onCreateMake: (String) -> Unit,
-    onCreateModel: (String, String) -> Unit,
-    onCreateLocation: (String) -> Unit,
+    onCreateMake: (String, () -> Unit) -> Unit,
+    onCreateModel: (String, String, () -> Unit) -> Unit,
+    onCreateLocation: (String, () -> Unit) -> Unit,
+    error: ShopError? = null,
+    onChange: () -> Unit = {},
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -40,6 +43,8 @@ internal fun FindingLookupsRoute(
                 createMake = onCreateMake,
                 createModel = onCreateModel,
                 createLocation = onCreateLocation,
+                error = error,
+                onChange = onChange,
             )
         }
     }
