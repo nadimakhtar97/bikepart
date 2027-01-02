@@ -55,6 +55,41 @@ class ProductDetailsPresentationTest {
         return PhotoReference(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, bytes.size.toLong()) to bytes
     }
 
+    @Test fun removingAllPhotosClosesViewerWithoutReopeningWhenPhotosReturn() {
+        val first = picture(android.graphics.Color.BLUE)
+        val next = picture(android.graphics.Color.GREEN)
+        val original = Product("p", "SKU", "Brake pads", "c", "", 650, 2, photo = first.first)
+        val product = mutableStateOf(original)
+        val images = mapOf(first, next)
+        val history = StockHistoryReader(MutableStateFlow(null), MutableStateFlow(ShopAccess()))
+        compose.setContent {
+            BikepartTheme(Appearance.Light) {
+                CompositionLocalProvider(LocalShopMembership provides admin) {
+                    val part = product.value
+                    val shop = ShopSnapshot(listOf(Category("c", "Brakes")), listOf(part), 1, Appearance.Light)
+                    ProductDetailRoute(
+                        shop, part, null, false, null, { images[it] }, history,
+                        onEdit = {}, onManageFields = {}, onCopy = {}, onMakeTemplate = {},
+                        onCorrection = {}, onArchive = {}, onReceive = {}, onLabels = {},
+                        onChange = {}, onThresholdSave = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("View photo 1").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("photoPager").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("photoPager").assertIsDisplayed()
+        compose.runOnIdle { product.value = product.value.copy(photo = null) }
+        compose.onNodeWithTag("photoPager").assertDoesNotExist()
+        compose.onNodeWithContentDescription("No product photo").assertExists()
+        compose.runOnIdle { product.value = product.value.copy(photo = next.first) }
+        compose.onNodeWithTag("photoPager").assertDoesNotExist()
+        compose.onNodeWithContentDescription("View photo 1").performClick()
+        compose.onNodeWithTag("photoPager").assertExists()
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.onNodeWithTag("photoPager").assertDoesNotExist()
+    }
+
     @Test fun dailyActionsGalleryAndMenuRemainUsableAcrossWidthsThemesAndLargeText() {
         val images = mapOf(picture(android.graphics.Color.BLUE), picture(android.graphics.Color.GREEN))
         val part = Product("p", "PRIVATE-SKU", "Front brake pad assembly", "c", "Ceramic replacement pads",

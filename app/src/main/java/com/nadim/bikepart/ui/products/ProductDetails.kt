@@ -98,7 +98,8 @@ internal fun ProductDetails(
     val canReadPhotos = canReadBuyingPrices || (access != null && shop.managedPhotoMode)
     val photos = if (canReadPhotos) (listOfNotNull(product.photo) + product.additionalPhotos)
         .map { DraftPhoto(reference = it) } else emptyList()
-    var viewing by rememberSaveable(product.id, canReadPhotos) { mutableStateOf<Int?>(null) }
+    // An empty gallery ends the viewing session. A later catalog refresh must not reopen it.
+    var viewing by rememberSaveable(product.id, canReadPhotos, photos.isNotEmpty()) { mutableStateOf<Int?>(null) }
     viewing?.let { ProductPhotoViewer(photos, it, loadPhoto, close = { viewing = null }) }
 
     key(product.id, canReadPhotos) {
