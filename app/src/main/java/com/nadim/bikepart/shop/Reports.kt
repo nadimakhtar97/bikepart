@@ -3,8 +3,10 @@ package com.nadim.bikepart.shop
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 /** Inclusive calendar-date range in the reporting zone. Converted with [reportRangeMillis]. */
 internal data class ReportRange(val from: LocalDate, val until: LocalDate)
@@ -56,7 +58,7 @@ internal class ReportsQuery(
             receiptCount = count,
             unitsSold = byUnits.fold(BigInteger.ZERO) { acc, r -> acc + r.units },
             averageSaleValue = averageSaleValue(total, count),
-            days = dailyTotals(),
+            days = dailyTotals(count),
             productsByUnits = byUnits.take(5),
             productsByAmount = byAmount.take(5),
             categories = mergeCategoryGroups(dao.reportCategoryGroups(from, before)).take(10),
@@ -80,10 +82,16 @@ internal class ReportsQuery(
         return total to count
     }
 
-    private suspend fun dailyTotals(): List<DayTotal> {
+    private suspend fun dailyTotals(receiptCount: Long): List<DayTotal> {
+        val datesWithSales = sparseSaleDates(receiptCount)
         val out = mutableListOf<DayTotal>()
         var day = range.from
         while (!day.isAfter(range.until)) {
+            if (datesWithSales != null && day !in datesWithSales) {
+                out += DayTotal(day, 0, BigInteger.ZERO, BigInteger.ZERO)
+                day = day.plusDays(1)
+                continue
+            }
             val dayStart = day.atStartOfDay(zone).toInstant().toEpochMilli()
             val dayEnd = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val (total, count) = moneyTotal(dayStart, dayEnd)
@@ -91,6 +99,21 @@ internal class ReportsQuery(
             day = day.plusDays(1)
         }
         return out
+    }
+
+    /**
+     * Avoid two aggregate queries on each empty date in a long, sparse range.
+     * Dense/short ranges keep the existing per-day path. Bound the timestamp
+     * probe even if new receipts arrive between reads; a full probe falls back
+     * rather than treating a truncated list as all the dates.
+     */
+    private suspend fun sparseSaleDates(receiptCount: Long): Set<LocalDate>? {
+        val dayCount = ChronoUnit.DAYS.between(range.from, range.until) + 1
+        val timestampCap = 512
+        if (dayCount < 31 || receiptCount > minOf(timestampCap.toLong(), dayCount / 3)) return null
+        val timestamps = dao.reportSaleTimestamps(from, before, timestampCap + 1)
+        if (timestamps.size > timestampCap) return null
+        return timestamps.mapTo(mutableSetOf()) { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
     }
 
     private fun mergeCategoryGroups(groups: List<ReportCategoryGroup>): List<CategoryRank> =

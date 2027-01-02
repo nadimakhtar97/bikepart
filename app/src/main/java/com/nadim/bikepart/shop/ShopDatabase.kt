@@ -530,6 +530,15 @@ internal interface ShopDao {
     """)
     suspend fun reportUnitsSold(from: Long, before: Long): Long
 
+    // Bounded probe of receipt timestamps for sparse reports. Date boundaries remain
+    // in the reporting zone in Kotlin, not SQLite's system/local time zone.
+    @Query("""
+        SELECT DISTINCT recordedAt FROM sales
+        WHERE recordedAt >= :from AND recordedAt < :before
+        ORDER BY recordedAt LIMIT :limit
+    """)
+    suspend fun reportSaleTimestamps(from: Long, before: Long, limit: Int): List<Long>
+
     @Query("SELECT MIN(recordedAt) FROM sales")
     suspend fun reportEarliestSaleAt(): Long?
 
