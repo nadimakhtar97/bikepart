@@ -278,3 +278,33 @@ test('approvedBeforeFunctionRunsSendsNothingAndSetsNoMarker', async () => {
   assert.equal(messaging.calls.length, 0)
   assert.equal(rows.get(memberPath(shopId, 'p1')).alertSentAt, undefined)
 })
+
+// Characterize the legacy exposure until retirement. These rows model possible
+// states after sign-out or account switch. No Auth or provider is involved.
+test('legacy targeting follows the retained admin row even when staff also registers the token', async () => {
+  for (const [scenario, active, retained, staffCopy, expected] of [
+    ['signed out, admin row remains', true, true, false, 1],
+    ['switched to staff, both rows remain', true, true, true, 1],
+    ['admin deactivated before selection', false, true, true, 0],
+    ['old device removed before selection', true, false, true, 0],
+  ]) {
+    const { db, rows } = fakeFirestore()
+    const messaging = fakeMessaging()
+    const shop = 'synthetic-shop'
+    seedMember(rows, shop, 'a', { active, role: 'admin' })
+    seedMember(rows, shop, 'b', { active: true, role: 'staff' })
+    seedMember(rows, shop, 'request', { role: 'pendingApproval' })
+    if (retained) seedDevice(rows, shop, 'a', 'shared-phone')
+    if (staffCopy) seedDevice(rows, shop, 'b', 'shared-phone')
+
+    await notifyAdminsOfPendingMember(db, messaging, shop, 'request')
+    assert.equal(messaging.calls.length, expected, scenario)
+    if (expected) {
+      assert.deepEqual(messaging.calls[0].map(message => message.token), ['shared-phone'], scenario)
+      const [message] = messaging.calls[0]
+      assert.ok(message.notification, scenario)
+      assert.equal(message.data.pendingUid, 'request', scenario)
+      assert.ok(rows.has(devicePath(shop, 'a', 'shared-phone')), scenario)
+    }
+  }
+})
