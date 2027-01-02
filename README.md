@@ -4,7 +4,7 @@
 
 ## What it does
 
-- **Catalog and inventory:** Create products with permanent SKUs, [photos](docs/product-photos-validation.md#current-phone-workflow), fitment, storage locations, and category-specific fields. Reuse templates, track low stock, and record arrivals and corrections.
+- **Catalog and inventory:** Create products with permanent SKUs, [photos](docs/product-photos-validation.md#current-phone-workflow), fitment, storage locations, and category-specific fields. Track low stock and record arrivals and corrections. Product templates are disabled in normal builds.
 - **Scan and label:** Find products with shared QR labels or link existing barcodes. A shared QR identifies a product, not an individual piece; staff enter the quantity. Preview labels before printing.
 - **Carts and sales:** Pause and resume carts, check stock at checkout, calculate cash change, and look up past receipts. Checkout records the sale and deducts stock in one database transaction.
 - **Backup and recovery:** Use the available local, classic Drive or managed portable backup workflow. [Choose the right backup or recovery path](docs/backup-and-recovery.md); restoring a copy does not transfer primary checkout authority.
@@ -28,9 +28,17 @@ Follow [SETUP.md](SETUP.md#clean-checkout-and-pull-request-checks) to copy the r
 ./gradlew :app:assembleDebug
 ```
 
-On Windows, use `gradlew.bat :app:assembleDebug`. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You can also open the project in Android Studio and run the `app` configuration.
+On Windows, use `gradlew.bat :app:assembleDebug`. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-To try the main flow, create a product with opening stock, find it in Stock, add it to a cart, complete a cash sale, and check the receipt in sales history.
+### Try the app without a cloud account
+
+1. Open the project in Android Studio, select the **debug** build variant and a disposable Android emulator or test device. Run **app** with Launch set to **Default Activity** (not MainActivity).
+2. On **BikePart Debug**, select **Staff**, then **Open demo shop**. The Home screen should say **Offline demo · Staff**. Search Stock for `brake`, then open the sample draft in Sales and complete a cash checkout to view the receipt.
+3. Select **Exit demo** to discard this visit's changes. Open the demo again as **Admin** to try creating a product, receiving stock and correcting a count. These temporary roles are not live shop or Firebase accounts.
+
+The demo has sample data, no working cloud sign-in, no real camera/scanning or sync, and no persistent shop data. Do not use real customer details. For detailed steps, including the PowerShell install/launch command, see [Open the offline demo shop](SETUP.md#open-the-offline-demo-shop).
+
+For account setup or live-sync development choose [Debug Firebase emulator mode](SETUP.md#debug-firebase-emulator-mode) instead. Real Google sign-in, two-phone Staging and hardware acceptance require their own authorized checks; the demo is not proof of those flows. Do not use Production for a sample test.
 
 ## How it’s built
 
@@ -46,6 +54,6 @@ To try the main flow, create a product with opening stock, find it in Stock, add
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-The second command needs a connected device or emulator. Instrumented tests cover stock, checkout, scanning, and backup and restore workflows.
+The second command needs a disposable emulator or explicitly approved test device. Verify the serial with `adb devices` and leave only the intended test target connected. Instrumented tests cover stock, checkout, scanning, and backup and restore workflows.
 
 [Shop glossary](GLOSSARY.md) · [Checkout design](docs/cash-checkout.md) · [Offline scanning](docs/contextual-offline-scanning.md) · [Count and correct stock](docs/stock-corrections-validation.md) · [Safe restore](docs/safe-restore.md) · [Release process](docs/releases.md)
