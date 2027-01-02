@@ -36,6 +36,10 @@ internal data class ReportCategoryGroup(
     val category: String, val quotedPriceRupees: Long, val units: Long,
 )
 
+internal data class ReportReceipt(
+    val id: String, val recordedAt: Long, val totalRupees: Long, val units: Long,
+)
+
 internal class ReportsQuery(
     private val dao: ShopDao, private val zone: ZoneId, private val range: ReportRange,
 ) {
@@ -84,6 +88,10 @@ internal class ReportsQuery(
 
     private suspend fun dailyTotals(receiptCount: Long): List<DayTotal> {
         val datesWithSales = sparseSaleDates(receiptCount)
+        val dayCount = ChronoUnit.DAYS.between(range.from, range.until) + 1
+        if (datesWithSales == null && dayCount in 31L..Int.MAX_VALUE.toLong()) {
+            pagedDailyTotals(dayCount.toInt(), receiptCount)?.let { return it }
+        }
         val out = mutableListOf<DayTotal>()
         var day = range.from
         while (!day.isAfter(range.until)) {
@@ -102,8 +110,40 @@ internal class ReportsQuery(
     }
 
     /**
+     * Page by the existing receipt key. The extra row starts the next page, so even an
+     * empty first ID is included. Fall back if the range count changes between reads.
+     */
+    private suspend fun pagedDailyTotals(dayCount: Int, receiptCount: Long): List<DayTotal>? {
+        val days = MutableList(dayCount) { index ->
+            DayTotal(range.from.plusDays(index.toLong()), 0, BigInteger.ZERO, BigInteger.ZERO)
+        }
+        val ends = days.map { it.date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() }
+        val pageSize = 256
+        var firstId = ""
+        var seen = 0L
+        while (true) {
+            val page = dao.reportReceipts(from, before, firstId, pageSize + 1)
+            if (seen + page.size > receiptCount) return null
+            for (i in 0 until minOf(page.size, pageSize)) {
+                val receipt = page[i]
+                // First end strictly after the sale, including when a zone skips an entire date.
+                val index = ends.binarySearch { if (it <= receipt.recordedAt) -1 else 1 }.inv()
+                val day = days[index]
+                days[index] = day.copy(
+                    receiptCount = day.receiptCount + 1,
+                    totalRupees = day.totalRupees + receipt.totalRupees.toBigInteger(),
+                    unitsSold = day.unitsSold + receipt.units.toBigInteger(),
+                )
+                seen++
+            }
+            if (page.size <= pageSize) return days.takeIf { seen == receiptCount }
+            firstId = page.last().id
+        }
+    }
+
+    /**
      * Avoid two aggregate queries on each empty date in a long, sparse range.
-     * Dense/short ranges keep the existing per-day path. Bound the timestamp
+     * Short ranges keep the existing per-day path. Bound the timestamp
      * probe even if new receipts arrive between reads; a full probe falls back
      * rather than treating a truncated list as all the dates.
      */

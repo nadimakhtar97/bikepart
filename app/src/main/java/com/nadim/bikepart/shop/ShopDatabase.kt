@@ -530,6 +530,16 @@ internal interface ShopDao {
     """)
     suspend fun reportUnitsSold(from: Long, before: Long): Long
 
+    // Keep one row per receipt even when it has several lines or none.
+    @Query("""
+        SELECT id, recordedAt, totalRupees,
+               (SELECT COALESCE(SUM(quantity), 0) FROM sale_lines WHERE saleId = sales.id) AS units
+        FROM sales
+        WHERE recordedAt >= :from AND recordedAt < :before AND id >= :firstId
+        ORDER BY id LIMIT :limit
+    """)
+    suspend fun reportReceipts(from: Long, before: Long, firstId: String, limit: Int): List<ReportReceipt>
+
     // Bounded probe of receipt timestamps for sparse reports. Date boundaries remain
     // in the reporting zone in Kotlin, not SQLite's system/local time zone.
     @Query("""
