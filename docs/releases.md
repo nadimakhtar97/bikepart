@@ -52,6 +52,9 @@ First resolve the [Production capability and abuse-protection gates](reviews/pro
 In particular, a signed APK is not proof of primary checkout, managed photo,
 portable backup or attestation readiness. Record the owner decision on the
 first-release capabilities and corresponding physical/hosted evidence.
+If distributing through Google Play, also resolve the
+[data safety and account-deletion preflight](reviews/play-data-safety-preflight.md)
+before declaring the candidate compliant.
 
 A green pull request only tells you about the commit that it tested. A fix merged
 into `develop` after the update to `main` is not automatically in the release.
