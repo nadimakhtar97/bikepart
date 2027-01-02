@@ -9,8 +9,10 @@ import java.math.BigDecimal
 /** Lookup normalization v1: ICU4J 76.1 / Unicode 16 NFKC, whitespace folding and default case folding. */
 object LookupNames {
     const val VERSION = 1
+    // Reuse the immutable pattern for every lookup in a large catalog.
+    private val lookupWhitespace = Regex("[\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+")
     fun display(value: String): String = Normalizer2.getNFKCInstance().normalize(value)
-        .replace(Regex("[\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+"), " ").trim(' ')
+        .replace(lookupWhitespace, " ").trim(' ')
     fun key(value: String): String = UCharacter.foldCase(display(value), true)
 }
 
@@ -31,9 +33,11 @@ sealed interface AttributeValue {
 /** Plain ASCII decimal, at most 18 integral and 12 fractional digits; no rounding. */
 internal class InvalidDecimal : IllegalArgumentException()
 
+private val plainDecimalPattern = Regex("[+-]?[0-9]{1,18}(\\.[0-9]{1,12})?")
+
 fun exactDecimal(input: String): BigDecimal {
     val text = input.trim()
-    if (!text.matches(Regex("[+-]?[0-9]{1,18}(\\.[0-9]{1,12})?"))) throw InvalidDecimal()
+    if (!text.matches(plainDecimalPattern)) throw InvalidDecimal()
     return BigDecimal(text)
 }
 
