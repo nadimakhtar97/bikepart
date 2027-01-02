@@ -1,8 +1,13 @@
 # Change a label roll or printer
 
-**Proposal for Nadim’s approval.** Review the [screen mockup](reviews/print-profiles.md),
-[architecture decision](adr/0013-print-profiles.md) and [delivery and acceptance plan](print-profiles-plan.md)
-together. No runtime change is authorized by this document.
+**Initial fixed-profile implementation merged.** This design describes the
+approved TE244 USB configuration, two rolls and 100-copy ceiling; see
+[#465](https://github.com/nadimakhtar97/bikepart/pull/465)–
+[#468](https://github.com/nadimakhtar97/bikepart/pull/468). The
+[screen mockup](reviews/print-profiles.md), [architecture decision](adr/0013-print-profiles.md)
+and [delivery and acceptance plan](print-profiles-plan.md) are design and acceptance
+references, not hardware sign-off. Use the [current counter guide](usb-label-printing.md)
+for the actual steps. Physical acceptance and additional hardware remain separate gates.
 
 **What can I change?** Choose a label roll and copies for the job. In More,
 choose the printer configuration for this phone. Start with the existing TE244
@@ -33,8 +38,9 @@ renders at eight dots/mm with QR on the right.
 [USB encoding](../app/src/main/java/com/nadim/bikepart/printing/UsbLabelPrinter.kt)
 independently assumes the same pitch and byte-aligned rows. The
 [merged product flow](reviews/product-label-review-flow.md) governs artwork.
-Disregard older full-SKU acceptance text in the USB guide and the left-QR,
-visible-SKU description in [historical preview notes](label-previews.md).
+The current USB guide describes the right-side QR and no visible SKU. The older
+left-QR, visible-SKU description in [historical preview notes](label-previews.md)
+is retained as history.
 
 ## Profile contract
 
@@ -58,8 +64,8 @@ Unknown settings stay unavailable. Changing a saved preference sends no bytes.
    Offer offline artwork preview even when disconnected. For a missing or
    retired selection require explicit reselection. Preserve invalid saved data
    for diagnosis. Never silently substitute the first available printer.
-2. Accept positive whole copies only. Proposed initial job and saved-default
-   limit is **100** to bound accidental runs, subject to approval. Above-limit
+2. Accept positive whole copies only. The initial job and saved-default
+   limit is **100** to bound accidental runs. Above-limit
    legacy counts need explicit correction. Reject empty, fractional, negative,
    zero or overflowing input without clamping. No multiplication by stock.
 3. Use checked dimensions and pitch. Package gives 400 × 240 dots, 50 bytes
