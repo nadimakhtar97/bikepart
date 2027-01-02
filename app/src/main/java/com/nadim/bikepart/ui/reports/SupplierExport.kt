@@ -332,7 +332,20 @@ private fun ColumnScope.SupplierPreview(
             else BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val width = maxWidth * if (zoom) 2f else 1f
                 Box(Modifier.horizontalScroll(rememberScrollState())) {
-                    Image(image.asImageBitmap(), page, Modifier.width(width).aspectRatio(595f / 842f))
+                    val description = buildString {
+                        append(stringResource(R.string.supplier_description, page, pdf.preview.date))
+                        for (line in pdf.preview.pages[index]) {
+                            append('\n')
+                            val quantity = line.pieces
+                            if (quantity == null) {
+                                append(stringResource(R.string.supplier_continued, line.number, line.text))
+                            } else {
+                                val amount = pluralStringResource(R.plurals.supplier_pieces, quantity, quantity)
+                                append(stringResource(R.string.supplier_line, line.number, line.text, amount))
+                            }
+                        }
+                    }
+                    Image(image.asImageBitmap(), description, Modifier.width(width).aspectRatio(595f / 842f))
                 }
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
