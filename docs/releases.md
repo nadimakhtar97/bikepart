@@ -54,7 +54,9 @@ portable backup or attestation readiness. Record the owner decision on the
 first-release capabilities and corresponding physical/hosted evidence.
 If distributing through Google Play, also resolve the
 [data safety and account-deletion preflight](reviews/play-data-safety-preflight.md)
-before declaring the candidate compliant.
+and [Play installation and signing continuity](reviews/play-install-continuity.md).
+The GitHub release procedure below is not a Play rollout or an approval to use
+the GitHub updater in a Play-distributed build.
 
 A green pull request only tells you about the commit that it tested. A fix merged
 into `develop` after the update to `main` is not automatically in the release.
