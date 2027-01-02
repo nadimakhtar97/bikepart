@@ -22,3 +22,14 @@ The candidate also passed the multi-line and oversized amount test and the exist
 ## Why check the plan and the device
 
 On host SQLite 3.53.1 with the exported schema, the previous queries scanned sales and sale_lines respectively. A prototype using an ID cursor searched the sales primary key and the line key by saleId. [SQLite's query plan guide](https://sqlite.org/eqp.html) explains how to distinguish a scan from an indexed lookup. The host plan may differ on Android. [Android's Room testing guide](https://developer.android.com/training/data-storage/room/testing-db) recommends device tests using an in-memory database. No shop data or live service is needed.
+
+## Independent verification on API 37
+
+A second disposable API 37 emulator used the same fixture and candidate test APK, with base, candidate, candidate, then base runs on the same boot. Each run took three month and three year measurements; all four passed.
+
+| Range | Base (six reads, ms) | Candidate (six reads, ms) | Median before → after |
+| --- | --- | --- | --- |
+| January | 24, 22, 21, 25, 21, 20 | 5, 2, 2, 6, 2, 2 | 21.5 → 2 ms |
+| Full year | 217, 213, 204, 204, 195, 192 | 12, 10, 9, 12, 10, 10 | 204 → 10 ms |
+
+All 18 actual Android ReportsQueryTest tests and 208 JVM tests passed. Debug app and test APKs built; lint reported zero errors (293 warnings, one hint). These are in-memory database reads, not physical-phone or screen-rendering measurements. A late-year history tap with real-world storage remains a separate acceptance check.
