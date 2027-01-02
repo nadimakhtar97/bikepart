@@ -5,4 +5,5 @@
     <cache-path name="camera_photos" path="camera_photos/" />
     <cache-path name="diagnostic_exports" path="diagnostic_exports/" />
     <cache-path name="receipt_shares" path="receipt_shares/" />
+    <cache-path name="supplier_requests" path="supplier_requests/" />
 </paths>

@@ -1501,6 +1501,7 @@ private fun AuthorizedShopApp(
                                         is Screen.Reports -> {
                                             ReportsRoute(
                                                 session = salesSession,
+                                                canShare = model::canShareSupplierRequest,
                                                 onOpenReceiptDay = { fromDay, untilDay ->
                                                     navigateTo(Screen.SalesForRange(fromDay.toString(), untilDay.toString()))
                                                 },

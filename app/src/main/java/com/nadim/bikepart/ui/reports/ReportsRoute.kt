@@ -26,6 +26,7 @@ internal fun ReportsRoute(
     onOpenReceiptDay: (from: LocalDate, until: LocalDate) -> Unit,
     onOpenProduct: (String) -> Unit,
     onOpenStockHealth: (StockHealth) -> Unit,
+    canShare: (SalesReadSession) -> Boolean = { false },
 ) {
     Scaffold(
         modifier = ShopRouteScaffoldModifier,
@@ -38,6 +39,7 @@ internal fun ReportsRoute(
             if (session != null) key(session) {
                 ReportsScreen(
                     session = session,
+                    canShare = canShare,
                     modifier = Modifier.widthIn(max = ShopSpacing.formWidth).fillMaxWidth(),
                     onOpenReceiptDay = onOpenReceiptDay,
                     onOpenProduct = onOpenProduct,
