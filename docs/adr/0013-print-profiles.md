@@ -1,7 +1,9 @@
 # Separate printer capabilities from product label layouts
 
-**Status — Proposed.** Awaiting approval of the [specification](../print-profiles.md)
-and [screen flow](../reviews/print-profiles.md). Independent of pending access work.
+**Status — Accepted; initial fixed profiles implemented.** The
+[specification](../print-profiles.md) and [screen flow](../reviews/print-profiles.md)
+were implemented in PRs #465–#468. Physical acceptance on the intended phone
+and TE244 is still pending. Future profile combinations require separate review.
 
 ## Context
 

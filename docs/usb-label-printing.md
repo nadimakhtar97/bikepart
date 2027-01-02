@@ -4,19 +4,40 @@ Implemented 2026-11-12. **Physical acceptance pending:** the intended phone and
 TE244 were not connected. The user explicitly requested recording this as pending.
 Software tests and emulator screenshots are not hardware compatibility evidence.
 
+## Set up this phone first
+
+Use the Admin account; the label and printer settings screens are Admin-only
+in shared shops. In **More → Printer and labels**, check **TE244 · USB · 203 DPI**
+and tap **Use on this phone**. Wait for **Selected on this phone**. This saves a
+printer choice, not a USB permission or a print job. It applies only to the
+current phone and workspace; a fresh installation or restored workspace needs
+its own setup. Other printer models, DPI values and connections are not
+available.
+
+If the app cannot read or save the selection, retry the setup. If it says to
+update BikePart, use a compatible app build rather than clearing app data.
+Reader errors or an outstanding print record can block printing even with a
+selected printer. Do not bypass the inspection record.
+
 ## Print at the counter
 
-1. In **Stock**, open the part and choose **Preview product labels**. Select the
-   label roll size, enter **Label copies**, and tap **Preview label**. Check that
-   the preview shows the right part. Connect the TE244 using the phone’s USB host
-   (OTG) adapter and use the matching, calibrated roll.
-2. Under **USB label printing**, confirm the roll size and copy count, then tap
-   **Print confirmed labels**. If Android asks for USB access, granting it sends
-   nothing. Confirm the media and copies and tap **Print confirmed labels**
-   again. Reconnecting may require permission again.
+1. In **Stock**, open the part and choose **Preview product labels**. Select
+   **Package (50 × 30 mm)** or **Shared bin (70 × 40 mm)**, enter **Label copies**
+   (1–100 whole copies), and check the artwork. The QR identifies the product,
+   including a shared bin, not an individual piece or shelf location. The label
+   shows identifying product text and QR, not a visible SKU, price or stock.
+   **Save label preferences** is optional and changes the default roll/count,
+   not the printer choice. Tap **Review labels**.
+2. Connect exactly one TE244 using the phone's USB host (OTG) adapter. Load and
+   calibrate the selected roll on the printer. Under **USB label printing**,
+   check the printer, roll, calibration and copy count, then tap **Print
+   confirmed labels**. If Android asks for USB access, granting it sends
+   nothing. Confirm the roll and copies again and tap **Print confirmed
+   labels**. Reconnecting may require permission again.
 3. Check the printed labels before using them. A “copies sent over USB” message
-   is not proof that those labels printed. For the pilot, scan one physical
-   sample and verify that BikePart finds the right part.
+   is not proof that those labels printed. For the pilot, start with one
+   physical sample on each roll and scan it to verify that BikePart finds the
+   right part. If the sample is usable, review only the remaining copies.
 
 ## If printing stops or the count is uncertain
 
@@ -60,8 +81,8 @@ References:
   width in bytes, height in dots, overwrite mode and bit polarity. Exact firmware
   command support and physical orientation remain hardware acceptance gates).
 
-Staff preview the selected roll and positive copy count, then separately confirm
-the loaded/calibrated profile and copies. Permission approval only enables the next
+An authorized Admin previews the selected roll and copy count (1–100), then
+separately confirms the loaded/calibrated profile and copies. Permission approval only enables the next
 explicit confirmation; it never sends a pending job. Cancellation and leaving the
 screen stop unsent work at copy/chunk boundaries. A USB write already in progress
 can run until its bounded timeout. Sent or printer-buffered output cannot be recalled.
@@ -72,16 +93,22 @@ including apparent USB success, remains unconfirmed until staff inspect physical
 output. Reconnect, process restart and recreation do not resend. After interrupted
 output, power-cycle the printer to discard partial binary commands, inspect labels,
 acknowledge inspection, and enter a fresh remaining-copy count before previewing
-and confirming again. Staff can acknowledge and leave when no copies remain.
+and confirming again. An Admin can acknowledge and leave when no copies remain.
 Only one send/inspection operation can run at a time in the app process.
 
 Printing does not write shop data, revise stock, change identity or enter a cash
-checkout transaction. No shop schema migration is needed. Device-local recovery
-records are intentionally excluded from transfer/backup. The starting commit for
-this ticket has no shop backup/restore implementation; concurrent backup work is
-outside this change.
+checkout transaction. No shop schema migration is needed. Device-local printer
+selection and recovery records are intentionally excluded from transfer/backup. Saving label preferences is separate from printing; the
+saved roll/count can be restored, but hardware selection and confirmation
+are not transferred. See [backup and recovery](backup-and-recovery.md).
 
-## Software verification
+## Software verification (original November 2026 implementation)
+
+The following results are historical evidence for the original USB path, not a
+fresh run on the current version. The subsequent profile and recovery work was
+merged in [#465](https://github.com/nadimakhtar97/bikepart/pull/465)–
+[#468](https://github.com/nadimakhtar97/bikepart/pull/468); see the
+[profile design and limits](print-profiles.md). Physical acceptance remains open.
 
 `LabelPrintingTest` exercises interrupted output, cancellation and restart recovery
 without replay, and checks literal TSPL bitmap bytes and one-copy commands.
@@ -145,11 +172,12 @@ integration. Preserve failed samples and return unreadable labels for layout rep
 | --- | --- | --- |
 | Intended phone | Model, Android version, USB host/OTG adapter/cable, offline first print | Pending |
 | Exact printer | TE244 serial, firmware/self-test, 203 DPI, USB VID/PID/product name/interfaces/endpoints, TSPL support | Pending |
+| Phone-local setup | Admin selects TE244; fresh/restored phone requires own selection; no output from selecting | Pending |
 | Permission | Grant and denial with truthful feedback and no implicit send | Pending |
 | Calibration | Gap/sensor, offsets, orientation, feed and safe margins on each roll | Pending |
 | Package roll | Actual 50 × 30 mm media, material/adhesive/ribbon settings, sample | Pending |
 | Shared-bin roll | Actual 70 × 40 mm media, material/adhesive/ribbon settings, sample | Pending |
-| Layout | Long title (three lines), full SKU, black-on-white artwork on both rolls | Pending |
+| Layout | Long title (up to three lines), available identifying text and QR on right; black-on-white artwork, no visible SKU, price or stock on either roll | Pending |
 | QR | Final real identity, four-module quiet zone, offline phone scanning on both rolls | Pending |
 | Reconnect/failure | Disconnect during header/bitmap/print, inspect counts, power-cycle, explicit remaining copies, no duplicate resend | Pending |
 | Cancellation | Before send, during transfer, after printer buffering; unsent copies stop, warning is accurate | Pending |

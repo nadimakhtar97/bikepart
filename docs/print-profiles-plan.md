@@ -1,10 +1,13 @@
 # Printer and label profiles · delivery gates
 
-**Design only.** Start implementation only after Nadim approves the
-[specification](print-profiles.md), [mockup](reviews/print-profiles.md) and
-[ADR](adr/0013-print-profiles.md). Confirm the proposed 100-copy ceiling,
-device-local setup and initial two-roll scope. Recheck current develop,
-access gates and Room policy first. No dependency on IAM or Approval Hub PRs.
+**Original delivery plan.** Initial source changes for phases 1–4 were merged
+in #465–#468 after design approval. The matrix below preserves the intended
+evidence requirements, not a claim that every check passed. The 100-copy
+ceiling, device-local setup and two-roll scope are implemented; the physical
+pilot remains pending. Use the [current counter guide](usb-label-printing.md)
+for shop steps and the [specification](print-profiles.md),
+[mockup](reviews/print-profiles.md) and [ADR](adr/0013-print-profiles.md)
+for design context. Future combinations require separate review.
 
 ## Phased test and acceptance matrix
 
