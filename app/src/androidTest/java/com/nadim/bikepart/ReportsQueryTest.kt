@@ -133,6 +133,55 @@ class ReportsQueryTest {
         }
     }
 
+    @Test fun denseYearKeepsEveryDayAndMidnightAcrossReceiptPages() = runBlocking {
+        staged { _, dao ->
+            val ny = ZoneId.of("America/New_York")
+            val first = LocalDate.of(2026, 1, 1)
+            fun start(i: Int) = first.plusDays(i.toLong()).atStartOfDay(ny).toInstant().toEpochMilli()
+            product(dao, "p", "Pads", 100)
+            for (i in 0..364) {
+                if (i == 100) continue
+                for (j in 0..1) {
+                    val id = "s-$i-$j"
+                    sale(dao, id, if (j == 0) start(i) else start(i + 1) - 1, 100)
+                    line(dao, id, "p", "Pads", "Brakes", 1, 100)
+                }
+            }
+            for (n in listOf(31, 365)) repeat(3) {
+                val t = android.os.SystemClock.elapsedRealtime()
+                val r = ReportsQuery(dao, ny, ReportRange(first, first.plusDays(n - 1L))).readSales()
+                android.util.Log.i("ReportDenseTest", "days=$n elapsedMs=" + (android.os.SystemClock.elapsedRealtime() - t))
+                assertEquals(n, r.days.size)
+                r.days.forEachIndexed { i, row ->
+                    val count = if (i == 100) 0L else 2L
+                    assertEquals(first.plusDays(i.toLong()), row.date)
+                    assertEquals(count, row.receiptCount)
+                    assertEquals(count.toBigInteger(), row.unitsSold)
+                    assertEquals((count * 100).toBigInteger(), row.totalRupees)
+                }
+            }
+        }
+    }
+
+    @Test fun denseMonthCountsReceiptsOnceAndAddsAmountsExactly() = runBlocking {
+        staged { shop, dao ->
+            product(dao, "p1", "Pads", 100)
+            product(dao, "p2", "Cable", 50)
+            repeat(12) { sale(dao, "large-$it", midnight, Long.MAX_VALUE) }
+            sale(dao, "mixed", midnight, 250)
+            line(dao, "mixed", "p1", "Pads", "Brakes", 2, 100)
+            line(dao, "mixed", "p2", "Cable", "Brakes", 1, 50)
+            val range = ReportRange(day.minusDays(30), day)
+            val sales = shop.observeReports(reader, zone, range).first().sales
+            val last = sales.days.last()
+            assertEquals(13L, last.receiptCount)
+            assertEquals(Long.MAX_VALUE.toBigInteger() * 12.toBigInteger() + 250.toBigInteger(), last.totalRupees)
+            assertEquals(3.toBigInteger(), last.unitsSold)
+            assertEquals(sales.totalRupees, last.totalRupees)
+            assertTrue(sales.days.dropLast(1).all { it.receiptCount == 0L })
+        }
+    }
+
     @Test fun sparseYearKeepsEmptyDaysWithoutQueryingEveryDay() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dailyQueries = AtomicInteger()
