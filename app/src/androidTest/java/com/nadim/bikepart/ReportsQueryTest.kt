@@ -1,6 +1,11 @@
 package com.nadim.bikepart
 
 import android.content.Context
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
@@ -366,6 +371,50 @@ class ReportsQueryTest {
             scroll("low:low")
             compose.onNodeWithText(context.getString(R.string.report_movements, "4", "0", "0"),
                 substring = true, useUnmergedTree = true).assertExists()
+        } finally { database.close() }
+    }
+
+    @Test fun supplierExportUsesVisibleDemandFilter() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ShopDatabase::class.java).build()
+        val session = runBlocking {
+            val shop = Shop.staged(context, database, context.cacheDir)
+            val dao = database.dao()
+            product(dao, "out", "Clutch cable", 100, threshold = 3, qty = 0)
+            product(dao, "low", "Front brake pads", 100, threshold = 5, qty = 2)
+            val yesterday = LocalDate.now().minusDays(1).atTime(12, 0).atZone(ZoneId.systemDefault())
+            sale(dao, "sale", yesterday.toInstant().toEpochMilli(), 400)
+            line(dao, "sale", "low", "Front brake pads", "Brakes", 4, 100)
+            SalesReadSession(shop, reader)
+        }
+        fun scroll(key: String) = compose.onNode(hasScrollToKeyAction()).performScrollToKey(key)
+        fun showFilter() {
+            compose.waitUntil(timeoutMillis = 30_000) {
+                compose.onAllNodesWithText(context.getString(R.string.report_sales_amount)).fetchSemanticsNodes().isNotEmpty()
+            }
+            scroll("inventory-filter")
+        }
+        try {
+            compose.setContent { BikepartTheme { ReportsRoute(session, { _, _ -> }, {}, {}, canShare = { it === session }) } }
+            showFilter()
+            compose.onNodeWithText(context.getString(R.string.report_sold_only)).performClick()
+            compose.onNodeWithText(context.getString(R.string.report_no_matches)).assertExists()
+            // No supplier export may be offered when the displayed report has zero matches.
+            compose.onNodeWithText("Prepare supplier PDF").assertDoesNotExist()
+            scroll("filters")
+            compose.onNodeWithText(context.getString(R.string.last_7_days)).performClick()
+            showFilter()
+            scroll("supplier-request")
+            compose.onNodeWithText("Prepare supplier PDF").performClick()
+            compose.onNodeWithText("Supplier request").assertExists()
+            compose.onNode(hasText("Front brake pads") and isToggleable()).assertExists()
+            compose.onNodeWithText("Clutch cable").assertDoesNotExist()
+            compose.onNode(hasText("Front brake pads") and isToggleable()).performClick()
+            compose.onNodeWithContentDescription("Requested pieces for Front brake pads").performTextInput("6")
+            compose.onNodeWithText("Preview PDF · 1 part").performClick()
+            compose.waitUntil(30_000) {
+                compose.onAllNodes(hasText("Share PDF…") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
         } finally { database.close() }
     }
 

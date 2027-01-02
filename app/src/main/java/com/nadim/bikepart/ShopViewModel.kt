@@ -925,6 +925,12 @@ class ShopViewModel @Inject internal constructor(
         readyShop, access.map { it.membership }.distinctUntilChanged(), shopRepository::salesReadSession,
     ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
+    internal fun canShareSupplierRequest(reader: SalesReadSession): Boolean {
+        val shop = readyShop.value ?: return false
+        return reader === salesReadSession.value && shopRepository.isCurrent(shop) &&
+            reader == shopRepository.salesReadSession(shop, access.value.membership)
+    }
+
     internal fun watchCheckoutReceipt(cartId: String) {
         val current = readyShop.value ?: return
         val revision = accessRevision
@@ -1636,6 +1642,10 @@ class ShopViewModel @Inject internal constructor(
     }
 
     init {
+        // Retire private supplier attachments on startup and any change of reader or shop.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            salesReadSession.collect { com.nadim.bikepart.supplier.clearSupplierFiles(context) }
+        }
         viewModelScope.launch {
             syncCoordinator.observe(readyShop, access, { accessRevision }, phoneSetup, workspaceServerVerified)
         }

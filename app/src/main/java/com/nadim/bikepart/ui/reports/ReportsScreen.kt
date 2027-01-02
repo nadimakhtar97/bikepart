@@ -67,6 +67,7 @@ internal fun ReportsScreen(
     onOpenReceiptDay: (from: LocalDate, until: LocalDate) -> Unit,
     onOpenProduct: (String) -> Unit,
     onOpenStockHealth: (StockHealth) -> Unit,
+    canShare: (SalesReadSession) -> Boolean,
 ) {
     val zone = ZoneId.systemDefault()
     var period by rememberSaveable { mutableStateOf("today") }
@@ -93,6 +94,11 @@ internal fun ReportsScreen(
     val report = data
     val visible = remember(report?.inventory, soldOnly) { report?.inventory?.visibleShortages(soldOnly) }
     val dayFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+    val prepareSupplier = supplierExport(
+        session, zone, range, data, canShare,
+        projection = { it.visibleShortages(soldOnly) },
+        filterKey = soldOnly,
+    )
 
     fun reset() {
         period = "today"; startDay = null; endDay = null
@@ -376,6 +382,7 @@ internal fun ReportsScreen(
                     }
                 }
             }
+            if (prepareSupplier != null) item(key = "supplier-request") { SupplierExportButton(prepareSupplier) }
             items(rows.outOfStock, key = { "out:" + it.productId }) { entry ->
                 RestockRow(entry, StockHealth.OutOfStock) { onOpenProduct(entry.productId) }
             }

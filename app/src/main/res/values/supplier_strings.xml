@@ -1,0 +1,47 @@
+<resources>
+    <string name="supplier_prepare">Prepare supplier PDF</string>
+    <string name="supplier_title">Supplier request</string>
+    <string name="supplier_preview">PDF preview</string>
+    <string name="supplier_search">Search parts or fitment</string>
+    <string name="supplier_all">All</string>
+    <string name="supplier_out">Out of stock</string>
+    <string name="supplier_low">Low stock</string>
+    <string name="supplier_selected">%1$d of %2$d selected</string>
+    <string name="supplier_select">Select all %1$d</string>
+    <string name="supplier_clear">Clear selection</string>
+    <string name="supplier_hint">Enter requested pieces for each part.</string>
+    <string name="supplier_input">Pieces</string>
+    <string name="supplier_quantity">Requested pieces for %1$s</string>
+    <string name="supplier_invalid">Enter a whole number from 1 to 2,147,483,647.</string>
+    <string name="supplier_ambiguous">This name and fitment do not identify a unique part. Review the catalog before sharing.</string>
+    <string name="supplier_empty">No matching parts</string>
+    <string name="supplier_reset">Clear filters</string>
+    <string name="supplier_change">Change filters?</string>
+    <string name="supplier_exclude">Remove %1$d selected items and their quantities from this request?</string>
+    <string name="supplier_remove">Remove and apply</string>
+    <string name="supplier_keep">Keep editing</string>
+    <string name="supplier_changed">Stock list changed. Review the list and reselect changed parts.</string>
+    <string name="supplier_error">Couldn’t create PDF. Check storage or select fewer parts and try again.</string>
+    <string name="supplier_share_error">Couldn’t share PDF. Check for an app that accepts PDFs and try again.</string>
+    <string name="supplier_read_error">Couldn’t verify this list. Check the report and try again.</string>
+    <string name="supplier_loading">Preparing PDF…</string>
+    <string name="supplier_share">Share PDF…</string>
+    <string name="supplier_fields">Names, fitment and requested pieces</string>
+    <string name="supplier_page">Page %1$d of %2$d</string>
+    <string name="supplier_previous">Previous</string>
+    <string name="supplier_next">Next</string>
+    <string name="supplier_zoom">Zoom in</string>
+    <string name="supplier_fit">Fit page</string>
+    <plurals name="supplier_preview_count">
+        <item quantity="one">Preview PDF · %1$d part</item>
+        <item quantity="other">Preview PDF · %1$d parts</item>
+    </plurals>
+    <plurals name="supplier_parts">
+        <item quantity="one">%1$d part</item>
+        <item quantity="other">%1$d parts</item>
+    </plurals>
+    <plurals name="supplier_pieces">
+        <item quantity="one">%1$d piece</item>
+        <item quantity="other">%1$d pieces</item>
+    </plurals>
+</resources>

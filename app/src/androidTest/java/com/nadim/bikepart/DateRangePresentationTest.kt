@@ -29,7 +29,7 @@ class DateRangePresentationTest {
 
     @Test fun reportsOnlyApplyCompleteDatesAndCancelKeepsThePreviousRange() = withSession { session ->
         compose.setContent {
-            BikepartTheme { ReportsScreen(session, onOpenReceiptDay = { _, _ -> }, onOpenProduct = {}, onOpenStockHealth = {}) }
+            BikepartTheme { ReportsScreen(session, onOpenReceiptDay = { _, _ -> }, onOpenProduct = {}, onOpenStockHealth = {}, canShare = { false }) }
         }
         compose.onNodeWithText("Date range").performClick()
         compose.onNodeWithText("Apply dates").assertIsNotEnabled()
