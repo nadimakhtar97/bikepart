@@ -34,11 +34,21 @@ class LargeCatalogSearchMeasurementTest {
                 Query("all", ProductFilter(), size),
                 Query("broad", ProductFilter(query = "workshop bolt"), size),
                 Query("decimal-choice", ProductFilter(query = "8.000 zinc"), size / 2),
+                Query("numeric-8", ProductFilter(query = "8"), size / 2),
+                Query("numeric-0", ProductFilter(query = "0"), size * 3 / 10),
+                Query("numeric-18", ProductFilter(query = "18"), size / 20),
+                Query("numeric-decimal", ProductFilter(query = "8.00"), size / 2),
+                Query("negative-8", ProductFilter(query = "-8"), 0),
+                Query("positive-8", ProductFilter(query = "+8"), size / 2),
+                Query("full-width-8", ProductFilter(query = "８"), size / 2),
                 Query("combined", ProductFilter(query = "touring zinc", categoryId = "category-0",
                     health = StockHealth.InStock), size / 4),
                 Query("exact-sku", ProductFilter(query = snapshot.products.last().sku), 1),
                 Query("absent", ProductFilter(query = "absent-part"), 0),
             )
+            val expectedOrder = queries.associate { query ->
+                query.name to search.find(query.filter).map { it.id }
+            }
             for (query in queries) {
                 val actual = search.find(query.filter)
                 assertEquals(query.name, query.expectedCount, actual.size)
@@ -52,6 +62,7 @@ class LargeCatalogSearchMeasurementTest {
                     lateinit var result: List<Product>
                     val elapsed = milliseconds { result = search.find(query.filter) }
                     assertEquals(query.name, query.expectedCount, result.size)
+                    assertEquals(query.name, expectedOrder.getValue(query.name), result.map { it.id })
                     elapsed
                 }.sorted()
                 Log.i(TAG, "products=$size query=${query.name} matches=${query.expectedCount} " +

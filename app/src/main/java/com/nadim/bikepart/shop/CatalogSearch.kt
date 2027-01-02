@@ -80,7 +80,12 @@ class CatalogSearch(snapshot: ShopSnapshot) {
                 (!filter.unknownFitment || product.modelIds.isEmpty()) &&
                 (!filter.noLocation || product.locationIds.isEmpty()) &&
                 (decimal == null || doc.decimals[filter.decimal.definitionId]?.compareTo(decimal) == 0) &&
-                terms.all { (term, number, boundary) -> (boundary?.containsMatchIn(doc.text) ?: doc.text.contains(term)) || number != null && doc.decimals.values.any { it.compareTo(number) == 0 } }
+                terms.all { (term, number, boundary) ->
+                    // The boundary regex requires the literal, but a decimal attribute can match without it.
+                    val textMatch = if (boundary == null) doc.text.contains(term)
+                        else doc.text.contains(term) && boundary.containsMatchIn(doc.text)
+                    textMatch || number != null && doc.decimals.values.any { it.compareTo(number) == 0 }
+                }
         }.map { it.product }
     }
 }
