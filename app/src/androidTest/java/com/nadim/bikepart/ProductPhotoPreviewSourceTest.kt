@@ -3,6 +3,8 @@ package com.nadim.bikepart
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -13,6 +15,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.nadim.bikepart.shop.MAX_PHOTO_BYTES
 import com.nadim.bikepart.shop.PhotoReference
 import com.nadim.bikepart.ui.components.ProductPhoto
+import com.nadim.bikepart.ui.components.LocalManagedPhotoCacheRevision
+import kotlinx.coroutines.CompletableDeferred
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,6 +30,64 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class ProductPhotoPreviewSourceTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun changingReferenceHidesOldPhotoWhileReplacementLoads() {
+        fun photo(color: Int): Pair<PhotoReference, ByteArray> {
+            val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            val bytes = try {
+                bitmap.eraseColor(color)
+                ByteArrayOutputStream().use {
+                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    it.toByteArray()
+                }
+            } finally { bitmap.recycle() }
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            return PhotoReference(hash, bytes.size.toLong()) to bytes
+        }
+        val (first, firstBytes) = photo(android.graphics.Color.RED)
+        val (second, secondBytes) = photo(android.graphics.Color.BLUE)
+        val current = mutableStateOf<PhotoReference?>(first)
+        val revision = mutableStateOf(1L)
+        val replacementStarted = AtomicBoolean(false)
+        val firstLoads = AtomicInteger()
+        val releaseReplacement = CompletableDeferred<Unit>()
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalManagedPhotoCacheRevision provides revision.value) {
+                    ProductPhoto(current.value, { ref ->
+                        if (ref == first) {
+                            firstLoads.incrementAndGet()
+                            firstBytes
+                        } else {
+                            assertEquals(second, ref)
+                            replacementStarted.set(true)
+                            releaseReplacement.await()
+                            secondBytes
+                        }
+                    }, Modifier.size(48.dp))
+                }
+            }
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithContentDescription("Product photo").fetchSemanticsNodes().size == 1
+            }
+            // A same-reference cache update must not discard or reload an already loaded bitmap.
+            compose.runOnIdle { revision.value = 2L }
+            compose.onAllNodesWithContentDescription("Product photo").assertCountEquals(1)
+            assertEquals(1, firstLoads.get())
+
+            compose.runOnIdle { current.value = second }
+            compose.waitUntil(15_000) { replacementStarted.get() }
+            compose.onAllNodesWithContentDescription("Product photo").assertCountEquals(0)
+            compose.onAllNodesWithContentDescription("Photo unavailable").assertCountEquals(1)
+            releaseReplacement.complete(Unit)
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithContentDescription("Product photo").fetchSemanticsNodes().size == 1
+            }
+            compose.runOnIdle { current.value = null }
+            compose.onAllNodesWithContentDescription("Product photo").assertCountEquals(0)
+            compose.onAllNodesWithContentDescription("No product photo").assertCountEquals(1)
+        } finally { releaseReplacement.complete(Unit) }
+    }
 
     @Test fun localDraftsKeepOriginalBytesAndInvalidOrOversizedImagesRemainUnavailable() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()

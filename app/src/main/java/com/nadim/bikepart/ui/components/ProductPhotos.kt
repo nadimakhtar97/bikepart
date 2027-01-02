@@ -50,6 +50,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -156,25 +157,30 @@ internal fun ProductPhoto(
     val context = LocalContext.current
     val cacheRevision by rememberUpdatedState(LocalManagedPhotoCacheRevision.current)
     val currentLoader by rememberUpdatedState(load)
-    val bitmap by produceState<ImageBitmap?>(null, reference, selectedUri, decodeSize, cacheRevision != null) {
-        suspend fun decode(): ImageBitmap? = try {
-            withContext(Dispatchers.IO) {
-                val source = if (selectedUri != null) selectedPhotoSource(context, selectedUri.toUri())
-                    else reference?.let { currentLoader(it) }?.let { ImageDecoder.createSource(ByteBuffer.wrap(it)) }
-                source?.let {
-                    ImageDecoder.decodeBitmap(it) { decoder, info, _ ->
-                        val largest = maxOf(info.size.width, info.size.height)
-                        decoder.setTargetSampleSize(((largest.toLong() + decodeSize - 1) / decodeSize).toInt().coerceAtLeast(1))
-                    }.asImageBitmap()
+    // produceState restarts the loader on key changes but remembers its old value.
+    // Scope the bitmap state to the actual photo so a changed reference cannot
+    // display another image while the new one is unavailable or still decoding.
+    val bitmap by key(reference, selectedUri, decodeSize, cacheRevision != null) {
+        produceState<ImageBitmap?>(null) {
+            suspend fun decode(): ImageBitmap? = try {
+                withContext(Dispatchers.IO) {
+                    val source = if (selectedUri != null) selectedPhotoSource(context, selectedUri.toUri())
+                        else reference?.let { currentLoader(it) }?.let { ImageDecoder.createSource(ByteBuffer.wrap(it)) }
+                    source?.let {
+                        ImageDecoder.decodeBitmap(it) { decoder, info, _ ->
+                            val largest = maxOf(info.size.width, info.size.height)
+                            decoder.setTargetSampleSize(((largest.toLong() + decodeSize - 1) / decodeSize).toInt().coerceAtLeast(1))
+                        }.asImageBitmap()
+                    }
                 }
-            }
-        } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { null }
-        val initialRevision = cacheRevision
-        value = decode()
-        if (value == null && selectedUri == null && reference != null && initialRevision != null) {
-            snapshotFlow { cacheRevision }.collect { revision ->
-                if (value == null && revision != null && revision != initialRevision) value = decode()
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { null }
+            val initialRevision = cacheRevision
+            value = decode()
+            if (value == null && selectedUri == null && reference != null && initialRevision != null) {
+                snapshotFlow { cacheRevision }.collect { revision ->
+                    if (value == null && revision != null && revision != initialRevision) value = decode()
+                }
             }
         }
     }
